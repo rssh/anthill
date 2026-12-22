@@ -2311,6 +2311,8 @@ mod wi_32xfq_found_divergences_test;
 mod provision_record_written_by_hand_test;
 #[path = "include/wi_0h36m_malformed_default_mark_test.rs"]
 mod wi_0h36m_malformed_default_mark_test;
+#[path = "include/wi_qw0dk_compound_form_in_clause_test.rs"]
+mod wi_qw0dk_compound_form_in_clause_test;
 #[path = "include/wi_zbwmc_provision_narrowing_test.rs"]
 mod wi_zbwmc_provision_narrowing_test;
 #[path = "include/wi_snjpr_alias_in_a_name_test.rs"]

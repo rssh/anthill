@@ -3337,6 +3337,19 @@ pub enum LoadError {
         position: String,
         span: Span,
     },
+    /// WI-20261222-QW0DK (user, 2026-12-22): a compound expression — `if`, `let`, `match`,
+    /// `lambda` — written in a `requires` / `ensures` clause or an effect guard. Not
+    /// implemented: a clause is converted as a term, which keeps the parser's positional
+    /// layout of the form, while every reader of the clause reads the named layout an
+    /// operation body builds, so each part of the form read `⊥` (an `if` was refused as
+    /// comparing `if bottom then bottom else bottom`, and a `lambda` nothing read loaded with
+    /// its body `⊥`). Refused where it is written until the ticket lowers it.
+    CompoundExpressionInClause {
+        /// The form's keyword: `if`, `let`, `match`, `lambda`, `proof`.
+        form: &'static str,
+        position: ClausePosition,
+        span: Span,
+    },
     /// WI-745: a per-file error stamped with the source it came from, so its byte
     /// span renders as `path:line:col: message` instead of the raw offset that
     /// named nothing once N files merged into one KB. Wraps exactly one inner
@@ -3760,6 +3773,7 @@ impl LoadError {
             | LoadError::TypeMemberOpen { span, .. }
             | LoadError::AnnotationNamesNoType { span, .. }
             | LoadError::BindingInContract { span, .. }
+            | LoadError::CompoundExpressionInClause { span, .. }
             | LoadError::CallTypeArgsNotSupportedHere { span, .. }
             | LoadError::QueryDotOnVariable { span, .. }
             | LoadError::QueryGoalRefused { span, .. }
@@ -5140,6 +5154,13 @@ impl LoadError {
                     position,
                 )
             }
+            LoadError::CompoundExpressionInClause { form, position, .. } => {
+                format!(
+                    "`{form}` in {position} is not implemented: a compound expression (`if`, \
+                     `let`, `match`, `lambda`) in a `requires` or `ensures` clause or an \
+                     effect guard is not lowered yet (WI-20261222-QW0DK)"
+                )
+            }
         }
     }
 }
@@ -5249,11 +5270,44 @@ fn binder_form_layout(name: &str) -> Option<(usize, usize)> {
 /// `proof_stmt` has no `desugar_target` address (it is minted under its short name), and
 /// its arm in `visit_load` spells it the same way.
 fn is_compound_expression_marker(name: &str) -> bool {
-    name == dt::LAMBDA_EXPR
-        || name == dt::IF_EXPR
-        || name == dt::LET_EXPR
-        || name == dt::MATCH_EXPR
-        || name == "proof_stmt"
+    compound_expression_keyword(name).is_some()
+}
+
+/// The keyword a compound expression's marker is written with, `None` for a name that is no
+/// such marker — the one table [`is_compound_expression_marker`] reads too.
+fn compound_expression_keyword(name: &str) -> Option<&'static str> {
+    match name {
+        dt::LAMBDA_EXPR => Some("lambda"),
+        dt::IF_EXPR => Some("if"),
+        dt::LET_EXPR => Some("let"),
+        dt::MATCH_EXPR => Some("match"),
+        "proof_stmt" => Some("proof"),
+        _ => None,
+    }
+}
+
+/// Where a compound expression was refused ([`LoadError::CompoundExpressionInClause`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClausePosition {
+    /// An operation's `requires` or `ensures` clause: the clause's keyword.
+    Contract(&'static str),
+    EffectGuard,
+}
+
+impl std::fmt::Display for ClausePosition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ClausePosition::Contract(kind) => {
+                let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                    "an"
+                } else {
+                    "a"
+                };
+                write!(f, "{article} `{kind}` clause")
+            }
+            ClausePosition::EffectGuard => write!(f, "an effect guard"),
+        }
+    }
 }
 
 /// WI-20261121-MVQP8 — a `constraint` a post-load check reports: its label and where it
@@ -30090,6 +30144,12 @@ struct Loader<'a> {
     /// ([`Self::lent_member_dot_term`]) stays the name it spells there, and is refused as
     /// one that names nothing.
     in_effect_guard: bool,
+    /// The parse nodes of the compound expressions a contract clause or an effect guard wrote
+    /// ([`LoadError::CompoundExpressionInClause`]), so the clause, or the guard's goal, whose
+    /// written subtree holds one is not stored: refused, it is not read by the typer as well.
+    /// Asked of the parse tree ([`Loader::holds_refused_compound`]), not of a conversion,
+    /// which a second time answers from `term_map` without meeting the form again (review).
+    compound_in_clause_refused: HashSet<ParseTermId>,
     // WI-429: true while lowering a TYPE expression (`type_expr_to_child` and
     // everything beneath it). An unresolvable Capitalized DOTTED name there is
     // upgraded from the advisory `UnresolvedName` (+ degenerate minted nominal)
@@ -30823,6 +30883,7 @@ impl<'a> Loader<'a> {
             arrow_binder_frames: Vec::new(),
             in_effect_absence: false,
             in_effect_guard: false,
+            compound_in_clause_refused: HashSet::new(),
             in_type_position: false,
             alias_nodes: false,
             hk_slot: false,
@@ -34327,6 +34388,57 @@ impl<'a> Loader<'a> {
             })
     }
 
+    /// WI-20261222-QW0DK — refuse a compound expression (`if`, `let`, `match`, `lambda`) the
+    /// parser minted, met converting a `requires` / `ensures` clause or an effect guard
+    /// outside a quote: the error pushed, and `⊥` for the term, which the clause that holds
+    /// it is not stored with. `None` anywhere else.
+    fn compound_expression_in_clause(
+        &mut self,
+        parse_id: ParseTermId,
+        functor: Symbol,
+    ) -> Option<TermId> {
+        let position = match self.contract_clause {
+            Some(reading) => ClausePosition::Contract(reading.clause),
+            None if self.in_effect_guard => ClausePosition::EffectGuard,
+            None => return None,
+        };
+        if self.in_quoted_term || !self.parsed.terms.is_minted(parse_id) {
+            return None;
+        }
+        let form = compound_expression_keyword(self.parsed.symbols.local_name(functor))?;
+        self.errors.push(LoadError::CompoundExpressionInClause {
+            form,
+            position,
+            span: self.parsed.terms.span(parse_id),
+        });
+        self.compound_in_clause_refused.insert(parse_id);
+        Some(self.kb.alloc(Term::Bottom))
+    }
+
+    /// Does the written subtree at `root` hold a compound expression a clause or a guard was
+    /// refused for ([`Self::compound_expression_in_clause`])?
+    fn holds_refused_compound(&self, root: ParseTermId) -> bool {
+        if self.compound_in_clause_refused.is_empty() {
+            return false;
+        }
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            if self.compound_in_clause_refused.contains(&id) {
+                return true;
+            }
+            if let Term::Fn {
+                pos_args,
+                named_args,
+                ..
+            } = self.parsed.terms.get(id)
+            {
+                stack.extend(pos_args.iter().copied());
+                stack.extend(named_args.iter().map(|(_, arg)| *arg));
+            }
+        }
+        false
+    }
+
     /// Convert a parse term to a KB term, re-allocating into the hash-consed store.
     fn convert_term(&mut self, parse_id: ParseTermId) -> TermId {
         self.convert_term_with_expected(parse_id, None)
@@ -34449,6 +34561,17 @@ impl<'a> Loader<'a> {
                 pos_args,
                 named_args,
             } => {
+                // WI-20261222-QW0DK — a compound expression in a contract clause or an effect
+                // guard is not implemented, and refused where it is written: this walk keeps
+                // the form's positional marker, which every reader of the clause read as `⊥`
+                // ([`LoadError::CompoundExpressionInClause`]). Not inside a quote, which holds
+                // what is written. Its parts are not converted, so one form is refused once,
+                // and the clause that wrote it is not stored ([`Self::convert_written_clauses`],
+                // the guard's goals in `type_expr_to_child_at`).
+                if let Some(refused) = self.compound_expression_in_clause(parse_id, functor) {
+                    self.term_map.insert(parse_id, refused);
+                    return refused;
+                }
                 // WI-20261001-KDMQS — a dotted chain that names a const (`Float.infinity`)
                 // in a clause DATA slot is the const's value, exactly as the one-segment
                 // spelling is in the `Term::Ident` arm. Asked before anything reads the
@@ -45498,12 +45621,19 @@ impl<'a> Loader<'a> {
                 // `Modify[c] :- eq(c, 0)` guard's `c` is a signature place) — the
                 // guard then carries the binder as a variable and the discharge-time
                 // normalize pass is retired.
+                //
+                // WI-20261222-QW0DK — a goal that writes a compound expression is refused
+                // ([`Self::compound_expression_in_clause`]) and not kept, so no later check
+                // reads the `⊥` standing in the form.
                 let guard_terms: Vec<TermId> = guard
                     .iter()
-                    .map(|g| {
+                    .filter_map(|g| {
                         let saved_guard = std::mem::replace(&mut self.in_effect_guard, true);
                         let t = self.convert_term(*g);
                         self.in_effect_guard = saved_guard;
+                        if self.holds_refused_compound(*g) {
+                            return None;
+                        }
                         let t = self.var_ref_signature_places(t);
                         let site = crate::kb::EffectGuardSite {
                             goal: t,
@@ -45511,7 +45641,7 @@ impl<'a> Loader<'a> {
                             dots_on_values: self.dots_on_values(*g),
                         };
                         self.kb.record_effect_guard_site(site);
-                        t
+                        Some(t)
                     })
                     .collect();
                 // The guarded label stands where the atom does.
@@ -54488,7 +54618,7 @@ impl<'a> Loader<'a> {
     ) -> Vec<WrittenClause> {
         let written = clauses
             .iter()
-            .map(|clause| {
+            .filter_map(|clause| {
                 let (Some(first), Some(last)) = (clause.first(), clause.last()) else {
                     unreachable!(
                         "the grammar writes a `requires` / `ensures` clause with at least one goal"
@@ -54520,17 +54650,26 @@ impl<'a> Loader<'a> {
                     occurrences.push(self.contract_goal_occurrence(&goal, at));
                     goals.push(goal);
                 }
+                // WI-20261222-QW0DK — a clause that writes a compound expression is refused
+                // ([`Self::compound_expression_in_clause`]) and not stored, so no later check
+                // reads the `⊥` standing in the form.
+                if clause
+                    .iter()
+                    .any(|goal| self.holds_refused_compound(goal.term))
+                {
+                    return None;
+                }
                 let stored = if goals.len() == 1 {
                     goals.remove(0)
                 } else {
                     let conj_sym = self.kb.intern("conjunction");
                     self.kb.fn_value(conj_sym, goals, Vec::new())
                 };
-                WrittenClause {
+                Some(WrittenClause {
                     site,
                     stored,
                     goals: occurrences,
-                }
+                })
             })
             .collect();
         written

@@ -109,7 +109,12 @@ end
 }
 
 /// The WI repro positions: a parenthesized-binder lambda as a call argument
-/// in `requires`, `ensures`, and a rule body — one source, one load.
+/// in `requires`, `ensures`, and a rule body — one source, one load. The binder
+/// PARSES in all three; the rule body loads, and the two contract clauses are
+/// refused as not implemented (WI-20261222-QW0DK: a compound expression in a
+/// contract clause is not lowered — it loaded with its body `⊥`, which nothing
+/// here read). Refused by that and by nothing else, so the parse is still the
+/// one this row was written for.
 #[test]
 fn paren_binder_lambda_in_contract_and_rule_positions_loads() {
     let src = r#"
@@ -127,8 +132,16 @@ namespace test.wi620.logic
 end
 "#;
     let errs = try_load_kb_with(src).err().unwrap_or_default();
-    assert!(
-        errs.is_empty(),
-        "parenthesized lambda binder in requires/ensures/rule-body must load; got: {errs:?}",
+    assert_eq!(
+        errs.len(),
+        2,
+        "the two contract clauses, and nothing else: {errs:?}"
     );
+    for position in ["a `requires` clause", "an `ensures` clause"] {
+        assert!(
+            errs.iter()
+                .any(|e| e.contains(&format!("`lambda` in {position} is not implemented"))),
+            "{position}: {errs:?}"
+        );
+    }
 }

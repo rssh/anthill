@@ -25,14 +25,14 @@
 //! | a multi-goal branch's goals lowered (the synthesized rule's body) | `a_negated_conjunction_carries_a_function`, `a_disjunctive_conjunction_carries_a_function` |
 //! | the contract body lowered by the asserting `occurrence_to_term` | `a_contract_over_a_body_with_no_term_form_is_deferred` (a debug-build panic) |
 //!
-//! The controls — [`the_applied_predicate_over_a_number_answers_either_way`],
-//! [`the_queries_over_a_number_answer_either_way`] and
-//! [`a_contract_requires_holding_a_lambda_is_assumed_either_way`] — pass under every one
-//! of them by design. The last is the contract half of the ticket's acceptance, and is a
-//! control because no program reaches the lowering it names: the loader carries every
-//! contract conjunct as a term, a lambda there as its reflect term (see `contract_goal`).
+//! The controls — [`the_applied_predicate_over_a_number_answers_either_way`] and
+//! [`the_queries_over_a_number_answer_either_way`] — pass under every one of them by design.
+//! The contract half of the ticket's acceptance, a `requires` holding a lambda assumed by
+//! the proof, was a third, and no program writes one now: a compound expression in a
+//! contract clause is refused at load as not implemented (WI-20261222-QW0DK), where it
+//! loaded with its body `⊥` — [`a_contract_requires_holding_a_lambda_is_refused`].
 
-use crate::common::{interp_for, load_kb_with, one_definite_int, query_unary};
+use crate::common::{interp_for, load_errors_of, load_kb_with, one_definite_int, query_unary};
 use anthill_core::eval::Value;
 use anthill_core::kb::proof_verify::{verify_proofs, ProofVerdict};
 
@@ -363,10 +363,22 @@ fn a_contract_over_a_body_with_no_term_form_is_deferred() {
     }
 }
 
-/// CONTROL: a `requires` holding a lambda is assumed, alone and beside another conjunct.
+/// A `requires` or `ensures` holding a lambda, alone and beside another conjunct, is refused
+/// at load as not implemented (WI-20261222-QW0DK), each lambda once. It was assumed by the
+/// proof, the lambda's body `⊥`, which the clause's `known` never read.
 #[test]
-fn a_contract_requires_holding_a_lambda_is_assumed_either_way() {
-    let all = contract_verdicts(CONTRACT_REQUIRES);
-    assert_eq!(verdict(&all, "needsLam"), ProofVerdict::Discharged);
-    assert_eq!(verdict(&all, "besideLam"), ProofVerdict::Discharged);
+fn a_contract_requires_holding_a_lambda_is_refused() {
+    let errs = load_errors_of(CONTRACT_REQUIRES);
+    assert_eq!(
+        errs.len(),
+        3,
+        "the three clauses' lambdas, and nothing else: {errs:?}"
+    );
+    for position in ["a `requires` clause", "an `ensures` clause"] {
+        assert!(
+            errs.iter()
+                .any(|e| e.contains(&format!("`lambda` in {position} is not implemented"))),
+            "{position}: {errs:?}"
+        );
+    }
 }

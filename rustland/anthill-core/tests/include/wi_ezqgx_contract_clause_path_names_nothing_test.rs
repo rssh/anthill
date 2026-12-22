@@ -489,21 +489,24 @@ fn a_goal_compound_is_refused_once_by_the_goal_check() {
 
 #[test]
 fn written_constructions_and_calls_load_and_run() {
-    // A call of a declared operation, a construction, a lent member's call, a list, a tuple
-    // and a lambda: what the converter MINTS for the literals declares nothing, and is no
-    // name that names nothing.
+    // A call of a declared operation, a construction, a lent member's call, a list and a
+    // tuple: what the converter MINTS for the literals declares nothing, and is no name that
+    // names nothing. (A lambda was a row here; a compound expression in a clause is refused
+    // as not implemented since WI-20261222-QW0DK — `wi_qw0dk_compound_form_in_clause_test`.)
     let src = with_op_and_call(
         "ezq.ok",
         "      requires below(n, Rel.twice(1)), below(n, Pt(x: 1)), below(n, A.viaDefault()), below(n, mk(n: 1))\n      \
-         requires below(n, [1, 2]), below(n, (1, 2)), below(n, lambda (y: Int64) -> y + 1)",
+         requires below(n, [1, 2]), below(n, (1, 2))",
     );
     assert_eq!(run_int64(&src, "ezq.ok.go"), Ok(7));
 }
 
 #[test]
 fn calls_through_a_binder_or_a_requirement_load() {
-    // `g(1)` calls the lambda's own parameter; `R.add(n, n)` the operation a requirement's
-    // dictionary holds.
+    // `h(1)` calls the lambda's own parameter; `R.add(n, n)` the operation a requirement's
+    // dictionary holds. The lambda is refused as not implemented in a clause
+    // (WI-20261222-QW0DK) — by that alone: `h` is not refused as a name that names nothing.
+    // The requirement's call loads.
     let src = program(
         "ezq.bind",
         r#"
@@ -520,7 +523,11 @@ fn calls_through_a_binder_or_a_requirement_load() {
 "#,
     );
     let errs = load_errors_of(&src);
-    assert!(errs.is_empty(), "loads, got: {errs:?}");
+    assert_eq!(errs.len(), 1, "the lambda alone: {errs:?}");
+    assert!(
+        errs[0].contains("`lambda` in a `requires` clause is not implemented"),
+        "{errs:?}"
+    );
 }
 
 #[test]

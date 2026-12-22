@@ -324,7 +324,9 @@ end
 #[test]
 fn a_lambdas_binder_is_not_refused() {
     // `y` is the lambda's, at the binder and at the use: a binding, not a name that resolves
-    // to nothing.
+    // to nothing. The lambda itself is refused, as not implemented in a contract clause
+    // (WI-20261222-QW0DK: it loaded and ran with its body `⊥`, which `known` never read) —
+    // and by that alone, not as a name that names nothing.
     let src = r#"
 namespace b4m.lam
   import anthill.prelude.{Int64}
@@ -339,7 +341,19 @@ namespace b4m.lam
   operation go() -> Int64 = A.h(1)
 end
 "#;
-    assert_eq!(run_int64(src, "b4m.lam.go"), Ok(7));
+    let errs = load_errors_of(src);
+    assert_eq!(
+        errs.len(),
+        2,
+        "the two clauses' lambdas, and nothing else: {errs:?}"
+    );
+    for position in ["a `requires` clause", "an `ensures` clause"] {
+        assert!(
+            errs.iter()
+                .any(|e| e.contains(&format!("`lambda` in {position} is not implemented"))),
+            "{position}: {errs:?}"
+        );
+    }
 }
 
 #[test]

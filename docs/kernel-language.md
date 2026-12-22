@@ -4444,8 +4444,10 @@ checks them** (proposal 058 §8's split; WI-539 and WI-448 respectively).
   the symbolic constant an unresolved bare name in a clause head is (§5.3), the clause being a
   condition on the operation's values. In a goal slot it is a goal, which the goal check
   judges: at the clause and under a negation or a conjunction one that names nothing is
-  refused, and under a disjunction or a quantifier it is not yet. A name a binder form in the clause binds (`known(x, lambda (y: Int64) -> y
-  + x)`) names its binding, and one inside a quote (`quoted(term: …)`) is held as written (proposal 068 §1.3). A const,
+  refused, and under a disjunction or a quantifier it is not yet. A compound expression — `if`, `let`, `match`, `lambda` — in a
+  `requires` or `ensures` clause is refused at load: **Not built (WI-20261222-QW0DK)**, the
+  clause does not yet lower one as an operation body does. A name inside a quote
+  (`quoted(term: …)`) is held as written (proposal 068 §1.3), and so is a compound expression there. A const,
   an entity constructor or a sort named QUALIFIED in an argument is the reference its
   one-segment spelling is: `requires n < Spec.lim` holds the term `requires n < lim` holds
   inside `Spec`, so a caller's precondition written in either spelling discharges a callee's
@@ -4907,6 +4909,8 @@ such call. `{ Error[Boom] :- eq(n, 0) }` written without importing `eq` is one, 
 is a goal in either branch of a `|`. A dot is not dispatched in a guard, so `xs.isEmpty()`
 names nothing there too, and so does `List.isEmpty(xs)`, which is a dot on `List` elsewhere
 (§8.7); `isEmpty(xs)`, with `isEmpty` imported, is the guard.
+A guard goal that writes a compound expression — `if`, `let`, `match`, `lambda` — is
+refused at load, as in a contract clause (§5.4): **Not built (WI-20261222-QW0DK)**.
 
 A guarded element in the row of a callback parameter admits no effect of the
 argument. The parameter `f: (x: Int64) -> Int64 @ {Error[DivisionByZero] :- eq(x, 0)}`
