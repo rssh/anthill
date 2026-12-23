@@ -108,6 +108,13 @@ use evaluate::{Holes, Stuck};
 /// it**, which hands a host call to the in-body dispatch (it returns before the run starts, so
 /// it is not on the stack while the call runs): (1296, 1304] KiB before and (1288, 1296] KiB
 /// after at opt-level 0, (384, 392] KiB before and (376, 384] KiB after at opt-level 2.
+///
+/// **2026-12-23 — a selected `scripts/test.sh` run's threads are 8 MiB** (user, that day):
+/// at opt-level 0 the script sets `RUST_MIN_STACK`, its header says why. So a selected run
+/// no longer aborts where an opt-level 0 build overflows the default 2 MiB thread, and no
+/// longer shows that it would: no run guards that budget now. Measure these figures as
+/// before, by running the BUILT binary under `RUST_MIN_STACK` — the script would size
+/// rustc's thread by it too.
 const BRIDGE_REENTRY_CAP: usize = 8;
 
 thread_local! {

@@ -66,6 +66,27 @@
 # hours not. Debug assertions and overflow checks are on in both. The two are
 # separate builds in the same target/, each kept current by the runs that use it.
 #
+# ── The unoptimized build's threads are 8 MiB ────────────────────────────────
+#
+# An opt-level 0 frame is about three times an opt-level 2 one, so a test that
+# recurses with room to spare on the default 2 MiB thread in the gate's build can
+# overflow it in the edit loop's, and abort the whole binary: MEASURED 2026-12-23,
+# wi_yfd7f_trusted_columns_test's `a_typed_recursion_on_its_own_tail_is_linear`
+# overflows 2 MiB at opt-level 0 and passes at 4 MiB. So at opt-level 0 this script
+# sets RUST_MIN_STACK, which std reads for the size of a spawned thread — and a
+# libtest test runs on one — to 8 MiB, unless the caller set it already; at
+# opt-level 2 it sets nothing, and the gate's threads are the default 2 MiB. It
+# reaches what cargo starts too: rustc, which sizes its own thread by it when it is
+# set (the builds under it are as before: MEASURED at 4 MiB and 8 MiB, 2026-12-23),
+# and the CLIs the suites spawn.
+#
+# The cost (user, 2026-12-23): no run of this script guards the default thread of
+# an unoptimized build any more — an embedder's debug build. That budget was left
+# documented rather than guarded already (`BRIDGE_REENTRY_CAP`,
+# anthill-core/src/kb/resolve.rs, whose figures are measured by running the BUILT
+# binary under RUST_MIN_STACK: set for this script, it would size rustc's thread
+# as well).
+#
 # ── Three load recipes: the shared base, one shot, or two steps ──────────────
 #
 #   neither set, or both 0         anthill-core's shared load helpers take a COPY of
@@ -183,6 +204,16 @@ case "$ANTHILL_TEST_OPT" in
   *) echo "test.sh: ANTHILL_TEST_OPT=${ANTHILL_TEST_OPT}: expected 0 or 2" >&2; exit 2 ;;
 esac
 
+# ── The unoptimized build's threads (see the header) ─────────────────────────
+if [ -n "${RUST_MIN_STACK:-}" ]; then
+  stack_note="RUST_MIN_STACK=${RUST_MIN_STACK}, as the caller set it"
+elif [ "$ANTHILL_TEST_OPT" = 0 ]; then
+  export RUST_MIN_STACK=$((8 * 1024 * 1024))
+  stack_note="8 MiB a spawned thread, for the unoptimized frames (RUST_MIN_STACK=${RUST_MIN_STACK})"
+else
+  stack_note="the default 2 MiB a spawned thread (RUST_MIN_STACK unset)"
+fi
+
 # ── Which load recipe (see the header) ───────────────────────────────────────
 : "${ANTHILL_TEST_TWO_STEP_LOAD:=0}"
 : "${ANTHILL_TEST_FRESH_LOAD:=0}"
@@ -288,9 +319,10 @@ echo "log:  rustland/${log}  (-> rustland/target/test-run-latest.log)"
 echo "tail: tail -f rustland/target/test-run-latest.log"
 echo "threads: ${ANTHILL_TEST_THREADS} (compute) / ${ANTHILL_CLI_TEST_THREADS} (spawning) on ${cpus} CPUs"
 # What was MEASURED goes into the log too: the lines above say where to look, these
-# three say what a reader of the log is looking at.
+# four say what a reader of the log is looking at.
 {
   echo "build:   ${opt_note} (ANTHILL_TEST_OPT=${ANTHILL_TEST_OPT})"
+  echo "stack:   ${stack_note}"
   echo "load:    ${load_note} (ANTHILL_TEST_FRESH_LOAD=${ANTHILL_TEST_FRESH_LOAD} ANTHILL_TEST_TWO_STEP_LOAD=${ANTHILL_TEST_TWO_STEP_LOAD})"
   echo "carrier: ${carrier_note} (ANTHILL_TEST_NODE_CARRIER=${ANTHILL_TEST_NODE_CARRIER})"
 } | tee -a "${log}"

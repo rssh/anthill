@@ -247,8 +247,9 @@ check that each verdict file names its template's programs, which load nothing. 
 family is a `Family` value in a file of that directory, added to `families()`.
 
 The native-stack budget of the eval↔SLD crossing differs between the two builds, and the
-optimized gate does not guard the unoptimized one — see `BRIDGE_REENTRY_CAP` in
-`kb/resolve.rs` before changing anything on that path.
+optimized gate does not guard the unoptimized one — nor does a selected run, whose test
+threads are 8 MiB (`RUST_MIN_STACK`, set by `scripts/test.sh` at opt-level 0; its header
+says why) — see `BRIDGE_REENTRY_CAP` in `kb/resolve.rs` before changing anything on that path.
 
 **No workspace crate may enable, on a dependency `anthill-core` also has, a feature
 that `anthill-core`'s own `Cargo.toml` line does not.** Cargo unifies features across
