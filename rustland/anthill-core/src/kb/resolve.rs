@@ -18715,18 +18715,22 @@ impl KnowledgeBase {
                 // so the two halves of one case-split cannot take different shapes.
                 //
                 // OverArity is a BROKEN INVARIANT, not one of the body forms this
-                // unfold declines. It still returns `None`, because the signature has no
-                // error channel and `None` is the established decline — but a bare
-                // `None` here is INDISTINGUISHABLE from "an `if`/`let` I don't handle
-                // yet", and it aborts the whole unfold for EVERY arm, so a single
-                // malformed arm would silently take the entire case-split to a
-                // suspension while its ground twin errors BY NAME from
-                // `finish_constructor`'s `EvalError::OverArityConstructor`. So assert it
-                // loudly in debug/test builds and residualize in release — the same
-                // loud-over-silent split `bridge_op_to_eval` makes for an
-                // evaluator-INTERNAL error a few thousand lines up, and for the same
-                // reason. The loader already refuses this shape at load time, so
-                // reaching it means a runtime-built term.
+                // unfold declines (`None`, "an `if`/`let` I don't handle yet", which
+                // would take the whole case-split to a suspension while its ground twin
+                // errors by name from `finish_constructor`'s
+                // `EvalError::OverArityConstructor`) — so a panic in every build, naming
+                // it (WI-20261221-0H36M; it was a debug assertion, and a release build
+                // declined). The body walked here is an operation's, as the loader built
+                // it, and the loader refuses an over-arity constructor wherever one is
+                // written — in an operation body and in a `@[simp]` right side alike.
+                // MEASURED 2026-12-23 (the debug CLI): a macro that splices one
+                // (`make_apply("…mk", [x, x, x], x)` for a one-field `mk`), called in a
+                // `match` arm, a whole operation body, a rule body, at a ground and at
+                // an unground argument, under an unground case-split and not, never
+                // reached this arm: this unfold hoists a call (the `Expr::Apply` arm
+                // below) into a `===` goal before any macro expands, and the splice is
+                // read where that goal is. What it does there is the macro's own defect,
+                // not this site's.
                 if !pos.is_empty() {
                     let named_syms: SmallVec<[Symbol; 2]> = named.iter().map(|(s, _)| *s).collect();
                     match self.positional_to_named_plan(name, &named_syms, pos.len()) {
@@ -18737,18 +18741,17 @@ impl KnowledgeBase {
                             }
                             self.canonicalize_record_named_args(name, &mut named);
                         }
-                        PositionalPlan::OverArity { declared, unfilled } => {
-                            debug_assert!(
-                                false,
-                                "anf_flatten: constructor `{}` given {} positional \
-                                 argument(s) but has {} unfilled field(s) (declares: {})",
-                                self.local_name_of(name),
-                                pos.len(),
-                                unfilled,
-                                self.render_field_list(&declared),
-                            );
-                            return None;
-                        }
+                        PositionalPlan::OverArity { declared, unfilled } => panic!(
+                            "anf_flatten: constructor `{}` given {} positional argument(s) \
+                             but has {} unfilled field(s) (declares: {}) in an operation \
+                             body — the loader refuses one wherever it is written, and a \
+                             macro's splice is read at the `===` goal this unfold hoists a \
+                             call into, never here",
+                            self.local_name_of(name),
+                            pos.len(),
+                            unfilled,
+                            self.render_field_list(&declared),
+                        ),
                     }
                 }
                 // Emit `Expr::Ref(name)` for a nullary constructor so its occurrence
