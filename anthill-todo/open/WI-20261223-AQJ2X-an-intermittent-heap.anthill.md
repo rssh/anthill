@@ -1,0 +1,47 @@
+## Attributes
+
+- id: WI-20261223-AQJ2X-an-intermittent-heap
+- created: 2026-12-23T20:56:08Z
+
+- status: Open
+- status_agent: user
+- status_at: 2026-12-23T20:56:08Z
+
+- acceptance: cargo-test
+
+## Description
+
+AN INTERMITTENT HEAP CORRUPTION ABORTS A TEST BINARY IN ABOUT ONE FULL GATE IN TEN, macOS ("malloc: *** error for object …: pointer being freed was not allocated", SIGABRT; once SIGSEGV). Found 2026-12-23 when a gate of a67f9fb20 aborted `wi_tests` 140 s into it; investigated that day with the user ("investigate now", then the sanitizers) and not found; filed with the user as a bug.
+
+MEASURED (the logs under rustland/target reach back to 2026-12-13; 51 runs there have 30 or more binaries): five aborts, none in a run before 2026-12-16 — six such runs, too few to date a start by.
+
+  2026-12-16 13:34  wi_tests        pointer being freed was not allocated
+  2026-12-17 17:54  guardians_test  pointer being freed was not allocated
+  2026-12-19 13:57  wi_tests        pointer being freed was not allocated
+  2026-12-20 21:41  wi_tests        SIGSEGV
+  2026-12-23 11:47  wi_tests        pointer being freed was not allocated
+
+No test fails: the process dies, and the tests that had just finished differ every time (`wi_2yhz3`, `wi_50zmn`, `wi_zy11j`, `wi456`, guardians), so the corruption is in something every test does or shares, not in one row. The same build reran clean twice the same day (wi_tests 11 013 / 0 / 7).
+
+THE ONE BACKTRACE (macOS crash report, 2026-12-23 12:11): the faulting thread is `wi456_sorted_set_collection_test::a_generic_consumer_keeps_a_nested_slot_binding`, in its `eval_fresh`, dropping its `Interpreter` → its `KnowledgeBase` → `KnowledgeBase::decl_sites` (`Vec<load::DeclSite>`) → a `DeclSite`'s `local: String` → `free` aborts. A `String` shares nothing in safe Rust and `decl_sites` is copied by `plain`, so that buffer is most likely the VICTIM: its memory was freed once before by whatever really owned it, reused, and freed again.
+
+RULED OUT, 2026-12-23:
+
+* A data race in Rust code — the first suspect, `common::SendableKb`'s `unsafe impl Send` over a `deep_clone` copy of the shared base. ThreadSanitizer (nightly 1.103.0-nightly 2026-12-22, `-Zsanitizer=thread -Zbuild-std`, anthill-core at opt-level 2) over all of `wi_tests` on six threads: 11 012 passed, 1 failed (`families::the_runner_names_a_program_that_kills_its_process`, which a sanitizer's own signal handling fails), NO race reported — and the positive control, a deliberate unsynchronized write from two threads in the same binary, was reported. Over a stress binary of 8 threads × 20 rounds of copy-the-base, load, evaluate, drop: no race.
+* The shared base freeing its blocks: that stress binary at 16 threads × 150 rounds, under an allocator that recorded every block the base's build made and failed a free of one on any other thread: none, no crash.
+* A free across test threads: an allocator writing the owning thread before every block, over a whole `wi_tests` run (passed): 23 cross-thread frees, every one the runtime's own (a spawned thread's closure and start-up block, the stack-overflow handler's thread map, a mutex's box, a thread-local destructor); no double free.
+* By reading: every field of `KnowledgeBase::deep_clone` goes through `plain` (a `Clone + Send` bound, so no `Rc`) or an exhaustive copier, the three interners' `duplicate` too; no `thread_local!` holds an `Rc` into a base; nothing sets an environment variable; the grammar has no hand-written scanner; no dependency changed version since 2026-11-23.
+
+NOT FOUND: AddressSanitizer (`-Zsanitizer=address`, opt-level 2, `RUST_MIN_STACK` 16 MiB) over all of `wi_tests`: 11 011 passed, 2 failed (the same family row; and an unregistered temporary file of the hunt's), no error — the corruption did not happen in that run. What is left: a single-thread memory bug in `unsafe` code of a dependency or in tree-sitter's C parser (which neither sanitizer instruments), reached only on the code path a run's random hash seeding picks; a fault of the machine is not excluded. One candidate seen and not matched: `imbl` 7.0.0 locks `imbl-sized-chunks` 0.1.3, whose `Chunk` / `InlineArray` removal methods double-free when an element's `Drop` panics, fixed in 0.2.0 (a third-party database entry citing RUSTSEC-2026-0292 and jneem/imbl-sized-chunks#14, neither read); the backtrace shows no panic.
+
+TO REPRODUCE, the run that would name the cause (both stacks of the bad free), looped until it reports (each about 1½ h here):
+
+  cd rustland && RUSTUP_TOOLCHAIN=nightly RUSTFLAGS="-Zsanitizer=address" \
+    CARGO_TARGET_DIR=$PWD/target/asan RUST_MIN_STACK=16777216 \
+    ASAN_OPTIONS="detect_leaks=0:halt_on_error=1:log_path=/tmp/asan/asan:malloc_context_size=40" \
+    ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core --test wi_tests --target x86_64-apple-darwin
+
+(An `asan.<pid>` naming a stack overflow is a CHILD the suite aborts on purpose; the cause is a heap-use-after-free or a double-free.)
+
+ACCEPTANCE: the cause found, named at its site, and fixed; a row that reaches it and fails with the fix backed out (under the sanitizer that shows it, when only that one does); and ten consecutive full gates (scripts/test.sh) with no abort.
+
