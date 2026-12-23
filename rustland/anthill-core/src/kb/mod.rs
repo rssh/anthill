@@ -11782,11 +11782,21 @@ impl KnowledgeBase {
             | Value::Str(_)
             | Value::Unit => {}
             // A bare value-level var (WI-109) or a runtime carrier
-            // (Closure/Stream/…) is not a shape a stored rule head takes —
-            // fail loudly rather than silently undercount the rule's arity.
-            other => debug_assert!(
-                false,
-                "WI-373: unexpected value rule-head carrier in var-collection: {}",
+            // (Closure/Stream/…) is not a shape a stored rule head takes. A broken
+            // invariant, so a panic in every build (WI-20261221-0H36M): a release
+            // build used to go on with the rule's arity undercounted.
+            //
+            // NOTHING REACHES IT, by the callers (read 2026-12-23): every production
+            // caller of the two rule-assert paths that land here hands an INTERNED
+            // head term, a `Value::Term` — the loader's four (a rule's heads, an
+            // operation's defining equation, an induction rule, a constraint's `⊥`),
+            // `fill_derive`'s, `body_specialize`'s and the CLI's `prove` step rule.
+            // A `Value::Node` / `Entity` / `Tuple` head is WI-373's carrier-agnostic
+            // surface, which only the unit tests below pass.
+            other => panic!(
+                "collect_value_head_vars: a rule head holds a `{}` value, no stored \
+                 head's shape — every production caller passes an interned head term \
+                 (WI-373, WI-20261221-0H36M)",
                 other.type_name(),
             ),
         }
@@ -11849,15 +11859,16 @@ impl KnowledgeBase {
             | Value::Str(_)
             | Value::Unit) => h,
             // A bare value-level var or a runtime carrier is not a stored
-            // rule-head shape — fail loudly rather than leave a var unclosed.
-            h => {
-                debug_assert!(
-                    false,
-                    "WI-373: unexpected value rule-head carrier in De Bruijn close: {}",
-                    h.type_name(),
-                );
-                h
-            }
+            // rule-head shape — the same invariant as `collect_value_head_vars`'s
+            // last arm, and unreached for the same reason (its comment). A panic in
+            // every build: a release build used to store the head with a var left
+            // unclosed (WI-20261221-0H36M).
+            h => panic!(
+                "close_value_head_debruijn: a rule head holds a `{}` value, no stored \
+                 head's shape — every production caller passes an interned head term \
+                 (WI-373, WI-20261221-0H36M)",
+                h.type_name(),
+            ),
         }
     }
 
@@ -11960,9 +11971,26 @@ impl KnowledgeBase {
                 // globals `fresh[db_index]`) to the WRONG variable for any rule
                 // with >= 2 vars.
                 Some(idx) => bounds.push(((globals.len() - 1 - idx) as u32, bound)),
-                None => debug_assert!(
-                    false,
-                    "WI-582: typed-pattern variable {vid:?} is not a head variable of rule {id:?}"
+                // A broken invariant, so a panic in every build (WI-20261221-0H36M): a
+                // release build used to drop the bound, and the rule then admitted a
+                // value of any type at that column.
+                //
+                // NOTHING REACHES IT. The loader records a bound only from a `?x: T`
+                // it converts in a rule head or a constraint's goals (the strip
+                // refuses one anywhere else), and installs a head's bounds on that
+                // head's clause and a constraint's on its goal clause — the very
+                // terms the frame is collected from. `fill_derive` bounds its own head
+                // variable, or copies a clause's bounds opened on the frame it hands
+                // the copy. MEASURED 2026-12-23 (the debug CLI, whose assertion was
+                // this check): a typed variable in a constraint under a `forall … in`,
+                // a `some … in` and a `not`, in a quantifier written as a constraint's
+                // head, inside a `lambda` and a `match` in a rule head, and in the
+                // second head of a several-head rule all load past it.
+                None => panic!(
+                    "install_rule_type_bounds: typed-pattern variable {vid:?} is not in \
+                     rule {id:?}'s frame — a bound is recorded only from a `?x: T` in the \
+                     head or the constraint goals the frame is collected from \
+                     (WI-582, WI-20261221-0H36M)"
                 ),
             }
         }
