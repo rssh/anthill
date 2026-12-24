@@ -8962,3 +8962,115 @@ mod wi_0h36m_holder_read_at_two_types_tests {
         }
     }
 }
+
+/// WI-20261221-0H36M, the second part — the invariant `forwarded_rows_to_derive` refuses
+/// where a row of a conditioned provision has no clause at its view: no condition of the
+/// provision is filed at a view none of its rows carries. Every writer files a row's conditions
+/// at the row's own view, so only a KB made by hand breaks it: here a condition of `W`'s `Eq` is
+/// filed at `V`'s view, `Eq[T = D]`, which no row of `W` carries. The row it would
+/// misread is `W`'s `Eq[T = C]`, derived from `Hash[T = C]` beside the conditioned `Eq[T =
+/// Box[T = Int64]]` (the program rows, `wi_0h36m_forwarded_row_of_a_conditioned_pair_test`).
+///
+/// Backed out (MEASURED 2026-12-24): with `provides_index.rs` as at HEAD both rows FAIL at the
+/// stop the pair-level reading made, the KB as loaded included; with that stop taken out, as in a
+/// release build, both FAIL — no panic, and `W`'s `PartialEq[T = C]` reached through `Hash`
+/// alone; with the invariant not checked, the `should_panic` row FAILS and the other passes.
+mod wi_0h36m_condition_at_no_row_tests {
+    use super::super::provides_index::{
+        condition_rids_by_carrier, decoded_condition_row, forwarded_rows_to_derive, provides_rows,
+        ConditionFactWriter,
+    };
+    use super::super::type_display_name_value;
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::KnowledgeBase;
+
+    const PROGRAM: &str = "namespace wi_0h36m_norow
+  import anthill.prelude.{Int64, Bool, Eq, Hash}
+  sort C
+    entity c(v: Int64)
+  end
+  sort Box
+    sort T = ?
+    entity box(v: T)
+  end
+  sort W
+    provides Eq[T = Box[T = Int64], eq = W.eb] :- Eq[T = Int64]
+    operation eb(x: Box[T = Int64], y: Box[T = Int64]) -> Bool = true
+    provides Hash[T = C, hash = W.hc, eq = W.ec]
+    operation hc(x: C) -> Int64 = 1
+    operation ec(x: C, y: C) -> Bool = true
+  end
+  sort D
+    entity d(v: Bool)
+  end
+  sort V
+    provides Eq[T = D, eq = V.ev]
+    operation ev(x: D, y: D) -> Bool = true
+  end
+end
+";
+
+    /// The KB, `W`'s condition of `Eq` filed again at `V`'s view of `Eq` when `orphan`.
+    fn kb(orphan: bool) -> KnowledgeBase {
+        let mut kb = load_stdlib(Some(PROGRAM));
+        let w = kb.resolve_symbol("wi_0h36m_norow.W");
+        let v = kb.resolve_symbol("wi_0h36m_norow.V");
+        let eq = kb.canonical_sort_sym(kb.resolve_symbol("anthill.prelude.Eq"));
+        let condition = condition_rids_by_carrier(&kb, w)
+            .into_iter()
+            .filter_map(|rid| decoded_condition_row(&kb, rid))
+            .find(|(_, base, _)| kb.canonical_sort_sym(*base) == eq)
+            .map(|(_, _, condition)| condition)
+            .expect("`W`'s `Eq` is conditioned");
+        if orphan {
+            let view = provides_rows(&kb)
+                .find(|r| {
+                    kb.canonical_sort_sym(r.provider) == kb.canonical_sort_sym(v)
+                        && kb.canonical_sort_sym(r.spec_base) == eq
+                })
+                .map(|r| r.spec_view)
+                .expect("`V` provides `Eq`");
+            ConditionFactWriter::resolve(&mut kb).assert_derived(&mut kb, w, view, &condition, 99);
+        }
+        kb
+    }
+
+    #[test]
+    #[should_panic(expected = "a view none of its rows carries")]
+    fn a_condition_at_a_view_no_row_carries_is_a_broken_invariant() {
+        forwarded_rows_to_derive(&kb(true));
+    }
+
+    /// The KB as loaded: `W`'s `Eq[T = C]` has no clause at its view and no condition is filed
+    /// anywhere but at `Eq[T = Box[T = Int64]]`, so the row is forwarded — and `W`'s
+    /// `PartialEq[T = C]`, which `Hash`'s own forwarding to `PartialEq` gives it as well, is
+    /// recorded as reached through `Eq` too, beside `Hash`. Nothing is left to derive.
+    #[test]
+    fn the_kb_as_loaded_forwards_the_row_and_derives_without_a_stop() {
+        let kb = kb(false);
+        let w = kb.canonical_sort_sym(kb.resolve_symbol("wi_0h36m_norow.W"));
+        let partial_eq = kb.canonical_sort_sym(kb.resolve_symbol("anthill.prelude.PartialEq"));
+        let at_c: Vec<(String, Vec<String>)> = provides_rows(&kb)
+            .filter(|r| {
+                kb.canonical_sort_sym(r.provider) == w
+                    && kb.canonical_sort_sym(r.spec_base) == partial_eq
+            })
+            .map(|r| {
+                let routes = kb.derived_provision_routes_of(r.rid);
+                let routes = routes
+                    .iter()
+                    .map(|s| kb.qualified_name_of(*s).to_string())
+                    .collect();
+                (type_display_name_value(&kb, &r.spec_view), routes)
+            })
+            .filter(|(view, _)| view.contains("[T = C,"))
+            .collect();
+        assert!(
+            matches!(at_c.as_slice(), [(_, routes)]
+                if routes.iter().any(|r| r == "anthill.prelude.Eq")
+                    && routes.iter().any(|r| r == "anthill.prelude.Hash")),
+            "`W`'s one `PartialEq[T = C]`, reached through `Hash` and `Eq`: {at_c:?}"
+        );
+        assert!(forwarded_rows_to_derive(&kb).pending.is_empty());
+    }
+}
