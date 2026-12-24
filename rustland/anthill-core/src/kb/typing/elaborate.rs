@@ -435,7 +435,7 @@ pub(super) fn open_existentials(
 ) -> Option<Value> {
     let record = record.and_then(|r| r.openings.slot(kb, r));
     if let Some(slot) = &record {
-        if let Some(read) = slot.field() {
+        if let Some(read) = slot.field(kb, ret) {
             return Some(read);
         }
         slot.seed(brought, &mut opened);
@@ -477,7 +477,7 @@ pub(super) fn open_existentials(
         owner,
     );
     if let Some(slot) = record {
-        slot.keep(brought, &opened, read.as_ref().unwrap_or(ret));
+        slot.keep(brought, &opened, ret, read.as_ref().unwrap_or(ret));
     }
     read
 }
@@ -498,19 +498,26 @@ pub(super) fn open_existentials(
 /// of one call read one unknown where each used to open its own; and a member rule comparison's
 /// ([`ComparedOpenings`]).
 ///
-/// AT THE HOLDER'S TYPE ONLY, in a body's and a call's: a path names one value for its body and
-/// an argument one for its call, so a holder is read at one type, and one read at another is a
-/// re-key that gave the path another value — a build with debug assertions stops there, a
-/// release build opens it afresh, unrecorded. It found one: an argument the call wraps in
-/// `some(…)` re-keyed the option parameter as the argument, so `f(o: Option[T = Hold3], x:
-/// o.value.s.T)` called as `f(k, …)` read the holder `k` at `Option[T = Hold3]`
-/// ([`wrapped_arg_params`] reaches the argument through the payload now). A comparison's record
-/// reads a holder at either declaration's type, by design. The rigids are the body check's: the
+/// AT THE TYPES ITS NAMES ARE BOUND AT, in a body's and a call's: a path names one value for its
+/// body and an argument one for its call, so a holder is read at its own type, and at the type a
+/// name of the path is bound at — a `let` that writes its variable's type (`let t: Hold3 = k`
+/// over `k: hold3`, WI-20261221-0H36M) — and nowhere else. One read at any other type is a re-key
+/// that gave the path another value, and a panic in every build ([`Self::slot`]; a debug
+/// assertion until WI-20261221-0H36M, a release build opening the path afresh). It found one: an
+/// argument the call wraps in `some(…)` re-keyed the option parameter as the argument, so `f(o:
+/// Option[T = Hold3], x: o.value.s.T)` called as `f(k, …)` read the holder `k` at `Option[T =
+/// Hold3]` ([`wrapped_arg_params`] reaches the argument through the payload now). A comparison's
+/// record reads a holder at either declaration's type, by design. The rigids are the body check's: the
 /// record lives no longer than the env, the call or the comparison that holds it, so none
 /// outlives the check ([`value_contains_rigid`]).
 #[derive(Clone, Default)]
 pub(super) struct PathOpenings {
-    held: Rc<std::cell::RefCell<HashMap<Vec<Symbol>, HolderOpening>>>,
+    /// Each holder path's openings, one per type it is read at ([`HolderOpenings`]).
+    held: Rc<std::cell::RefCell<HashMap<Vec<Symbol>, HolderOpenings>>>,
+    /// The types a path is named at, per path: the value's own, and the one a name of it is
+    /// bound at — a `let` that writes its variable's type (`let t: Hold3 = k` over `k: hold3`
+    /// names `k` at both), a pattern binder over the path ([`Self::aliased_at`]).
+    aliases: Rc<std::cell::RefCell<HashMap<Vec<Symbol>, Vec<Value>>>>,
     /// A comparison's record ([`ComparedOpenings`]), which no other can be.
     one_argument: bool,
 }
@@ -536,14 +543,37 @@ impl ComparedOpenings {
     }
 }
 
-/// What a [`PathOpenings`] holds for one holder path.
+/// What a [`PathOpenings`] holds for one holder path: the value's named variables, and its
+/// fields opened at each type the holder is read at.
+#[derive(Default)]
+struct HolderOpenings {
+    /// The holder's named variables, opened — the VALUE's, so one for every type it is read at
+    /// (`two(a: Box[T = ?x], b: Box[T = ?x])` read as `k.a` and as `t.b` through `let t: Two =
+    /// k` is one `?x`).
+    named: HashMap<u32, Value>,
+    /// One per type the holder is read at, the first first.
+    at: Vec<HolderOpening>,
+}
+
+/// One type's opening of a holder.
 struct HolderOpening {
     /// The holder's type the opening was made at.
     ty: Value,
     /// Each field read off the holder, opened.
     fields: HashMap<Symbol, Value>,
-    /// The holder's named variables, opened.
-    named: HashMap<u32, Value>,
+    /// Each field's type at `ty`, before it was opened: what a reading of the field at another
+    /// type of the holder is compared by ([`RecordSlot::field`]).
+    declared: HashMap<Symbol, Value>,
+}
+
+impl HolderOpening {
+    fn at(ty: &Value) -> Self {
+        HolderOpening {
+            ty: ty.clone(),
+            fields: HashMap::new(),
+            declared: HashMap::new(),
+        }
+    }
 }
 
 /// One reading [`open_existentials`] keeps in `openings`: the field at `path`, read off a holder
@@ -560,56 +590,133 @@ struct RecordSlot<'a> {
     openings: &'a PathOpenings,
     holder: Vec<Symbol>,
     field: Symbol,
+    /// Which of the holder's openings — the one at this reading's type.
+    at: usize,
 }
 
 impl PathOpenings {
-    /// `r`'s place in the record: `None` for a path with no holder (a bare variable), or one
-    /// recorded at another type.
+    /// The path `path` is named at `ty`. Every name is, at the type it is bound at
+    /// ([`TypingEnv::bind_var`]); a field's path at the type its reading opened it to
+    /// ([`RecordSlot::keep`]); and the path a binder over a path names, at the binder's type —
+    /// which a `let` that writes its variable's type makes another than the path's own (`let t:
+    /// Hold3 = k` over `k: hold3` names `k` at `Hold3` as well as `hold3`). [`Self::slot`] admits
+    /// a holder read at two types only where both are among these. A quantified type recorded so
+    /// matches no reading, each of which instantiates it; no reading is through one: a path's
+    /// value's variables are a binder's in scope, which a `let` does not quantify.
+    pub(super) fn aliased_at(&self, path: Vec<Symbol>, ty: &Value) {
+        self.aliases
+            .borrow_mut()
+            .entry(path)
+            .or_default()
+            .push(ty.clone());
+    }
+
+    /// `r`'s place in the record: `None` for a path with no holder (a bare variable).
+    ///
+    /// ONE VALUE, READ AT TWO TYPES (WI-20261221-0H36M, user 2026-12-24): a name of a path is
+    /// read at the type it is bound at, which a `let` that writes its variable's type makes
+    /// another than the path's own (§8.1: `let t: Hold3 = k` over `k: hold3` makes `t.s.T`
+    /// `k.s.T`). So a holder has an opening per type it is read at, and a field read at the
+    /// second takes the first's where the two types give the field one type
+    /// ([`RecordSlot::field`]). Two types that are not BOTH ones the path is named at
+    /// ([`Self::aliased_at`]) are the path given another value — a re-key, the defect this check
+    /// was written for (an argument wrapped in `some(…)` keyed the option parameter `o:
+    /// Option[T = Hold3]` as the argument `k: Hold3`; [`wrapped_arg_params`]): a broken
+    /// invariant, so a panic in every build. It was a debug assertion, and a release build
+    /// opened the path afresh; a `let` writing another type reached it (MEASURED 2026-12-24, the
+    /// debug CLI). A comparison's record reads a holder at either declaration's type, by design,
+    /// and keeps one opening.
     fn slot<'a>(&'a self, kb: &KnowledgeBase, r: Recorded<'_>) -> Option<RecordSlot<'a>> {
         let (&field, init) = r.path.fields.split_last()?;
         let holder: Vec<Symbol> = std::iter::once(r.path.head).chain(init.iter().copied()).collect();
         let mut map = self.held.borrow_mut();
-        match map.get(&holder) {
-            Some(h) if !self.one_argument && !views_structurally_equal(kb, &h.ty, r.holder) => {
-                debug_assert!(
-                    false,
-                    "the holder `{}` was opened at `{}` and is read at `{}`: a re-key gave a \
-                     path another value",
-                    holder.iter().map(|s| kb.local_name_of(*s)).collect::<Vec<_>>().join("."),
-                    type_display_name_value(kb, &h.ty),
-                    type_display_name_value(kb, r.holder),
-                );
-                return None;
-            }
-            Some(_) => {}
+        let openings = &mut map.entry(holder.clone()).or_default().at;
+        let at = match openings.iter().position(|e| views_structurally_equal(kb, &e.ty, r.holder)) {
+            Some(at) => at,
+            None if !openings.is_empty() && self.one_argument => 0,
             None => {
-                map.insert(
-                    holder.clone(),
-                    HolderOpening {
-                        ty: r.holder.clone(),
-                        fields: HashMap::new(),
-                        named: HashMap::new(),
-                    },
-                );
+                if let Some(first) = openings.first() {
+                    let aliases = self.aliases.borrow();
+                    let named_at = |ty: &Value| {
+                        aliases.get(&holder).is_some_and(|tys| {
+                            tys.iter().any(|t| views_structurally_equal(kb, t, ty))
+                        })
+                    };
+                    if !(named_at(r.holder) && named_at(&first.ty)) {
+                        panic!(
+                            "the holder `{}` was opened at `{}` and is read at `{}`, which are not \
+                             both types the path is named at: a re-key gave a path another value \
+                             (WI-20261221-0H36M)",
+                            holder
+                                .iter()
+                                .map(|s| kb.local_name_of(*s))
+                                .collect::<Vec<_>>()
+                                .join("."),
+                            type_display_name_value(kb, &first.ty),
+                            type_display_name_value(kb, r.holder),
+                        );
+                    }
+                }
+                openings.push(HolderOpening::at(r.holder));
+                openings.len() - 1
             }
-        }
+        };
         Some(RecordSlot {
             openings: self,
             holder,
             field,
+            at,
         })
     }
 }
 
 impl RecordSlot<'_> {
-    fn with<R>(&self, f: impl FnOnce(&mut HolderOpening) -> R) -> R {
+    fn with<R>(&self, f: impl FnOnce(&mut HolderOpenings) -> R) -> R {
         let mut map = self.openings.held.borrow_mut();
         f(map.get_mut(&self.holder).expect("a slot's holder is recorded"))
     }
 
-    /// The field as an earlier reading opened it.
-    fn field(&self) -> Option<Value> {
-        self.with(|h| h.fields.get(&self.field).cloned())
+    /// The field as an earlier reading opened it: at this reading's type of the holder, or —
+    /// the holder's first reading at this type — at another type of it whose field is the one
+    /// `declared` is (an entity and its sort, `hold3` and `Hold3`), which this type then keeps.
+    /// A field the two types give apart (`Box[T = Animal]` over a `Box[T = cat]`) is read at each
+    /// type on its own, so neither reading's type depends on which came first.
+    fn field(&self, kb: &KnowledgeBase, declared: &Value) -> Option<Value> {
+        let shared = self.with(|h| {
+            if let Some(read) = h.at[self.at].fields.get(&self.field) {
+                return Err(read.clone());
+            }
+            let read = h.at.iter().enumerate().find_map(|(i, e)| {
+                let same = i != self.at
+                    && e.declared
+                        .get(&self.field)
+                        .is_some_and(|d| views_structurally_equal(kb, d, declared));
+                same.then(|| e.fields.get(&self.field).cloned()).flatten()
+            });
+            if let Some(read) = &read {
+                let mine = &mut h.at[self.at];
+                mine.fields.insert(self.field, read.clone());
+                mine.declared.insert(self.field, declared.clone());
+            }
+            Ok(read)
+        });
+        match shared {
+            // Kept at this type already, and named there when it was.
+            Err(kept) => Some(kept),
+            Ok(Some(read)) => {
+                self.name_the_field_at(&read);
+                Some(read)
+            }
+            Ok(None) => None,
+        }
+    }
+
+    /// The field's path is named at the type its reading opened it to: what a reading of the
+    /// path itself (`k.s.t` over `k.s`) is at, beside a name of it (`let s: … = k.s`).
+    fn name_the_field_at(&self, read: &Value) {
+        let mut path = self.holder.clone();
+        path.push(self.field);
+        self.openings.aliased_at(path, read);
     }
 
     /// The holder's named variables an earlier reading opened, for this one.
@@ -623,16 +730,26 @@ impl RecordSlot<'_> {
         })
     }
 
-    /// Keep this reading: the field as `read`, and the named variables it opened.
-    fn keep(&self, brought: &[VarId], opened: &HashMap<u32, Value>, read: &Value) {
+    /// Keep this reading: the field as `read`, its type `declared` before it was opened, and
+    /// the named variables it opened.
+    fn keep(
+        &self,
+        brought: &[VarId],
+        opened: &HashMap<u32, Value>,
+        declared: &Value,
+        read: &Value,
+    ) {
         self.with(|h| {
             for vid in brought {
                 if let Some(v) = opened.get(&vid.raw()) {
                     h.named.entry(vid.raw()).or_insert_with(|| v.clone());
                 }
             }
-            h.fields.insert(self.field, read.clone());
-        })
+            let mine = &mut h.at[self.at];
+            mine.fields.insert(self.field, read.clone());
+            mine.declared.insert(self.field, declared.clone());
+        });
+        self.name_the_field_at(read);
     }
 }
 

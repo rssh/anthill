@@ -8849,3 +8849,116 @@ end
         let _ = pattern_annotation_value(&mut kb, &ann);
     }
 }
+
+mod wi_0h36m_holder_read_at_two_types_tests {
+    //! WI-20261221-0H36M: the body's record of a path's openings (`PathOpenings`) read one
+    //! holder at two types. Two types the path is named at — the value's own and the one a `let`
+    //! that writes its variable's type binds it at; the program rows are
+    //! `wi_0h36m_annotated_alias_of_a_path_test`'s — are one value read twice, and admitted; two
+    //! that are not both is a re-key that gave the path another value, a broken invariant, and a
+    //! panic in every build, related types included. No program reaches that since
+    //! `wrapped_arg_params` (HQH9K's part 11), so it is driven here.
+    //!
+    //! ── WHICH ROWS FAIL WHEN THE CHECK IS BACKED OUT (measured 2026-12-24) ──────
+    //!
+    //! With the second type admitted whatever the path is named at (`slot`'s check off), the
+    //! three `should_panic` rows FAIL, none panicking; the control passes, by design. (Against
+    //! `elaborate.rs` as at HEAD this module does not compile: `PathOpenings::aliased_at` is
+    //! new.)
+    use super::super::{open_existentials, PathOpenings, Recorded, ValuePath};
+    use crate::eval::value::Value;
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::KnowledgeBase;
+    use crate::span::{SourceId, SourceSpan};
+    use std::collections::{HashMap, HashSet};
+
+    fn sort(kb: &mut KnowledgeBase, name: &str) -> Value {
+        let s = kb.try_resolve_symbol(name).expect("a stdlib sort");
+        Value::term(kb.make_sort_ref(s))
+    }
+
+    /// Read the field `f` off the holder `h`, at `holder`, kept in `openings`.
+    fn read(kb: &mut KnowledgeBase, openings: &PathOpenings, holder: &Value) {
+        let segs = [kb.intern("h"), kb.intern("f")];
+        let path = ValuePath::of(&segs).expect("a field's path");
+        let field = sort(kb, "anthill.prelude.Int64");
+        let _ = open_existentials(
+            kb,
+            HashMap::new(),
+            &field,
+            &HashSet::new(),
+            &[],
+            Some(path),
+            Some(Recorded {
+                openings,
+                path,
+                holder,
+            }),
+            SourceSpan::new(SourceId::from_raw(0), 0, 0),
+            None,
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "which are not both types the path is named at: a re-key gave a path another value"
+    )]
+    fn a_holder_read_at_an_unrelated_type_is_a_broken_invariant() {
+        let mut kb = load_stdlib(None);
+        let openings = PathOpenings::default();
+        let first = sort(&mut kb, "anthill.prelude.Int64");
+        let other = sort(&mut kb, "anthill.prelude.String");
+        read(&mut kb, &openings, &first);
+        read(&mut kb, &openings, &other);
+    }
+
+    /// … and at a type its first conforms to, where no name of the path is bound at it: a sort
+    /// beside its entity is a re-key too, unless a `let` names the path at it.
+    #[test]
+    #[should_panic(
+        expected = "which are not both types the path is named at: a re-key gave a path another value"
+    )]
+    fn a_holder_read_at_a_related_type_no_name_is_bound_at_is_a_broken_invariant() {
+        let mut kb = load_stdlib(None);
+        let openings = PathOpenings::default();
+        let entity_ty = sort(&mut kb, "anthill.prelude.Option.none");
+        let sort_ty = sort(&mut kb, "anthill.prelude.Option");
+        read(&mut kb, &openings, &entity_ty);
+        read(&mut kb, &openings, &sort_ty);
+    }
+
+    /// … and where the path is named at ONE of them only — an unannotated `let t = k` names `k`
+    /// at its own type, which admits no other (review: the first check took a named first
+    /// opening for leave to read the holder at anything).
+    #[test]
+    #[should_panic(
+        expected = "which are not both types the path is named at: a re-key gave a path another value"
+    )]
+    fn a_holder_named_at_its_own_type_only_is_read_at_no_other() {
+        let mut kb = load_stdlib(None);
+        let h = kb.intern("h");
+        let openings = PathOpenings::default();
+        let entity_ty = sort(&mut kb, "anthill.prelude.Option.none");
+        let sort_ty = sort(&mut kb, "anthill.prelude.Option");
+        openings.aliased_at(vec![h], &entity_ty);
+        read(&mut kb, &openings, &entity_ty);
+        read(&mut kb, &openings, &sort_ty);
+    }
+
+    /// THE CONTROL: the same two types, the path named at both — the value's own type and the
+    /// one a `let` writes — in either order.
+    #[test]
+    fn a_holder_read_at_two_types_the_path_is_named_at_is_admitted() {
+        let mut kb = load_stdlib(None);
+        let h = kb.intern("h");
+        let sort_ty = sort(&mut kb, "anthill.prelude.Option");
+        let entity_ty = sort(&mut kb, "anthill.prelude.Option.none");
+        for (first, second) in [(&sort_ty, &entity_ty), (&entity_ty, &sort_ty)] {
+            let openings = PathOpenings::default();
+            openings.aliased_at(vec![h], &entity_ty);
+            openings.aliased_at(vec![h], &sort_ty);
+            read(&mut kb, &openings, first);
+            read(&mut kb, &openings, second);
+        }
+    }
+}

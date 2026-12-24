@@ -2313,6 +2313,9 @@ mod provision_record_written_by_hand_test;
 mod wi_0h36m_malformed_default_mark_test;
 #[path = "include/wi_0h36m_annotation_read_as_written_test.rs"]
 mod wi_0h36m_annotation_read_as_written_test;
+
+#[path = "include/wi_0h36m_annotated_alias_of_a_path_test.rs"]
+mod wi_0h36m_annotated_alias_of_a_path_test;
 #[path = "include/wi_qw0dk_compound_form_in_clause_test.rs"]
 mod wi_qw0dk_compound_form_in_clause_test;
 #[path = "include/wi_zbwmc_provision_narrowing_test.rs"]

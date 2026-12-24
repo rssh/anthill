@@ -982,6 +982,18 @@ impl TypingEnv {
     }
 
     pub fn bind_var(&mut self, name: Symbol, ty: Value) {
+        // WI-20261221-0H36M — a name is a path, named at the type it is bound at: the body's
+        // record reads it there, and at another type only where a name of it is bound at that
+        // one too ([`PathOpenings::aliased_at`]).
+        self.path_openings.aliased_at(vec![name], &ty);
+        self.var_bindings.insert(name, ty);
+    }
+
+    /// A name bound for ONE READING alone — a sibling of a binder list, at the type it is read
+    /// at while its list is closed ([`read_list_in_order`]) — and not as the body binds it: the
+    /// body's record is not told the name is a path at that type ([`Self::bind_var`]), the
+    /// binding the body makes later being what it reads.
+    pub(super) fn bind_var_for_a_reading(&mut self, name: Symbol, ty: Value) {
         self.var_bindings.insert(name, ty);
     }
 
