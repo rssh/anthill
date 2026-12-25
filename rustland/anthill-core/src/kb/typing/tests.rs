@@ -9074,3 +9074,91 @@ end
         assert!(forwarded_rows_to_derive(&kb).pending.is_empty());
     }
 }
+
+/// WI-20261221-0H36M, second part — a type σ splices an occurrence-carried binding into, under
+/// a type occurrence, is placed as a child of it, or the walk panics in every build
+/// (`result.rs` `rewrite_occ_deep`): its child form is the builders' (`entity_type_on_builders`),
+/// and a spliced type none of them takes is a typer bug. It was a debug assertion, and a release
+/// build kept the term walk's answer, the binding dropped. No program is known to reach it now:
+/// the one found to, a type naming an unresolved name, is rebuilt as written
+/// (`sort_application_value`; `wi_0h36m_unresolved_type_under_a_splice_test`). So the broken
+/// state is built by hand here: `empty_row`, the closed empty row, applied to a binding — a form
+/// no builder takes.
+///
+/// Back-out (MEASURED 2026-12-25): with the check off, as a release build was at HEAD, the
+/// `should_panic` row fails — the walk answers, the term walk's `empty_row[T = ?a]` kept; as at
+/// HEAD it fails too, at the old assertion's message. THE CONTROL, a sort's application, is
+/// spliced either way.
+mod wi_0h36m_spliced_type_child_tests {
+    use super::super::result::walk_type_deep_value_g;
+    use super::super::type_display_name_value;
+    use crate::eval::value::Value;
+    use crate::kb::effect_ctor::EffectCtor;
+    use crate::kb::node_occurrence::{empty_span, NodeOccurrence, TypeChild, TypeNode};
+    use crate::kb::subst::Substitution;
+    use crate::kb::term::{Term, Var};
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::KnowledgeBase;
+    use smallvec::smallvec;
+
+    /// `Option[T = <head>[T = ?a]]` on the occurrence carrier, its child interned, and σ binding
+    /// `?a` to the type occurrence `Option[T = Int64]`; the walk's answer, rendered.
+    fn walk_with_head(kb: &mut KnowledgeBase, head: &str) -> String {
+        let option = kb
+            .try_resolve_symbol("anthill.prelude.Option")
+            .expect("Option");
+        let int64 = kb
+            .try_resolve_symbol("anthill.prelude.Int64")
+            .expect("Int64");
+        let head = kb.try_resolve_symbol(head).expect("the head");
+        let t = kb.symbols.intern("T");
+        let a_name = kb.symbols.intern("a");
+        let a = kb.fresh_var(a_name);
+        let a_term = kb.alloc(Term::Var(Var::Global(a)));
+        let inner = kb.alloc(Term::Fn {
+            functor: head,
+            pos_args: smallvec![],
+            named_args: smallvec![(t, a_term)],
+        });
+        let option_ref = kb.make_sort_ref(option);
+        let int64_ref = kb.make_sort_ref(int64);
+        let outer = NodeOccurrence::new_type(
+            TypeNode::Parameterized {
+                base: TypeChild::Interned(option_ref),
+                bindings: vec![(t, TypeChild::Interned(inner))],
+            },
+            empty_span(),
+            None,
+        );
+        let bound = NodeOccurrence::new_type(
+            TypeNode::Parameterized {
+                base: TypeChild::Interned(option_ref),
+                bindings: vec![(t, TypeChild::Interned(int64_ref))],
+            },
+            empty_span(),
+            None,
+        );
+        let mut subst = Substitution::new();
+        subst.bind_value(kb, a, Value::Node(bound));
+        let walked = walk_type_deep_value_g(kb, &subst, &Value::Node(outer), true);
+        type_display_name_value(kb, &walked)
+    }
+
+    #[test]
+    #[should_panic(expected = "the spliced type has no occurrence child")]
+    fn a_spliced_type_no_builder_takes_is_a_broken_invariant() {
+        let mut kb = load_stdlib(None);
+        walk_with_head(&mut kb, EffectCtor::EmptyRow.qualified_name());
+    }
+
+    /// CONTROL — a sort's application takes the binding: passes either way.
+    #[test]
+    fn a_spliced_sort_application_is_placed() {
+        let mut kb = load_stdlib(None);
+        let got = walk_with_head(&mut kb, "anthill.prelude.Option");
+        assert!(
+            got.contains("Option[T = Option[T = Option[T = Int64]]]"),
+            "{got}"
+        );
+    }
+}
