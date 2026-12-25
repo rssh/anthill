@@ -1,0 +1,95 @@
+# Proposal 077 stage S4, step 3, question 6 (docs/design/077-s4-plan.md): what the 213 queries of
+# run-step3.sh print with the fill line of the four blocks changed, as `diff` shows it.
+#   <  rule fill(?x) :- check(?x)      step 3 as first built
+#   >  rule fill(?x) :- is_int64(?x)   as it stands (and the other three types alike)
+# MEASURED 2026-12-24, each on a build of its tree (anthill-core at opt-level 2). 195 queries
+# print the same; 18 differ, each only in the text of a waiting answer. after-step3.txt holds
+# the `>` side.
+5c5
+<         residual: __domain_guard(?_, Int64), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard(?_, Int64), is_int64(?_)
+9c9
+<         residual: nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_int64(?_)
+98c98
+<         residual: __domain_guard(?_, BigInt), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard(?_, BigInt), is_bigint(?_)
+102c102
+<         residual: nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_bigint(?_)
+191c191
+<         residual: __domain_guard(?_, Float), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard(?_, Float), is_float(?_)
+195c195
+<         residual: nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_float(?_)
+284c284
+<         residual: __domain_guard(?_, String), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard(?_, String), is_string(?_)
+288c288
+<         residual: nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_string(?_)
+401c401
+<         residual: __domain_guard([?_], List[T = Int64]), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard([?_], List[T = Int64]), is_int64(?_)
+403c403
+<         residual: nonvar(?_), check#SortDomain(?_), __domain_guard([?_, ?_], List[T = Int64]), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_int64(?_), __domain_guard([?_, ?_], List[T = Int64]), is_int64(?_)
+405c405
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_), __domain_guard([?_, ?_, ?_], List[T = Int64]), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_int64(?_), is_int64(?_), __domain_guard([?_, ?_, ?_], List[T = Int64]), is_int64(?_)
+407c407
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_), __domain_guard([?_, ?_, ?_, ?_], List[T = Int64]), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_int64(?_), is_int64(?_), is_int64(?_), __domain_guard([?_, ?_, ?_, ?_], List[T = Int64]), is_int64(?_)
+409c409
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_), __domain_guard([?_, ?_, ?_, ?_, ?_], List[T = Int64]), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_int64(?_), is_int64(?_), is_int64(?_), is_int64(?_), __domain_guard([?_, ?_, ?_, ?_, ?_], List[T = Int64]), is_int64(?_)
+418c418
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: nonvar(?_), check#SortDomain(?_), is_int64(?_)
+425c425
+<         residual: __domain_guard(some(value: ?_), Option[T = String]), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard(some(value: ?_), Option[T = String]), is_string(?_)
+434c434
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: nonvar(?_), check#SortDomain(?_), is_string(?_)
+441c441
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_int64(?_), is_string(?_)
+450c450
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: nonvar(?_), check#SortDomain(?_), is_string(?_)
+457c457
+<         residual: nonvar(?_), check#SortDomain(?_)
+---
+>         residual: is_int64(?_)
+466c466
+<         residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: nonvar(?_), check#SortDomain(?_), is_int64(?_)
+492c492
+<         residual: __domain_guard(?_, Int64), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard(?_, Int64), is_int64(?_)
+501c501
+<         residual: __domain_guard(?_, String), nonvar(?_), check#SortDomain(?_)
+---
+>         residual: __domain_guard(?_, String), is_string(?_)

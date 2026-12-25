@@ -1,0 +1,26 @@
+namespace s6n
+  import anthill.prelude.{Int64, WeakOrd}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort ByName
+    provides WeakOrd[Colour]
+    operation compare(a: Colour, b: Colour) -> Int64 = 0
+  end
+
+  sort Keyed
+    requires O: WeakOrd[Colour]
+    entity keyed(v: Colour)
+  end
+
+  rule anyKeyed(?k: Keyed) :- true
+  rule keyedBy(?k: Keyed[O = ByName]) :- true
+  rule keyedGoal(?k) :- SortDomain[Keyed[O = ByName]].fill(?k)
+  fact cand(1, keyed(red))
+  fact cand(2, 7)
+  rule isKeyed(?n) :- cand(?n, ?v), SortDomain[Keyed[O = ByName]].check(?v)
+end

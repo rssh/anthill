@@ -1,0 +1,91 @@
+//! TEMPORARY PROBE (077 S4 step 6): a program's OWN spec that is named `SortDomain`, in its own
+//! namespace, with a block for it on a sort. The sort's domain is the one the compiler makes from
+//! its constructors; the block is the other spec's.
+mod common;
+
+use common::load_outcome;
+use common::rendered_load_errors;
+
+const OWN_SPEC: &str = r#"
+namespace mine
+  sort Colour
+    entity red
+    entity green
+  end
+  sort SortDomain
+    sort T = ?
+    rule fill(?x)
+  end
+  sort Box
+    entity box(v: Colour)
+    provides SortDomain[T = Box] where
+      rule fill(box(red)) :- true
+    end
+  end
+  rule anyBox(?b: Box) :- true
+  rule viaMine[A](?x: A) :- SortDomain[T = A], SortDomain.fill(?x)
+  rule mineBox(?b: Box) :- viaMine(?b)
+end
+"#;
+
+const OWN_SPEC_LINE: &str = r#"
+namespace mine
+  sort Colour
+    entity red
+    entity green
+  end
+  sort SortDomain
+    sort T = ?
+    rule fill(?x)
+  end
+  sort Box
+    entity box(v: Colour)
+    rule fill(box(red)) :- true
+    provides SortDomain[T = Box]
+  end
+  rule anyBox(?b: Box) :- true
+end
+"#;
+
+fn probe(name: &str, src: &'static str, queries: &[&str]) {
+    let name = name.to_string();
+    let shown = name.clone();
+    let queries: Vec<String> = queries.iter().map(|q| q.to_string()).collect();
+    let outcome = std::panic::catch_unwind(move || {
+        let (mut kb, errs) = load_outcome(src).kb_and_errors();
+        let errs = rendered_load_errors(errs);
+        println!("PROBE {name}: {} error(s)", errs.len());
+        for e in &errs {
+            println!("PROBE {name}:   {}", e.chars().take(260).collect::<String>());
+        }
+        let sort = kb.try_resolve_symbol("mine.Box").expect("`mine.Box` is declared");
+        let spec = kb.try_resolve_symbol("anthill.reflect.SortDomain").expect("the library is loaded");
+        println!(
+            "PROBE {name}: has_sort_domain = {}, provides the library's SortDomain = {}",
+            kb.has_sort_domain(sort),
+            kb.sort_provides(sort, spec)
+        );
+        for q in &queries {
+            let rows = common::shown_pattern_rows(&mut kb, q);
+            println!("PROBE {name}: {q} = {rows:?}");
+        }
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE {shown}: PANIC: {}", text.chars().take(400).collect::<String>());
+    }
+}
+
+#[test]
+fn n1_a_block_for_the_programs_own_spec_of_that_name() {
+    probe("n1", OWN_SPEC, &["mine.anyBox(?b)", "mine.mineBox(?b)"]);
+}
+
+#[test]
+fn n2_a_line_for_the_programs_own_spec_of_that_name() {
+    probe("n2", OWN_SPEC_LINE, &["mine.anyBox(?b)"]);
+}

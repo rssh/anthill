@@ -1,0 +1,23 @@
+namespace s5b2
+  import anthill.prelude.{Bool, Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort WBox[E]
+    entity wbox(v: E)
+    rule anyE(?x: E) :- true
+    provides SortDomain[WBox[E]] where
+      rule fill(wbox(?v)) :- anyE(?v)
+    end
+  end
+
+  rule anyWB(?x: WBox[Colour]) :- true
+  fact cand(1, wbox(red))
+  fact cand(2, wbox(green))
+  fact cand(3, wbox(7))
+  rule isWB(?n) :- cand(?n, ?v), SortDomain[WBox[Colour]].check(?v)
+end

@@ -1,0 +1,235 @@
+check typed-rule-in-block
+    loads
+typed-rule-in-block: madeInner(?i)
+      ?i = mpair(first: true, second: red)
+      ?i = mpair(first: true, second: green)
+      ?i = mpair(first: false, second: red)
+      ?i = mpair(first: false, second: green)
+    4 solution(s)
+typed-rule-in-block: writtenInner(?i)
+      ?i = mpair(first: true, second: red)
+      ?i = mpair(first: true, second: green)
+      ?i = mpair(first: false, second: red)
+      ?i = mpair(first: false, second: green)
+    4 solution(s)
+typed-rule-in-block: pickedInner(?i)
+      ?i = mpair(first: true, second: red)
+      ?i = mpair(first: true, second: green)
+      ?i = mpair(first: false, second: red)
+      ?i = mpair(first: false, second: green)
+    4 solution(s)
+typed-rule-in-block: isWO(?n)
+      ?n = 1
+      ?n = 3
+    2 solution(s)
+check line-with-condition
+    loads
+line-with-condition: anyLB(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)
+line-with-condition: isLB(?n)
+      ?n = 1
+    1 solution(s)
+check line-no-condition
+    error: line-no-condition.anthill:13:10: type mismatch in fill.head (rule): expected a condition `SortDomain[T = E]` on `LBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `E`'s `SortDomain` from, got `LBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `E`. A call through `SortDomain` hands it the `SortDomain` at `E` only from the provision's condition: write `:- SortDomain[T = E]` on the provision
+line-no-condition: anyLB(?x)
+    error: line-no-condition.anthill:13:10: type mismatch in fill.head (rule): expected a condition `SortDomain[T = E]` on `LBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `E`'s `SortDomain` from, got `LBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `E`. A call through `SortDomain` hands it the `SortDomain` at `E` only from the provision's condi
+line-no-condition: isLB(?n)
+    error: line-no-condition.anthill:13:10: type mismatch in fill.head (rule): expected a condition `SortDomain[T = E]` on `LBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `E`'s `SortDomain` from, got `LBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `E`. A call through `SortDomain` hands it the `SortDomain` at `E` only from the provision's condi
+check block-no-condition
+    error: block-no-condition.anthill:14:12: type mismatch in fill.head (rule): expected a condition `SortDomain[T = E]` on `WBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `E`'s `SortDomain` from, got `WBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `E`. A call through `SortDomain` hands it the `SortDomain` at `E` only from the provision's condition: write `:- SortDomain[T = E]` on the provision
+block-no-condition: anyWB(?x)
+    error: block-no-condition.anthill:14:12: type mismatch in fill.head (rule): expected a condition `SortDomain[T = E]` on `WBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `E`'s `SortDomain` from, got `WBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `E`. A call through `SortDomain` hands it the `SortDomain` at `E` only from the provision's cond
+block-no-condition: isWB(?n)
+    error: block-no-condition.anthill:14:12: type mismatch in fill.head (rule): expected a condition `SortDomain[T = E]` on `WBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `E`'s `SortDomain` from, got `WBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `E`. A call through `SortDomain` hands it the `SortDomain` at `E` only from the provision's cond
+check block-with-check
+    loads
+block-with-check: anyWB(?x)
+      ?x = wbox(v: red)
+      ?x = wbox(v: green)
+    2 solution(s)
+block-with-check: isWB(?n)
+      ?n = 1
+    1 solution(s)
+check made
+    loads
+made: isChain(?n)
+      ?n = 1
+      ?n = 2
+    2 solution(s)
+made: isPair(?n)
+      ?n = 3
+    1 solution(s)
+made: isOuter(?n)
+      ?n = 5
+    1 solution(s)
+made: isMChain(?n)
+      ?n = 7
+    1 solution(s)
+made: isBox(?n)
+      ?n = 9
+    1 solution(s)
+made: anyPair(?p)
+      ?p = pair(first: true, second: red)
+      ?p = pair(first: true, second: green)
+      ?p = pair(first: false, second: red)
+      ?p = pair(first: false, second: green)
+    4 solution(s)
+made: anyChain(?c)
+      ?c = stop
+      ?c = link(c: red, rest: stop)
+      ?c = link(c: green, rest: stop)
+      ?c = link(c: red, rest: link(c: red, rest: stop))
+      ?c = link(c: green, rest: link(c: red, rest: stop))
+      ?c = link(c: red, rest: link(c: green, rest: stop))
+    6 solution(s) shown — more exist, raise --max-results
+check unwritten-parameter
+    loads
+unwritten-parameter: anyHolder(?h)
+      ?h = holder(d: duo(first: true, second: ?_))
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+      ?h = holder(d: duo(first: false, second: ?_))
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+unwritten-parameter: holderHolds(?n)
+      ?n = 1
+    1 solution(s)
+unwritten-parameter: viaGoal(?d)
+      ?d = duo(first: true, second: ?_)
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+      ?d = duo(first: false, second: ?_)
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+unwritten-parameter: isDuo(?n)
+      ?n = 1
+    1 solution(s)
+check function-with-effect
+    loads
+function-with-effect: anyMBox(?b)
+      ?b = mbox(f: ?_)
+        residual: apply_domain(Dictionary(Dictionary(impl: NamedTuple, labels: ()), Dictionary(impl: String), Dictionary(Dictionary(impl: Clock), impl: EffectsRows), impl: Function), ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check function-with-effect-by-hand
+    error: function-with-effect-by-hand.anthill:11:68: type mismatch in byHand.body (rule): expected a function that performs no effect, got a function handed to `anthill.reflect.SortDomain.fill`, which performs `Clock`, and a rule body performs no effect
+check no-standard-library (--no-stdlib)
+    loads
+no-standard-library: twoHolds(?n)
+      ?n = 1
+    1 solution(s)
+no-standard-library: anyT(?x)
+      ?x = ?_
+        residual: domain(?_, Two)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check fields-over-a-parameter
+    loads
+fields-over-a-parameter: anyTup(?x)
+      ?x = tupOver(t: (true, red))
+      ?x = tupOver(t: (true, green))
+      ?x = tupOver(t: (false, red))
+      ?x = tupOver(t: (false, green))
+    4 solution(s)
+fields-over-a-parameter: anyNTup(?x)
+      ?x = namedTupOver(t: (a: true, b: red), u: (red, red))
+      ?x = namedTupOver(t: (a: true, b: red), u: (red, green))
+      ?x = namedTupOver(t: (a: true, b: red), u: (green, red))
+      ?x = namedTupOver(t: (a: true, b: red), u: (green, green))
+      ?x = namedTupOver(t: (a: true, b: green), u: (red, red))
+      ?x = namedTupOver(t: (a: true, b: green), u: (red, green))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: anyFn(?x)
+      ?x = fnOver(f: ?_, c: red)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnOver), 0), Dictionary(impl: Bool), Dictionary(impl: EffectsRows), impl: Function), ?_)
+      ?x = fnOver(f: ?_, c: green)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnOver), 0), Dictionary(impl: Bool), Dictionary(impl: EffectsRows), impl: Function), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+fields-over-a-parameter: anyFnEff(?x)
+      ?x = fnEff(f: ?_, c: true)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnEff), 0), Dictionary(impl: Bool), Dictionary(Dictionary(impl: Clock), impl: EffectsRows), impl: Function), ?_)
+      ?x = fnEff(f: ?_, c: false)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnEff), 0), Dictionary(impl: Bool), Dictionary(Dictionary(impl: Clock), impl: EffectsRows), impl: Function), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+fields-over-a-parameter: anyNest(?x)
+      ?x = nest(l: nil, o: none)
+      ?x = nest(l: nil, o: some(value: nil))
+      ?x = nest(l: [(true, none)], o: none)
+      ?x = nest(l: [(false, none)], o: none)
+      ?x = nest(l: nil, o: some(value: [red]))
+      ?x = nest(l: nil, o: some(value: [green]))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: anyRec(?x)
+      ?x = rnil
+      ?x = rcons(h: (true, red), t: rnil)
+      ?x = rcons(h: (true, green), t: rnil)
+      ?x = rcons(h: (false, red), t: rnil)
+      ?x = rcons(h: (false, green), t: rnil)
+      ?x = rcons(h: (true, red), t: rcons(h: (true, red), t: rnil))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: anyMut(?x)
+      ?x = m1(x: true, next: none)
+      ?x = m1(x: false, next: none)
+      ?x = m1(x: true, next: some(value: m2(y: red, back: none)))
+      ?x = m1(x: true, next: some(value: m2(y: green, back: none)))
+      ?x = m1(x: false, next: some(value: m2(y: red, back: none)))
+      ?x = m1(x: false, next: some(value: m2(y: green, back: none)))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: isTup(?n)
+      ?n = 1
+    1 solution(s)
+fields-over-a-parameter: isRec(?n)
+      ?n = 3
+    1 solution(s)
+fields-over-a-parameter: isNest(?n)
+      ?n = 5
+    1 solution(s)
+fields-over-a-parameter: isMut(?n)
+      ?n = 6
+    1 solution(s)
+check order-of-values
+    loads
+order-of-values: anyMT(?x)
+      ?x = mleaf
+      ?x = mnode(l: mleaf, r: mleaf)
+      ?x = mnode(l: mleaf, r: mnode(l: mleaf, r: mleaf))
+      ?x = mnode(l: mnode(l: mleaf, r: mleaf), r: mleaf)
+      ?x = mnode(l: mleaf, r: mnode(l: mleaf, r: mnode(l: mleaf, r: mleaf)))
+      ?x = mnode(l: mleaf, r: mnode(l: mnode(l: mleaf, r: mleaf), r: mleaf))
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyWT(?x)
+      ?x = wleaf
+      ?x = wnode(l: wleaf, r: wleaf)
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf))
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf)))
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf))))
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf)))))
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyBT(?x)
+      ?x = bleaf
+      ?x = bnode(l: bleaf, r: bleaf)
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf))
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf)))
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf))))
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf)))))
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyMT(mnode(mnode(mleaf, mleaf), mleaf))
+      true
+    1 solution(s)
+order-of-values: anyWT(wnode(wnode(wleaf, wleaf), wleaf))
+      true
+    1 solution(s)
+order-of-values: anyMMix(?x)
+      ?x = mnone
+      ?x = mwide(p: true, q: true)
+      ?x = mwide(p: true, q: false)
+      ?x = mwide(p: false, q: true)
+      ?x = mwide(p: false, q: false)
+      ?x = mone(x: true)
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyWMix(?x)
+      ?x = wnone
+      ?x = wwide(p: true, q: true)
+      ?x = wwide(p: true, q: false)
+      ?x = wwide(p: false, q: true)
+      ?x = wwide(p: false, q: false)
+      ?x = wone(x: true)
+    6 solution(s) shown — more exist, raise --max-results

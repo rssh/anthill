@@ -4262,7 +4262,7 @@ pub(super) fn sort_domain_route(
     };
     // A TYPE ALIAS has its target's domain (`dealias_type`); a bare name is the only form one
     // takes.
-    if let Some(h) = head.filter(|&h| kb.sort_domain(h).is_none()) {
+    if let Some(h) = head.filter(|&h| !kb.has_sort_domain(h)) {
         let bare = kb.alloc(Term::Ref(h));
         let target = dealias_type(kb, bare);
         if target != bare {
@@ -4278,7 +4278,7 @@ pub(super) fn sort_domain_route(
             );
         }
     }
-    if let Some((head, entry)) = head.and_then(|h| kb.sort_domain(h).cloned().map(|e| (h, e))) {
+    if let Some((head, entry)) = head.and_then(|h| crate::kb::fill_derive::domain_layout(kb, h).map(|e| (h, e))) {
         let head = kb.canonical_sort_sym(head);
         // The chain slots before the conditions are PADDING, `head` standing in each (`sort_domain_
         // sub_offset`): no claim about a spec, so no operations.

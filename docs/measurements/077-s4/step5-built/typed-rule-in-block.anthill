@@ -1,0 +1,51 @@
+namespace s5t
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Pick[T]
+    rule pick(?x)
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  sort MOuter[E]
+    entity mouter(inner: MPair[E], many: List[Colour])
+  end
+
+  sort WOuter[E]
+    entity wouter(inner: MPair[E], many: List[Colour])
+    rule anyInner(?x: MPair[E]) :- true
+    provides SortDomain[WOuter[E]] :- SortDomain[E] where
+      rule fill(wouter(?i, ?m)) :- anyInner(?i), SortDomain[List[Colour]].fill(?m)
+    end
+  end
+
+  sort POuter[E]
+    entity pouter(inner: MPair[E], many: List[Colour])
+    rule anyInner(?x: MPair[E]) :- true
+    provides Pick[POuter[E]] :- SortDomain[E] where
+      rule pick(pouter(?i, ?m)) :- anyInner(?i), SortDomain[List[Colour]].fill(?m)
+    end
+  end
+
+  rule anyMO(?x: MOuter[Bool]) :- true
+  rule anyWO(?x: WOuter[Bool]) :- true
+  rule pickB(?x) :- Pick[POuter[Bool]].pick(?x)
+
+  rule madeInner(?i) :- anyMO(mouter(?i, []))
+  rule writtenInner(?i) :- anyWO(wouter(?i, []))
+  rule pickedInner(?i: MPair[Bool]) :- pickB(pouter(?i, []))
+
+  fact cand(1, wouter(mpair(true, red), []))
+  fact cand(2, wouter(mpair(red, red), []))
+  fact cand(3, wouter(mpair(false, green), [red, green]))
+  fact cand(4, mouter(mpair(true, red), []))
+  rule isWO(?n) :- cand(?n, ?v), SortDomain[WOuter[Bool]].check(?v)
+end

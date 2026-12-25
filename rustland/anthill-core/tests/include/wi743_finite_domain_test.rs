@@ -463,9 +463,10 @@ fn bool_has_a_derived_domain_and_enumerates() {
     // WI-20260925-SHED7: EVERY type has a `SortDomain` (user, 2026-09-25), and a
     // primitive's `fill` was the WAITING TYPE CHECK, so `?x: Bool` over an unbound `?x`
     // answered one undecided row. WI-20260911-5TK6B FLIPPED THIS ROW: `Bool`'s values are
-    // finitely many, and its `fill` is derived a clause per literal, the literal in the
-    // head (`kb::fill_derive::FINITE_PRIMITIVES`) — so it enumerates `true` and `false`,
-    // each definite. Its own suite is `wi_5tk6b_bool_domain_test`.
+    // finitely many, and its `fill` is a clause per literal, the literal in the head — so it
+    // enumerates `true` and `false`, each definite. Its own suite is
+    // `wi_5tk6b_bool_domain_test`. Since 077 S4 the two clauses are WRITTEN, in the library's
+    // `Bool` (`prelude/bool.anthill`), and not derived: the row's name is from before.
     let mut kb = crate::common::load_kb_with(
         "namespace test.wi743.bool\n\
          \x20 import anthill.prelude.{Bool}\n\

@@ -1,0 +1,35 @@
+-- Proposal 077 stage S4, step 6 (docs/design/077-s4-plan.md, section 13.4, finding 11): A SORT
+-- THAT WRITES ITS DOMAIN IN A BLOCK AND HAS A FIELD WHOSE TYPE HOLDS A VALUE. Older than the
+-- step, and not moved by it: the block is not read as the domain of `Holder`, and the load says
+-- nothing. MEASURED 2026-12-25 on three builds (before step 5, with step 5, with step 6), which
+-- answer alike: the program loads; `anyHolder(?h)` gives one answer whose column is left not
+-- decided; `viaGoal(?h)` and `isHolder(?n)` are left not decided, with the warnings that
+-- `Holder` provides no `fill` and no `check`.
+namespace s6v
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Foo
+    sort T = ?
+    sort N = ?
+    entity foo(v: T)
+  end
+
+  sort Holder
+    entity holder(f: Foo[T = Colour, N = 3], c: Colour)
+    provides SortDomain[Holder] where
+      rule fill(holder(foo(red), red)) :- true
+    end
+  end
+
+  rule anyHolder(?h: Holder) :- true
+  rule viaGoal(?h) :- SortDomain[Holder].fill(?h)
+  fact cand(1, holder(foo(red), red))
+  fact cand(2, holder(foo(green), red))
+  rule isHolder(?n) :- cand(?n, ?v), SortDomain[Holder].check(?v)
+end

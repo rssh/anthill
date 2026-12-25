@@ -1,0 +1,173 @@
+# Proposal 077 stage S4, step 3 — time, by docs/measurements/077-s4/prims-time.sh.
+# Seconds of `anthill query`; each query tests 100 000 values (see the script's header).
+# Every build: anthill-core at opt-level 2, the test run's build.
+#   before       = the tree before stage S4 (05b867c04)
+#   after-step-3 = step 3 as first built: each test a host operation run in a goal
+#   tags         = step 3 as built: each test also a builtin of the search
+#
+# RUN 1, 2026-12-23, five runs each. The machine was not quiet while `before` ran (its
+# control `lastNone` is 1.37 to 1.60 where every later run has 0.87 to 0.94), so of this
+# run only the `after-step-3` lines are used.
+lastNone(?n)       before         1.49 1.59 1.37 1.60 1.53
+lastCol(?n)        before         2.81 1.99 1.97 2.60 3.00
+lastChk(?n)        before         2.07 1.96 2.24 1.61 1.28
+lastFill(?n)       before         1.41 1.70 1.66 1.28 1.28
+lastWordNone(?n)   before         0.94 0.92 0.93 0.90 1.51
+lastStr(?n)        before         3.03 2.80 2.90 2.78 2.71
+lastListNone(?n)   before         1.33 1.33 1.32 1.00 1.00
+lastList(?n)       before         5.00 4.51 2.99 2.87 2.91
+lastNone(?n)       after-step-3   0.87 0.88 0.89 0.89 0.87
+lastCol(?n)        after-step-3   3.94 3.98 3.96 3.94 4.02
+lastChk(?n)        after-step-3   3.61 3.46 3.49 3.41 3.44
+lastFill(?n)       after-step-3   4.10 4.11 4.08 4.10 4.12
+lastWordNone(?n)   after-step-3   0.90 0.89 1.05 1.47 1.43
+lastStr(?n)        after-step-3   5.30 4.04 4.11 4.05 4.18
+lastListNone(?n)   after-step-3   0.73 0.72 0.73 0.74 0.73
+lastList(?n)       after-step-3   5.14 5.13 5.12 5.08 5.04
+#
+# RUN 2, 2026-12-24, a quiet machine: `before`, `tags`, `before`, `tags`, three runs each.
+# The first round of `before` was not quiet either (its control `lastNone` is 1.47 to 1.60).
+# The second round of each build is the one quoted in docs/design/077-s4-plan.md §8.4.
+# round 1
+lastNone(?n)       before         1.47 1.60 1.47
+lastCol(?n)        before         2.64 3.01 2.90
+lastChk(?n)        before         2.27 2.13 1.69
+lastFill(?n)       before         2.07 2.04 1.49
+lastWordNone(?n)   before         0.91 0.90 0.93
+lastStr(?n)        before         1.76 3.05 3.10
+lastListNone(?n)   before         1.29 1.11 0.92
+lastList(?n)       before         3.01 2.99 3.02
+lastNone(?n)       tags           0.92 0.94 0.90
+lastCol(?n)        tags           1.68 1.67 1.68
+lastChk(?n)        tags           1.25 1.23 1.26
+lastFill(?n)       tags           1.79 2.63 2.74
+lastWordNone(?n)   tags           1.40 1.55 1.44
+lastStr(?n)        tags           2.87 2.76 2.11
+lastListNone(?n)   tags           1.28 1.15 0.94
+lastList(?n)       tags           2.89 2.86 2.88
+# round 2
+lastNone(?n)       before         0.89 0.91 0.89
+lastCol(?n)        before         1.70 1.70 1.71
+lastChk(?n)        before         1.28 1.26 1.26
+lastFill(?n)       before         1.29 1.27 1.26
+lastWordNone(?n)   before         0.94 0.91 0.89
+lastStr(?n)        before         1.78 1.74 1.75
+lastListNone(?n)   before         0.74 0.75 0.75
+lastList(?n)       before         2.96 2.96 2.91
+lastNone(?n)       tags           0.92 0.91 0.91
+lastCol(?n)        tags           1.65 1.64 1.64
+lastChk(?n)        tags           1.23 1.21 1.21
+lastFill(?n)       tags           1.74 1.76 1.76
+lastWordNone(?n)   tags           0.90 0.90 0.93
+lastStr(?n)        tags           1.72 1.74 1.74
+lastListNone(?n)   tags           0.79 0.77 0.78
+lastList(?n)       tags           2.94 2.94 2.97
+#
+# RUN 3, 2026-12-24: THE `fill` LINE OF THE FOUR BLOCKS (docs/design/077-s4-plan.md, question 6).
+# The binary is `tags` (step 3 as built). The library is a COPY, loaded with the program in one
+# load (`prims-time.sh <label> <binary> 4 <library copy>`), so every time here holds a slower
+# load than RUN 1 and RUN 2 have, and is compared only within this run.
+#   asis   = the library as it is:          rule fill(?x) :- check(?x)
+#   direct = the fill line calls the test:  rule fill(?x) :- is_int64(?x)   (and the other three)
+# Four runs each, two rounds, alternating. The machine was not quiet at three places, marked
+# `*`: the first two runs of the first round, one run of `lastFill`, and the last three rows of
+# the last round (a control, `lastListNone`, is 1.24 to 1.51 there where it is 0.84 to 0.90).
+lastNone(?n)       asis           1.80* 1.34* 1.02 1.01
+lastCol(?n)        asis           1.70 1.70 1.71 1.72
+lastChk(?n)        asis           1.28 1.32 1.33 1.30
+lastFill(?n)       asis           1.88 1.81 1.87 1.85
+lastWordNone(?n)   asis           0.97 1.02 0.98 1.00
+lastStr(?n)        asis           1.71 1.74 1.72 1.73
+lastListNone(?n)   asis           0.87 0.84 0.84 0.86
+lastList(?n)       asis           2.91 2.89 2.91 2.91
+lastNone(?n)       direct         1.00 0.99 0.98 0.99
+lastCol(?n)        direct         1.70 1.73 1.72 1.74
+lastChk(?n)        direct         1.30 1.29 1.30 1.33
+lastFill(?n)       direct         1.38 1.35 1.39 1.38
+lastWordNone(?n)   direct         1.00 1.01 1.03 1.03
+lastStr(?n)        direct         1.79 1.77 1.76 1.74
+lastListNone(?n)   direct         0.85 0.87 0.86 0.85
+lastList(?n)       direct         2.99 3.02 3.00 3.01
+lastNone(?n)       asis           1.03 1.02 1.02 1.01
+lastCol(?n)        asis           1.75 1.71 1.71 1.72
+lastChk(?n)        asis           1.32 1.32 1.30 1.35
+lastFill(?n)       asis           1.90 2.57* 1.92 1.87
+lastWordNone(?n)   asis           1.05 1.05 1.07 1.04
+lastStr(?n)        asis           1.81 1.84 1.81 1.81
+lastListNone(?n)   asis           0.89 0.89 0.90 0.90
+lastList(?n)       asis           3.08 3.05 3.06 3.06
+lastNone(?n)       direct         1.08 1.05 1.05 1.05
+lastCol(?n)        direct         1.75 1.75 1.77 1.76
+lastChk(?n)        direct         1.37 1.36 1.35 1.35
+lastFill(?n)       direct         1.42 1.39 1.43 1.40
+lastWordNone(?n)   direct         1.06 1.09 1.10 1.05
+lastStr(?n)        direct         1.83 2.46* 2.78* 3.08*
+lastListNone(?n)   direct         1.51* 1.27* 1.24* 1.44*
+lastList(?n)       direct         4.67* 4.49* 3.87* 2.89
+# One value, `fill` by name: the query's time less its control's (`lastNone` of the same round),
+# over 100 000. asis: (1.85 - 1.02) and (1.90 - 1.02) = 8.3 and 8.8 µs. direct: (1.38 - 0.99)
+# and (1.41 - 1.05) = 3.9 and 3.6 µs. A typed column (`lastCol`) and `check` by name (`lastChk`)
+# do not move.
+#
+# RUN 4, 2026-12-24: THE TREE AS IT STANDS, with the `fill` line of question 6
+# (`rule fill(?x) :- is_int64(?x)`, and the other three alike) in the embedded library.
+#   before = the tree before stage S4 (05b867c04)
+#   q6     = the tree as it stands
+# `before`, `q6`, `before`, `q6`, three runs each. The machine was not quiet at seven places,
+# marked `*` (a row's runs apart by more than 0.1 s, or a control above its other round).
+# round 1
+lastNone(?n)       before         1.66* 1.19* 1.41*
+lastCol(?n)        before         2.83* 2.41* 1.67
+lastChk(?n)        before         1.24 1.23 1.24
+lastFill(?n)       before         1.24 1.26 1.23
+lastWordNone(?n)   before         0.87 0.89 0.87
+lastStr(?n)        before         1.68 1.70 1.70
+lastListNone(?n)   before         0.74 0.71 0.71
+lastList(?n)       before         2.84 2.84 2.83
+lastNone(?n)       q6             0.89 0.85 0.88
+lastCol(?n)        q6             1.57 1.58 1.56
+lastChk(?n)        q6             1.18 1.17 1.15
+lastFill(?n)       q6             1.23 1.21 1.21
+lastWordNone(?n)   q6             0.86 0.85 0.85
+lastStr(?n)        q6             1.61 1.61 2.01*
+lastListNone(?n)   q6             1.19* 0.91* 0.76
+lastList(?n)       q6             2.96 2.95 2.98
+# round 2
+lastNone(?n)       before         0.93 0.94 0.92
+lastCol(?n)        before         1.74 1.72 1.76
+lastChk(?n)        before         1.30 1.46* 2.13*
+lastFill(?n)       before         2.22* 1.43* 1.31
+lastWordNone(?n)   before         0.92 0.94 0.93
+lastStr(?n)        before         1.77 1.79 1.76
+lastListNone(?n)   before         0.76 0.77 0.76
+lastList(?n)       before         3.48* 2.88 2.86
+lastNone(?n)       q6             0.88 0.89 0.90
+lastCol(?n)        q6             1.59 1.61 1.58
+lastChk(?n)        q6             1.17 1.18 1.18
+lastFill(?n)       q6             1.22 1.20 1.24
+lastWordNone(?n)   q6             0.85 0.86 0.89
+lastStr(?n)        q6             1.62 1.64 1.64
+lastListNone(?n)   q6             0.72 0.73 0.73
+lastList(?n)       q6             2.81 2.79 2.85
+# One value, the query's time less its control's (`lastNone` of the same round), over 100 000,
+# from the runs not marked. `fill` by name: q6 (1.22 - 0.87) and (1.22 - 0.89) = 3.5 and 3.3 µs;
+# before, round 2, (1.31 - 0.93) = 3.8 µs. `check` by name: q6 (1.17 - 0.87) and (1.18 - 0.89) =
+# 3.0 and 2.9 µs; before (1.30 - 0.93) = 3.7 µs. A typed column: q6 (1.57 - 0.87) and
+# (1.59 - 0.89) = 7.0 µs both; before (1.74 - 0.93) = 8.1 µs.
+#
+# RUN 5, 2026-12-24: A `fill` BY NAME WRITTEN BEFORE ITS VALUE COMES, 100 000 times. The program
+# is not kept (4 000 facts `many`, one of them a string, and 25 facts `rep`); its two rules:
+#   rule lateNone(1) :- rep(?k), many(?m), ?x <=> ?m, ?k <=> 25, ?m <=> 4000
+#   rule lateFill(1) :- rep(?k), many(?m), SortDomain[T = Int64].fill(?x), ?x <=> ?m, ?k <=> 25, ?m <=> 4000
+#   tags = step 3 with `rule fill(?x) :- check(?x)`      q6 = the tree as it stands
+# `tags`, `q6`, `tags`, `q6`, three runs each. Two runs, marked `*`, were not quiet.
+lateNone(?n)       tags           1.64* 1.30* 0.93
+lateFill(?n)       tags           2.06 2.04 2.08
+lateNone(?n)       q6             0.97 0.95 0.97
+lateFill(?n)       q6             1.31 1.35 1.34
+lateNone(?n)       tags           0.94 0.93 0.95
+lateFill(?n)       tags           2.03 2.04 2.07
+lateNone(?n)       q6             0.93 0.93 0.94
+lateFill(?n)       q6             1.35 1.36 1.34
+# One value: (2.05 - 0.94) = 11.1 µs with `fill` over `check`; (1.35 - 0.94) = 4.1 µs as it
+# stands.

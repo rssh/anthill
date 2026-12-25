@@ -6315,7 +6315,7 @@ fn registered_effect_kinds(
 /// (`Error` by `provides Effect[T = Error[?]]`; `ConsoleOutput` by a provision another sort
 /// writes)? Read as [`registered_effect_kinds`] reads a registration, through the keyed reader. Such
 /// a sort with no constructors has the effect's `SortDomain` provider
-/// (`fill_derive::SortDomainKind::Effect`), which a function type's provider holds at its row.
+/// (`crate::kb::SearchAnswer::Effect`), which a function type's provider holds at its row.
 /// `false` in a KB whose `Effect` declares no type parameter: [`check_effect_registration`]
 /// refuses that load.
 pub(crate) fn is_registered_effect_kind(kb: &KnowledgeBase, sort: Symbol) -> bool {

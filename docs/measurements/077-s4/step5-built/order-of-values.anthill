@@ -1,0 +1,50 @@
+namespace s5o
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort MTree
+    entity mleaf
+    entity mnode(l: MTree, r: MTree)
+  end
+
+  sort WTree
+    entity wleaf
+    entity wnode(l: WTree, r: WTree)
+    provides SortDomain[WTree] where
+      rule fill(wleaf) :- true
+      rule fill(wnode(?l, ?r)) :- fill(?l), fill(?r)
+    end
+  end
+
+  sort BTree
+    entity bleaf
+    entity bnode(l: BTree, r: BTree)
+    provides SortDomain[BTree] where
+      rule fill(bleaf) :- true
+      rule fill(bnode(?l, ?r)) :- SortDomain[BTree].fill(?l), SortDomain[BTree].fill(?r)
+    end
+  end
+
+  sort MMix
+    entity mwide(p: Bool, q: Bool)
+    entity mone(x: Bool)
+    entity mnone
+  end
+
+  sort WMix
+    entity wwide(p: Bool, q: Bool)
+    entity wone(x: Bool)
+    entity wnone
+    provides SortDomain[WMix] where
+      rule fill(wwide(?p, ?q)) :- SortDomain[Bool].fill(?p), SortDomain[Bool].fill(?q)
+      rule fill(wone(?x)) :- SortDomain[Bool].fill(?x)
+      rule fill(wnone) :- true
+    end
+  end
+
+  rule anyMT(?t: MTree) :- true
+  rule anyWT(?t: WTree) :- true
+  rule anyBT(?t: BTree) :- true
+  rule anyMMix(?t: MMix) :- true
+  rule anyWMix(?t: WMix) :- true
+end

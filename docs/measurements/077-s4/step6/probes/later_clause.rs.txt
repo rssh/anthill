@@ -1,0 +1,105 @@
+//! TEMPORARY PROBE (077 S4 step 6): what a later load that writes a sort a second clause of
+//! `SortDomain` is told, and what the sort's typed column answers afterwards.
+mod common;
+
+use anthill_core::kb::load::LoadOptions;
+use common::{load_in_a_later_call, load_kb_with, rendered_load_errors};
+
+const HEAD: &str = r#"
+namespace pl
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+"#;
+
+fn first(body: &str) -> String {
+    format!("{HEAD}{body}\n  rule anyBox(?b: Box[Colour]) :- true\nend\n")
+}
+
+fn probe(name: &str, body: &str, later: &str) {
+    let mut kb = load_kb_with(&first(body));
+    let verdict = load_in_a_later_call(&mut kb, later, LoadOptions::default())
+        .map(|_| ())
+        .map_err(rendered_load_errors);
+    match verdict {
+        Ok(()) => println!("PROBE {name}: the later load is CLEAN"),
+        Err(errs) => {
+            println!("PROBE {name}: {} error(s)", errs.len());
+            for e in errs {
+                println!("PROBE {name}:   {}", e.chars().take(330).collect::<String>());
+            }
+        }
+    }
+    let rows = common::shown_pattern_rows(&mut kb, "pl.anyBox(?b)");
+    println!("PROBE {name}: anyBox after = {rows:?}");
+}
+
+const UNCONDITIONAL: &str = r#"
+  sort Box
+    sort T = ?
+    entity box(v: T)
+    provides SortDomain[Box[T]]
+    where
+      rule fill(box(red)) :- true
+    end
+  end
+"#;
+
+const CONDITIONAL: &str = r#"
+  sort Box
+    sort T = ?
+    entity box(v: T)
+    provides SortDomain[Box[T]] :- SortDomain[T]
+    where
+      rule fill(box(?x)) :- SortDomain[T].fill(?x)
+    end
+  end
+"#;
+
+const MADE: &str = r#"
+  sort Box
+    sort T = ?
+    entity box(v: T)
+  end
+"#;
+
+const LATER_CONDITIONAL: &str = r#"
+namespace pl.Box
+  import anthill.reflect.{SortDomain}
+  provides SortDomain[pl.Box[T]] :- SortDomain[T]
+end
+"#;
+
+const LATER_UNCONDITIONAL: &str = r#"
+namespace pl.Box
+  import anthill.reflect.{SortDomain}
+  provides SortDomain[pl.Box[T]]
+end
+"#;
+
+#[test]
+fn a3_unconditional_then_conditional() {
+    probe("a3", UNCONDITIONAL, LATER_CONDITIONAL);
+}
+
+#[test]
+fn a2_conditional_then_unconditional() {
+    probe("a2", CONDITIONAL, LATER_UNCONDITIONAL);
+}
+
+#[test]
+fn a1_conditional_then_the_same() {
+    probe("a1", CONDITIONAL, LATER_CONDITIONAL);
+}
+
+#[test]
+fn m1_made_then_conditional() {
+    probe("m1", MADE, LATER_CONDITIONAL);
+}
+
+#[test]
+fn m2_made_then_unconditional() {
+    probe("m2", MADE, LATER_UNCONDITIONAL);
+}

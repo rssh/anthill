@@ -1,0 +1,12 @@
+t1 errors (4):
+t1   type 'Box' is declared more than once in scope 's6d': `sort` at 9:3, `sort` at 17:3 — a type is defined once. A second declaration REOPENS it: its variants and members join the first's, silently. Rename one, or move the members into a `namespace Box … end` at the same address, which adds to the type without redefining it.
+t1   12:5: 's6d.Box' writes `provides anthill.reflect.SortDomain[T = Box[T = Colour]]`, but a sort has one domain, for every type of it (proposal 077 §5.1). This clause writes it for `Box[T = Colour]` only, and the sort's other types would have none. Write it for `Box[T = T]`, with a condition `SortDomain[T = P]` for each parameter `P` its `fill` reads; or delete this clause, and the sort has the domain its constructors make.
+t1   20:5: 's6d.Box' writes `provides anthill.reflect.SortDomain[T = Box[T = Colour]]`, but a sort has one domain, for every type of it (proposal 077 §5.1). This clause writes it for `Box[T = Colour]` only, and the sort's other types would have none. Write it for `Box[T = T]`, with a condition `SortDomain[T = P]` for each parameter `P` its `fill` reads; or delete this clause, and the sort has the domain its constructors make.
+t1   the `where` block of the provision at 21:7: `s6d.Box` has a `SortDomain` block already: a provider implements a spec once, and a type has one domain (proposal 077 §5.1)
+t1 the block's `fill`: named = true, rules left = 0
+t1 Box has a domain = true, why not = None
+t1 the later load's errors: []
+t1 anyBox = [("box(v: red)", true), ("box(v: green)", true)]
+t2 errors (0): []
+t2 the block's `fill`: named = true, rules left = 1
+t2 Holder has a domain = false, why not = Some("field `f` of constructor `s6v.Holder.holder` has a type this derivation cannot name as a term (a value-in-type or dependent field type)")

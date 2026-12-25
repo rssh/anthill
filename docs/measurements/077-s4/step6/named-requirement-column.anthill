@@ -1,0 +1,17 @@
+namespace s6h
+  import anthill.prelude.{Int64, WeakOrd}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Keyed
+    requires O: WeakOrd[Colour]
+    entity keyed(v: Colour)
+  end
+
+  -- the typed column at `Keyed`, with `O` not written
+  rule anyKeyed(?k: Keyed) :- true
+end

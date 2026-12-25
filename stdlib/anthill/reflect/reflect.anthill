@@ -211,13 +211,17 @@ namespace anthill.reflect
      `rule p(?x) :- body, SortDomain[T].fill(?x)`. EVERY type has one (user, 2026-09-25).
      The loader derives it for a sort with constructors, per entity and per field —
      conditional on the parameters a field fills (`List provides SortDomain[T = List[T =
-     T]] :- SortDomain[T = T]`) — and an infinite primitive's `fill` is the waiting type
-     check: it leaves the variable free and decides once something binds it. `Bool`, whose
-     values are finitely many, is derived a clause per literal, `fill(true)` and
-     `fill(false)` (WI-20260911-5TK6B).
+     T]] :- SortDomain[T = T]`). A PRIMITIVE TYPE WRITES ITS OWN, in its declaration
+     (proposal 077 §1, stage S4). `Bool`, whose values are finitely many, writes a clause
+     per literal, `fill(true)` and `fill(false)` (`prelude/bool.anthill`;
+     WI-20260911-5TK6B). `Int64`, `BigInt`, `Float` and `String`, whose values are without
+     end, write a `fill` that gives no value: it leaves the variable free and tests it
+     once something binds it, with the type's own test, which their `check` is written
+     over too (`is_int64` and the three beside it, below; `prelude/int64.anthill`).
      A sort with no constructors and no type parameter, with no operation declared on it
      or on a sort it requires (`sort Base end`, whose values are those of the sorts that
-     require it), gets the waiting type check too (proposal 077 question 9), a provision at
+     require it), is checked only at load: its `fill` gives no value and runs no test
+     (proposal 077 question 9), a provision at
      itself (`provides PartialEq[T = Base]`) or not. A spec, a sort whose own operation
      returns or receives its value, an opaque sort and a sort with a type parameter have
      none yet.
@@ -244,10 +248,10 @@ namespace anthill.reflect
     {< `?x` is a `T` (proposal 077 §9): a bound value is walked, constructor by
        constructor, and an unbound part is waited on — `check` generates nothing. Its one
        clause waits, `check(?x) :- nonvar(?x), checkCase(?x)`, and its cases are `fill`'s,
-       the constructor in the head. Derived beside `fill` for a sort with constructors and
-       for `Bool`; an infinite primitive's, and a sort's with no constructors, is the outer-
-       type test its `fill` is. A `SortDomain` block may write its own; else its `check` is
-       derived from its `fill`, so the two agree on every value (decision (A), 2026-12-10). >}
+       the constructor in the head. Derived beside `fill` for a sort with constructors; a
+       sort's with no constructors runs no test. A `SortDomain` block may write its own, as
+       `Int64`'s does, over the type's own test; else its `check` is derived from its
+       `fill`, as `Bool`'s is, so the two agree on every value (decision (A), 2026-12-10). >}
     rule check(?x)
   end
 
@@ -572,6 +576,30 @@ namespace anthill.reflect
   -- answer is by CONTENT and holds for every carrier, not only for a term.
   operation nonvar(x: Term) -> Bool @[host_implemented]
   operation ground(x: Term) -> Bool @[host_implemented]
+
+  -- Which primitive type a value is of (proposal 077 §1): `is_int64(x)` holds where `x` is
+  -- an `Int64` literal, and so the three beside it for `BigInt`, `Float` and `String`. A
+  -- literal is a value of exactly one of the four, by how it is written (`3`, `3n`, `3.5`,
+  -- `"a"`); a `Bool`, a constructed value and a variable with no value are of none.
+  --
+  -- THEY ARE THE TESTS OF THOSE FOUR TYPES' DOMAINS: each type writes its `SortDomain`
+  -- over its own (`prelude/int64.anthill`: `rule fill(?x) :- is_int64(?x)`, and `check`
+  -- the same). None takes a
+  -- type as an argument, so no type is passed when a program runs.
+  --
+  -- IN A RULE BODY each is a builtin of the search, as `nonvar` is. `is_int64(?x)` waits
+  -- while `?x` has no value. Over a call it reads the call's value (`is_int64(inc(?n))`).
+  -- It reads the head of a value and nothing under it: `is_int64(kf(v: ?y))` fails at
+  -- once, though `?y` has no value. In a proof made at load, where a parameter stands for
+  -- every value of its type, it holds of a parameter typechecked at its type.
+  --
+  -- IN AN OPERATION BODY it is the host operation, and answers `Bool`. Written as a value
+  -- in a rule body (`is_int64(?x) = true`) it is not run, as `nonvar` is not, and the goal
+  -- is left waiting: write the goal `is_int64(?x)`, or `not is_int64(?x)`.
+  operation is_int64(x: Term) -> Bool @[host_implemented]
+  operation is_bigint(x: Term) -> Bool @[host_implemented]
+  operation is_float(x: Term) -> Bool @[host_implemented]
+  operation is_string(x: Term) -> Bool @[host_implemented]
 
   -- Extract a named binding from a sort instantiation: a SortView spec view, or the
   -- plain parameterized application a NESTED binding value is (`Buf[T = Int64, N = 3]`).

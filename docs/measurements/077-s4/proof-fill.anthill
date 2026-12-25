@@ -1,0 +1,11 @@
+-- 077 stage S4, step 3: a precondition written over `fill` by name, proved at load at a call
+-- that passes a parameter. See docs/design/077-s4-plan.md §8.5, row 5, and question 6.
+namespace s4proof
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+
+  operation needs(n: Int64) -> Int64 requires fillInt(n) = n
+  operation calls(m: Int64) -> Int64 = needs(m)
+end

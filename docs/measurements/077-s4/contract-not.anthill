@@ -1,0 +1,122 @@
+-- 077 stage S4, step 3: WHAT A CONTRACT PROOF DECIDES OF `not …` OVER A PARAMETER.
+-- docs/design/077-s4-plan.md, section 8.6. Not this step's: the open ticket WI-20261024-S2HQX
+-- is about it.
+--
+-- `proof <operation>.ensures by derivation` keeps a parameter as a constant that stands for
+-- every input. A clause head that does not match that constant fails, and `not` of the failure
+-- holds: the postcondition is accepted for every input, though one input refutes it
+-- (`plainNotC`: the input `red`).
+--
+-- HOW IT WAS RUN. `anthill prove` does not run a contract proof, so this file was loaded in a
+-- temporary test of `anthill-core` that printed each verdict of `kb::proof_verify::verify_proofs`
+-- (2026-12-24, the tree with step 3; the test is removed).
+--
+--   operation   parameter     postcondition                             verdict
+--   colB        x: Bool       anyB(result), a typed column              not derivable
+--   colNotB     x: Bool       not anyB(result)                          ACCEPTED, and it is false
+--   chkNotB     x: Bool       not SortDomain[Bool].check(result)        ACCEPTED, and it is false
+--   colC        c: Colour     anyC(result), a typed column              not derivable
+--   colNotC     c: Colour     not anyC(result)                          ACCEPTED, and it is false
+--   chkNotC     c: Colour     not SortDomain[Colour].check(result)      ACCEPTED, and it is false
+--   plainC      c: Colour     isRed(result)                             not derivable
+--   plainNotC   c: Colour     not isRed(result)                         ACCEPTED, and `red` refutes it
+--   plainNotB   b: Bool       not isTrue(result)                        ACCEPTED, and `true` refutes it
+--   plainNotI   n: Int64      not isThree(result)                       ACCEPTED, and `3` refutes it
+--   colAbs      a: Abs        anyAbs(result)                            accepted, and it is true
+--   colNotAbs   a: Abs        not anyAbs(result)                        not derivable
+--
+-- The same postconditions over the four tests of step 3 (`not is_int64(result)`, and through
+-- `check` and a typed column of `Int64`) are UNDECIDED since step 3, where the tree before stage
+-- S4 accepted them: `wi_v69ps_s4_primitive_domains_test::
+-- a_contract_proof_does_not_decide_the_test_of_a_parameter`.
+namespace s4z
+  import anthill.prelude.{Int64, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Abs end
+
+  rule anyB(?x: Bool) :- true
+  rule notAnyB(?x) :- not anyB(?x)
+  rule chkB(?x) :- SortDomain[T = Bool].check(?x)
+  rule notChkB(?x) :- not chkB(?x)
+  rule anyC(?c: Colour) :- true
+  rule notAnyC(?c) :- not anyC(?c)
+  rule chkC(?c) :- SortDomain[T = Colour].check(?c)
+  rule notChkC(?c) :- not chkC(?c)
+  rule anyAbs(?a: Abs) :- true
+  rule notAnyAbs(?a) :- not anyAbs(?a)
+  rule isRed(red) :- true
+  rule notRed(?c) :- not isRed(?c)
+  rule isTrue(true) :- true
+  rule notTrue(?b) :- not isTrue(?b)
+  rule isThree(3) :- true
+  rule notThree(?n) :- not isThree(?n)
+
+  sort Box
+    entity box(value: Int64)
+
+    operation colB(x: Bool) -> Bool
+      ensures anyB(result)
+      = x
+    proof colB.ensures by derivation end
+
+    operation colNotB(x: Bool) -> Bool
+      ensures notAnyB(result)
+      = x
+    proof colNotB.ensures by derivation end
+
+    operation chkNotB(x: Bool) -> Bool
+      ensures notChkB(result)
+      = x
+    proof chkNotB.ensures by derivation end
+
+    operation colC(c: Colour) -> Colour
+      ensures anyC(result)
+      = c
+    proof colC.ensures by derivation end
+
+    operation colNotC(c: Colour) -> Colour
+      ensures notAnyC(result)
+      = c
+    proof colNotC.ensures by derivation end
+
+    operation chkNotC(c: Colour) -> Colour
+      ensures notChkC(result)
+      = c
+    proof chkNotC.ensures by derivation end
+
+    operation plainC(c: Colour) -> Colour
+      ensures isRed(result)
+      = c
+    proof plainC.ensures by derivation end
+
+    operation plainNotC(c: Colour) -> Colour
+      ensures notRed(result)
+      = c
+    proof plainNotC.ensures by derivation end
+
+    operation plainNotB(b: Bool) -> Bool
+      ensures notTrue(result)
+      = b
+    proof plainNotB.ensures by derivation end
+
+    operation plainNotI(n: Int64) -> Int64
+      ensures notThree(result)
+      = n
+    proof plainNotI.ensures by derivation end
+
+    operation colAbs(a: Abs) -> Abs
+      ensures anyAbs(result)
+      = a
+    proof colAbs.ensures by derivation end
+
+    operation colNotAbs(a: Abs) -> Abs
+      ensures notAnyAbs(result)
+      = a
+    proof colNotAbs.ensures by derivation end
+  end
+end

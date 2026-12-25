@@ -768,7 +768,9 @@ case class ProvidesClause(
   /** Proposal 077 §1–§2 (WI-20261127-V69PS S2) — the RULES of the `where` block: a provision
     * is an anonymous sort, and a rule written in its block is a rule of that sort, so it stays
     * on the clause and is never flattened into the carrier as the block's operations are.
-    * Rustland's IR keeps it the same way (`ProvidesClause.rules`). */
+    * Rustland's IR keeps it the same way (`ProvidesClause.rules`). Scaland's loader READS THEM
+    * PAST, storing no clause (`Loader`, `ImportPass.atItem`): it has no typed column and no
+    * call of a domain by name for one to act through. */
   rules: IndexedSeq[Rule] = IndexedSeq.empty
 )
 

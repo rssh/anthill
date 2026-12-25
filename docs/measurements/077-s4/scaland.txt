@@ -1,0 +1,43 @@
+# The Scala port (scaland) and the library's domain block. Measured 2026-12-23.
+
+## 1. `sbt testFull` with the library of step 2 (the block in `prelude/bool.anthill`)
+
+[error] Failed: Total 820, Failed 164, Errors 0, Passed 656
+Every failure is one load error of the library (188 times in the log):
+
+  anthill/prelude/bool.anthill:13:5: a rule in a provision's `where` block is not loaded by
+  scaland: rustland reads it as a rule of the block's own sort (proposal 077)
+
+The refusal is deliberate, from stage S2 (`scaland/core/src/main/scala/anthill/load/Loader.scala`,
+`ImportPass.atItem`): "Scaland has no domain machinery to read it into, so it is refused here
+rather than dropped." Its test: `LoaderTest`, "proposal 077: a rule in a provision's `where` block
+is refused at scaland's load".
+
+## 2. What the port answers where a program uses a domain
+
+A probe test, run with the refusal switched off FOR THE PROBE ONLY (both the switch and the
+probe are removed again; the port's tree is unchanged).
+
+program                                                   goal        the port            the Rust build
+rule anyB(?x: Bool) :- true                               anyB(?x)    1 answer, ?x has    true, false
+                                                                      no value
+rule fillB(?x) :- SortDomain[T = Bool].fill(?x)           fillB(?x)   loads; no answer    true, false
+sort Hue  entity hr  entity hg                            anyH(?x)    1 answer, ?x has    hr
+  provides SortDomain[T = Hue] where rule fill(hr) :- true end        no value
+rule anyH(?x: Hue) :- true
+
+The port has no typer: it reads the type of a typed column past (`Loader.scala`, at
+`isTypedVarMarker`: "scaland has no typer to enforce the bound, so we DROP …"). It has no domain
+of any sort either, made or written, so the first two rows answered the same before step 2.
+
+## 3. After the answer to question 5 of the plan (way 1: the port reads a block's rules past)
+
+`sbt testFull`, 2026-12-23, twice (the second after the back-out below):
+  [info] Passed: Total 1, Failed 0, Errors 0, Passed 1
+  [info] Passed: Total 51, Failed 0, Errors 0, Passed 49, Skipped 2
+  [info] Passed: Total 820, Failed 0, Errors 0, Passed 820
+
+Back-out, the refusal put back for one run of `core/testOnly anthill.load.LoaderTest`:
+  [error] Failed: Total 20, Failed 2, Errors 0, Passed 18
+  the two: "proposal 077: scaland reads past the rules of a provision's `where` block", and
+  "WI-20260902-CZJ2N: `f()` and `f` are ONE TermId, a SORT's too", which loads the library.

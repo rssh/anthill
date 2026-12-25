@@ -547,7 +547,7 @@ pub fn direct_requires_chain_rc(
 /// no slot. Whether one of them holds is decided at the dispatch
 /// ([`alternative_condition_goals`]), not by a slot.
 pub(crate) fn provision_layout_key(
-    kb: &KnowledgeBase,
+    kb: &mut KnowledgeBase,
     sort: Symbol,
     provision: Option<Symbol>,
 ) -> Option<Symbol> {
@@ -558,8 +558,8 @@ pub(crate) fn provision_layout_key(
     // 077 S3b, the `SortDomain` step — a provision made at the call has no clause: it is laid out
     // by the conditions its domain reads ([`made_domain_conditions`]).
     let key = if domain_made_at_the_call(kb, sort, p) {
-        kb.sort_domain(sort)
-            .is_some_and(|e| !e.conditions.is_empty())
+        crate::kb::fill_derive::domain_layout(kb, sort)
+            .is_some_and(|layout| !layout.conditions.is_empty())
             .then(|| kb.canonical_sort_sym(p))
     } else if kb.provides_clause_count(sort, p) > 1 {
         None

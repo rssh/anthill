@@ -9,7 +9,6 @@ pub(crate) mod entity_slots;
 pub mod effect_ctor;
 pub(crate) mod eq_derive;
 pub(crate) mod type_value_derive;
-pub(crate) mod sort_domain_derive;
 pub(crate) mod fill_derive;
 pub mod execute;
 pub mod extent;
@@ -1284,6 +1283,20 @@ pub(crate) enum WrittenIn {
     /// The provider's own body, taken by a `provides` line with no block (`sort Colour …
     /// rule pick(red) :- true  provides Pick[Colour] end`).
     Sort,
+    /// 077 S4 step 5 — the `SortDomain` block the load makes for a sort that writes none, from
+    /// its constructors (`fill_derive`; 077 §1: "What the loader derives is exactly what an author
+    /// could write"). Read as a block is: its clauses read the provision's conditions through
+    /// their own dictionary. Told apart for what only a made domain is known to be — every value
+    /// of its type, its clauses in the order generation takes them.
+    Made,
+}
+
+impl WrittenIn {
+    /// Do the clauses read their provision's conditions through their own dictionary: a
+    /// provision's `where` block, written or made?
+    pub(crate) fn is_block(self) -> bool {
+        matches!(self, WrittenIn::Block | WrittenIn::Made)
+    }
 }
 
 /// Proposal 077 S2c — the relation that answers a provider's rule member, and where it is
@@ -1292,6 +1305,94 @@ pub(crate) enum WrittenIn {
 pub(crate) struct RuleMember {
     pub(crate) relation: Symbol,
     pub(crate) written_in: WrittenIn,
+}
+
+/// 077 S4 step 6 — THE RULES THAT ANSWER `SortDomain` AT A SORT, as they are filed among the rule
+/// members ([`KnowledgeBase::rule_members`], [`KnowledgeBase::domain_rules`]): three relations.
+/// Until that step the table of domains held them, one entry a sort.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DomainRules {
+    /// The relation `fill` runs: `<Sort>.__fill` where the load makes the rules
+    /// (`fill_derive`), the relation the program writes otherwise.
+    pub(crate) fill: Symbol,
+    /// The relation `check` runs: the waiting clause `check(?x) :- nonvar(?x), checkCase(?x)`,
+    /// which is the load's own whoever wrote the rules.
+    pub(crate) check: Symbol,
+    /// The relation of `check`'s cases, which the waiting clause stands in front of: copied
+    /// from `fill`'s rules (`fill_derive::derive_written_check`), or a `SortDomain` block's own
+    /// `check`.
+    pub(crate) cases: Symbol,
+    /// Where `fill`, and the cases, are written.
+    pub(crate) written_in: WrittenIn,
+}
+
+/// 077 S4 step 6 — how the search answers a `SortDomain` goal at a sort THAT NO RULE ANSWERS
+/// ([`MadeDomain::search`]): a sort with no constructors that has a domain. `fill` and `check` at
+/// one run no relation (`resolve`'s `lower_apply_domain`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchAnswer {
+    /// Proposal 077 S3b step 6b — the WHOLE-TYPE TEST of `Function`: its values are function
+    /// values, whose type the test reads (step 6a). Its provider holds the `SortDomain`
+    /// provider of each of `A`, `B` and `E` (`Function provides SortDomain[T = Function[A = A,
+    /// B = B, E = E]] :- SortDomain[T = A], …`; S3b.6b++, decided with the user 2026-12-13: "WE
+    /// CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"), and the search reads the type off them and tests
+    /// a bound value against it, waiting on an unbound one.
+    TypeTest,
+    /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only", "Refuse at
+    /// load", "Into 6b++") — a sort with no constructors on which no operation is declared, with
+    /// or without type parameters (`sort Base end`, `sort Marker[T] end`): IT IS CHECKED ONLY AT
+    /// LOAD. Its values are those of the sorts that require it, and it cannot give them; a
+    /// run-time test could tell `Marker[T = Int64]` from `Marker[T = String]` only by reading a
+    /// value's sort, which nothing at run time does. So the typer refuses at load a value whose
+    /// sort does not require the type, and one whose type it does not know there
+    /// (`typing::typer_only_type`), and nothing tests the value at run time: its provider has no
+    /// condition, and its `check` and `fill` hold of any value, bound or not (the user: "I'm not
+    /// sure, that check should wait"). A column typed at one gets no goal
+    /// (`typing::install_typed_head_domain_goals`).
+    TyperOnly,
+    /// Proposal 077 S3b.6b++ — the provider of an EFFECT KIND with no constructors
+    /// (`typing::is_registered_effect_kind`: `Error`, `Modify`): a function type's provider holds
+    /// one at each effect of its row, built from the effect's parameters' (`Error`'s from `T`'s),
+    /// and the whole-type test reads the row off them. No value has an effect's type, so its
+    /// `check` holds for no value and its `fill` waits; the test reads the provider and never
+    /// runs it.
+    Effect,
+}
+
+/// 077 S4 step 6 — A `SortDomain` PROVISION THAT THE LOAD MAKES for a sort that writes none
+/// ([`KnowledgeBase::made_domains`]; `typing::domain_made_at_the_call`): it stands as no row
+/// among the provisions (decided with the user 2026-12-16, "One domain per sort"), so what a
+/// reader needs of it that the sort's declaration does not give is kept here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MadeDomain {
+    /// The type the provision is at: the sort at its own parameters, `Box[T = T]`, the bare sort
+    /// where it declares none (`eq_derive::carrier_at_own_params`). Kept, where every other part
+    /// of the layout is read off the declaration where it is needed, because the reader that
+    /// asks at which binding a sort provides a spec holds the KB read-only and cannot build a
+    /// term (`typing::made_domain_view`).
+    pub(crate) at: TermId,
+    /// `None`: rules answer, which the load made from the sort's constructors and filed among
+    /// the rule members ([`DomainRules`], `WrittenIn::Made`). `Some`: no rule does, and the
+    /// search answers by itself.
+    pub(crate) search: Option<SearchAnswer>,
+}
+
+/// 077 S4 step 6 — WHO ANSWERS `SortDomain` AT A SORT ([`KnowledgeBase::domain_answer`]). Read off
+/// the rule members and the provisions the load makes, the two places a domain is recorded:
+/// until that step the table of domains kept it as a kind of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DomainAnswer {
+    /// The sort's written `fill` (proposal 077 §1) — it IS the generator, and replaces the
+    /// derivation (060 §2.2): its `SortDomain` block's (`WrittenIn::Block`), or, for a `provides
+    /// SortDomain` line with no block, the sort's own rule (`WrittenIn::Sort`; kernel-language
+    /// §8.7). A block may have conditions, which its clauses read where the made ones do; the
+    /// sort's own rule reads none.
+    WrittenRules(WrittenIn),
+    /// The rules the load makes from the sort's constructors, one clause per case
+    /// (`fill_derive`): every value of the type.
+    MadeRules,
+    /// No rule: the search answers by itself.
+    Search(SearchAnswer),
 }
 
 /// Proposal 077 S3b (WI-20261127-V69PS; kernel-language §8.7) — what one requirement read of a
@@ -2188,21 +2289,26 @@ pub struct KnowledgeBase {
     /// `List`'s own self type. And the BOUND EXPANSION (`load::expand_unwritten_type_params`)
     /// writes an unwritten parameter of such a sort as a rule-scoped variable. It is KB
     /// state and not a per-batch map because that sort may have been derived in an EARLIER
-    /// LOAD BATCH. Whether a sort HAS a domain is [`Self::sort_domains`]' question, not this.
+    /// LOAD BATCH. Whether a sort HAS a domain is [`Self::domain_answer`]'s question, not this.
     pub(crate) domain_params: HashMap<Decl, Vec<fill_derive::DomainParam>>,
 
-    /// WI-20260925-SHED7 (proposal 060 §2.3, 067) — every sort's `SortDomain`, keyed by
-    /// [`Self::canonical_sort_sym`]: the relation its `fill` runs and the layout of the
-    /// dictionary that reaches it ([`fill_derive::SortDomainEntry`]).
+    /// 077 S4 step 6 — THE `SortDomain` PROVISIONS THE LOAD MAKES, by sort, keyed by
+    /// [`Self::canonical_sort_sym`] ([`MadeDomain`]): one for every sort that has a domain and
+    /// writes none. A sort that writes its domain has its provision's row, and its rules among
+    /// the rule members ([`Self::rule_members`]); so does a made one that rules answer. Written
+    /// by [`Self::record_made_domain`] alone.
     ///
-    /// ONE TABLE, THREE READERS, which is why the layout lives here and nowhere else: the
-    /// LOADER derives each sort's `fill` clause against it (a field of a parametric type is
-    /// filled through the sub-dictionary this layout places), the RESOLVER builds a
-    /// dictionary one level at a time from a TYPE against it (`apply_domain` with no
-    /// caller), and the TYPER lays out the provider it makes at the call
-    /// (`typing::domain_made_at_the_call`) with its conditions in its order — so a dictionary
-    /// built by any of the three is read the same way.
-    pub(crate) sort_domains: HashMap<Decl, fill_derive::SortDomainEntry>,
+    /// WITH THE RULE MEMBERS, THIS IS ALL THAT IS KEPT OF A SORT'S DOMAIN. Until step 6 a table
+    /// of domains held, for every sort with one, the relations of its `fill` and `check`, who
+    /// answers it, and a copy of the layout of the dictionary that reaches it (WI-20260925-SHED7,
+    /// proposal 060 §2.3). The relations are rule members now, who answers is read off the two
+    /// records ([`Self::domain_answer`]), and the layout is read where it is asked, off the
+    /// sort's declaration and its provision (`fill_derive::domain_layout`) — by the three that
+    /// read it: the LOADER, which makes each sort's `fill` clause against it (a field of a
+    /// parametric type is filled through the sub-dictionary the layout places), the RESOLVER,
+    /// which builds a dictionary one level at a time from a TYPE against it, and the TYPER,
+    /// which lays out the provider it makes at the call (`typing::domain_made_at_the_call`).
+    pub(crate) made_domains: HashMap<Decl, MadeDomain>,
 
     /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the citation") — for a
     /// clause of a sort that narrows a value of some type only with a test at its sort's
@@ -2227,11 +2333,17 @@ pub struct KnowledgeBase {
     /// only at load is refused: the test the clause narrows with holds of any value there.
     pub(crate) typer_only_op_reliance: HashMap<Symbol, Vec<(VarId, crate::kb::typing::TestDepth)>>,
 
-    /// WI-20260925-SHED7 — each `fill` relation the table above names, mapped back to its
-    /// (canonical) sort. The typed-head
-    /// sweep reads it to leave a sort's own domain clauses alone: they ARE the generator, and
-    /// a goal generated from their bound would run it again (060-typedomains §0).
-    pub(crate) fill_relations: HashMap<Symbol, Symbol>,
+    /// 077 S4 step 6 — THE WAY BACK FROM A RELATION TO THE RULE MEMBER WHOSE CODE IT IS
+    /// ([`Self::rule_members`], by its key): the relation filed for the member, and a relation
+    /// that holds a part of its code under a name of its own — a copy of a rule a domain's
+    /// `fill` reaches, which its `check` calls ([`Self::record_domain_check_twin`]). A sort's
+    /// own rule that a `provides` line takes may answer two specs, so a relation may have two
+    /// keys. Written where a member is filed ([`Self::record_rule_member`]), by the one
+    /// writer, so the two maps cannot disagree.
+    ///
+    /// Until that step the table of domains had a map of its own for this
+    /// (`fill_relations`, a relation's sort), which only a domain's relations were in.
+    pub(crate) rule_member_code: HashMap<Symbol, SmallVec<[(Decl, Symbol, Symbol); 1]>>,
 
     /// 077 S3b — each clause of a written domain's `check` copied from its `fill`
     /// (`fill_derive::derive_written_check`), mapped to the clause it copies. A refusal of the
@@ -2730,6 +2842,16 @@ pub struct KnowledgeBase {
     /// constructor name the loader stamps is the same `by_qualified_name` canonical
     /// symbol this resolves to (load.rs), so the `Symbol ==` is exact.
     pub(crate) tuple_literal_sym: Option<Symbol>,
+
+    /// 077 S4 step 5 — `SortDomain`, its `fill` and its `check`, as first resolved
+    /// ([`Self::sort_domain_member_syms`]): what a `fill` or `check` goal's dispatch keys the
+    /// table of rule members by, once per step of a generation. Canonicalised where it is used,
+    /// so a name whose canonical image moves is followed.
+    pub(crate) sort_domain_syms: std::cell::Cell<Option<(Symbol, Symbol, Symbol)>>,
+
+    /// 077 S4 step 6 — the name the cases of a `check` are filed under among `SortDomain`'s rule
+    /// members ([`Self::sort_domain_cases_key`]), once it is defined.
+    pub(crate) sort_domain_cases_sym: std::cell::Cell<Option<Symbol>>,
 
     /// WI-20260925-YNCY3 — the interned `resolve::UNROUTED_READ` symbol, cached the first
     /// time a marker slot is read, so `resolve::is_unrouted_read` compares a `Symbol` per
@@ -3726,17 +3848,17 @@ impl KnowledgeBase {
             hk_row_members: HashSet::new(),
             run_time_pattern_slot: None,
             domain_params: HashMap::new(),
-            sort_domains: HashMap::new(),
             typer_only_reliance: HashMap::new(),
             typer_only_reliance_routed: HashMap::new(),
             typer_only_op_reliance: HashMap::new(),
-            fill_relations: HashMap::new(),
+            rule_member_code: HashMap::new(),
             written_check_copies: HashMap::new(),
             domain_jobs: Vec::new(),
             rule_members: HashMap::new(),
             member_reads: HashMap::new(),
             block_jobs: Vec::new(),
             sort_domain_declined: HashMap::new(),
+            made_domains: HashMap::new(),
             provider_dict_chain_cache: RefCell::new(HashMap::new()),
             provider_dispatch_chain_cache: RefCell::new(HashMap::new()),
             provision_layout_key_cache: RefCell::new(HashMap::new()),
@@ -3777,6 +3899,8 @@ impl KnowledgeBase {
             neq_sym: None,
             kernel_not_sym: None,
             tuple_literal_sym: None,
+            sort_domain_syms: std::cell::Cell::new(None),
+            sort_domain_cases_sym: std::cell::Cell::new(None),
             unrouted_read_sym: std::cell::Cell::new(None),
             trusted_read_sym: std::cell::Cell::new(None),
             ranking_rigids: HashMap::new(),
@@ -4662,17 +4786,124 @@ impl KnowledgeBase {
         }
     }
 
-    /// WI-743, WI-20260925-SHED7 — does this sort HAVE A DOMAIN: a `SortDomain` whose
-    /// `fill` relation the loader derived, found written, or supplied for a primitive?
-    /// [`Self::sort_domains`] is the one table that says so.
+    /// WI-743, WI-20260925-SHED7 — does this sort HAVE A DOMAIN: a `SortDomain` that rules
+    /// answer, the load's or the program's, or that the search answers by itself
+    /// ([`Self::domain_answer`])?
     pub fn has_sort_domain(&self, sort: Symbol) -> bool {
-        self.sort_domains
-            .contains_key(&Decl::of(self.canonical_sort_sym(sort)))
+        self.domain_answer(sort).is_some()
     }
 
-    /// WI-20260925-SHED7 — `sort`'s `SortDomain` entry, or `None` when it has no domain.
-    pub(crate) fn sort_domain(&self, sort: Symbol) -> Option<&fill_derive::SortDomainEntry> {
-        self.sort_domains.get(&Decl::of(self.canonical_sort_sym(sort)))
+    /// 077 S4 step 6 — WHO ANSWERS `SortDomain` AT `sort`, or `None` where it has no domain. A
+    /// provision the load makes is recorded as one ([`Self::made_domains`]); a domain the
+    /// program writes is its `fill`, filed among the rule members with where it is written.
+    pub(crate) fn domain_answer(&self, sort: Symbol) -> Option<DomainAnswer> {
+        let sort = self.canonical_sort_sym(sort);
+        if let Some(made) = self.made_domains.get(&Decl::of(sort)) {
+            return Some(match made.search {
+                Some(search) => DomainAnswer::Search(search),
+                None => DomainAnswer::MadeRules,
+            });
+        }
+        let (spec, fill, _) = self.sort_domain_member_syms()?;
+        match self.rule_member(sort, spec, fill)?.written_in {
+            WrittenIn::Made => unreachable!(
+                "`{}`'s `fill` is filed as the load's, and no provision of the load's is recorded \
+                 for it: the two are written together (`record_made_domain`)",
+                self.qualified_name_of(sort),
+            ),
+            written_in => Some(DomainAnswer::WrittenRules(written_in)),
+        }
+    }
+
+    /// 077 S4 step 6 — the `SortDomain` provision the load makes for `sort`, or `None` where it
+    /// makes none: the sort writes its domain, or has none ([`Self::made_domains`]).
+    pub(crate) fn made_domain(&self, sort: Symbol) -> Option<MadeDomain> {
+        self.made_domains.get(&Decl::of(self.canonical_sort_sym(sort))).copied()
+    }
+
+    /// 077 S4 step 6 — is some sort's `SortDomain` answered at all, by rules or by the search?
+    pub(crate) fn some_sort_has_a_domain(&self) -> bool {
+        !self.made_domains.is_empty()
+            || self.sort_domain_member_syms().is_some_and(|(spec, fill, _)| {
+                let (spec, fill) = (self.canonical_sort_sym(spec), self.canonical_sym(fill));
+                self.rule_members.keys().any(|(_, s, m)| *s == spec && *m == fill)
+            })
+    }
+
+    /// 077 S4 step 6 — THE RULES THAT ANSWER `SortDomain` AT `sort`, read off the rule members
+    /// ([`Self::rule_members`]); `None` where no rule does — the sort has no domain, or the
+    /// search answers by itself ([`SearchAnswer`]).
+    pub(crate) fn domain_rules(&self, sort: Symbol) -> Option<DomainRules> {
+        let (spec, fill, check) = self.sort_domain_member_syms()?;
+        let filed = self.rule_member(sort, spec, fill)?;
+        let behind = self
+            .sort_domain_cases_key()
+            .and_then(|cases| Some((self.rule_member(sort, spec, check)?, self.rule_member(sort, spec, cases)?)));
+        let Some((check, cases)) = behind else {
+            unreachable!(
+                "`{}`'s `fill` is filed with no `check` behind it: the three are filed together \
+                 (`file_domain_members`)",
+                self.qualified_name_of(sort),
+            )
+        };
+        Some(DomainRules {
+            fill: filed.relation,
+            check: check.relation,
+            cases: cases.relation,
+            written_in: filed.written_in,
+        })
+    }
+
+    /// 077 S4 step 6 — THE NAME THE CASES OF A `check` ARE FILED UNDER among `SortDomain`'s rule
+    /// members, beside `fill` and `check`: one fixed name (`typing::SORT_DOMAIN_CASES_KEY`), which
+    /// no program can write and no scope holds. A goal at `check` with a bound value runs the cases
+    /// directly (`resolve`'s `lower_apply_domain`), and they are laid out as a member's relation
+    /// is (`typing::route_member_reads`). `None` until the first domain is filed
+    /// ([`Self::file_domain_members`], which defines it). Until step 6 the cases were filed
+    /// under their own relation's name, which the table of domains held for each sort.
+    pub(crate) fn sort_domain_cases_key(&self) -> Option<Symbol> {
+        if let Some(sym) = self.sort_domain_cases_sym.get() {
+            return Some(sym);
+        }
+        let sym = *self.symbols.by_qualified_name.get(typing::SORT_DOMAIN_CASES_KEY)?;
+        self.sort_domain_cases_sym.set(Some(sym));
+        Some(sym)
+    }
+
+    /// 077 S4 step 6 — every sort whose `SortDomain` RULES ANSWER, the load's or the program's,
+    /// with where they are written: by its `fill` among the rule members. In the sorts'
+    /// interning order.
+    pub(crate) fn sorts_whose_domain_rules_answer(&self) -> Vec<(Symbol, WrittenIn)> {
+        let Some((spec, fill, _)) = self.sort_domain_member_syms() else {
+            return Vec::new();
+        };
+        let (spec, fill) = (self.canonical_sort_sym(spec), self.canonical_sym(fill));
+        let mut sorts: Vec<(Symbol, WrittenIn)> = self
+            .rule_members
+            .iter()
+            .filter(|((_, s, member), _)| *s == spec && *member == fill)
+            .map(|((sort, _, _), filed)| (sort.sym(), filed.written_in))
+            .collect();
+        sorts.sort_by_key(|(sort, _)| sort.to_bits());
+        sorts
+    }
+
+    /// 077 S4 step 6 — every sort that has a domain ([`Self::domain_answer`]), in the sorts'
+    /// interning order: those rules answer, and those the search answers by itself.
+    pub(crate) fn sorts_with_a_domain(&self) -> Vec<Symbol> {
+        let mut sorts: Vec<Symbol> = self
+            .sorts_whose_domain_rules_answer()
+            .into_iter()
+            .map(|(sort, _)| sort)
+            .chain(
+                self.made_domains
+                    .iter()
+                    .filter(|(_, made)| made.search.is_some())
+                    .map(|(sort, _)| sort.sym()),
+            )
+            .collect();
+        sorts.sort_by_key(|sort| sort.to_bits());
+        sorts
     }
 
     /// Proposal 077 S2c — file `relation`, written `written_in`, as `provider`'s implementation
@@ -4691,7 +4922,52 @@ impl KnowledgeBase {
             self.canonical_sort_sym(spec),
             self.canonical_sym(member),
         );
-        self.rule_members.insert(key, RuleMember { relation, written_in })
+        let before = self.rule_members.insert(key, RuleMember { relation, written_in });
+        // The way back ([`Self::rule_member_code`]): the relation filed before under this key
+        // is the member's code no longer.
+        if let Some(old) = before.filter(|old| old.relation != relation) {
+            if let Some(keys) = self.rule_member_code.get_mut(&old.relation) {
+                keys.retain(|k| *k != key);
+                if keys.is_empty() {
+                    self.rule_member_code.remove(&old.relation);
+                }
+            }
+        }
+        let keys = self.rule_member_code.entry(relation).or_default();
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+        before
+    }
+
+    /// 077 S4 step 6 — the rule members whose code `relation` is ([`Self::rule_member_code`]),
+    /// each by its key and as it is filed; none for a relation that is no member's code.
+    pub(crate) fn rule_members_of_relation(
+        &self,
+        relation: Symbol,
+    ) -> impl Iterator<Item = ((Decl, Symbol, Symbol), RuleMember)> + '_ {
+        self.rule_member_code
+            .get(&relation)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.rule_members.get(key).map(|filed| (*key, *filed)))
+    }
+
+    /// 077 S4 step 6 — where the code of `sort`'s domain that `relation` holds is written, or
+    /// `None` where `relation` holds none: its `fill`, the waiting clause of its `check`, the
+    /// cases that clause stands in front of, and the copy of a rule its `fill` reaches. The
+    /// waiting clause is the load's own whoever wrote the domain, so it is asked of the
+    /// `fill` the sort has.
+    pub(crate) fn domain_code_written_in(&self, relation: Symbol) -> Option<(Symbol, WrittenIn)> {
+        let (spec, fill, _) = self.sort_domain_member_syms()?;
+        let spec = self.canonical_sort_sym(spec);
+        let (provider, _, _) = *self
+            .rule_member_code
+            .get(&relation)?
+            .iter()
+            .find(|(_, s, _)| *s == spec)?;
+        let filed = self.rule_member(provider.sym(), spec, fill)?;
+        Some((provider.sym(), filed.written_in))
     }
 
     /// Proposal 077 S2c — the relation that answers `spec`'s rule `member` at `provider`, and
@@ -4718,28 +4994,121 @@ impl KnowledgeBase {
         self.member_reads.get(&key).map(Vec::as_slice)
     }
 
-    /// WI-20260925-SHED7 — record `sort`'s `SortDomain`, and its `fill` relation's way back
-    /// to the sort. The ONE writer of both maps, so they cannot disagree.
-    pub(crate) fn record_sort_domain(&mut self, sort: Symbol, entry: fill_derive::SortDomainEntry) {
-        let canon = self.canonical_sort_sym(sort);
-        self.fill_relations.insert(entry.fill, canon);
-        // 077 S3b — its `check`, and the cases a derived one waits in front of, are its own
-        // domain relations too: the typed-head pass leaves them to the derivation, as it leaves
-        // `fill` (`typing::rules::own_fill_kind`), and puts a written domain's guard alone on a
-        // copied case whose clause writes a bound (`fill_derive::copy_clause` copies it).
-        self.fill_relations.insert(entry.check, canon);
-        if let Some(cases) = entry.check_cases {
-            self.fill_relations.insert(cases, canon);
+    /// 077 S4 step 5 — `anthill.reflect.SortDomain` and its two rule members, `fill` and
+    /// `check`, or `None` in a KB that has not loaded them. Cached once resolved
+    /// ([`Self::sort_domain_syms`]).
+    pub(crate) fn sort_domain_member_syms(&self) -> Option<(Symbol, Symbol, Symbol)> {
+        if let Some(syms) = self.sort_domain_syms.get() {
+            return Some(syms);
         }
-        self.sort_domains.insert(Decl::of(canon), entry);
+        let syms = (
+            self.try_resolve_symbol(typing::SORT_DOMAIN_SPEC)?,
+            self.try_resolve_symbol(typing::SORT_DOMAIN_FILL)?,
+            self.try_resolve_symbol(typing::SORT_DOMAIN_CHECK)?,
+        );
+        self.sort_domain_syms.set(Some(syms));
+        Some(syms)
+    }
+
+    /// 077 S4 step 5 — FILE A DOMAIN'S RELATIONS WHERE EVERY SPEC'S RULE MEMBERS ARE FILED
+    /// ([`Self::rule_members`]): `sort`'s `fill` and `check` under `SortDomain`'s two members, so
+    /// a goal at either is answered as a goal at any spec's rule member is — each read of a
+    /// clause handed what the load laid out for it (`typing::route_member_reads`). The cases a
+    /// `check` waits in front of are filed under one name of their own
+    /// ([`Self::sort_domain_cases_key`]). It is also where the way back from a relation of the
+    /// domain's to its sort is kept ([`Self::rule_member_code`]): the typed-head pass leaves the
+    /// domain's own clauses to the derivation (`typing::rules::own_domain_code`), and puts a
+    /// written domain's guard alone on a copied case whose clause writes a bound
+    /// (`fill_derive::copy_clause` copies it).
+    ///
+    /// Only where `SortDomain` is declared with its two rules: a caller files nothing where it
+    /// is not — `fill_derive::run` declines the sort there, one that writes its domain as one the
+    /// load would make rules for.
+    fn file_domain_members(&mut self, sort: Symbol, rules: DomainRules) {
+        let Some((spec, fill, check)) = self.sort_domain_member_syms() else {
+            unreachable!(
+                "the rules of `{}`'s `SortDomain` are filed under `SortDomain`'s rule members, \
+                 and this KB declares none",
+                self.qualified_name_of(sort),
+            );
+        };
+        let cases = match self.sort_domain_cases_key() {
+            Some(cases) => cases,
+            None => {
+                let scope = self.symbols.scope_id(self.canonical_sort_sym(spec));
+                let cases = self.symbols.define_qualified_only(
+                    typing::SORT_DOMAIN_CASES_LOCAL,
+                    typing::SORT_DOMAIN_CASES_KEY,
+                    SymbolKind::Goal,
+                    scope,
+                );
+                self.sort_domain_cases_sym.set(Some(cases));
+                cases
+            }
+        };
+        self.record_rule_member(sort, spec, fill, rules.fill, rules.written_in);
+        // The waiting clause in front of the cases is the load's own, whoever wrote the cases: a
+        // read it has is of its own dictionary.
+        self.record_rule_member(sort, spec, check, rules.check, WrittenIn::Made);
+        self.record_rule_member(sort, spec, cases, rules.cases, rules.written_in);
+    }
+
+    /// 077 S4 step 6 — record the domain `sort` WRITES: file its rules among the rule members
+    /// ([`Self::file_domain_members`]). Its provision is a row the program wrote, and it is
+    /// laid out from that row.
+    pub(crate) fn record_written_domain(&mut self, sort: Symbol, rules: DomainRules) {
+        assert!(
+            rules.written_in != WrittenIn::Made && self.made_domain(sort).is_none(),
+            "`{}` writes its `SortDomain`, and the load makes none beside it",
+            self.qualified_name_of(sort),
+        );
+        self.file_domain_members(sort, rules);
+    }
+
+    /// 077 S4 step 6 — record the `SortDomain` provision THE LOAD MAKES for `sort`
+    /// ([`Self::made_domains`]): the type it is at, and who answers it — the rules the load
+    /// made from the sort's constructors, filed here among the rule members
+    /// ([`Self::file_domain_members`]), or the search by itself. The one writer of both, so a
+    /// sort's `fill` is filed as the load's exactly where a provision of the load's is recorded
+    /// with no [`SearchAnswer`].
+    pub(crate) fn record_made_domain(&mut self, sort: Symbol, at: TermId, answer: Result<DomainRules, SearchAnswer>) {
+        assert!(
+            self.domain_answer(sort).is_none(),
+            "`{}` has a `SortDomain` already, and a sort has one",
+            self.qualified_name_of(sort),
+        );
+        let search = match answer {
+            Ok(rules) => {
+                assert!(
+                    rules.written_in == WrittenIn::Made,
+                    "the rules of a provision the load makes are the load's",
+                );
+                self.file_domain_members(sort, rules);
+                None
+            }
+            Err(search) => Some(search),
+        };
+        let canon = self.canonical_sort_sym(sort);
+        self.made_domains.insert(Decl::of(canon), MadeDomain { at, search });
     }
 
     /// 077 S3b — record `rel`, the copy a written domain's derived `check` makes of a rule its
-    /// `fill` reaches (`fill_derive::derive_written_check`), as one of `sort`'s own domain
-    /// relations ([`Self::fill_relation_sort`]).
+    /// `fill` reaches (`fill_derive::derive_written_check`), as a part of the code of `sort`'s
+    /// `check` ([`Self::rule_member_code`]). Only a domain filed among the rule members has
+    /// one: its `fill` is reached by a rule only where a program wrote it.
     pub(crate) fn record_domain_check_twin(&mut self, rel: Symbol, sort: Symbol) {
-        let canon = self.canonical_sort_sym(sort);
-        self.fill_relations.insert(rel, canon);
+        let Some((spec, _, check)) = self.sort_domain_member_syms() else {
+            unreachable!("a rule reaches a domain's `fill` only where `SortDomain` is declared");
+        };
+        let key = (
+            Decl::of(self.canonical_sort_sym(sort)),
+            self.canonical_sort_sym(spec),
+            self.canonical_sym(check),
+        );
+        let keys = self.rule_member_code.entry(rel).or_default();
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
     }
 
     /// 077 S3b — record `copy`, a clause of a written domain's `check` derived from its `fill`
@@ -4773,18 +5142,47 @@ impl KnowledgeBase {
         of_a_block(rid) || self.written_check_copy_of(rid).is_some_and(of_a_block)
     }
 
-    /// WI-20261115-YR3N7 — `sort`'s `SortDomain` entry, to complete while its `fill` is
-    /// derived (`fill_derive::run` counts the clauses that read the dictionary as it emits
-    /// them).
-    pub(crate) fn sort_domain_mut(&mut self, sort: Symbol) -> Option<&mut fill_derive::SortDomainEntry> {
-        let canon = self.canonical_sort_sym(sort);
-        self.sort_domains.get_mut(&Decl::of(canon))
+    /// 077 S4 step 6 (`docs/design/077-s4-plan.md`, question 10, answered 2026-12-25: way 1;
+    /// proposal 076, open questions 11 and 12, decided 2026-11-28) — is `rel` the relation whose
+    /// rules answer `SortDomain`'s `fill` at some sort, WHOEVER WROTE THEM: the block the load
+    /// makes from a sort's constructors, a block a program writes, or the sort's own rule that
+    /// a `provides` line takes?
+    ///
+    /// THE SEARCH TREATS EVERY `fill` ALIKE. It asks this in three places — which rules count
+    /// for the size of a value (`resolve`'s `is_fielded_fill_case_uncached`), the order they
+    /// are tried in ([`Self::query_view_keyed`]), and whether a `fill` goal opens rounds
+    /// (`resolve`'s `SearchStream::fill_opens_rounds`). Until that step each asked "is this a
+    /// `fill` the load made", so a program that wrote the very rules the load makes for a tree
+    /// got its values in the order of the rules, never by size: its fourth answer was a tree
+    /// no round would have reached before the smaller ones.
+    pub(crate) fn is_fill_relation(&self, rel: Symbol) -> bool {
+        // Nearly every relation is no member's code: one probe.
+        let Some(keys) = self.rule_member_code.get(&rel) else {
+            return false;
+        };
+        let Some((spec, fill, _)) = self.sort_domain_member_syms() else {
+            return false;
+        };
+        let (spec, fill) = (self.canonical_sort_sym(spec), self.canonical_sym(fill));
+        // A copy of a rule a `fill` reaches is keyed under `check`, so a key at `fill` is the
+        // member's own relation ([`Self::rule_member_code`]).
+        keys.iter().any(|(_, s, member)| *s == spec && *member == fill)
     }
 
-    /// WI-20260925-SHED7 — the sort whose `fill` relation — or `check` relation (077 S3b) —
-    /// `rel` is, or `None` for any other relation.
-    pub(crate) fn fill_relation_sort(&self, rel: Symbol) -> Option<Symbol> {
-        self.fill_relations.get(&rel).copied()
+    /// 077 S4 step 6 — is `rel` the relation of the CASES of a domain whose rules are a
+    /// block's, made by the load or written by a program: its `fill`, or the cases its `check`
+    /// waits in front of? Such a clause reads the provision's conditions through its own
+    /// dictionary, its first goal, and that read runs as no goal once the dispatch has handed
+    /// it (`resolve`'s `domain_case_read_position`). Not the waiting clause of a `check`, not a
+    /// copy of a rule a `fill` reaches, and not the sort's own rule that a `provides` line
+    /// takes, which is handed nothing ([`WrittenIn::Sort`]).
+    pub(crate) fn is_domain_block_case_relation(&self, rel: Symbol) -> bool {
+        let Some((spec, _, check)) = self.sort_domain_member_syms() else {
+            return false;
+        };
+        let (spec, check) = (self.canonical_sort_sym(spec), self.canonical_sym(check));
+        self.rule_members_of_relation(rel)
+            .any(|((_, s, member), filed)| s == spec && member != check && filed.relation == rel && filed.written_in.is_block())
     }
 
     /// Proposal 077 §2 — is `relation` a rule written in a provision's `where` block? The block
@@ -4795,21 +5193,19 @@ impl KnowledgeBase {
         self.local_name_of(relation).contains('#')
     }
 
-    /// WI-20261115-YR3N7 — is `rel` a sort's DERIVED `fill`, one clause per constructor
-    /// (`kb::fill_derive`)? Not a written domain's or an outer-type test's relation.
-    pub(crate) fn is_derived_fill_relation(&self, rel: Symbol) -> bool {
-        self.fill_relation_sort(rel)
-            .and_then(|s| self.sort_domain(s))
-            .is_some_and(|e| e.kind == fill_derive::SortDomainKind::Derived && e.fill == rel)
-    }
-
-    /// 077 S3b step 4 — is `rel` the relation of a DERIVED domain's `check` cases? A case reads
-    /// the dictionary as a derived `fill` case does, and the body open drops that read once the
-    /// dispatch's marker has bound it (`resolve`'s `derived_fill_read_position`).
-    pub(crate) fn is_derived_check_case_relation(&self, rel: Symbol) -> bool {
-        self.fill_relation_sort(rel)
-            .and_then(|s| self.sort_domain(s))
-            .is_some_and(|e| e.kind == fill_derive::SortDomainKind::Derived && e.check_cases == Some(rel))
+    /// 077 S4 step 5 — is `rel` a relation of the rules THE LOAD MAKES for a sort's domain: its
+    /// `fill`, one clause per constructor (`kb::fill_derive`), or the cases of its `check`,
+    /// copied from them? Not a written domain's relation, nor the waiting clause in front of
+    /// the cases. Asked by the typer, which refuses in a program's rule a goal that the load's
+    /// own clause holds (`typing::rule_dispatch`).
+    pub(crate) fn is_made_domain_case_relation(&self, rel: Symbol) -> bool {
+        let Some((spec, _, check)) = self.sort_domain_member_syms() else {
+            return false;
+        };
+        let (spec, check) = (self.canonical_sort_sym(spec), self.canonical_sym(check));
+        self.rule_members_of_relation(rel).any(|((_, s, member), filed)| {
+            s == spec && member != check && filed.relation == rel && filed.written_in == WrittenIn::Made
+        })
     }
 
     /// WI-743 — `sort`'s declared type parameters, recorded when its domain is derived
@@ -10278,6 +10674,17 @@ impl KnowledgeBase {
             || self.equality.eq_members.contains_key(&self.canonical_sym(op))
     }
 
+    /// 077 S4 step 6 — the clause of `carrier provides spec` RECORDED FIRST
+    /// ([`Self::record_provides_clause`]), or `None` where none is recorded. A written
+    /// `SortDomain`'s is the one its domain was admitted with (`load::written_domain_conditions`).
+    pub(crate) fn first_provides_clause(&self, carrier: Symbol, spec: Symbol) -> Option<&ProvisionClause> {
+        let key = (
+            self.canonical_sort_sym(carrier),
+            self.canonical_sort_sym(spec),
+        );
+        self.provides_clause_counts.get(&key)?.first()
+    }
+
     /// WI-860 — install the materialized `default_provider` relation (058 §3.6).
     /// WI-1033 / WI-862 — THE ONE OWNER of the `provides`-clause numbering, across every
     /// file. Both openers of a provision ask here; see the field's comment for why the
@@ -10763,17 +11170,18 @@ impl KnowledgeBase {
         // body) before rules, each group in clause order: DFS resolution depends on trying
         // ground facts before recursive rules to find base-case solutions first.
         //
-        // A DERIVED `fill`'s clauses keep CLAUSE ORDER ALONE (WI-20261115-YR3N7): the
-        // derivation writes them in the order generation must take — base constructors first,
-        // each group in declaration order (`kb::fill_derive`) — and a nullary constructor's
-        // clause is a fact, which the grouping would move ahead of a base constructor declared
-        // before it.
+        // A SORT'S `fill` KEEPS CLAUSE ORDER ALONE (WI-20261115-YR3N7), whoever wrote its rules
+        // (077 S4 step 6, [`Self::is_fill_relation`]): its rules stand in the order generation
+        // must take. The load writes them so — base constructors first, each group in
+        // declaration order (`kb::fill_derive`) — and a nullary constructor's clause is a
+        // fact, which the grouping would move ahead of a base constructor declared before it.
+        // A program that writes the same rules gets the same order, inside one size too.
         // One candidate has no order to keep, and is nearly every goal: no lookup, no sort.
         if results.len() > 1 {
             let clause_order_alone = pattern
                 .head(self)
                 .functor_sym()
-                .is_some_and(|f| self.is_derived_fill_relation(f));
+                .is_some_and(|f| self.is_fill_relation(f));
             results.sort_by_key(|(rid, _)| {
                 let rule = !clause_order_alone && !rules[rid.index()].body_nodes.is_empty();
                 (rule, rid.index())
@@ -15373,6 +15781,9 @@ impl KnowledgeBase {
     pub(crate) fn register_builtin_tags(&mut self) {
         self.register_builtin_tag("anthill.reflect.nonvar", BuiltinTag::NonVar);
         self.register_builtin_tag("anthill.reflect.ground", BuiltinTag::Ground);
+        for kind in resolve::LiteralKind::ALL {
+            self.register_builtin_tag(kind.test_name(), BuiltinTag::IsLiteralOf(kind));
+        }
         self.register_builtin_tag("anthill.reflect.qualified_name", BuiltinTag::QualifiedName);
         self.register_builtin_tag("anthill.reflect.short_name", BuiltinTag::ShortName);
         self.register_builtin_tag("anthill.reflect.lookup_symbol", BuiltinTag::LookupSymbol);

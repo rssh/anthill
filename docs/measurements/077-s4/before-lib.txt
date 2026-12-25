@@ -1,0 +1,60 @@
+plain  anyBool(?x)
+      ?x = true
+      ?x = false
+    2 solution(s)
+plain  anyInt(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), domain(?_, Int64)
+    1 solution(s), 1 conditional (residual goals undischarged)
+bool  anyBool(?x)
+      ?x = true
+      ?x = false
+    2 solution(s)
+bool  chkBool(true)
+      true
+    1 solution(s)
+bool  chkBool(false)
+      true
+    1 solution(s)
+bool  boolList(?l)
+      ?l = nil
+      ?l = [true]
+      ?l = [false]
+      ?l = [true, true]
+      ?l = [false, true]
+      ?l = [true, false]
+    6 solution(s) shown — more exist, raise --max-results
+int  anyInt(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), domain(?_, Int64)
+    1 solution(s), 1 conditional (residual goals undischarged)
+int  anyInt(7)
+      true
+    1 solution(s)
+int  anyInt(3)
+      true
+    1 solution(s)
+int  fillInt(?x)
+      ?x = ?_
+        residual: domain(?_, Int64)
+    1 solution(s), 1 conditional (residual goals undischarged)
+int  chkInt(7)
+      true
+    1 solution(s)
+int  chkInt(3)
+      true
+    1 solution(s)
+int  intList(?l)
+      ?l = nil
+      ?l = [?_]
+        residual: __domain_guard([?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_]
+        residual: domain(?_, Int64), __domain_guard([?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_]
+        residual: domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_, ?_]
+        residual: domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_, ?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_, ?_, ?_]
+int  lateGood(?x)
+      ?x = 3
+    1 solution(s)

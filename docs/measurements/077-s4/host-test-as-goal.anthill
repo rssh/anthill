@@ -1,0 +1,21 @@
+-- Is a host operation over any value, with result Bool, usable as the test of a written
+-- `check`? `can_be_sort` stands in for a test that is not built yet (`isInt64`): it is a host
+-- operation of the reflect library, `operation can_be_sort(t: Term) -> Bool`. It holds of
+-- every value but a literal.
+namespace s4host
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain, can_be_sort}
+
+  sort Hue
+    entity hr
+    entity hg
+    provides SortDomain[T = Hue] where
+      rule fill(?x) :- check(?x)
+      rule check(?x) :- can_be_sort(?x)
+    end
+  end
+  rule colH(?x: Hue) :- true
+  rule fillH(?x) :- SortDomain[T = Hue].fill(?x)
+  rule late(?x) :- fillH(?x), ?x <=> hr
+  rule lateLit(?x) :- fillH(?x), ?x <=> 3
+end

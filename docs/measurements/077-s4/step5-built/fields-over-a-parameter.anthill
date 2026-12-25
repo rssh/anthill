@@ -1,0 +1,62 @@
+namespace s5f
+  import anthill.prelude.{Bool, Int64, List, Option, String}
+  import anthill.prelude.Time.{Clock}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort TupOver[E]
+    entity tupOver(t: (E, Colour))
+  end
+
+  sort NamedTupOver[E]
+    entity namedTupOver(t: (a: E, b: Colour), u: (Colour, Colour))
+  end
+
+  sort FnOver[E]
+    entity fnOver(f: (E) -> Bool, c: Colour)
+  end
+
+  sort FnEff[E]
+    entity fnEff(f: (E) -> Bool @ {Clock}, c: E)
+  end
+
+  sort Nest[E]
+    entity nest(l: List[(E, Option[E])], o: Option[List[Colour]])
+  end
+
+  sort Rec[E]
+    entity rnil
+    entity rcons(h: (E, Colour), t: Rec[E])
+  end
+
+  sort Mut1[E]
+    entity m1(x: E, next: Option[Mut2[E]])
+  end
+  sort Mut2[E]
+    entity m2(y: Colour, back: Option[Mut1[E]])
+  end
+
+  rule anyTup(?x: TupOver[Bool]) :- true
+  rule anyNTup(?x: NamedTupOver[Bool]) :- true
+  rule anyFn(?x: FnOver[Bool]) :- true
+  rule anyFnEff(?x: FnEff[Bool]) :- true
+  rule anyNest(?x: Nest[Bool]) :- true
+  rule anyRec(?x: Rec[Bool]) :- true
+  rule anyMut(?x: Mut1[Bool]) :- true
+
+  fact cand(1, tupOver((true, red)))
+  fact cand(2, tupOver((red, red)))
+  fact cand(3, rcons((true, red), rcons((false, green), rnil)))
+  fact cand(4, rcons((red, red), rnil))
+  fact cand(5, nest([(true, Option.some(false))], Option.none))
+  fact cand(6, m1(true, Option.some(m2(red, Option.none))))
+  fact cand(7, m1(red, Option.none))
+  rule isTup(?n) :- cand(?n, ?v), SortDomain[TupOver[Bool]].check(?v)
+  rule isRec(?n) :- cand(?n, ?v), SortDomain[Rec[Bool]].check(?v)
+  rule isNest(?n) :- cand(?n, ?v), SortDomain[Nest[Bool]].check(?v)
+  rule isMut(?n) :- cand(?n, ?v), SortDomain[Mut1[Bool]].check(?v)
+end

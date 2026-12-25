@@ -1,0 +1,9 @@
+namespace pc
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  rule probeMember(?x) :- SortDomain[Colour].checkCase(?x)
+  rule probeMember2(?x) :- SortDomain[Colour].__checkCase(?x)
+end

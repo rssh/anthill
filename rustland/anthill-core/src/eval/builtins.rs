@@ -443,7 +443,8 @@ const HOST_FNS: &[(
 /// THE RULE A ROW OWES: an answer that holds whatever the variables it did not read are
 /// bound to later. So a function belongs here only when it reads PART of its argument and
 /// its answer depends on that part alone — the head (`term_functor_name`, `term_as_int`,
-/// `term_as_string`), a field's name and the head (`term_field`, which hands the field
+/// `term_as_string`, and the four tests of a primitive type's domain, `is_int64` and the
+/// three beside it), a field's name and the head (`term_field`, which hands the field
 /// itself back unread), nothing (`as_term`). One whose
 /// answer reads the whole argument — `term_to_string` prints it, `term_eq` compares it,
 /// `nonvar` / `ground` ask exactly what a later binding changes — stays in [`HOST_FNS`].
@@ -459,6 +460,13 @@ const HOST_FNS_SEEING_VARS: &[(
     ("term_field", 2, term_field),
     ("term_as_string", 1, term_as_string),
     ("term_as_int", 1, term_as_int),
+    // Proposal 077 §1, stage S4 — the tests of the four infinite primitive types' domains,
+    // which the library's `Int64`, `BigInt`, `Float` and `String` write over them. Each
+    // answers by the head of its argument: a literal of its kind, or not.
+    ("reflect_is_int64", 1, rb::is_int64),
+    ("reflect_is_bigint", 1, rb::is_bigint),
+    ("reflect_is_float", 1, rb::is_float),
+    ("reflect_is_string", 1, rb::is_string),
 ];
 
 /// The function `key` names, from EITHER half of the registry: this runtime's own

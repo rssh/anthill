@@ -1,0 +1,115 @@
+//! TEMPORARY PROBE (077 S4 step 6): the KB a REFUSED load leaves, where the refusal is of a
+//! sort's written `SortDomain` — what the sort answers afterwards, and whether a later load and a
+//! query over a typed column at the sort crash.
+mod common;
+
+use anthill_core::kb::load::LoadOptions;
+use common::{load_in_a_later_call, load_outcome, rendered_load_errors};
+
+const HEAD: &str = r#"
+namespace rf
+  import anthill.prelude.{PartialEq}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Box[T]
+    entity box(v: T)
+"#;
+
+const LATER: &str = r#"
+namespace rfq
+  rule anyBox(?b: rf.Box[rf.Colour]) :- true
+end
+"#;
+
+fn probe(name: &str, body: &str) {
+    let src = format!("{HEAD}{body}\n  end\nend\n");
+    let name = name.to_string();
+    let shown = name.clone();
+    let outcome = std::panic::catch_unwind(move || {
+        let (mut kb, errs) = load_outcome(&src).kb_and_errors();
+        let errs = rendered_load_errors(errs);
+        println!("PROBE {name}: first load: {} error(s)", errs.len());
+        for e in &errs {
+            println!("PROBE {name}:   {}", e.chars().take(150).collect::<String>());
+        }
+        let sort = kb.try_resolve_symbol("rf.Box").expect("`rf.Box` is declared");
+        let spec = kb.try_resolve_symbol("anthill.reflect.SortDomain").expect("the library is loaded");
+        println!(
+            "PROBE {name}: has_sort_domain = {}, sort_provides = {}",
+            kb.has_sort_domain(sort),
+            kb.sort_provides(sort, spec)
+        );
+        match load_in_a_later_call(&mut kb, LATER, LoadOptions::default()).map(|_| ()).map_err(rendered_load_errors) {
+            Ok(()) => println!("PROBE {name}: the later load is CLEAN"),
+            Err(errs) => {
+                println!("PROBE {name}: the later load: {} error(s)", errs.len());
+                for e in errs {
+                    println!("PROBE {name}:   {}", e.chars().take(220).collect::<String>());
+                }
+            }
+        }
+        let rows = common::shown_pattern_rows(&mut kb, "rfq.anyBox(?b)");
+        println!("PROBE {name}: anyBox = {rows:?}");
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE {shown}: PANIC: {}", text.chars().take(400).collect::<String>());
+    }
+}
+
+#[test]
+fn r1_a_block_for_one_type_of_the_sort() {
+    probe("r1", "    provides SortDomain[Box[Colour]] where\n      rule fill(box(red)) :- true\n    end");
+}
+
+#[test]
+fn r2_a_block_with_check_and_no_fill() {
+    probe(
+        "r2",
+        "    provides SortDomain[Box[T]] :- SortDomain[T] where\n      rule check(box(?x)) :- SortDomain[T].check(?x)\n    end",
+    );
+}
+
+#[test]
+fn r3_a_block_with_fill_beside_the_sorts_own_check() {
+    probe(
+        "r3",
+        "    rule check(box(?x)) :- true\n    provides SortDomain[Box[T]] :- SortDomain[T] where\n      rule fill(box(?x)) :- SortDomain[T].fill(?x)\n    end",
+    );
+}
+
+#[test]
+fn r4_a_fill_of_two_arguments() {
+    probe(
+        "r4",
+        "    provides SortDomain[Box[T]] :- SortDomain[T] where\n      rule fill(box(?x), ?y) :- SortDomain[T].fill(?x)\n    end",
+    );
+}
+
+#[test]
+fn r5_a_condition_that_is_no_sort_domain() {
+    probe(
+        "r5",
+        "    provides SortDomain[Box[T]] :- PartialEq[T] where\n      rule fill(box(?x)) :- true\n    end",
+    );
+}
+
+#[test]
+fn r6_a_block_with_no_condition_and_a_line_with_one() {
+    probe(
+        "r6",
+        "    provides SortDomain[Box[T]] where\n      rule fill(box(red)) :- true\n    end\n    provides SortDomain[Box[T]] :- SortDomain[T]",
+    );
+}
+
+#[test]
+fn r7_the_sorts_own_check_and_no_fill_for_a_line() {
+    probe("r7", "    rule check(box(?x)) :- true\n    provides SortDomain[Box[T]] :- SortDomain[T]");
+}

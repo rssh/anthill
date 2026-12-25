@@ -86,6 +86,12 @@ namespace anthill.reflect
       kind: "reflect_kind",
       nonvar: "reflect_nonvar",
       ground: "reflect_ground",
+      -- Proposal 077 §1, stage S4 — the tests the four infinite primitive types' domains
+      -- are written over (`stdlib/anthill/prelude/int64.anthill` and the three beside it).
+      is_int64: "reflect_is_int64",
+      is_bigint: "reflect_is_bigint",
+      is_float: "reflect_is_float",
+      is_string: "reflect_is_string",
       resolve_sort_instantiation_param: "reflect_resolve_sort_instantiation_param",
       sort_as_term: "reflect_sort_as_term",
       term_as_sort: "reflect_term_as_sort",

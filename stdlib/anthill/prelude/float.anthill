@@ -6,6 +6,15 @@
 sort anthill.prelude.Float
   import anthill.prelude.{Eq, NonEq, Ord, Numeric}
   import anthill.prelude.algebra.{Ring}
+  import anthill.reflect.{SortDomain, is_float}
+
+  -- Its domain (proposal 077 §1). `Float` has values without end, so `fill` gives none: it
+  -- waits for a value and then tests it, as `check` does. The test of both is `is_float`, of
+  -- the reflect library: it holds of a `Float` literal (`3.5`) and of no other value.
+  provides SortDomain[T = Float] where
+    rule fill(?x) :- is_float(?x)
+    rule check(?x) :- is_float(?x)
+  end
   -- WI-882 DELETED `import anthill.prelude.PartialEq.{neq}` here. WI-20260825-KD9SW
   -- added it because a WRITTEN name in a law or constraint head needs the import, and
   -- the only `neq` on this sort was in the two `*_nonzero` denials at the foot of the

@@ -1,0 +1,73 @@
+# Proposal 077 stage S4, step 5 (docs/design/077-s4-plan.md, section 10): THE TIME OF A LOAD WHERE
+# A SORT'S `fill` IS WRITTEN IN A BLOCK, beside the same sort whose `fill` the load makes.
+#
+# MEASURED 2026-12-24. The build: rustland/target/077-s4-anthill-q6, the tree of stage S4 with
+# step 3 in it, anthill-core at opt-level 2. The programs are written by `step5-load-gen.py`
+# (this folder):
+#   empty            a namespace with nothing in it
+#   made             78 sorts and no block: the load makes 139 `fill` clauses with 190 field goals
+#   written          the same sorts, each with its `fill` written in a `SortDomain` block
+#   written-enums    a block in the 23 sorts whose constructors have no field (69 clauses)
+#   written-records  a block in the other 55 sorts (70 clauses, 190 field goals)
+# The standard library has 139 made `fill` clauses with 194 field goals (step4-made-clauses.txt).
+#
+# THE CONTROL that `made` and `written` have the same domains: `anyE(?x)`, `anyM(m0none)`,
+# `anyM(?x)` and `chkR(r0(f0: "a", f1: "b", f2: e2a, f3: "c"))` answer the same on both, and
+# `chkR(r0(… f2: e3a …))` is refused the same on both.
+#
+# THE MACHINE WAS NOT QUIET: one run in five was far slower than the rest (the last deciles
+# below). So each number is the least, the quartile and the median of many runs taken in turn,
+# and the reading uses the lower half. Two earlier runs of 15 and of 40 gave the typer -2.5 ms
+# and +11.7 ms for `written`; they are why the spread was taken (3).
+#
+# 1. THE WHOLE COMMAND, `anthill load <program>`, 30 runs of each in turn (ms)
+#
+#            processor time             by the clock
+#            min  quartile  median      min    quartile  median
+# empty      550     560      570     550.3     563.9    568.9
+# made       750     760      780     755.7     765.9    776.4
+# written    770     790      800     768.3     789.0    802.8
+#
+# 2. THE PHASES OF THE PROGRAM'S OWN LOAD (`ANTHILL_LOAD_TIMING=1`; the library's load, the same
+#    for every program, is left out), 30 runs of each in turn: least, quartile, median (ms)
+#
+# phase                        made                  written-enums         written-records       written
+# scan_definitions               0.31   0.36   0.37    0.82   0.84   0.87    1.01   1.05   1.08    1.50   1.53   1.56
+# load_with_visited (the items)  3.66   3.90   4.17    4.99   5.21   5.56    8.43   8.81   9.30   10.01  10.28  10.45
+# derive_sort_domains            1.89   2.03   2.21    1.83   1.88   1.94    1.24   1.34   1.37    1.02   1.14   1.17
+# load_derived_eq_members       42.54  43.46  43.89   42.71  43.25  43.84   42.35  43.33  43.96   42.55  43.16  43.62
+# type_check_sorts (the typer) 105.45 108.35 110.83  107.31 109.51 111.33  108.70 110.81 113.28  109.35 111.81 114.65
+# check_provider_requires       20.91  21.32  21.54   21.16  21.46  21.63   21.38  21.49  21.73   21.45  21.67  21.84
+# ALL PHASES                   211.40 215.34 218.14  213.91 217.60 222.05  221.58 224.95 228.83  222.45 228.98 233.07
+#
+# 3. THE SPREAD, 50 runs of each in turn: the deciles, from the least to the greatest (ms)
+#
+# made     the typer    112.5  113.5  114.6  115.0  116.2  118.3  123.4  125.1  133.6  216.3  222.9
+#          all phases   221.6  224.1  225.3  227.1  231.2  233.0  236.8  240.8  265.5  412.2  421.9
+# written  the typer    115.7  117.9  118.5  119.2  122.1  124.3  127.6  133.4  162.7  228.9  236.8
+#          all phases   234.7  237.2  240.5  243.3  245.9  247.8  250.2  253.1  295.9  417.7  459.6
+#
+# READING.
+# - By the clock `written` is 13 to 26 ms slower than `made`, of about 770 ms (1).
+# - Its phases are 11 to 16 ms slower (2, 3). Of that, 7.6 ms is reading text: the items of the
+#   program (6.4 ms) and the scan of its names (1.2 ms), for the 295 more lines of the blocks.
+#   The parse of that text is before the first phase, and no phase times it.
+# - THE TYPER IS 3 TO 6 MS SLOWER, of about 110 ms: 3.5 to 3.9 ms in (2), 3.2 to 6.0 ms over the
+#   lower half of (3). The blocks of the sorts with no field cost 1.2 to 1.9 ms of it, the blocks
+#   of the sorts with fields 2.5 to 3.3 ms.
+# - The phase that makes the domains is 0.9 ms faster: it makes no clause for a sort that writes
+#   one. The check of the provisions is 0.3 to 0.5 ms slower: `written` has 78 written provisions.
+#
+# WHAT IT SAYS OF STEP 5. Step 5 makes its clauses in Rust and reads no text, so the 7.6 ms and
+# the parse are not its cost. What is left is the typer's 3 to 6 ms for a set of clauses the
+# size of the library's: about 1% of a load of the library with an empty program (550 to 570
+# ms for the whole command, 1).
+# NOT MEASURED HERE: a block with conditions (a sort with type parameters), which 15 of the
+# library's 194 field goals are; and the cost of making the clauses in Rust. Both are measured
+# on the library itself when step 5 is built.
+#
+# HOW TO RUN. The scripts were run from the repository's root and are not kept:
+#   python3 docs/measurements/077-s4/step5-load-gen.py <directory>
+#   for each program, in turn: `anthill load <program>`, timed by the clock and by the
+#   processor time of the child (1); `ANTHILL_LOAD_TIMING=1 anthill load <program>`, summing the
+#   phases printed after the second `scan_definitions` line (2, 3).

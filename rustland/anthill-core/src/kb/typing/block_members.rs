@@ -13,19 +13,30 @@
 //! ```
 //!
 //! The goal `SortDomain[T = T].fill(?v)` fills `?v` from the domain of `T` — the provision's
-//! condition, whose dictionary is a slot of the one the block's `fill` is handed. A derived
-//! `fill` clause reads that slot one way, and this pass writes the block's clause the same way
-//! (`kb::fill_derive`, `emit_fill_clauses`): the clause reads its own `SortDomain` dictionary
-//! once, witnessed by the value its head matched, and a goal at condition `k` becomes
-//! `apply_domain(__domain_sub(?self, sub_offset + k), ?v)`. So the resolver runs a block's `fill`
-//! as it runs a written domain's: it hands the dictionary to the clause's `SortDomain` read
-//! (`resolve::fill_goal`), and `apply_domain` evaluates the slot.
+//! condition, whose dictionary is a slot of the one the block's `fill` is handed. The clause reads
+//! its own `SortDomain` dictionary once, witnessed by the value its head matched, and a goal at
+//! condition `k` becomes `apply_domain(__domain_sub(?self, sub_offset + k), ?v)`. The resolver
+//! hands the dictionary to the clause's `SortDomain` read (`resolve`'s `routed_member_goal`), and
+//! `apply_domain` evaluates the slot.
+//!
+//! THE BLOCK THE LOAD MAKES FOR A SORT THAT WRITES NO `SortDomain` IS READ HERE TOO (077 S4 step
+//! 5): `kb::fill_derive`'s `emit_fill_clauses` writes each clause as the block above does, and
+//! this pass and [`lower_concrete_member_goals`] read it. Until that step the load wrote the
+//! second form itself, with a builder of its own.
+//!
+//! A goal at a type that HOLDS such a parameter — `SortDomain[T = MPair[E = E]].fill(?i)` under
+//! the condition `SortDomain[T = E]` — is read the same way (077 S4 step 5, decided with the user
+//! 2026-12-24: a `SortDomain` goal may be written at any type whose type variables the clause has
+//! the `SortDomain` of). Its provider is put together in the clause, from the provider of each
+//! part: a parameter's is the slot its condition holds, and a part with no variable is built
+//! here, at load ([`provider_over_conditions`]). It is the goal the load writes for a field of
+//! that type in a sort that writes no domain.
 //!
 //! AFTER `type_rule_bodies`, as the typed-head pass is: the typer reads the goal the author
 //! wrote, and the goals written here do not feed the inference. BEFORE the goal routing, whose
 //! bracket check refuses a spec's rule goal no clause answers (`refuse_unread_brackets`): a goal
 //! this pass lowers is no longer one, and a goal it leaves — a bracket at a concrete type, or at
-//! a parameter the provision takes no condition at — is refused there, by name.
+//! a type with a variable the provision takes no condition at — is refused there, by name.
 
 use super::*;
 use crate::kb::{Decl, MemberRead};
@@ -105,6 +116,17 @@ pub(crate) fn block_layout(
     spec: Symbol,
 ) -> Result<(Vec<crate::kb::ProvisionCondition>, usize), String> {
     let spec = kb.canonical_sort_sym(spec);
+    // 077 S4 step 5 — the `SortDomain` block the load makes for a sort that writes none stands on
+    // no row (`domain_made_at_the_call`): its conditions are the domain's own, `SortDomain[T = P]`
+    // for each parameter, where the domain's `fill` reads them.
+    if domain_made_at_the_call(kb, provider, spec) {
+        let conditions = made_domain_conditions(kb, provider);
+        let sub_offset = match conditions.is_empty() {
+            true => 0,
+            false => sort_domain_sub_offset(kb, provider),
+        };
+        return Ok((conditions, sub_offset));
+    }
     let mut groups: Vec<crate::kb::ProvisionCondition> = Vec::new();
     let mut found = 0;
     for g in provision_conditions(kb, provider) {
@@ -135,8 +157,9 @@ pub(crate) fn block_layout(
 }
 
 /// Every conditional block: a `SortDomain` block's `fill` (a written domain with conditions,
-/// which only a block has, `fill_derive::WrittenDomain`) and every other spec's block, by its
-/// filed members ([`KnowledgeBase::rule_members`]). In the providers' and specs' interning order,
+/// which only a block has, `fill_derive::WrittenDomain`), the one the load makes for a sort that
+/// writes none (077 S4 step 5, `fill_derive`'s `emit_fill_clauses`) and every other spec's block,
+/// by its filed members ([`KnowledgeBase::rule_members`]). In the providers' and specs' interning order,
 /// so the frames grow alike on every run. A block whose layout is refused is the drain's to
 /// refuse (`load::file_block_members`, `load::sort_domain_block_conditions`), and is skipped.
 fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
@@ -151,28 +174,46 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
         }
     };
     if let (Some(sort_domain), Some(fill)) = (syms.sort_domain, syms.fill_member) {
-        for (decl, entry) in &kb.sort_domains {
-            // A block's: the sort's own `fill` reads no condition (`WrittenIn::Sort`).
-            if entry.kind == crate::kb::fill_derive::SortDomainKind::Written(crate::kb::WrittenIn::Block)
-                && !entry.conditions.is_empty()
-            {
-                add(decl.sym(), sort_domain, entry.fill, fill);
-                // 077 S3b — its `check`, written or derived from `fill`, and the cases a derived
-                // one copies from `fill`'s clauses, read through the same dictionary: a case's
-                // call of `check` is its recursion, and its condition's `check` reads a slot.
-                if let Some(check) = syms.check_member {
-                    add(decl.sym(), sort_domain, entry.check, check);
-                    if let Some(cases) = entry.check_cases {
-                        add(decl.sym(), sort_domain, cases, check);
-                    }
-                }
+        // Every domain that rules answer, by its `fill` among the rule members (077 S4 step 6;
+        // the table of domains listed them until then).
+        let fill_key = kb.canonical_sym(fill);
+        let domains: Vec<Symbol> = kb
+            .rule_members
+            .iter()
+            .filter(|((_, spec, member), filed)| {
+                // A block's, written or made: the sort's own `fill` reads no condition
+                // (`WrittenIn::Sort`).
+                *spec == sort_domain && *member == fill_key && filed.written_in.is_block()
+            })
+            .map(|((provider, _, _), _)| provider.sym())
+            .collect();
+        for sort in domains {
+            // A sort that declares no type parameter has no condition.
+            let conditional = !kb.type_param_syms_of(sort).is_empty()
+                && crate::kb::fill_derive::domain_layout(kb, sort)
+                    .is_some_and(|layout| !layout.conditions.is_empty());
+            if !conditional {
+                continue;
+            }
+            let rules = kb
+                .domain_rules(sort)
+                .expect("a sort whose `fill` is filed has the three");
+            add(sort, sort_domain, rules.fill, fill);
+            // 077 S3b — its `check`, written or derived from `fill`, and the cases a derived
+            // one copies from `fill`'s clauses, read through the same dictionary: a case's
+            // call of `check` is its recursion, and its condition's `check` reads a slot.
+            if let Some(check) = syms.check_member {
+                add(sort, sort_domain, rules.check, check);
+                add(sort, sort_domain, rules.cases, check);
             }
         }
     }
     // A block's members: the provider's own rule, which a `provides` line takes, reads no
     // condition (`WrittenIn::Sort`).
+    // A domain's relations are filed there too (077 S4 step 5), and were added above with the
+    // member each answers: the cases of a `check` are filed under a name of their own.
     for (&(provider, spec, member), filed) in &kb.rule_members {
-        if filed.written_in == crate::kb::WrittenIn::Block {
+        if filed.written_in == crate::kb::WrittenIn::Block && Some(spec) != syms.sort_domain {
             add(provider.sym(), spec, filed.relation, member);
         }
     }
@@ -197,6 +238,38 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
         });
     }
     blocks
+}
+
+/// 077 S4 step 5 — the goal `SortDomain[T = at].fill(value)`, as a rule of a `where` block writes
+/// it: what the load writes for a field of a constructor where it makes a sort's domain
+/// (`fill_derive`'s `emit_fill_clauses`). Read afterwards by the passes that read a written
+/// block's ([`lower_block_condition_goals`], [`lower_concrete_member_goals`]). `None` in a KB
+/// that does not declare `SortDomain`.
+pub(crate) fn written_fill_goal(
+    kb: &mut KnowledgeBase,
+    at: TermId,
+    value: Rc<NodeOccurrence>,
+    span: crate::span::SourceSpan,
+) -> Option<Rc<NodeOccurrence>> {
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    let fill = kb.try_resolve_symbol(SORT_DOMAIN_FILL)?;
+    let carrier_key = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec))?;
+    let bracket = kb.alloc(Term::Fn {
+        functor: spec,
+        pos_args: SmallVec::new(),
+        named_args: SmallVec::from_slice(&[(carrier_key, at)]),
+    });
+    Some(NodeOccurrence::new_expr(
+        Expr::Apply {
+            recv_type: Some(Value::term(bracket)),
+            functor: fill,
+            pos_args: vec![value],
+            named_args: Vec::new(),
+            type_args: Vec::new(),
+        },
+        span,
+        None,
+    ))
 }
 
 /// A provision's condition as a goal's bracket is matched against it ([`BlockCondition`]).
@@ -263,6 +336,11 @@ enum Lowered {
     /// recursion): read through the dictionary the clause was handed, as a derived clause
     /// recurses (`fill_derive`'s `SelfDict`) — at the block's own type.
     Own { member: Symbol, dispatch: Dispatch },
+    /// `SortDomain[T = X].fill(x)` or `.check(x)`, `X` a type that holds a parameter a
+    /// `SortDomain` condition of the block is at (`MPair[E = E]` under `:- SortDomain[T = E]`):
+    /// read through the provider of `X`, put together in the clause
+    /// ([`provider_over_conditions`]). `dispatch` is `Fill` or `Check`.
+    Over { at: TermId, dispatch: Dispatch },
 }
 
 /// Which kernel goal a lowered member goal is dispatched by: `SortDomain`'s two members have
@@ -292,7 +370,7 @@ impl Dispatch {
 
 /// What `node` is read as in a clause of `block` ([`Lowered`]), or `None` for any other node.
 fn lowered_goal(
-    kb: &KnowledgeBase,
+    kb: &mut KnowledgeBase,
     node: &Rc<NodeOccurrence>,
     block: &Block,
     syms: &BlockSyms,
@@ -330,38 +408,97 @@ fn lowered_goal(
     };
     let head = kb.canonical_sort_sym(head);
     let owner = rule_member_spec(kb, *functor)?;
+    let member = kb.canonical_sym(*functor);
+    let dispatch = Dispatch::of(syms, head, member, pos_args.len());
     let k = block.conditions.iter().position(|c| {
         c.spec == Some(head)
             && spec_reaches(kb, head, owner)
             && c.bindings.as_ref().is_some_and(|bindings| {
                 bindings.len() == named_arity
-                    && bindings.iter().all(|(key, var)| {
-                        recv.named_field(kb, key).is_some_and(|arg| match arg.head(kb) {
-                            ViewHead::Var(v) if v == *var => true,
-                            // A clause whose typed column names the parameter (`?x: Box[T]`)
-                            // holds it at a slot of its frame (`sort_param_slots`), and its
-                            // bracket names the slot.
-                            ViewHead::Var(Var::DeBruijn(q)) => {
-                                matches!(var, Var::Global(g) if frame_slot_of(frame, *g) == Some(q))
-                            }
-                            _ => false,
-                        })
-                    })
+                    && bindings
+                        .iter()
+                        .all(|(key, var)| recv.named_field(kb, key).is_some_and(|arg| names_parameter(&arg.head(kb), *var, frame)))
             })
-    })?;
-    let member = kb.canonical_sym(*functor);
-    let dispatch = Dispatch::of(syms, head, member, pos_args.len());
-    Some(Lowered::Condition {
-        k,
-        spec: head,
-        member,
-        dispatch,
-    })
+    });
+    if let Some(k) = k {
+        return Some(Lowered::Condition {
+            k,
+            spec: head,
+            member,
+            dispatch,
+        });
+    }
+    // 077 S4 step 5 — `SortDomain`'s `fill` or `check` at a type that holds a parameter: read
+    // where the provider of that type is put together from the block's conditions, and left to
+    // the routing's bracket check where a part of it has none.
+    if dispatch == Dispatch::Member || syms.sort_domain != Some(head) || !spec_reaches(kb, head, owner) {
+        return None;
+    }
+    let carrier = *sort_carrier(kb, head).type_vars.first()?;
+    let at = recv.named_field(kb, kb.local_name_of(carrier))?.to_value();
+    let at = crate::kb::node_occurrence::value_to_term(kb, &at).ok()?;
+    if !term_mentions_var(kb, at) {
+        return None;
+    }
+    // Built once with each parameter standing for its own provider: `Some` says the real one,
+    // over the clause's dictionary, builds ([`lower_node`]).
+    provider_over_conditions(kb, block, syms, frame, at, &mut |kb, _, v| kb.alloc(Term::Var(v)))?;
+    Some(Lowered::Over { at, dispatch })
+}
+
+/// Does a bracket's argument, by its head, name the provider's parameter `var`: the parameter's
+/// canonical variable itself, or the slot of the clause's `frame` that holds it — a clause whose
+/// typed column names the parameter (`?x: Box[T]`) holds it at a slot of its frame
+/// (`sort_param_slots`), and its bracket names the slot.
+fn names_parameter(arg: &ViewHead, var: Var, frame: &[VarId]) -> bool {
+    match *arg {
+        ViewHead::Var(v) if v == var => true,
+        ViewHead::Var(Var::DeBruijn(q)) => matches!(var, Var::Global(g) if frame_slot_of(frame, g) == Some(q)),
+        _ => false,
+    }
+}
+
+/// 077 S4 step 5 — the `SortDomain` provider of the type `at`, put together in a clause of `block`
+/// as a citation's at a concrete type is built ([`domain_dictionary_over`]): its head's chain
+/// slots, then the provider of each argument its domain reads. The provider of a PARAMETER of the
+/// block's provider is what `slot` gives for the block's `SortDomain` condition at it — its index
+/// among the conditions, and the variable as the type writes it; the provider of a part with no
+/// variable is built here, at load ([`ground_part_dictionary`]).
+///
+/// `None` where the clause has no provider for a part: a variable no `SortDomain` condition of the
+/// block is at — a parameter the provision takes no condition at, or a variable of the clause's
+/// own (`List[T = ?t]`) — or a part no domain is built for. The goal is then the routing's to
+/// refuse (`refuse_unread_brackets`).
+fn provider_over_conditions(
+    kb: &mut KnowledgeBase,
+    block: &Block,
+    syms: &BlockSyms,
+    frame: &[VarId],
+    at: TermId,
+    slot: &mut dyn FnMut(&mut KnowledgeBase, usize, Var) -> TermId,
+) -> Option<TermId> {
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    let projection = ProjectionSyms::resolve(kb)?;
+    domain_dictionary_over(
+        kb,
+        &projection,
+        spec,
+        at,
+        &mut |kb, v| {
+            let k = block.conditions.iter().position(|c| {
+                c.spec.is_some()
+                    && c.spec == syms.sort_domain
+                    && matches!(c.bindings.as_deref(), Some([(_, var)]) if names_parameter(&ViewHead::Var(v), *var, frame))
+            })?;
+            Some(slot(kb, k, v))
+        },
+        &mut |kb, ty| ground_part_dictionary(kb, &projection, spec, ty),
+    )
 }
 
 /// The first node under `nodes`, at any depth, a clause of `block` reads through its dictionary.
 fn first_lowered(
-    kb: &KnowledgeBase,
+    kb: &mut KnowledgeBase,
     nodes: &[Rc<NodeOccurrence>],
     block: &Block,
     syms: &BlockSyms,
@@ -394,7 +531,7 @@ struct LowerCx<'a> {
 /// `node` with every goal under it a clause of `block` reads through its dictionary rewritten
 /// so ([`Lowered`]), at any depth — a goal under `not` or a disjunction runs where the clause's
 /// read has bound the dictionary.
-fn lower_node(kb: &KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -> Rc<NodeOccurrence> {
+fn lower_node(kb: &mut KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -> Rc<NodeOccurrence> {
     let Some(expr) = node.as_expr() else {
         return Rc::clone(node);
     };
@@ -406,6 +543,28 @@ fn lower_node(kb: &KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -> Rc
         let synthesized = |e: Expr| NodeOccurrence::synthesized_expr(e, Rc::clone(node), cx.pass, node.owner);
         let own = || at(Expr::Var(Var::DeBruijn(cx.self_index)));
         let (dictionary, spec, member, dispatch) = match lowered {
+            Lowered::Over { at: ty, dispatch } => {
+                // Each parameter's provider is the slot of the clause's dictionary its condition
+                // holds, `__domain_sub(?self, sub_offset + k)`: a term, as the provider it is a
+                // part of is, opened with the clause.
+                let provider = provider_over_conditions(kb, cx.block, cx.syms, cx.frame, ty, &mut |kb, k, _| {
+                    let own = kb.alloc(Term::Var(Var::DeBruijn(cx.self_index)));
+                    let index = kb.alloc(Term::Const(Literal::Int((cx.block.sub_offset + k) as i64)));
+                    kb.alloc(Term::Fn {
+                        functor: cx.syms.sub,
+                        pos_args: SmallVec::from_slice(&[own, index]),
+                        named_args: SmallVec::new(),
+                    })
+                })
+                .expect("the provider built with a stand-in for each parameter when the goal was read");
+                let spec = cx.syms.sort_domain.expect("an `Over` goal is `SortDomain`'s");
+                let member = match dispatch {
+                    Dispatch::Check => cx.syms.check_member,
+                    _ => cx.syms.fill_member,
+                }
+                .expect("an `Over` goal is `fill` or `check`");
+                (at(Expr::Spliced(Value::term(provider))), spec, member, dispatch)
+            }
             Lowered::Condition { k, spec, member, dispatch } => {
                 let slot = synthesized(Expr::Apply {
                     recv_type: None,
@@ -551,6 +710,17 @@ fn lower_clause(
 /// later load adds to a sort's own rule is laid out with the rest; a clause a sealed load typed,
 /// or a refused load asserted, is not refused again. AFTER the routing, the last pass that adds a
 /// read to a clause.
+///
+/// A DOMAIN'S RELATIONS ARE RULE MEMBERS TOO (077 S4 step 5, `KnowledgeBase::file_domain_members`):
+/// a sort's `fill`, the waiting clause of its `check`, and the cases that clause stands in front
+/// of, filed under a name of their own and said to be `check`. So a `SortDomain` block
+/// whose rule calls a typed rule of its sort is handed the condition's part at that rule's
+/// column, as the block of any other spec is (`docs/design/077-s4-plan.md` §10.3), and one that
+/// writes no condition is refused here, naming the line to write, where it loaded and answered
+/// nothing. ONE FAULT, ONE REFUSAL: a case copied from a `fill` clause
+/// (`fill_derive::derive_written_check`) reads what that clause reads, and the waiting clause
+/// reads nothing but what its cases read, so neither is refused — the clause the program wrote
+/// is.
 pub(super) fn route_member_reads(kb: &mut KnowledgeBase) -> Vec<(TypeError, Option<crate::span::SourceId>)> {
     let mut refused = Vec::new();
     let Some(fd) = find_dictionary_symbol(kb) else {
@@ -559,19 +729,35 @@ pub(super) fn route_member_reads(kb: &mut KnowledgeBase) -> Vec<(TypeError, Opti
     let sort_domain = kb
         .try_resolve_symbol(SORT_DOMAIN_SPEC)
         .map(|s| kb.canonical_sort_sym(s));
+    // `SortDomain`'s `fill` and `check`, as a member's key holds them.
+    let domain_members = kb
+        .sort_domain_member_syms()
+        .map(|(_, fill, check)| (kb.canonical_sym(fill), kb.canonical_sym(check)));
     let mut members: Vec<((Decl, Symbol, Symbol), crate::kb::RuleMember)> =
         kb.rule_members.iter().map(|(key, filed)| (*key, *filed)).collect();
     members.sort_by_key(|((provider, spec, member), _)| (provider.sym().to_bits(), spec.to_bits(), member.to_bits()));
     for (key, filed) in members {
         let (provider, spec, member) = (key.0.sym(), key.1, key.2);
-        let block = filed.written_in == crate::kb::WrittenIn::Block;
+        let block = filed.written_in.is_block();
+        let of_a_domain = domain_members.filter(|_| Some(spec) == sort_domain);
+        // The waiting clause of a domain's `check`: refused through its cases.
+        let waiting = of_a_domain.is_some_and(|(_, check)| member == check);
+        // The cases are filed under a name of their own (`KnowledgeBase::sort_domain_cases_key`),
+        // and answer `check`.
+        let member = match of_a_domain {
+            Some((fill, check)) if member != fill => check,
+            _ => member,
+        };
         // The provision's `SortDomain` conditions, by the type each is at, laid out where a read
         // first asks for one.
         let mut conditions: Option<Result<Vec<(Value, usize)>, String>> = None;
         let mut reads: Vec<MemberRead> = Vec::new();
         let qn = kb.qualified_name_of(filed.relation).to_string();
         for rid in kb.rule_ids_by_qn(&qn) {
-            let judged = !rule_body_is_typed_once(kb, rid) && !kb.is_clause_of_a_refused_load(rid);
+            let judged = !waiting
+                && !rule_body_is_typed_once(kb, rid)
+                && !kb.is_clause_of_a_refused_load(rid)
+                && kb.written_check_copy_of(rid).is_none();
             let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
             for read in clause_requirement_reads(kb, fd, &body) {
                 let domain_read = match domain_param_read_slot(kb, &read) {
@@ -882,6 +1068,23 @@ pub(crate) fn rule_member_spec(kb: &KnowledgeBase, rule: Symbol) -> Option<Symbo
     }
     let owner = impl_parent_sort_of_op(kb, rule)?;
     (sort_may_be_provided(kb, owner) && sort_is_parametric(kb, owner)).then(|| kb.canonical_sort_sym(owner))
+}
+
+/// 077 S4 step 5 — does a clause of `relation` hold a goal of a spec's rule member that no typer
+/// pass has read: one still written with its bracket (`SortDomain[T = Colour].fill(?c)`), which
+/// [`lower_concrete_member_goals`] and [`lower_block_condition_goals`] replace? Asked by the
+/// search of a domain's relation that no typer run has laid out (`resolve`'s
+/// `lower_apply_domain`): such a goal is one of the spec's own rule, which has no clause, and
+/// would fail where the clause the load made for the sort's constructor should answer.
+pub(crate) fn holds_an_unread_member_goal(kb: &KnowledgeBase, relation: Symbol) -> bool {
+    kb.rules_by_functor_iter(relation).any(|rid| {
+        goal_sites(kb, rid).iter().any(|site| {
+            matches!(
+                site.as_expr(),
+                Some(Expr::Apply { functor, recv_type: Some(_), .. }) if rule_member_spec(kb, *functor).is_some()
+            )
+        })
+    })
 }
 
 /// Does a requirement of `spec` reach the members of `owner`: is `owner` the spec, or a spec it
@@ -1245,6 +1448,15 @@ pub(super) fn is_own_sort_parameter(kb: &mut KnowledgeBase, rid: RuleId, var: cr
 /// A rule-member goal whose bracket names no variable, read by [`lower_concrete_member_goals`]:
 /// the bracket's spec, which reaches the member's ([`spec_reaches`]), the member, and the bracket.
 /// `None` for any other node.
+///
+/// 077 S4 step 5 — `SortDomain` AT A TYPE THAT LEAVES A PARAMETER UNWRITTEN IS READ TOO
+/// (`SortDomain[T = Duo[A = Bool]]`, `Duo`'s `B` unwritten): its provider is built at load with
+/// the unwritten mark there (`sort_domain_route`), which a `fill` reads as a type not fixed yet
+/// and a value given there holds at (`resolve`'s `domain_evidence`, 077 S3.5e). It is the goal
+/// the load writes for a field of such a type (`fill_derive`'s `emit_fill_clauses`), which until
+/// this step handed the type itself and left the provider to be built at each call; a program's
+/// own goal there was refused as a bracket nothing reads, a limit of the build and no decision.
+/// Another spec's bracket there stays unread: no provision is chosen at a type not written.
 pub(super) fn concrete_member_goal(
     kb: &mut KnowledgeBase,
     node: &NodeOccurrence,
@@ -1264,7 +1476,14 @@ pub(super) fn concrete_member_goal(
     }
     let owner = rule_member_spec(kb, *functor)?;
     let spec = kb.canonical_sort_sym(recv.head(kb).functor_sym()?);
-    if !spec_reaches(kb, spec, owner) || !instance_is_concrete(kb, recv) {
+    if !spec_reaches(kb, spec, owner) {
+        return None;
+    }
+    let of_sort_domain = kb
+        .sort_domain_member_syms()
+        .is_some_and(|(sort_domain, _, _)| kb.canonical_sort_sym(sort_domain) == spec);
+    let read = instance_is_concrete(kb, recv) || (of_sort_domain && instance_names_no_variable(kb, recv));
+    if !read {
         return None;
     }
     Some((spec, kb.canonical_sym(*functor), recv.clone()))

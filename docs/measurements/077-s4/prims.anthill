@@ -1,0 +1,17 @@
+-- What the domain of a primitive type answers on the build of 2026-12-21, before stage S4.
+namespace s4prim
+  import anthill.prelude.{Int64, Bool, String, List, Error}
+  import anthill.reflect.{SortDomain}
+
+  rule anyInt(?x: Int64) :- true
+  rule anyBool(?x: Bool) :- true
+  rule anyStr(?x: String) :- true
+  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+  rule fillBool(?x) :- SortDomain[T = Bool].fill(?x)
+  rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
+  rule chkBool(?x) :- SortDomain[T = Bool].check(?x)
+  rule boolList(?l: List[T = Bool]) :- true
+  rule intList(?l: List[T = Int64]) :- true
+  rule lateGood(?x) :- fillInt(?x), ?x <=> 3
+  rule lateBad(?x) :- fillInt(?x), ?x <=> "a"
+end

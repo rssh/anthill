@@ -1,0 +1,46 @@
+-- Proposal 077 stage S4, question 9 (docs/design/077-s4-plan.md, section 6): A KNOWN VARIABLE AND
+-- AN UNKNOWN ONE. A type variable in the bracket of a `SortDomain` goal is KNOWN when the clause
+-- has its `SortDomain`: here the condition `:- SortDomain[E]` of the provision. Which type `E` is,
+-- is not known in the provision: it answers at `Bool` and at `Colour`.
+--
+-- MEASURED 2026-12-24, rustland/target/077-s4-anthill-q6 (the tree of stage S4 with step 3 in it,
+-- optimized). `anthill check` passes, and `anthill query -p <this file> -i 's5n.*' '<goal>'` gives
+--
+--   anyC(?p)     2 answers: withcond(first: true), withcond(first: false)
+--   anyK(?p)     2 answers: withcond(first: red), withcond(first: green)
+--
+-- TWO VARIANTS, EACH REFUSED AT LOAD (measured the same day):
+--
+-- 1. The same block with the condition left out,
+--      provides SortDomain[WithCond[E]] where
+--        rule fill(withcond(?x)) :- SortDomain[E].fill(?x)
+--      end
+--    is refused at the goal: "a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule
+--    body is not read … a parameter's `SortDomain` is read in its sort's `SortDomain` block,
+--    through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B]
+--    where …` — or, written without the bracket, through a requirement the clause states
+--    (`:- SortDomain[T = A]`)".
+--
+-- 2. A variable of a rule body, which no condition names,
+--      rule sameElems(?a, ?b) :- SortDomain[List[?t]].check(?a), SortDomain[List[?t]].check(?b)
+--    is refused at both goals: "a sort's type bracket on `anthill.reflect.SortDomain.check` in a
+--    rule body is not read".
+namespace s5n
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort WithCond[E]
+    entity withcond(first: E)
+    provides SortDomain[WithCond[E]] :- SortDomain[E] where
+      rule fill(withcond(?x)) :- SortDomain[E].fill(?x)
+    end
+  end
+
+  rule anyC(?p: WithCond[Bool]) :- true
+  rule anyK(?p: WithCond[Colour]) :- true
+end

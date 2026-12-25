@@ -1,0 +1,16 @@
+namespace pc
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort WBox
+    entity wbox(v: Colour)
+    provides SortDomain[WBox]
+    where
+      rule fill(wbox(?x)) :- SortDomain[Colour].fill(?x)
+      rule checkCase(wbox(red)) :- true
+    end
+  end
+  rule anyW(?b: WBox) :- true
+end

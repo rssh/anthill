@@ -1,0 +1,19 @@
+-- The time of a search that gives a `Bool` many times (proposal 077 stage S4, step 2).
+-- `bits` has sixteen typed columns, so it has 2^16 = 65 536 answers, `true` first at each
+-- column. `last` pulls them all: the one that `allFalse` holds of is the last.
+namespace s4time
+  import anthill.prelude.{Bool}
+
+  rule bits(?a: Bool, ?b: Bool, ?c: Bool, ?d: Bool, ?e: Bool, ?f: Bool, ?g: Bool, ?h: Bool,
+            ?i: Bool, ?j: Bool, ?k: Bool, ?l: Bool, ?m: Bool, ?n: Bool, ?o: Bool, ?p: Bool) :- true
+
+  fact allFalse(false, false, false, false, false, false, false, false,
+                false, false, false, false, false, false, false, false)
+
+  rule last(1) :- bits(?a, ?b, ?c, ?d, ?e, ?f, ?g, ?h, ?i, ?j, ?k, ?l, ?m, ?n, ?o, ?p),
+                  allFalse(?a, ?b, ?c, ?d, ?e, ?f, ?g, ?h, ?i, ?j, ?k, ?l, ?m, ?n, ?o, ?p)
+
+  -- THE CONTROL OF THE MEASUREMENT: no typed column, so no `Bool` is given. It costs the load
+  -- of the library and of this file, and one answer.
+  rule none(1) :- true
+end

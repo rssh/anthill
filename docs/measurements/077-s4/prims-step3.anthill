@@ -1,0 +1,67 @@
+-- 077 stage S4, step 3: what the domains of `Int64`, `BigInt`, `Float` and `String` answer.
+-- Measured before the step (the load makes the four domains, each a kernel type test) and
+-- after it (each is written in the library, over a host test of its own): `run-step3.sh`.
+namespace s4p3
+  import anthill.prelude.{Int64, BigInt, Float, String, Bool, List, Option}
+  import anthill.prelude.Option.{some, none}
+  import anthill.reflect.{SortDomain}
+
+  sort K
+    entity k
+    entity kf(v: Int64)
+  end
+  sort Pt
+    entity pt(x: Int64, s: String)
+  end
+  sort Wrap
+    sort A = ?
+    rule el(?x: A) :- true
+  end
+
+  -- a typed column of a rule
+  rule anyInt(?x: Int64) :- true
+  rule anyBig(?x: BigInt) :- true
+  rule anyFloat(?x: Float) :- true
+  rule anyStr(?x: String) :- true
+
+  -- the two members, by name
+  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+  rule fillBig(?x) :- SortDomain[T = BigInt].fill(?x)
+  rule fillFloat(?x) :- SortDomain[T = Float].fill(?x)
+  rule fillStr(?x) :- SortDomain[T = String].fill(?x)
+  rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
+  rule chkBig(?x) :- SortDomain[T = BigInt].check(?x)
+  rule chkFloat(?x) :- SortDomain[T = Float].check(?x)
+  rule chkStr(?x) :- SortDomain[T = String].check(?x)
+
+  -- a value that comes after the test
+  rule lateInt(?x) :- fillInt(?x), ?x <=> 3
+  rule lateIntBad(?x) :- fillInt(?x), ?x <=> "a"
+  rule lateStr(?x) :- fillStr(?x), ?x <=> "a"
+  rule lateStrBad(?x) :- fillStr(?x), ?x <=> 3
+  rule lateBig(?x) :- fillBig(?x), ?x <=> 3n
+  rule lateBigBad(?x) :- fillBig(?x), ?x <=> 3
+  rule lateFloat(?x) :- fillFloat(?x), ?x <=> 3.5
+  rule lateFloatBad(?x) :- fillFloat(?x), ?x <=> 3
+  rule lateChkInt(?x) :- chkInt(?x), ?x <=> 3
+  -- `rule lateChkIntBad(?x) :- chkInt(?x), ?x <=> "a"` is refused at load, before and after the
+  -- step: "type mismatch in chkInt._1 (rule-column): expected Int64, got String". A written
+  -- `check` gives the column of `chkInt` its type.
+
+  -- a primitive type inside another type
+  rule intList(?l: List[T = Int64]) :- true
+  rule strOpt(?o: Option[T = String]) :- true
+  rule anyPt(?p: Pt) :- true
+  rule anyK(?v: K) :- true
+  rule chkList(?l) :- SortDomain[T = List[T = Int64]].check(?l)
+  rule chkPt(?p) :- SortDomain[T = Pt].check(?p)
+
+  -- a primitive type at a type parameter
+  rule elInt(?x) :- Wrap[A = Int64].el(?x)
+  rule elStr(?x) :- Wrap[A = String].el(?x)
+
+  -- under `not`
+  rule notIntA(1) :- not(fillInt("a"))
+  rule notInt3(1) :- not(fillInt(3))
+  rule notChkA(1) :- not(chkInt("a"))
+end

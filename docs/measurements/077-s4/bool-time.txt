@@ -1,0 +1,5 @@
+# seconds of 'anthill query', five runs each; both builds: anthill-core at opt-level 2 (the test run's build)
+none(?n)   before step 2   0.87 0.86 0.65 0.58 0.58 
+none(?n)   after step 2    0.59 0.58 0.59 0.60 0.60 
+last(?n)   before step 2   1.41 1.41 1.40 1.38 1.40 
+last(?n)   after step 2    1.42 1.43 1.40 1.44 1.41 

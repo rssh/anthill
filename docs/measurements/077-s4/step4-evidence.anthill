@@ -1,0 +1,44 @@
+-- Proposal 077 stage S4, step 4 (docs/design/077-s4-plan.md, section 9): WHAT A `fill` THAT THE
+-- LOAD MAKES FROM A SORT'S CONSTRUCTORS HANDS FOR EACH FIELD: a provider, or the field's type.
+--
+--   anthill query -p docs/measurements/077-s4/step4-evidence.anthill --mode functor 's4e.Box.__fill'
+--   (and `s4e.Pair.__fill`, `s4e.Chain.__fill`, `s4e.Outer.__fill`, `s4e.Box.__checkCase`,
+--   `s4e.WBox.fill#SortDomain`, `s4e.anyBox`)
+namespace s4e
+  import anthill.prelude.{Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  -- a field at a type with no parameter of the sort in it
+  sort Box
+    entity box(value: Int64)
+  end
+  -- one field at the sort's parameter, one at a closed type
+  sort Pair[A]
+    entity pair(a: A, b: Colour)
+  end
+  -- the sort's own type, and the sort has no parameter
+  sort Chain
+    entity stop
+    entity link(c: Colour, rest: Chain)
+  end
+  -- a field at another sort applied to this sort's parameter
+  sort Outer[A]
+    entity outer(inner: Pair[A = A], many: List[T = Colour])
+  end
+
+  -- THE CONTROL: the same sort as `Box`, its domain written in a block
+  sort WBox
+    entity wbox(value: Int64)
+    provides SortDomain[T = WBox] where
+      rule fill(wbox(value: ?v)) :- SortDomain[T = Int64].fill(?v)
+    end
+  end
+
+  rule anyBox(?b: Box) :- true
+  rule anyChain(?c: Chain) :- true
+  rule anyWBox(?b: WBox) :- true
+end

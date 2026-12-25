@@ -466,7 +466,7 @@ fn a_rule_for_every_type_cited_at_a_marker_takes_what_the_typer_knows() {
 }
 
 /// A MARKER GIVEN AN OPERATION IN A LATER LOAD IS REFUSED, as a sort with no constructors is
-/// (`fill_derive::refuse_outer_type_tests_given_an_operation`): the test was derived where its
+/// (`fill_derive::refuse_no_constructor_domains_given_an_operation`): the test was derived where its
 /// chain declared no operation, and with one its values are no longer only those of the sorts that
 /// require it. `Function` declares `apply` in its own load, and keeps its test. Since 077 S3b.6b++
 /// the marker is checked only at load, and the refusal says so.

@@ -1,0 +1,11 @@
+-- A PROGRAM writes the domain of a primitive type, in an entry at the type's address.
+namespace anthill.prelude.Bool
+  import anthill.reflect.{SortDomain}
+  provides SortDomain[T = anthill.prelude.Bool] where
+    rule fill(true) :- true
+  end
+end
+namespace s4pp
+  import anthill.prelude.{Bool}
+  rule anyBool(?x: Bool) :- true
+end

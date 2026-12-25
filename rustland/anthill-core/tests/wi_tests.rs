@@ -2861,6 +2861,16 @@ mod wi_v69ps_s3b6pp_provider_chains_test;
 mod wi_v69ps_s3b6pp_typer_only_test;
 #[path = "include/wi_v69ps_s3b6c_function_keys_test.rs"]
 mod wi_v69ps_s3b6c_function_keys_test;
+#[path = "include/wi_v69ps_s4_primitive_domains_test.rs"]
+mod wi_v69ps_s4_primitive_domains_test;
+#[path = "include/wi_v69ps_s4_goal_over_parameter_test.rs"]
+mod wi_v69ps_s4_goal_over_parameter_test;
+#[path = "include/wi_v69ps_s4_one_table_test.rs"]
+mod wi_v69ps_s4_one_table_test;
+#[path = "include/wi_v69ps_s4_step6_every_fill_alike_test.rs"]
+mod wi_v69ps_s4_step6_every_fill_alike_test;
+#[path = "include/wi_v69ps_s4_step6_no_table_test.rs"]
+mod wi_v69ps_s4_step6_no_table_test;
 #[path = "include/wi_dapcn_s35c_law_matched_one_way_test.rs"]
 mod wi_dapcn_s35c_law_matched_one_way_test;
 #[path = "include/wi_dapcn_s35c_query_typed_as_clause_test.rs"]

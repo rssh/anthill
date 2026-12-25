@@ -1,0 +1,206 @@
+box.anthill  (check)
+    loads
+box.anthill  qColour(?n)
+      ?n = 4
+    1 solution(s)
+box.anthill  qOne(?n)
+      ?n = 2
+    1 solution(s)
+box.anthill  qBoxOne(?n)
+      ?n = 3
+    1 solution(s)
+box.anthill  colBC(?x)
+      ?x = nobox
+      ?x = box(v: red)
+      ?x = box(v: green)
+      ?x = box(v: blue)
+    4 solution(s)
+box.anthill  chk(nobox)
+      true
+    1 solution(s)
+box.anthill  chk(box(v: red))
+      true
+    1 solution(s)
+box-narrow.anthill  (check)
+    loads
+box-narrow.anthill  qColour(?n)
+      ?n = 3
+    1 solution(s)
+box-narrow.anthill  qOne(?n)
+      ?n = 1
+    1 solution(s)
+box-narrow.anthill  qBoxOne(?n)
+      ?n = 1
+    1 solution(s)
+box-narrow.anthill  colBC(?x)
+      ?x = box(v: red)
+      ?x = box(v: green)
+      ?x = box(v: blue)
+    3 solution(s)
+box-narrow.anthill  chk(nobox)
+      no solutions
+box-narrow.anthill  chk(box(v: red))
+      true
+    1 solution(s)
+box-derived.anthill  (check)
+    loads
+box-derived.anthill  qColour(?n)
+      ?n = 4
+    1 solution(s)
+box-derived.anthill  qOne(?n)
+      ?n = 2
+    1 solution(s)
+box-derived.anthill  qBoxOne(?n)
+      ?n = 3
+    1 solution(s)
+box-derived.anthill  colBC(?x)
+      ?x = nobox
+      ?x = box(v: red)
+      ?x = box(v: green)
+      ?x = box(v: blue)
+    4 solution(s)
+box-derived.anthill  chk(nobox)
+      true
+    1 solution(s)
+box-derived.anthill  chk(box(v: red))
+      true
+    1 solution(s)
+prims.anthill  (check)
+    loads
+prims.anthill  anyInt(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), domain(?_, Int64)
+    1 solution(s), 1 conditional (residual goals undischarged)
+prims.anthill  anyInt(3)
+      true
+    1 solution(s)
+prims.anthill  anyBool(?x)
+      ?x = true
+      ?x = false
+    2 solution(s)
+prims.anthill  anyStr(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, String), domain(?_, String)
+    1 solution(s), 1 conditional (residual goals undischarged)
+prims.anthill  fillInt(?x)
+      ?x = ?_
+        residual: domain(?_, Int64)
+    1 solution(s), 1 conditional (residual goals undischarged)
+prims.anthill  fillInt(3)
+      true
+    1 solution(s)
+prims.anthill  fillInt("a")
+      no solutions
+prims.anthill  fillBool(?x)
+      ?x = true
+      ?x = false
+    2 solution(s)
+prims.anthill  chkInt(3)
+      true
+    1 solution(s)
+prims.anthill  chkInt("a")
+    error: --pattern: 1:1: type mismatch in chkInt._1 (rule-column): expected Int64, got String
+prims.anthill  chkInt(?x)
+      ?x = ?_
+        residual: domain(?_, Int64)
+    1 solution(s), 1 conditional (residual goals undischarged)
+prims.anthill  chkBool(true)
+      true
+    1 solution(s)
+prims.anthill  chkBool(3)
+    error: --pattern: 1:1: type mismatch in chkBool._1 (rule-column): expected Bool, got Int64
+prims.anthill  boolList(?l)
+      ?l = nil
+      ?l = [true]
+      ?l = [false]
+      ?l = [true, true]
+      ?l = [false, true]
+      ?l = [true, false]
+      ?l = [false, false]
+      ?l = [true, true, true]
+      ?l = [false, true, true]
+      ?l = [true, false, true]
+      ?l = [false, false, true]
+      ?l = [true, true, false]
+    12 solution(s) shown — more exist, raise --max-results
+prims.anthill  intList(?l)
+      ?l = nil
+      ?l = [?_]
+        residual: __domain_guard([?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_]
+        residual: domain(?_, Int64), __domain_guard([?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_]
+        residual: domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_, ?_]
+        residual: domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_, ?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_, ?_, ?_]
+        residual: domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_, ?_, ?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_, ?_, ?_, ?_]
+        residual: domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_, ?_, ?_, ?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_, ?_, ?_, ?_, ?_]
+        residual: domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_, ?_, ?_, ?_, ?_, ?_], List[T = Int64]), domain(?_, Int64)
+      ?l = [?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_]
+prims.anthill  lateGood(?x)
+      ?x = 3
+    1 solution(s)
+prims.anthill  lateBad(?x)
+      no solutions
+prim-by-program.anthill  (check)
+    error: docs/measurements/077-s4/prim-by-program.anthill:4:49: a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)
+prim-by-program.anthill  anyBool(?x)
+    error: docs/measurements/077-s4/prim-by-program.anthill:4:49: a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)
+both-members.anthill  (check)
+    loads
+both-members.anthill  colH(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Hue), nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+both-members.anthill  colH(hr)
+      true
+    1 solution(s)
+both-members.anthill  colH(hg)
+      no solutions
+both-members.anthill  fillH(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+both-members.anthill  fillH(hr)
+      true
+    1 solution(s)
+both-members.anthill  fillH(hg)
+      no solutions
+both-members.anthill  chkH(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+both-members.anthill  chkH(hr)
+      true
+    1 solution(s)
+both-members.anthill  late(?x)
+      ?x = hr
+    1 solution(s)
+both-members.anthill  lateBad(?x)
+      no solutions
+host-test-as-goal.anthill  (check)
+    loads
+host-test-as-goal.anthill  colH(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Hue), nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+host-test-as-goal.anthill  colH(hr)
+      true
+    1 solution(s)
+host-test-as-goal.anthill  fillH(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+host-test-as-goal.anthill  fillH(hg)
+      true
+    1 solution(s)
+host-test-as-goal.anthill  fillH(3)
+      no solutions
+host-test-as-goal.anthill  late(?x)
+      ?x = hr
+    1 solution(s)
+host-test-as-goal.anthill  lateLit(?x)
+      no solutions

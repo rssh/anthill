@@ -1,0 +1,78 @@
+plain  anyBool(?x)
+      ?x = true
+      ?x = false
+    2 solution(s)
+plain  chkBool(false)
+      true
+    1 solution(s)
+plain  boolList(?l)
+      ?l = nil
+      ?l = [true]
+      ?l = [false]
+      ?l = [true, true]
+      ?l = [false, true]
+      ?l = [true, false]
+    6 solution(s) shown — more exist, raise --max-results
+narrow  anyBool(?x)
+      ?x = true
+    1 solution(s)
+narrow  fillBool(?x)
+      ?x = true
+    1 solution(s)
+narrow  chkBool(true)
+      true
+    1 solution(s)
+narrow  chkBool(false)
+      no solutions
+narrow  boolList(?l)
+      ?l = nil
+      ?l = [true]
+      ?l = [true, true]
+      ?l = [true, true, true]
+      ?l = [true, true, true, true]
+      ?l = [true, true, true, true, true]
+    6 solution(s) shown — more exist, raise --max-results
+swapped  anyBool(?x)
+      ?x = false
+      ?x = true
+    2 solution(s)
+swapped  boolList(?l)
+      ?l = nil
+      ?l = [false]
+      ?l = [true]
+      ?l = [false, false]
+      ?l = [true, false]
+      ?l = [false, true]
+    6 solution(s) shown — more exist, raise --max-results
+none  anyBool(?x)
+    error: docs/measurements/077-s4/prims.anthill:10:24: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+    error: docs/measurements/077-s4/prims.anthill:12:23: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+none  anyBool(true)
+    error: docs/measurements/077-s4/prims.anthill:10:24: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+    error: docs/measurements/077-s4/prims.anthill:12:23: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+none  anyBool(3)
+    error: docs/measurements/077-s4/prims.anthill:10:24: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+    error: docs/measurements/077-s4/prims.anthill:12:23: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+none  boolList(?l)
+    error: docs/measurements/077-s4/prims.anthill:10:24: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+    error: docs/measurements/077-s4/prims.anthill:12:23: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bool]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Bool]` (`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, in a `provides SortDomain[T = Bool] where … end` block (the standard library's `Bool` writes one), and `anthill.prelude.Bool` writes none here)
+int  anyInt(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+int  anyInt(7)
+      true
+    1 solution(s)
+int  anyInt(3)
+      no solutions
+int  fillInt(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+int  chkInt(7)
+      true
+    1 solution(s)
+int  chkInt(3)
+      no solutions
+int  lateGood(?x)
+      no solutions

@@ -1,0 +1,104 @@
+//! TEMPORARY PROBE (077 S4 step 6): a sort DECLARED TWICE in one load, each declaration with a
+//! `SortDomain` block whose clause is refused; and a sort whose field type holds a value, with a
+//! `SortDomain` block whose clause is admitted. What is left of each block's rules?
+mod common;
+
+use anthill_core::kb::load::LoadOptions;
+use common::{load_in_a_later_call, load_outcome, rendered_load_errors, shown_pattern_rows};
+
+const TWICE: &str = r#"
+namespace s6d
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Box
+    sort T = ?
+    entity box(v: T)
+    provides SortDomain[Box[Colour]] where
+      rule fill(box(red)) :- true
+    end
+  end
+
+  sort Box
+    sort T = ?
+    entity box2(v: T)
+    provides SortDomain[Box[Colour]] where
+      rule fill(box2(green)) :- true
+    end
+  end
+end
+"#;
+
+const A_COLUMN: &str = r#"
+namespace s6dq
+  rule anyBox(?b: s6d.Box[s6d.Colour]) :- true
+end
+"#;
+
+const VALUE_IN_A_TYPE: &str = r#"
+namespace s6v
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Foo
+    sort T = ?
+    sort N = ?
+    entity foo(v: T)
+  end
+
+  sort Holder
+    entity holder(f: Foo[T = Colour, N = 3], c: Colour)
+    provides SortDomain[Holder] where
+      rule fill(holder(foo(red), red)) :- true
+    end
+  end
+end
+"#;
+
+#[test]
+fn t1_declared_twice_each_with_a_refused_block() {
+    let (mut kb, errs) = load_outcome(TWICE).kb_and_errors();
+    let errs = rendered_load_errors(errs);
+    println!("PROBE t1 errors ({}):", errs.len());
+    for e in &errs {
+        println!("PROBE t1   {}", e.replace('\n', " | "));
+    }
+    let block_fill = kb.try_resolve_symbol("s6d.Box.fill#SortDomain");
+    println!(
+        "PROBE t1 the block's `fill`: named = {}, rules left = {}",
+        block_fill.is_some(),
+        block_fill.map(|s| kb.rules_by_functor(s).len()).unwrap_or(0)
+    );
+    let sort = kb.try_resolve_symbol("s6d.Box").expect("declared");
+    println!("PROBE t1 Box has a domain = {}, why not = {:?}", kb.has_sort_domain(sort), kb.sort_domain_decline_reason(sort));
+    let later = load_in_a_later_call(&mut kb, A_COLUMN, LoadOptions::default())
+        .map(|_| Vec::new())
+        .unwrap_or_else(rendered_load_errors);
+    println!("PROBE t1 the later load's errors: {later:#?}");
+    if later.is_empty() {
+        println!("PROBE t1 anyBox = {:?}", shown_pattern_rows(&mut kb, "s6dq.anyBox(?b)"));
+    }
+}
+
+#[test]
+fn t2_a_field_whose_type_holds_a_value() {
+    let (kb, errs) = load_outcome(VALUE_IN_A_TYPE).kb_and_errors();
+    let errs = rendered_load_errors(errs);
+    println!("PROBE t2 errors ({}): {errs:#?}", errs.len());
+    let block_fill = kb.try_resolve_symbol("s6v.Holder.fill#SortDomain");
+    println!(
+        "PROBE t2 the block's `fill`: named = {}, rules left = {}",
+        block_fill.is_some(),
+        block_fill.map(|s| kb.rules_by_functor(s).len()).unwrap_or(0)
+    );
+    let sort = kb.try_resolve_symbol("s6v.Holder").expect("declared");
+    println!("PROBE t2 Holder has a domain = {}, why not = {:?}", kb.has_sort_domain(sort), kb.sort_domain_decline_reason(sort));
+}

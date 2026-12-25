@@ -512,7 +512,7 @@ pub(super) fn chain_declares_an_operation(kb: &KnowledgeBase, sort: Symbol) -> b
 /// which the domain leaves out.
 ///
 /// Read where a sort with no constructors is given its domain
-/// (`fill_derive::why_no_outer_type_test`), not by [`sort_class`], which reads `operation`s alone.
+/// (`fill_derive::why_no_domain_with_no_constructors`), not by [`sort_class`], which reads `operation`s alone.
 pub(crate) fn chain_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
     let declares = |s: Symbol| -> bool {
         let canon = kb.canonical_sort_sym(s);

@@ -1,0 +1,56 @@
+fillInt(3)              true 1 solution(s) 
+
+fillInt(3.5)            no solutions 
+
+fillInt("a")            no solutions 
+
+fillInt(true)           no solutions 
+
+fillInt(99999999999999999999999) error: --pattern: integer literal 99999999999999999999999 overflows Int64; write 99999999999999999999999n for a BigInt 
+
+fillBig(3)              no solutions 
+
+fillBig(99999999999999999999999) error: --pattern: integer literal 99999999999999999999999 overflows Int64; write 99999999999999999999999n for a BigInt 
+
+fillBig(3.5)            no solutions 
+
+fillFloat(3)            no solutions 
+
+fillFloat(3.5)          true 1 solution(s) 
+
+fillFloat("a")          no solutions 
+
+fillStr("a")            true 1 solution(s) 
+
+fillStr(3)              no solutions 
+
+anyBig(3)              error: --pattern: 1:1: type mismatch in anyBig._1 (rule-column): expected BigInt, got Int64 
+
+anyFloat(3)            error: --pattern: 1:1: type mismatch in anyFloat._1 (rule-column): expected Float, got Int64 
+
+anyInt(3.5)            error: --pattern: 1:1: type mismatch in anyInt._1 (rule-column): expected Int64, got Float 
+
+fillBig(3n)             true 1 solution(s) 
+
+fillInt(3n)             no solutions 
+
+fillFloat(3n)           no solutions 
+
+fillStr(3n)             no solutions 
+
+fillStr(true)           no solutions 
+
+fillBig(true)           no solutions 
+
+fillFloat(true)         no solutions 
+
+fillInt(k)              no solutions 
+
+fillBig(k)              no solutions 
+
+fillFloat(k)            no solutions 
+
+fillStr(k)              no solutions 
+
+fillInt(3)              true 1 solution(s) 
+

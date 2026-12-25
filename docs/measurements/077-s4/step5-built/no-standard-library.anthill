@@ -1,0 +1,14 @@
+namespace s5n
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Two
+    entity two(a: Colour, b: Colour)
+  end
+
+  rule anyC(?x: Colour) :- true
+  rule anyT(?x: Two) :- true
+  rule twoHolds(1) :- anyT(two(red, green))
+end

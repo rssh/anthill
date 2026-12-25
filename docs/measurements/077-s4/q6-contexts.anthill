@@ -1,0 +1,61 @@
+-- Proposal 077 stage S4, step 3, question 6 (docs/design/077-s4-plan.md, 8.10): a `fill` of one
+-- of the four types in places the 213 queries of run-step3.sh do not reach: under `not`, the same
+-- variable filled twice, through another variable, in alternatives, in a quantifier, and inside
+-- a value that comes later.
+--
+-- MEASURED 2026-12-24, two builds (anthill-core at opt-level 2), each with its own library:
+--   `rule fill(?x) :- check(?x)`      step 3 as first built
+--   `rule fill(?x) :- is_int64(?x)`   as it stands
+-- The 21 queries below answer the same on both. Six print another text for a waiting answer,
+-- `is_int64(?_)` (or `is_string(?_)`) where it was `nonvar(?_), check#SortDomain(?_)`.
+--
+--   anthill query -p docs/measurements/077-s4/q6-contexts.anthill -i 'q6p.*' '<query>'
+--
+--   nafOpen(?n)  nafLate(?x)  nafBound(?x)  twice(?x)  twiceBad(?x)  alias(?y)  aliasBad(?y)
+--   open(?n)  openCol(?n)  either(?x)  kLate(?v)  lLate(?l)  lPart(?t)  allInt(?n)  allIntBad(?n)
+--   allOpen(?y)  allOpenLate(?y)  someOpen(?y)  someInt(?n)  fillInt(?x)  anyK(?v)
+namespace q6p
+  import anthill.prelude.{Int64, String, Bool, List, Option}
+  import anthill.prelude.Option.{some, none}
+  import anthill.reflect.{SortDomain}
+
+  sort K
+    entity k
+    entity kf(v: Int64)
+  end
+
+  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+  rule fillStr(?x) :- SortDomain[T = String].fill(?x)
+  rule anyInt(?x: Int64) :- true
+  rule anyK(?v: K) :- true
+  rule intList(?l: List[T = Int64]) :- true
+
+  fact src(3)
+  fact src("a")
+
+  -- negation over a fill of a variable with no value, and of one that gets its value later
+  rule nafOpen(1) :- not fillInt(?x)
+  rule nafLate(?x) :- not fillInt(?x), src(?x)
+  rule nafBound(?x) :- src(?x), not fillInt(?x)
+  -- the same variable filled twice, and through an alias
+  rule twice(?x) :- fillInt(?x), fillInt(?x), ?x <=> 3
+  rule twiceBad(?x) :- fillInt(?x), fillStr(?x), ?x <=> 3
+  rule alias(?y) :- ?x <=> ?y, fillInt(?x), ?y <=> 3
+  rule aliasBad(?y) :- ?x <=> ?y, fillInt(?x), ?y <=> "a"
+  -- a fill nothing binds, under a rule that answers
+  rule open(1) :- fillInt(?x)
+  rule openCol(1) :- anyInt(?x)
+  -- alternatives
+  rule either(?x) :- (fillInt(?x) | fillStr(?x)), src(?x)
+  -- inside a constructed value, bound later
+  rule kLate(?v) :- anyK(?v), ?v <=> kf(v: 3)
+  rule lLate(?l) :- intList(?l), ?l <=> [1, 2, 3]
+  rule lPart(?t) :- intList([1 | ?t]), ?t <=> [2]
+  -- a quantifier
+  rule allInt(1) :- (forall ?x in [1, 2]: fillInt(?x))
+  rule allIntBad(1) :- (forall ?x in ["a", "b"]: fillInt(?x))
+  rule allOpen(?y) :- (forall ?x in [?y, 2]: fillInt(?x))
+  rule allOpenLate(?y) :- (forall ?x in [?y, 2]: fillInt(?x)), ?y <=> 3
+  rule someOpen(?y) :- (some ?x in [?y, 2]: fillStr(?x))
+  rule someInt(1) :- src(?x), fillInt(?x)
+end

@@ -1,0 +1,20 @@
+namespace q10
+  import anthill.reflect.{SortDomain}
+
+  sort MTree
+    entity mleaf
+    entity mnode(left: MTree, right: MTree)
+  end
+
+  sort WTree
+    entity wleaf
+    entity wnode(left: WTree, right: WTree)
+    provides SortDomain[WTree] where
+      rule fill(wleaf) :- true
+      rule fill(wnode(?x, ?y)) :- SortDomain[WTree].fill(?x), SortDomain[WTree].fill(?y)
+    end
+  end
+
+  rule anyMTree(?t: MTree) :- true
+  rule anyWTree(?t: WTree) :- true
+end

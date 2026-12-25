@@ -1,0 +1,73 @@
+-- Proposal 077 stage S4, step 5 (docs/design/077-s4-plan.md, section 10.3).
+-- A WRONG ANSWER ON TODAY'S BUILD: a `SortDomain` block whose `fill` calls a typed rule of its
+-- sort, at a type over the sort's parameter, loads and answers nothing.
+--
+-- Three sorts hold the same value, a pair over the sort's parameter `A` and a list of colours:
+--   MOuter   writes no domain: the load makes it
+--   WOuter   writes its domain in a `SortDomain` block; the field `inner` through `anyInner`
+--   POuter   writes the same body in the block of another spec, `Pick`
+--
+-- MEASURED 2026-12-24, rustland/target/077-s4-anthill-q6 (the tree of stage S4 with step 3 in
+-- it, optimized): `anthill check` reports no error, and
+--   anthill query -p <this file> -i 's5b.*' --max-results 6 '<goal>'
+--
+--   goal                                                     answers
+--   anyMO(mouter(inner: mpair(a: true, b: red), many: []))   true
+--   anyWO(wouter(inner: mpair(a: true, b: red), many: []))   no solutions                 WRONG
+--   pickB(pouter(inner: mpair(a: true, b: red), many: []))   true
+--   anyMO(mouter(inner: ?i, many: []))                       4 answers, mpair(a: true, b: red) first
+--   anyWO(wouter(inner: ?i, many: []))                       no solutions, "search truncated at --max-depth"   WRONG
+--   pickB(pouter(inner: ?i, many: []))                       4 answers, the same four
+--   WOuter[A = Bool].anyInner(?i)                            4 answers, the same four
+--   pickB(pouter(inner: mpair(a: 1, b: red), many: []))      no solutions (the control: `1` is no `Bool`)
+--
+-- So `anyInner` answers when it is called by name, and when another spec's block calls it. It
+-- answers nothing when the `SortDomain` block of its own sort calls it.
+--
+-- THE CAUSE, read from the code and not measured by a run: a goal at `fill` reaches a written
+-- block through `resolve.rs` `fill_goal`, whose arm for a written domain hands the WHOLE provider
+-- of `WOuter[A = Bool]` to every `SortDomain` read of the clause. The clause's read here is the
+-- one `anyInner` needs, at `A`: it must be the part of that provider held for `A`. Another
+-- spec's block is reached through `apply_member`, which hands each read what the load laid out
+-- for it (`typing::route_member_reads`: the part for a read at a type over the parameters).
+namespace s5b
+  import anthill.prelude.{Int64, Bool, String, List, Option}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Pick[T]
+    rule pick(?x)
+  end
+
+  sort MPair[A]
+    entity mpair(a: A, b: Colour)
+  end
+
+  sort MOuter[A]
+    entity mouter(inner: MPair[A = A], many: List[T = Colour])
+  end
+
+  sort WOuter[A]
+    entity wouter(inner: MPair[A = A], many: List[T = Colour])
+    rule anyInner(?x: MPair[A = A]) :- true
+    provides SortDomain[T = WOuter[A = A]] :- SortDomain[T = A] where
+      rule fill(wouter(inner: ?i, many: ?m)) :- anyInner(?i), SortDomain[T = List[T = Colour]].fill(?m)
+    end
+  end
+
+  sort POuter[A]
+    entity pouter(inner: MPair[A = A], many: List[T = Colour])
+    rule anyInner(?x: MPair[A = A]) :- true
+    provides Pick[T = POuter[A = A]] :- SortDomain[T = A] where
+      rule pick(pouter(inner: ?i, many: ?m)) :- anyInner(?i), SortDomain[T = List[T = Colour]].fill(?m)
+    end
+  end
+
+  rule anyMO(?x: MOuter[A = Bool]) :- true
+  rule anyWO(?x: WOuter[A = Bool]) :- true
+  rule pickB(?x) :- Pick[T = POuter[A = Bool]].pick(?x)
+end

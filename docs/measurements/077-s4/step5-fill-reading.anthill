@@ -1,0 +1,74 @@
+-- Proposal 077 stage S4, question 8 (docs/design/077-s4-plan.md, section 6): HOW A WRITTEN `fill`
+-- RULE READS, and a sort that writes its `SortDomain` beside a sort that writes none.
+--
+-- In `rule fill(wpair(?x, ?y)) :- SortDomain[E].fill(?x), SortDomain[Colour].fill(?y)`, `?x` and
+-- `?y` are variables: the values of the fields `first` and `second`, in the order in which the
+-- constructor declares them. `SortDomain[E].fill(?x)` fills the VARIABLE `?x`: it gives `?x` each
+-- value of the type `E`, one answer per value. No type is filled.
+--
+-- `WPair` writes its `SortDomain`. `MPair` writes none: the compiler makes it.
+-- `FPair` writes the rule of `WPair` with the field names: `fpair(first: ?x, second: ?y)`.
+-- `NPair` writes `first` and `second` with no `?`: they are NAMES there, and not variables.
+--
+-- MEASURED 2026-12-24, rustland/target/077-s4-anthill-q6 (the tree of stage S4 with step 3 in it,
+-- optimized). `anthill check` passes, and `anthill query -p <this file> -i 's5r.*' '<goal>'` gives
+--
+--   anyW(?p)                                 4 answers: wpair(first: true, second: red),
+--                                            wpair(first: true, second: green),
+--                                            wpair(first: false, second: red),
+--                                            wpair(first: false, second: green)
+--   anyW(wpair(true, red))                   true
+--   anyW(wpair(7, red))                      refused: "type mismatch in wpair.first (entity-field):
+--                                            expected Bool, got Int64"
+--   anyM(?p)                                 4 answers: mpair(first: true, second: red),
+--                                            mpair(first: true, second: green),
+--                                            mpair(first: false, second: red),
+--                                            mpair(first: false, second: green)
+--   anyM(mpair(true, red))                   true
+--   anyF(?p)                                 4 answers: fpair(first: true, second: red),
+--                                            fpair(first: true, second: green),
+--                                            fpair(first: false, second: red),
+--                                            fpair(first: false, second: green)
+--   anyF(fpair(first: true, second: red))    true
+--   anyN(?p)                                 no solutions. The file loads with no error and no
+--                                            warning: `first` and `second` are read as names
+--   anyN(npair(true, red))                   no solutions
+namespace s5r
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort WPair[E]
+    entity wpair(first: E, second: Colour)
+    provides SortDomain[WPair[E]] :- SortDomain[E] where
+      rule fill(wpair(?x, ?y)) :- SortDomain[E].fill(?x), SortDomain[Colour].fill(?y)
+    end
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  sort FPair[E]
+    entity fpair(first: E, second: Colour)
+    provides SortDomain[FPair[E]] :- SortDomain[E] where
+      rule fill(fpair(first: ?x, second: ?y)) :- SortDomain[E].fill(?x), SortDomain[Colour].fill(?y)
+    end
+  end
+
+  sort NPair[E]
+    entity npair(first: E, second: Colour)
+    provides SortDomain[NPair[E]] :- SortDomain[E] where
+      rule fill(npair(first, second)) :- SortDomain[E].fill(first), SortDomain[Colour].fill(second)
+    end
+  end
+
+  rule anyW(?p: WPair[Bool]) :- true
+  rule anyM(?p: MPair[Bool]) :- true
+  rule anyF(?p: FPair[Bool]) :- true
+  rule anyN(?p: NPair[Bool]) :- true
+end

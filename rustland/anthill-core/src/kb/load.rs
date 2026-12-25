@@ -17729,10 +17729,10 @@ fn load_phase_inner(
     all_errors.extend(derive_sort_domains(kb));
     // 077 S3b, the `SortDomain` step — a sort's `SortDomain` made at the call is laid out from
     // its domain (`typing::domain_made_at_the_call`), which the pass above records
-    // (`KnowledgeBase::record_sort_domain`, its one writer): a layout cached before it would be
-    // stale. No pass lays one out before it today, so no test fails without this; it is the
-    // cache's contract with the table it reads, as the rows the pass below stored until that
-    // step were followed by the same call.
+    // (`KnowledgeBase::record_made_domain` and `record_written_domain`, the two writers): a
+    // layout cached before it would be stale. No pass lays one out before it today, so no test
+    // fails without this; it is the cache's contract with the records it reads, as the rows the
+    // pass below stored until that step were followed by the same call.
     kb.invalidate_requires_chain_cache();
     mark!("derive_sort_domains");
     // Proposal 077 S2c — every provision block's rule members, filed for `apply_member`: after
@@ -17757,8 +17757,8 @@ fn load_phase_inner(
     // WI-20260911-5G28A S3; 077 S3b — the one layout of every `SortDomain` dictionary, checked
     // after the derivation above and before the typer. No row is stored: a sort's `SortDomain`
     // is made at the call (`typing::domain_made_at_the_call`).
-    all_errors.extend(super::sort_domain_derive::run(kb));
-    mark!("sort_domain_derive::run");
+    all_errors.extend(super::fill_derive::check_domain_layouts(kb));
+    mark!("fill_derive::check_domain_layouts");
     // WI-352/WI-353: derive `flow(kind, from, to)` facts from operation bodies
     // BEFORE op-body type-checking, because the typer's operation-boundary
     // masking (WI-353, `region::op_boundary_effects`) consumes them via
@@ -21037,6 +21037,20 @@ enum BlockRefusal {
 
 /// WI-743 (proposal 060 §2.2) — one sort's collected derivation, built during the item
 /// walk and consumed by [`derive_sort_domains`].
+///
+/// A DOMAIN'S CLAUSES ARE NOT WRITTEN OVER A LIST THE JOB CARRIES (077 S4 step 6), but over the
+/// parameters the sort's DECLARATION has where the job is drained
+/// (`fill_derive::declared_params`): the list its provider's layout is read off
+/// (`fill_derive::domain_layout`) and the typer lays a dispatch out by. Until that step they were
+/// written over the parameters the job's own text writes ([`Self::written_params`]), and the
+/// table of domains kept a copy of them. The two lists differ where a parameter is written
+/// outside the declaration the job is collected from — the sort declared twice, a
+/// `namespace <Sort>` entry that writes one — which the load refuses, and goes on from to
+/// collect the other diagnostics. The step's first build read the layout off the declaration,
+/// kept the clauses over the job's list, and asserted the two equal: MEASURED 2026-12-25,
+/// `sort Pair entity unit2 end` beside `sort Pair sort A = ? entity pair(a: A) end`, and
+/// `sort Pair sort A = ? entity pair(a: A) end` beside `namespace <ns>.Pair sort B = ? end`, took
+/// a build with debug assertions down there, where 0b3f8a076 reports the load's one error.
 #[derive(Clone)]
 pub(crate) struct DomainJob {
     /// The sort whose inhabitants the derived clause enumerates.
@@ -21044,9 +21058,12 @@ pub(crate) struct DomainJob {
     /// The namespace/sort the derived clause is asserted into — the same one the sort's
     /// induction rule takes.
     pub(crate) domain: Symbol,
-    /// The sort's declared type parameters in declaration order, a constructor parameter (`F` of
-    /// `sort Tag[F[T]]`) included: its provider holds one at each (077 S3b.6b++).
-    pub(crate) params: Vec<crate::kb::fill_derive::DomainParam>,
+    /// The type parameters THIS declaration's text writes, a constructor parameter (`F` of
+    /// `sort Tag[F[T]]`) included, each with the variable its field types were read with
+    /// (`Loader::type_param_var`). A WITNESS, not the list the clauses are written over: each
+    /// must stand in the declaration's list as it stands here, or the sort has no domain
+    /// (`fill_derive::run`).
+    pub(crate) written_params: Vec<crate::kb::fill_derive::DomainParam>,
     /// The parameters [`KnowledgeBase::record_domain_params`] records for the sort: the table
     /// that fills a written type's unwritten parameters with fresh variables
     /// (`expand_unwritten_type_params`), at which a bare field declines its sort
@@ -21057,8 +21074,9 @@ pub(crate) struct DomainJob {
     /// default, `{}`, and a field at a bare `Function` is tested at any function type.
     pub(crate) recorded_params: Option<Vec<crate::kb::fill_derive::DomainParam>>,
     /// One entry per constructor, in DECLARATION order. EMPTY for a sort with no constructors
-    /// and no type parameter (`sort Base end`; proposal 077 question 9), whose `fill` is the
-    /// outer-type test ([`crate::kb::fill_derive::run`]).
+    /// (`sort Base end`; proposal 077 question 9), for which no clause is made
+    /// ([`crate::kb::fill_derive::run`]), and for a primitive type, whose values are literals and
+    /// whose domain is the block its declaration writes (proposal 077 S4).
     pub(crate) ctors: Vec<DomainCtor>,
     /// The SORT DECLARATION's own span — where the derived `fill` cases and the `check`
     /// clauses report their heads (`kb::fill_derive`). The sort's declaration is the honest
@@ -21083,16 +21101,16 @@ pub(crate) struct DomainCtor {
 /// type naming a parameterised sort bare needs may concern a sort declared later, in
 /// another file, or in an earlier batch. PASS 2 is `kb::fill_derive`: the derivation per
 /// entity and per field, WI-743's two ordering rules (base constructors first, recursive
-/// fields first inside a case) as the specification of order, and each primitive's
-/// waiting type check.
+/// fields first inside a case) as the specification of order. A primitive type's domain is
+/// the block its declaration writes, kept in pass 1 as any sort's is (proposal 077 S4).
 ///
 /// A SORT WITH NO DOMAIN — a field nothing can fill; a sort with no constructors that has a
 /// type parameter, or an operation declared on it or on a sort it requires — keeps WI-742's
 /// ladder: its bound is the conformance check alone, which delays and flounders loudly at the
 /// drain. A sort with no constructors and no type parameter whose chain declares no operation
-/// (`sort Base end`), a provision at itself or not, has the outer-type test (proposal 077 question
-/// 9, `fill_derive::why_no_outer_type_test`). [`KnowledgeBase::sort_domain_decline_reason`] says
-/// why a candidate declined.
+/// (`sort Base end`), a provision at itself or not, is checked only at load (proposal 077 question
+/// 9 and S3b.6b++, `fill_derive::why_no_domain_with_no_constructors`).
+/// [`KnowledgeBase::sort_domain_decline_reason`] says why a candidate declined.
 pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     let mut errors: Vec<LoadError> = Vec::new();
     let jobs = std::mem::take(&mut kb.domain_jobs);
@@ -21124,10 +21142,16 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             continue;
         }
         // Proposal 077 question 9 — a sort with no constructors takes a domain only where
-        // `fill_derive::why_no_outer_type_test` gives it the outer-type test. Any other is
-        // declined HERE, before a `SortDomain` block of it is read as its domain below
+        // `fill_derive::why_no_domain_with_no_constructors` finds no reason against one. Any
+        // other is declined HERE, before a `SortDomain` block of it is read as its domain below
         // (`/code-review`).
-        if job.ctors.is_empty() && super::fill_derive::declined_with_no_constructors(kb, job.sort) {
+        // A primitive type is not asked (proposal 077 S4): its values are literals, which that
+        // rule does not read, and its domain is the one its declaration writes.
+        let primitive = is_prelude_sort_qn(kb.qualified_name_of(kb.canonical_sort_sym(job.sort)));
+        if job.ctors.is_empty()
+            && !primitive
+            && super::fill_derive::declined_with_no_constructors(kb, job.sort)
+        {
             continue;
         }
         let sort_qn = kb.qualified_name_of(job.sort).to_string();
@@ -21135,25 +21159,70 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         // Proposal 077 S2b (WI-20261127-V69PS) — A `SortDomain` BLOCK'S `fill` IS THE SORT'S
         // WRITTEN DOMAIN: `provides SortDomain[T = Colour] where rule fill(red) :- true … end`
         // replaces the derivation (077 §1). Its rules are the block's own, named so no program
-        // can (`fill#SortDomain`, the converter's), so the name is the block's alone.
-        let block_sym = kb
-            .symbols
-            .by_qualified_name
-            .get(&format!("{sort_qn}.fill#SortDomain"))
-            .copied()
-            .filter(|&sym| kb.has_kind(sym, SymbolKind::Goal))
-            .filter(|&sym| !kb.rules_by_functor(sym).is_empty());
+        // can (`fill#SortDomain`, the converter's).
+        //
+        // ONLY WHERE ITS CLAUSE WAS ADMITTED ([`sort_domain_block_writes`]): the name alone does
+        // not say whose block it is. A clause written off the sort's own type is refused and
+        // recorded nowhere, "so no pass reads it" (`Loader::load_provides_clause`) — and its
+        // block's rules were admitted before the clause was read, so they are taken out here: a
+        // refused block loads nothing. And a block of ANOTHER spec whose name ends `SortDomain` —
+        // a program's own `mine.SortDomain` — names its rules the same, after the spec's last
+        // name as written: it is that spec's, filed with its members after this pass
+        // ([`file_block_members`], whose jobs still stand here), and stays.
+        //
+        // Until 077 S4 step 6 both were read as the sort's domain (MEASURED 2026-12-25 at
+        // 0b3f8a076). `sort Box[T] entity box(v: T) provides SortDomain[Box[Colour]] where rule
+        // fill(box(red)) :- true end end` is refused, and the KB it left answered a typed column
+        // at `Box[Colour]` with the refused block's one box. `sort Box entity box(v: Colour)
+        // provides SortDomain[T = Box] where rule fill(box(red)) :- true end end`, beside the
+        // program's own `sort SortDomain`, loaded clean and answered `anyBox(?b: Box)` with the
+        // one box, where `Box` has two. The step's first build CRASHED at both, asked whether the
+        // sort provides `SortDomain`: rules were filed for it, and no provision stood.
+        let block_rule = |kb: &mut KnowledgeBase, member: &str| -> Option<Symbol> {
+            let sym = kb
+                .symbols
+                .by_qualified_name
+                .get(&format!("{sort_qn}.{member}#SortDomain"))
+                .copied()
+                .filter(|&sym| kb.has_kind(sym, SymbolKind::Goal))
+                .filter(|&sym| !kb.rules_by_functor(sym).is_empty())?;
+            if sort_domain_block_writes(kb, job.sort, member) {
+                return Some(sym);
+            }
+            let sort = kb.canonical_sort_sym(job.sort);
+            let another_specs = kb.block_jobs.iter().any(|other| {
+                other.spec_written == "SortDomain"
+                    && kb.canonical_sort_sym(other.provider) == sort
+                    && other.names.iter().any(|n| n == member)
+            });
+            if !another_specs {
+                // ONLY WHAT THIS DECLARATION WROTE. A `where` block stands in its sort's own
+                // body, so a refused clause's rules lie inside the job's span. A rule of the name
+                // that lies elsewhere is an EARLIER LOAD's, and that load's to judge: its block
+                // jobs and its written clauses were drained with it, so neither test above knows
+                // it, and it reads here as a refused block's would (`/code-review`, 2026-12-25:
+                // a later load that declares the sort again — admitted where the earlier load is
+                // not sealed — took out the rules of the earlier load's block of the program's own
+                // `SortDomain`, and that spec's goal then had no answer and no error).
+                let inside = |at: SourceSpan| {
+                    at.source == job.span.source
+                        && job.span.span.start <= at.span.start
+                        && at.span.end <= job.span.span.end
+                };
+                for rid in kb.rules_by_functor(sym) {
+                    if kb.rule_head_span(rid).is_some_and(inside) {
+                        kb.retract(rid);
+                    }
+                }
+            }
+            None
+        };
+        let block_sym = block_rule(kb, "fill");
         // 077 S3b — the block's own `check`, where it writes one; else `check` is derived from
         // its `fill` (decision (A), `fill_derive::derive_written_check`). A block with no `fill`
         // is refused where its rules are admitted (`Loader::block_refusal`), so a `check` here
         // stands beside one.
-        let block_check = kb
-            .symbols
-            .by_qualified_name
-            .get(&format!("{sort_qn}.check#SortDomain"))
-            .copied()
-            .filter(|&sym| kb.has_kind(sym, SymbolKind::Goal))
-            .filter(|&sym| !kb.rules_by_functor(sym).is_empty());
+        let block_check = block_rule(kb, "check");
         // Kernel-language §8.7 — a `provides SortDomain` LINE, with no block, takes the sort's own
         // `fill`, and its own `check` where it writes one: `sort Hue … rule fill(hr) :- true
         // provides SortDomain[Hue] end` has the domain `hr`. Where the sort writes no `fill`, the
@@ -21217,6 +21286,9 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         let written_what = match written_in {
             crate::kb::WrittenIn::Block => "`SortDomain` block".to_string(),
             crate::kb::WrittenIn::Sort => "`provides SortDomain` line, which takes the sort's own rules".to_string(),
+            crate::kb::WrittenIn::Made => {
+                unreachable!("a domain a program writes is a block's or the sort's own rules; `Made` is the load's")
+            }
         };
         // A block is read at the conditions its provision writes (077 S2b): `sort Box[T] …
         // provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where … end`.
@@ -21248,7 +21320,10 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                     if member == "check" { "checks" } else { "fills" },
                 ))
             } else {
-                match sort_domain_block_conditions(kb, job.sort, &job.params) {
+                // Over the declaration's parameters, as the layout reads them back
+                // ([`written_domain_conditions`]; `DomainJob`'s doc).
+                let params = super::fill_derive::declared_params(kb, job.sort);
+                match sort_domain_block_conditions(kb, job.sort, &params) {
                     Ok(conditions) => {
                         block = Some(super::fill_derive::WrittenDomain {
                             fill,
@@ -21276,6 +21351,12 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 continue;
             }
         }
+        // Proposal 077 S4 — a primitive type's job carries its WRITTEN domain and nothing else:
+        // one that writes none has none, and `fill_derive::run` says so
+        // (`decline_primitives_that_write_no_domain`).
+        if primitive && block.is_none() {
+            continue;
+        }
         // What the sort records is the job's to say (`DomainJob::recorded_params`).
         if let Some(recorded) = &job.recorded_params {
             kb.record_domain_params(job.sort, recorded.clone());
@@ -21284,11 +21365,11 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     }
 
     // PASS 2 — WI-20260925-SHED7: every sort's `SortDomain` — its `fill` relation, derived
-    // per entity and per field, or the written one, and every primitive's waiting check
+    // per entity and per field, or the written one, a primitive type's among them
     // (`kb::fill_derive`). Every sort's parameters are recorded now, so a field naming a
     // parameterised sort bare can be repaired against its declaration.
     errors.extend(super::fill_derive::run(kb, pending));
-    errors.extend(super::fill_derive::refuse_outer_type_tests_given_an_operation(kb));
+    errors.extend(super::fill_derive::refuse_no_constructor_domains_given_an_operation(kb));
     errors
 }
 
@@ -21465,6 +21546,23 @@ fn both_written(name: &str, provider_qn: &str) -> String {
         "`{name}` is written both in `{provider_qn}` and in this block — a name is written once: \
          in the block, or in the sort with a `provides` line that has no block (kernel-language §8.7)"
     )
+}
+
+/// Proposal 077 S2b — does a clause of `SortDomain` that `sort` writes in this load, and that
+/// was ADMITTED — recorded ([`KnowledgeBase::written_provides_clauses`]), so written at the sort's
+/// own type ([`provides_sort_domain_on_a_line`] says why) — have a `where` block that writes the
+/// rule `member`? Then the block's rule of that name is the sort's domain's
+/// ([`derive_sort_domains`]).
+fn sort_domain_block_writes(kb: &KnowledgeBase, sort: Symbol, member: &str) -> bool {
+    let Some(sort_domain) = kb.try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC) else {
+        return false;
+    };
+    let (sort_domain, sort) = (kb.canonical_sort_sym(sort_domain), kb.canonical_sort_sym(sort));
+    kb.written_provides_clauses().iter().any(|c| {
+        kb.canonical_sort_sym(c.provider) == sort
+            && kb.canonical_sort_sym(c.spec) == sort_domain
+            && c.block_rules.as_ref().is_some_and(|names| names.iter().any(|n| n == member))
+    })
 }
 
 /// Kernel-language §8.7 — does `sort` provide `SortDomain` on a `provides` line with no `where`
@@ -21680,44 +21778,22 @@ fn sort_domain_block_conditions(
         [one] => &one.conditions,
         _ => return Err(another.to_string()),
     };
-    let mut conditions: Vec<usize> = Vec::with_capacity(written.len());
-    for condition in written {
-        // A condition on a named slot's provider (`O: Ord[T]`) is no `SortDomain` at a
-        // parameter: refused below with the rest.
+    if let Some(condition) = written
+        .iter()
+        .find(|condition| sort_domain_condition_param(kb, spec, condition, params).is_none())
+    {
         let c = condition.spec();
-        let at_sort_domain = matches!(condition, super::ProvisionCondition::Spec(_))
-            && super::typing::spec_base_functor(kb, c).map(|h| kb.canonical_sort_sym(h)) == Some(spec);
-        let param = at_sort_domain
-            .then(|| c.named_field(kb, "T"))
-            .flatten()
-            .and_then(|arg| match arg.head(kb) {
-                ViewHead::Var(v) => params
-                    .iter()
-                    .position(|p| matches!(kb.get_term(p.var), Term::Var(pv) if *pv == v)),
-                // The parameter by its declared name — a provision row's spelling, a bare name
-                // or its nullary application.
-                ViewHead::Ident(s)
-                | ViewHead::Functor {
-                    functor: s,
-                    pos_arity: 0,
-                    named_arity: 0,
-                } => params
-                    .iter()
-                    .position(|p| kb.canonical_sym(p.decl) == kb.canonical_sym(s)),
-                _ => None,
-            });
-        match param {
-            Some(j) => conditions.push(j),
-            None => {
-                return Err(format!(
-                    "its condition `{}` is not `SortDomain` at one of `{}`'s parameters, the \
-                     condition a `SortDomain` block reads (proposal 077 S2b)",
-                    spec_display_text(kb, c).unwrap_or_else(|| super::typing::type_display_name_value(kb, c)),
-                    kb.local_name_of(sort),
-                ));
-            }
-        }
+        return Err(format!(
+            "its condition `{}` is not `SortDomain` at one of `{}`'s parameters, the \
+             condition a `SortDomain` block reads (proposal 077 S2b)",
+            spec_display_text(kb, c).unwrap_or_else(|| super::typing::type_display_name_value(kb, c)),
+            kb.local_name_of(sort),
+        ));
     }
+    let conditions: Vec<usize> = written
+        .iter()
+        .filter_map(|condition| sort_domain_condition_param(kb, spec, condition, params))
+        .collect();
     // The typer's layout of the dictionary — the spec's chain, the sort's `requires`, then the
     // conditions of the ONE clause that provides it — must hold the block's conditions where
     // the block reads them; it holds none where the carrier provides `SortDomain` twice.
@@ -21727,9 +21803,90 @@ fn sort_domain_block_conditions(
             return Err(another.to_string());
         }
     }
+    // What is admitted here is what the layout reads afterwards, where it is asked, off the
+    // clause recorded for the provision ([`written_domain_conditions`]). A clause refused where
+    // it was written is not recorded; its load has that error, and no layout is read from it.
+    // Asked after the refusal above: a sort with a clause that has no condition and a second
+    // that has one gives the second's conditions here, and is refused there.
+    debug_assert!(
+        kb.first_provides_clause(sort, spec).is_none()
+            || written_domain_conditions(kb, sort, params) == conditions,
+        "`{}`'s `SortDomain` conditions are read one way off its provision's row and another \
+         off its recorded clause",
+        kb.qualified_name_of(sort),
+    );
     Ok(conditions)
 }
 
+/// The parameter of the carrier, as an index into `params`, that `condition` asks the
+/// `SortDomain` of — `SortDomain[T = P]`, `P` by its canonical variable or by its declared name
+/// (a provision row's spelling, a bare name or its nullary application). `None` for any other
+/// condition: one on a named slot's provider (`O: Ord[T]`) is no `SortDomain` at a parameter.
+/// `spec` is `SortDomain`, canonical.
+fn sort_domain_condition_param(
+    kb: &KnowledgeBase,
+    spec: Symbol,
+    condition: &super::ProvisionCondition,
+    params: &[super::fill_derive::DomainParam],
+) -> Option<usize> {
+    let c = condition.spec();
+    let at_sort_domain = matches!(condition, super::ProvisionCondition::Spec(_))
+        && super::typing::spec_base_functor(kb, c).map(|h| kb.canonical_sort_sym(h)) == Some(spec);
+    at_sort_domain
+        .then(|| c.named_field(kb, "T"))
+        .flatten()
+        .and_then(|arg| match arg.head(kb) {
+            ViewHead::Var(v) => params
+                .iter()
+                .position(|p| matches!(kb.get_term(p.var), Term::Var(pv) if *pv == v)),
+            ViewHead::Ident(s)
+            | ViewHead::Functor {
+                functor: s,
+                pos_arity: 0,
+                named_arity: 0,
+            } => params
+                .iter()
+                .position(|p| kb.canonical_sym(p.decl) == kb.canonical_sym(s)),
+            _ => None,
+        })
+}
+
+/// 077 S4 step 6 — the CONDITIONS OF THE `SortDomain` PROVISION `sort` WRITES, as indices into
+/// its parameters `params`, in the order written: what [`sort_domain_block_conditions`] admitted
+/// where the domain was recorded, read again where a provider's layout is asked
+/// (`fill_derive::domain_layout`). Until that step the admitted list was kept in the table of
+/// domains.
+///
+/// READ OFF THE CLAUSE RECORDED FIRST for `sort provides SortDomain`
+/// ([`KnowledgeBase::first_provides_clause`]). The load that records a written domain admits the
+/// sort's ONE clause, so that clause is the first; a clause a later load writes is recorded after
+/// it, and one with the same conditions is the same record. So this is what the block's rules
+/// read, whatever is written later — MEASURED 2026-12-25: a sort whose clause has no condition,
+/// and a later load that writes it a clause with one, loads as at 0b3f8a076, where reading the
+/// provision's rows took the later clause's condition for the block's and refused the load with
+/// a count that no rule reads. Total: no condition where no clause is recorded (its load refused
+/// the clause where it was written), and a condition of another kind — refused by the admission
+/// — is not counted.
+pub(crate) fn written_domain_conditions(
+    kb: &KnowledgeBase,
+    sort: Symbol,
+    params: &[super::fill_derive::DomainParam],
+) -> Vec<usize> {
+    let Some(spec) = kb
+        .try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC)
+        .map(|s| kb.canonical_sort_sym(s))
+    else {
+        return Vec::new();
+    };
+    let Some(clause) = kb.first_provides_clause(sort, spec) else {
+        return Vec::new();
+    };
+    clause
+        .conditions
+        .iter()
+        .filter_map(|condition| sort_domain_condition_param(kb, spec, condition, params))
+        .collect()
+}
 
 /// WI-20260911-5G28A — the SWEEP: expand every live rule's head bounds
 /// ([`expand_unwritten_type_params`]) and admit the variables it mints into that rule's
@@ -47760,11 +47917,13 @@ impl<'a> Loader<'a> {
         // `entity cons(head: T, …)`'s field type carries. Two mints of "the same"
         // parameter never unify, and nothing would say so.
         let mut domain_params: Vec<crate::kb::fill_derive::DomainParam> = Vec::new();
-        // 077 S3b step 6b — EVERY type parameter, a marked structured one too (`effects E = ?
-        // default {}`, WI-452), in declaration order: what a whole-type test reads, which tests
-        // `Function[A, B, E]`'s row as it tests `A` and `B`, and (S3b.6b++) where every provider
-        // holds one. `domain_params`, the plain ones, is what a sort with constructors records
-        // (`DomainJob::recorded_params`).
+        // 077 S3b step 6b — EVERY type parameter this declaration writes, a marked structured one
+        // too (`effects E = ? default {}`, WI-452), in declaration order, each once
+        // (`DomainJob::written_params`). The list a domain's clauses are written over is the
+        // DECLARATION's, read where the job is drained (`fill_derive::declared_params`;
+        // `DomainJob`'s doc) — a whole-type test reads `Function[A, B, E]`'s row as it reads `A`
+        // and `B`, and (S3b.6b++) every provider holds one at each. `domain_params`, the plain
+        // ones, is what a sort with constructors records (`DomainJob::recorded_params`).
         let mut type_test_params: Vec<crate::kb::fill_derive::DomainParam> = Vec::new();
 
         for item in &s.items {
@@ -47897,17 +48056,25 @@ impl<'a> Loader<'a> {
             // (`F` of `sort Tag[F[T]]`) too: `Tag[F = List]` and `Tag[F = Option]` are two types,
             // and the whole-type test reads which off the provider. MEASURED before: a
             // `Marker[T = Tag[F = List]]` column passed a value at `Marker[T = Tag[F = Option]]`,
-            // the type read off its provider `Marker[T = Tag]`. The table of the parameters a
-            // bare name leaves unwritten keeps the plain ones (`DomainJob::recorded_params`).
+            // the type read off its provider `Marker[T = Tag]`. They are read off the declaration
+            // where the job is drained (`fill_derive::declared_params`). The table of the
+            // parameters a bare name leaves unwritten keeps the plain ones
+            // (`DomainJob::recorded_params`).
             self.collect_domain_job(&entities, sort_functor, type_test_params, Some(domain_params), s.span);
-        } else if !s.is_type_param && !is_prelude_sort_qn(self.kb.qualified_name_of(sort_functor)) {
+        } else if !s.is_type_param {
             // Proposal 077 question 9 (user, 2026-11-27; for `sort Base end`, 2026-12-08) —
             // A SORT WITH NO CONSTRUCTORS HAS A DOMAIN TOO. It has none to walk, so its job
-            // has no constructors; the drain gives it the outer-type test, which waits on an
-            // unbound value and generates nothing (`fill_derive::run`), or says why not. A sort
-            // with a type parameter, a marker or `Function`, gets the whole-type test (077 S3b
-            // step 6b, the deep test of 077 question 9, refined 2026-12-05). A primitive is
-            // `fill_derive`'s own.
+            // has no constructors; the drain makes it a domain with no clause, checked only at
+            // load (`fill_derive::run`; 077 S3b.6b++), or says why not. `Function` and an effect
+            // kind get the whole-type test (077 S3b step 6b, the deep test of 077 question 9,
+            // refined 2026-12-05).
+            //
+            // A PRIMITIVE TYPE (`PRELUDE_SORTS`) is queued too (proposal 077 S4): its job is what
+            // takes the domain its declaration WRITES to the drain — `Bool`'s `provides
+            // SortDomain[T = Bool] where rule fill(true) :- true … end`. Until S4 no job was
+            // queued for one, so a block written there loaded and was read by nothing (MEASURED
+            // 2026-12-23, `docs/measurements/077-s4/before-lib.txt`). Where it writes none it
+            // has none (`fill_derive::decline_primitives_that_write_no_domain`).
             // A sort with no parameter records its empty list; a whole-type test, none.
             let recorded = type_test_params.is_empty().then(Vec::new);
             self.collect_domain_job(&[], sort_functor, type_test_params, recorded, s.span);
@@ -47934,7 +48101,7 @@ impl<'a> Loader<'a> {
         &mut self,
         entities: &[(&Entity, Symbol)],
         sort_functor: Symbol,
-        params: Vec<crate::kb::fill_derive::DomainParam>,
+        written_params: Vec<crate::kb::fill_derive::DomainParam>,
         recorded_params: Option<Vec<crate::kb::fill_derive::DomainParam>>,
         decl_span: Span,
     ) {
@@ -47981,7 +48148,7 @@ impl<'a> Loader<'a> {
         self.kb.domain_jobs.push(DomainJob {
             sort: sort_functor,
             domain,
-            params,
+            written_params,
             recorded_params,
             ctors,
             span,

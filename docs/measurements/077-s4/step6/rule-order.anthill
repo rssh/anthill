@@ -1,0 +1,31 @@
+namespace s6o
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  -- writes no SortDomain: the compiler adds the rules
+  sort MShape
+    entity mdot(c: Colour)
+    entity mnone
+  end
+
+  -- writes the rules that the compiler adds for MShape, in the same order
+  sort WShape
+    entity wdot(c: Colour)
+    entity wnone
+    provides SortDomain[WShape] where
+      rule fill(wdot(?c)) :- SortDomain[Colour].fill(?c)
+      rule fill(wnone) :- true
+    end
+  end
+
+  -- an ordinary relation with the same two clauses
+  rule plain(wdot(?c)) :- SortDomain[Colour].fill(?c)
+  rule plain(wnone) :- true
+
+  rule anyMShape(?s: MShape) :- true
+  rule anyWShape(?s: WShape) :- true
+end

@@ -1,0 +1,106 @@
+//! TEMPORARY PROBE (077 S4 step 6): how often the layout of a sort's `SortDomain` provider is
+//! computed WHILE A SEARCH RUNS (`fill_derive::domain_layout`, with a temporary counter), for
+//! the programs of `docs/measurements/077-s4/`. With step 6 the layout is computed where it is
+//! asked; until then a copy was read from a table.
+mod common;
+
+use anthill_core::kb::resolve::ResolveConfig;
+use std::sync::atomic::Ordering;
+
+fn calls() -> u64 {
+    anthill_core::kb::DOMAIN_LAYOUT_CALLS.load(Ordering::Relaxed)
+}
+
+fn count(file: &str, queries: &[(&str, usize)]) {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/measurements/077-s4/");
+    let src = std::fs::read_to_string(format!("{root}{file}")).expect("the measurement program");
+    count_source(file, &src, queries);
+}
+
+/// The program that `step6/run-time-function-values-gen.py 5` writes.
+const FIVE_FUNCTION_VALUES: &str = r#"
+namespace s6t
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  operation inc(x: Int64) -> Int64 = x + 1
+  fact named(0, inc)
+  fact named(1, inc)
+  fact named(2, inc)
+  fact named(3, inc)
+  fact named(4, inc)
+  rule checkF(?t) :- named(?t, ?f), SortDomain[(Int64) -> Int64].check(?f)
+end
+"#;
+
+#[test]
+fn p6_five_function_values() {
+    count_source("step6/run-time-function-values-gen.py 5", FIVE_FUNCTION_VALUES, &[("s6t.checkF(?t)", 0)]);
+}
+
+fn count_source(file: &str, src: &str, queries: &[(&str, usize)]) {
+    let before_load = calls();
+    let mut kb = common::load_kb_with(src);
+    println!("PROBE {file}: the load computes the layout {} times", calls() - before_load);
+    for (pattern, max_solutions) in queries {
+        let at_typing = calls();
+        let goal = common::query_pattern_term(&mut kb, pattern);
+        let at_search = calls();
+        let config = ResolveConfig { max_solutions: *max_solutions, ..ResolveConfig::default() };
+        let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
+        let done = calls();
+        println!(
+            "PROBE {file}: {pattern}: {} answers, {} steps; the layout is computed {} times where the query is typed, {} times in the search",
+            solutions.len(),
+            stats.steps,
+            at_search - at_typing,
+            done - at_search,
+        );
+    }
+}
+
+#[test]
+fn p1_the_timing_program() {
+    count("step6/run-time.anthill", &[("s6t.anyLists(?l)", 2000), ("s6t.anyPairs(?p)", 2000), ("s6t.anyTrees(?t)", 2000)]);
+}
+
+#[test]
+fn p2_fields_over_a_parameter() {
+    count(
+        "step5-built/fields-over-a-parameter.anthill",
+        &[
+            ("s5f.anyTup(?x)", 0),
+            ("s5f.anyNTup(?x)", 0),
+            ("s5f.anyFn(?x)", 20),
+            ("s5f.anyFnEff(?x)", 20),
+            ("s5f.anyNest(?x)", 500),
+            ("s5f.anyRec(?x)", 500),
+            ("s5f.anyMut(?x)", 500),
+            ("s5f.isTup(?n)", 0),
+            ("s5f.isRec(?n)", 0),
+            ("s5f.isNest(?n)", 0),
+            ("s5f.isMut(?n)", 0),
+        ],
+    );
+}
+
+#[test]
+fn p3_made() {
+    count(
+        "step5-built/made.anthill",
+        &[("s5m.isChain(?n)", 0), ("s5m.isPair(?n)", 0), ("s5m.isOuter(?n)", 0), ("s5m.isBox(?n)", 0), ("s5m.anyPair(?p)", 200), ("s5m.anyChain(?c)", 200)],
+    );
+}
+
+#[test]
+fn p4_function_values() {
+    count("step5-built/function-with-effect.anthill", &[("s5e.anyMBox(?b)", 20)]);
+}
+
+#[test]
+fn p5_unwritten_parameter() {
+    count(
+        "step5-built/unwritten-parameter.anthill",
+        &[("s5u.anyHolder(?h)", 200), ("s5u.holderHolds(?n)", 0), ("s5u.viaGoal(?d)", 200), ("s5u.isDuo(?n)", 0)],
+    );
+}

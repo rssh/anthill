@@ -686,7 +686,7 @@ fn install_inferred_column_bounds(
 ) {
     // The typed-head pass's own population ([`install_typed_head_domain_goals`]), and not a
     // sort's `fill` of any kind: a `SortDomain` block's clause is its own generator.
-    if kb.is_directional_equation(rid) || own_fill_kind(kb, rid).is_some() {
+    if kb.is_directional_equation(rid) || own_domain_code(kb, rid).is_some() {
         return;
     }
     let functor = kb.rule_head_value(rid).head(kb).functor_sym();
@@ -903,6 +903,17 @@ pub(crate) const APPLY_CHECK_GOAL: &str = "anthill.kernel.apply_check";
 /// `anthill/reflect/reflect.anthill` beside its `fill` ([`SORT_DOMAIN_FILL`]).
 pub(crate) const SORT_DOMAIN_CHECK: &str = "anthill.reflect.SortDomain.check";
 
+/// 077 S4 step 6 — the name the cases of a sort's `check` are filed under among `SortDomain`'s
+/// rule members (`KnowledgeBase::sort_domain_cases_key`). NO PROGRAM CAN WRITE IT: its last part
+/// holds a `#`, which no identifier has ([`SORT_DOMAIN_CASES_LOCAL`]), and no scope holds it.
+/// MEASURED 2026-12-25, while it was spelled `SortDomain.__checkCase`: the goal
+/// `anthill.reflect.SortDomain.__checkCase(?x)` in a rule body loaded, and could never match,
+/// where the build before the step refused it ("names nothing").
+pub(crate) const SORT_DOMAIN_CASES_KEY: &str = "anthill.reflect.SortDomain.check#cases";
+
+/// The last part of [`SORT_DOMAIN_CASES_KEY`].
+pub(crate) const SORT_DOMAIN_CASES_LOCAL: &str = "check#cases";
+
 /// Proposal 077 S3b.6b++ — `__has_domain(?d)`: does the evidence `?d` name a domain? What a spec
 /// goal `SortDomain[T = T]` at the clause's own sort's parameter becomes
 /// (`rule_goal_routes::lower_own_parameter_spec_goals`), `?d` the domain the rule takes with no
@@ -947,16 +958,21 @@ pub(crate) fn sort_domain_sub_offset(kb: &mut KnowledgeBase, sort: Symbol) -> us
 }
 
 /// 077 S3b, the `SortDomain` step (decided with the user 2026-12-16, "One domain per sort") — is
-/// `sort`'s provision of `spec` MADE AT THE CALL? It is where `spec` is `SortDomain`, `sort` has a
-/// domain, and no provision of `spec` stands on `sort` — written by the program, or
+/// `sort`'s provision of `spec` MADE AT THE CALL? It is where `spec` is `SortDomain`, the load
+/// recorded that it makes `sort`'s provision (`KnowledgeBase::made_domain`: the sort has a domain
+/// and writes none), and no provision of `spec` stands on `sort` — written by the program, or
 /// forwarded from a written `SortDomain` — which then answers as any provision does: the domain
 /// written on the sort first. Made, it is `sort` providing `spec` at its own type, held where the
 /// `SortDomain` of each parameter its domain reads holds ([`made_domain_conditions`]): what
-/// `sort_domain_derive` stored as a row of every sort until this step, built now where a call
+/// a load pass stored as a row of every sort until this step, built now where a call
 /// needs it ([`super::synth`]'s `sort_domain_instance`) and laid out from the domain
 /// ([`super::requires::provider_dict_chain`]).
 pub(crate) fn domain_made_at_the_call(kb: &KnowledgeBase, sort: Symbol, spec: Symbol) -> bool {
-    if !is_sort_domain_spec(kb, spec) || kb.sort_domain(sort).is_none() {
+    // The record, not "the sort has a domain": a sort that WRITES its domain has the row it
+    // writes, and where that row does not stand it provides nothing, made or written. (Until 077
+    // S4 step 6 the table of domains held every sort's own type, a written domain's too, and this
+    // asked the table.)
+    if !is_sort_domain_spec(kb, spec) || kb.made_domain(sort).is_none() {
         return false;
     }
     // A provision of `spec` the sort writes answers, and none is made beside it: the domain
@@ -970,7 +986,7 @@ pub(crate) fn domain_made_at_the_call(kb: &KnowledgeBase, sort: Symbol, spec: Sy
 
 /// The binding of `sort`'s `SortDomain` made at the call
 /// ([`domain_made_at_the_call`]): the spec's `T` at the sort's own type, `S[P = P, …]`
-/// (`SortDomainEntry::own_type`), as the row stored for it until the `SortDomain` step bound it.
+/// (`MadeDomain::at`), as the row stored for it until the `SortDomain` step bound it.
 /// `None` where none is made.
 ///
 /// The readers that ask at which binding a sort provides a spec ([`provider_spec_view_bindings`])
@@ -989,7 +1005,10 @@ pub(crate) fn made_domain_view(
     if !domain_made_at_the_call(kb, sort, spec) {
         return None;
     }
-    let own_type = kb.sort_domain(sort)?.own_type;
+    let own_type = kb
+        .made_domain(sort)
+        .expect("made at the call, so recorded: `domain_made_at_the_call` asks the record")
+        .at;
     let param = *kb
         .type_param_syms_of(spec)
         .first()
@@ -1002,9 +1021,9 @@ pub(crate) fn made_domain_view(
 
 /// The conditions of `sort`'s provision of `SortDomain` made at the call
 /// ([`domain_made_at_the_call`]): `SortDomain[T = P]` for each parameter `P` its domain reads, in
-/// the domain's order (`SortDomainEntry::conditions`) — the order its `fill` reads them in, at
-/// `sub_offset + k`. Built as `sort_domain_derive` built a stored row's, so a dictionary laid out
-/// from them is the one that row gave.
+/// the domain's order (`fill_derive::DomainLayout::conditions`) — the order its `fill` reads them
+/// in, at `sub_offset + k`. Built as the row stored for it until the `SortDomain` step was, so a
+/// dictionary laid out from them is the one that row gave.
 pub(crate) fn made_domain_conditions(
     kb: &mut KnowledgeBase,
     sort: Symbol,
@@ -1015,10 +1034,9 @@ pub(crate) fn made_domain_conditions(
     let sort_domain = kb
         .try_resolve_symbol(SORT_DOMAIN_SPEC)
         .expect("a domain is made only where `SortDomain` is declared");
-    let entry = kb
-        .sort_domain(sort)
+    let layout = crate::kb::fill_derive::domain_layout(kb, sort)
         .expect("a domain is made only for a sort that has one");
-    let params: Vec<Symbol> = entry.conditions.iter().map(|&j| entry.params[j].decl).collect();
+    let params: Vec<Symbol> = layout.conditions.iter().map(|&j| layout.params[j].decl).collect();
     params
         .into_iter()
         .map(|p| {
@@ -1193,14 +1211,13 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
              typed-pattern refusal admitted a bound whose generated goal cannot run, \
              because nothing evaluates a matched equation's body (WI-20260820-8RJK8)",
         );
-        let own_fill = own_fill_kind(kb, rid);
-        if matches!(
-            own_fill,
-            Some(crate::kb::fill_derive::SortDomainKind::Derived | crate::kb::fill_derive::SortDomainKind::OuterTypeTest)
-        ) {
+        // A clause the load makes for a sort's domain has no typed column; a written domain's
+        // own clause keeps its guard and is its own generator.
+        let own_domain = own_domain_code(kb, rid);
+        if own_domain == Some(crate::kb::WrittenIn::Made) {
             continue;
         }
-        let written_domain = matches!(own_fill, Some(crate::kb::fill_derive::SortDomainKind::Written(_)));
+        let written_domain = own_domain.is_some();
         let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
         // IDEMPOTENT by provenance: a second run finds its own stamp and stops. The typer is
         // not guaranteed to run once per KB, and generating twice would fill twice.
@@ -1496,7 +1513,7 @@ pub(super) fn domain_dictionary_over(
         None => {}
     }
     let head = type_term_head_sym(kb, ty)?;
-    let Some(entry) = kb.sort_domain(head).cloned() else {
+    let Some(entry) = crate::kb::fill_derive::domain_layout(kb, head) else {
         // A TYPE ALIAS has its target's domain (`dealias_type`); a bare name is the only form
         // one takes.
         let bare = kb.alloc(Term::Ref(head));
@@ -1808,17 +1825,18 @@ pub(crate) fn typed_query_variable_of(
     Some((*var, bound.clone(), Rc::clone(goal.synthesized_from()?)))
 }
 
-/// The kind of `fill` rule `rid` is, where its head is a sort's domain relation — the clauses
-/// the typed-head pass and [`install_inferred_column_bounds`] leave to the domain derivation.
-fn own_fill_kind(
-    kb: &KnowledgeBase,
-    rid: crate::kb::RuleId,
-) -> Option<crate::kb::fill_derive::SortDomainKind> {
+/// Where the domain whose own code clause `rid` is was written, where its head is a relation
+/// of a sort's domain — its `fill`, its `check`, the cases behind that, the copy of a rule its
+/// `fill` reaches (`KnowledgeBase::domain_code_written_in`): the clauses the typed-head pass and
+/// [`install_inferred_column_bounds`] leave to the domain derivation. `None` for any other
+/// clause. Read off the table of rule members; until 077 S4 step 6 the table of domains
+/// answered it (`own_fill_kind`).
+fn own_domain_code(kb: &KnowledgeBase, rid: crate::kb::RuleId) -> Option<crate::kb::WrittenIn> {
     kb.rule_head_value(rid)
         .head(kb)
         .functor_sym()
-        .and_then(|f| kb.fill_relation_sort(f))
-        .and_then(|s| kb.sort_domain(s).map(|e| e.kind))
+        .and_then(|f| kb.domain_code_written_in(f))
+        .map(|(_, written_in)| written_in)
 }
 
 /// The binding key under which `v` stands in `t` (`T` in `Wrap[T = v]`), at any depth.
@@ -1907,7 +1925,7 @@ pub(super) fn bound_is_fillable(kb: &mut KnowledgeBase, t: TermId) -> bool {
         Term::Var(_) => true,
         Term::Ref(s) => kb.has_sort_domain(s),
         Term::Fn { functor, .. } => {
-            let Some(entry) = kb.sort_domain(functor).cloned() else {
+            let Some(entry) = crate::kb::fill_derive::domain_layout(kb, functor) else {
                 return false;
             };
             entry.conditions.iter().all(|&j| {
@@ -1932,7 +1950,7 @@ pub(crate) fn arrow_as_function_term(kb: &mut KnowledgeBase, ty: TermId) -> Opti
 }
 
 /// Proposal 077 S3b step 6b — the sort whose WHOLE-TYPE TEST checks the type `ty`, and `ty` as the
-/// test reads it, where its domain is one (`fill_derive::SortDomainKind::TypeTest`): a marker or
+/// test reads it, where its domain is one (`SearchAnswer::TypeTest`): a marker or
 /// `Function` applied, or an ARROW, read as the `Function` application it is (kernel-language
 /// §4.4: `(Int64) -> Int64` is `Function[A = Int64, B = Int64, E = {}]`). `None` for any other
 /// type.
@@ -1944,13 +1962,13 @@ pub(crate) fn type_test_type(kb: &KnowledgeBase, ty: &Value) -> Option<(Symbol, 
         _ => return None,
     };
     let head = kb.canonical_sort_sym(head);
-    let kind = kb.sort_domain(head)?.kind;
-    (kind == crate::kb::fill_derive::SortDomainKind::TypeTest).then_some((head, ty))
+    (kb.domain_answer(head)? == crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::TypeTest))
+        .then_some((head, ty))
 }
 
 /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only") — is `ty` a type
 /// checked only at load: a sort with no constructors on which no operation is declared, bare
-/// or applied (`Base`, `Marker[T = Int64]`; `fill_derive::SortDomainKind::TyperOnly`)? A column
+/// or applied (`Base`, `Marker[T = Int64]`; `SearchAnswer::TyperOnly`)? A column
 /// at one gets no goal, and the typer refuses at load a value whose sort does not require it and
 /// one whose type it does not know there.
 pub(crate) fn typer_only_type(kb: &KnowledgeBase, ty: &Value) -> bool {

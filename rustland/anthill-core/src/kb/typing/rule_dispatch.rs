@@ -172,7 +172,18 @@ pub(super) fn dispatch_calls_in_occ(
         // nothing of a relation goal, so it is asked as if checked.
         let relation = shape == Some(CallDispatch::Subgoal)
             || (!commit.checked() && relation_goal(kb, &walked, pos));
-        if relation {
+        // 077 S4 step 5 — NOT IN A CLAUSE THE LOAD MAKES FOR A SORT'S DOMAIN. Its goal hands a
+        // field of the value to the domain of the field's own type, `SortDomain[T = F].fill(?f)`
+        // (`fill_derive`'s `emit_fill_clauses`), and a function type's domain applies none: it
+        // is the test of being a function. Until this step that goal was the kernel's dispatch,
+        // which is no relation goal and was not asked here. A PROGRAM's rule that writes the
+        // same goal over a variable its head gives a function type IS refused, in a `where` block
+        // and outside one (MEASURED 2026-12-24 on the build before this step: `rule
+        // fill(wbox(?f)) :- SortDomain[T = () -> String @ {Clock}].fill(?f)`), so a program
+        // cannot write what the load makes for `entity wbox(f: () -> String @ {Clock})`. Whether
+        // it should be is not decided, and that refusal stands as it was.
+        let made = rule_sym.is_some_and(|r| kb.is_made_domain_case_relation(r));
+        if relation && !made {
             refuse_handed_functions(kb, env, &walked, rule_sym, mark, errors);
         }
     }

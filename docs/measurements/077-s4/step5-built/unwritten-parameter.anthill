@@ -1,0 +1,23 @@
+namespace s5u
+  import anthill.prelude.{Bool, Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Duo
+    sort A = ?
+    sort B = ?
+    entity duo(first: A, second: B)
+  end
+
+  sort Holder
+    entity holder(d: Duo[A = Bool])
+  end
+
+  rule anyHolder(?h: Holder) :- true
+  rule holderHolds(1) :- anyHolder(holder(duo(true, 3)))
+  rule viaGoal(?d) :- SortDomain[Duo[A = Bool]].fill(?d)
+
+  fact cand(1, duo(true, 3))
+  fact cand(2, duo(3, 3))
+  fact cand(3, 7)
+  rule isDuo(?n) :- cand(?n, ?v), SortDomain[Duo[A = Bool]].check(?v)
+end

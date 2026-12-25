@@ -1,0 +1,94 @@
+# Proposal 077 stage S4, step 5 (docs/design/077-s4-plan.md, section 10.4).
+# WHAT A PROGRAM CANNOT WRITE TODAY: a `fill` or a `check` goal at a type over a parameter of its
+# sort, such as `SortDomain[T = MPair[A = A]].fill(?i)` in `sort W1[A]`. The load makes such a
+# goal for a sort that writes no domain (`docs/measurements/077-s4/step4-evidence.anthill`,
+# `Outer`).
+#
+# MEASURED 2026-12-24, rustland/target/077-s4-anthill-q6 (the tree of stage S4 with step 3 in
+# it, optimized), `anthill check <file>`. Each program below starts with these lines, in a
+# namespace of its own:
+#
+#   namespace <its own>
+#     import anthill.prelude.{Int64, Bool, String, List, Option}
+#     import anthill.reflect.{SortDomain}
+#   
+#     sort Colour
+#       entity red
+#       entity green
+#     end
+#   
+#     sort MPair[A]
+#       entity mpair(a: A, b: Colour)
+#     end
+#   
+
+## r1: a `fill` goal in a block, at a type over the block's parameter
+
+  sort W1[A]
+    entity w1(inner: MPair[A = A])
+    provides SortDomain[T = W1[A = A]] :- SortDomain[T = A] where
+      rule fill(w1(inner: ?i)) :- SortDomain[T = MPair[A = A]].fill(?i)
+    end
+  end
+end
+
+REFUSED: error: r1.anthill:17:35: type mismatch in fill.rule (rule): expected the relation written
+  without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on
+  `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill`
+  has no clause of its own, so the goal reaches none the bracket could select; a variable typed at
+  the sort is filled by its `SortDomain` — write `rule colours(?x: Colour) :- true` and the goal
+  `colours(?x)` for `SortDomain[T = Colour].fill(?x)`
+
+## r2: the block's condition written at that type
+
+  sort W2[A]
+    entity w2(inner: MPair[A = A])
+    provides SortDomain[T = W2[A = A]] :- SortDomain[T = MPair[A = A]] where
+      rule fill(w2(inner: ?i)) :- SortDomain[T = MPair[A = A]].fill(?i)
+    end
+  end
+end
+
+REFUSED: error: `s5r2.W2`'s `SortDomain` block: its condition `SortDomain[T = MPair[A = A]]` is not
+  `SortDomain` at one of `W2`'s parameters, the condition a `SortDomain` block reads (proposal 077
+  S2b)
+
+## r3: a `check` goal in a rule of a sort, at a type over the sort's parameter
+
+  sort W3[A]
+    entity w3(inner: MPair[A = A])
+    rule chkInner(?x) :- SortDomain[T = MPair[A = A]].check(?x)
+  end
+end
+
+REFUSED: error: r3.anthill:16:26: type mismatch in check.rule (rule): expected the relation written
+  without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on
+  `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check`
+  has no clause of its own, so the goal reaches none the bracket could select
+
+## r4: a `fill` goal in a rule of a sort, at a type over the sort's parameter
+
+  sort W4[A]
+    entity w4(inner: MPair[A = A])
+    rule fillInner(?x) :- SortDomain[T = MPair[A = A]].fill(?x)
+  end
+end
+
+REFUSED: error: r4.anthill:16:27: type mismatch in fill.rule (rule): expected the relation written
+  without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on
+  `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill`
+  has no clause of its own, so the goal reaches none the bracket could select; a variable typed at
+  the sort is filled by its `SortDomain` — write `rule colours(?x: Colour) :- true` and the goal
+  `colours(?x)` for `SortDomain[T = Colour].fill(?x)`
+
+## ok1: THE CONTROL: the same goals at the parameter itself and at a type with no parameter load
+
+  sort W5[A]
+    entity w5(a: A, many: List[T = Colour])
+    provides SortDomain[T = W5[A = A]] :- SortDomain[T = A] where
+      rule fill(w5(a: ?a, many: ?m)) :- SortDomain[T = A].fill(?a), SortDomain[T = List[T = Colour]].fill(?m)
+    end
+  end
+end
+
+LOADS: no error

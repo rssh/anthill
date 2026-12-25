@@ -1,0 +1,93 @@
+# Proposal 077 stage S4, step 6 as built (docs/design/077-s4-plan.md, section 13.6): HOW OFTEN
+# THE LAYOUT OF A PROVIDER IS COMPUTED, and where.
+#
+# With step 6, the place of each parameter's provider inside a sort's `SortDomain` provider is
+# computed where it is asked (`fill_derive::domain_layout`); until the step a copy was read from a
+# table. MEASURED 2026-12-25 with two temporary changes of the code, each taken out again after
+# its run.
+#
+# 1. A COUNTER in that function:
+#      kb/mod.rs          pub static DOMAIN_LAYOUT_CALLS: AtomicU64, beside `mod fill_derive`
+#      kb/fill_derive.rs  DOMAIN_LAYOUT_CALLS.fetch_add(1, Relaxed), the first line of `domain_layout`
+#    The probe is probes/layout_calls.rs.txt (a test file of its own, one thread, an unoptimized
+#    build). It loads a program of docs/measurements/077-s4/, types each query, and runs it.
+# 2. A PRINTED LINE at each of the two places in the search that ask the layout (`kb/resolve.rs`,
+#    `provider_type` and `domain_evidence_of_type`), and the 541 tests of the domains run on one
+#    thread (the 524 of section 13.5 and the 17 of `wi_4zrtg`).
+#
+# READING.
+# - In the 25 queries that generate values or check a value of a sort, the layout is computed 0
+#   times where the query is typed and 0 times in the search. The typer builds the provider of a
+#   typed column whole, when the program is loaded.
+# - A load computes it: 56 to 222 times for these programs. The first figure below, 728, has the
+#   standard library's load in it (the test file loads the library once, with its first program).
+# - A TEST OF A FUNCTION VALUE AGAINST A FUNCTION TYPE computes it: 15 times for 5 tests of a
+#   value against `(Int64) -> Int64`, that is 3 a test (`Function` once, `Int64` twice).
+# - Of the 541 tests, 29 reach one of the two places. 25 reach the first, 652 times in all: each
+#   tests a value against a function type, and the first place reads that type off the provider.
+#   4 reach only the second, once each: a type is handed where a provider goes, and the provider
+#   is built from it (the list below shows the 25 that reach a place most often).
+#
+# 1. THE COUNTER
+step6/run-time.anthill: the load computes the layout 728 times
+step6/run-time.anthill: s6t.anyLists(?l): 2000 answers, 19738 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step6/run-time.anthill: s6t.anyPairs(?p): 2000 answers, 26315 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step6/run-time.anthill: s6t.anyTrees(?t): 2000 answers, 43250 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: the load computes the layout 222 times
+step5-built/fields-over-a-parameter.anthill: s5f.anyTup(?x): 4 answers, 36 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.anyNTup(?x): 16 answers, 120 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.anyFn(?x): 2 answers, 24 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.anyFnEff(?x): 2 answers, 26 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.anyNest(?x): 500 answers, 6944 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.anyRec(?x): 500 answers, 6221 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.anyMut(?x): 500 answers, 13888 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.isTup(?n): 1 answers, 39 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.isRec(?n): 1 answers, 55 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.isNest(?n): 1 answers, 47 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/fields-over-a-parameter.anthill: s5f.isMut(?n): 1 answers, 46 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/made.anthill: the load computes the layout 89 times
+step5-built/made.anthill: s5m.isChain(?n): 2 answers, 48 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/made.anthill: s5m.isPair(?n): 1 answers, 43 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/made.anthill: s5m.isOuter(?n): 1 answers, 58 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/made.anthill: s5m.isBox(?n): 1 answers, 38 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/made.anthill: s5m.anyPair(?p): 4 answers, 35 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/made.anthill: s5m.anyChain(?c): 200 answers, 2459 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/function-with-effect.anthill: the load computes the layout 62 times
+step5-built/function-with-effect.anthill: s5e.anyMBox(?b): 1 answers, 17 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/unwritten-parameter.anthill: the load computes the layout 64 times
+step5-built/unwritten-parameter.anthill: s5u.anyHolder(?h): 2 answers, 36 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/unwritten-parameter.anthill: s5u.holderHolds(?n): 1 answers, 17 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/unwritten-parameter.anthill: s5u.viaGoal(?d): 2 answers, 23 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step5-built/unwritten-parameter.anthill: s5u.isDuo(?n): 1 answers, 23 steps; the layout is computed 0 times where the query is typed, 0 times in the search
+step6/run-time-function-values-gen.py 5: the load computes the layout 56 times
+step6/run-time-function-values-gen.py 5: s6t.checkF(?t): 5 answers, 20 steps; the layout is computed 0 times where the query is typed, 15 times in the search
+
+# 2. THE TESTS THAT REACH A PLACE IN THE SEARCH THAT ASKS THE LAYOUT (how often, and the test)
+541 tests ran; 29 of them reach a place in the search that computes a layout
+  evidence_of_type: 4 times; the sorts: {'anthill.prelude.Int64': 1, 'shed7writtenalias.Colour': 1, 'anthill.prelude.Map': 1, 's3b6pp.Spec1': 1}
+  provider_type: 652 times; the sorts: {'anthill.prelude.Int64': 317, 'anthill.prelude.Function': 198, 'anthill.prelude.String': 45, 's3b6pp.Vec': 20, 's3b6c.Base': 18, 'anthill.prelude.Error': 16, 's3b6pp.Ph': 8, 'anthill.prelude.Bool': 6}
+      80  wi_v69ps_s3b6pp_provider_chains_test::a_value_in_a_bracket_tells_two_types_apart
+      54  wi_v69ps_s3b6pp_check_at_load_test::a_sort_with_no_parameters_is_told_apart_by_its_name_in_a_function_type
+      53  wi_v69ps_s3b6a_function_values_test::a_type_that_names_a_variable_waits
+      46  wi_v69ps_s3b6a_function_values_test::a_closure_is_at_its_lambdas_type
+      45  wi_v69ps_s3b6a_function_values_test::an_operations_reference_is_at_its_signature
+      44  wi_v69ps_s3b6b_whole_type_test_test::a_column_at_a_function_type_keeps_its_answers
+      44  wi_v69ps_s3b6b_whole_type_test_test::the_written_test_runs_at_a_function_type
+      32  wi_v69ps_s3b6b_whole_type_test_test::a_field_at_a_function_type_is_checked_at_the_whole_type
+      32  wi_v69ps_s3b6pp_provider_chains_test::a_parameter_no_field_fills_tells_two_types_apart
+      26  wi_v69ps_s3b6c_function_keys_test::a_type_parameter_names_the_function_type_when_the_goal_runs
+      24  wi_v69ps_s3b6pp_check_at_load_test::a_reference_of_its_function_type_holds
+      20  wi_v69ps_s3b6pp_provider_chains_test::an_effect_row_has_a_provider_where_each_effect_has_one
+      16  wi_v69ps_s3b6pp_check_at_load_test::a_nullary_operations_name_is_its_function_value_at_a_function_type
+      16  wi_v69ps_s3b6pp_provider_chains_test::a_constructor_parameter_tells_two_types_apart
+      16  wi_v69ps_s3b6pp_provider_chains_test::a_function_field_over_a_sorts_parameters_has_a_domain
+      16  wi_v69ps_s3b6pp_provider_chains_test::a_named_requirements_parameter_is_read_off_its_own_slot
+      14  wi_v69ps_s3b6pp_check_at_load_test::a_nullary_operations_name_is_its_function_value_in_a_scope_and_a_cycle
+      14  wi_v69ps_s3b6pp_provider_chains_test::a_recursion_at_a_larger_type_over_a_function_type_loads
+      12  wi_v69ps_s3b6a_function_values_test::a_closure_converted_where_it_is_used_waits
+      12  wi_v69ps_s3b6p_implicit_domain_test::a_rule_of_a_sort_takes_the_domain_at_its_sorts_parameter
+      12  wi_v69ps_s3b6p_implicit_domain_test::an_operation_writes_the_domain_it_passes_a_rule
+       9  wi_v69ps_s3b6pp_check_at_load_test::a_reference_at_a_function_type_with_a_marker_part_holds_when_the_program_runs
+       6  wi_v69ps_s3b6b_whole_type_test_test::a_generic_operations_evidence_builds_a_function_types_dictionary
+       6  wi_v69ps_s3b6pp_check_at_load_test::a_nullary_operations_name_is_its_function_value_in_a_query_and_after_a_later_load
+       3  wi_v69ps_s3b6pp_check_at_load_test::a_fact_that_holds_an_operation_holds_its_function_value

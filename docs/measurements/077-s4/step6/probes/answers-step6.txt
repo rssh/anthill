@@ -1,0 +1,105 @@
+PROBE PANIC: parse the later call's source: [ParseError { message: "a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)", span: Span { start: 123, end: 175 } }]
+PROBE PANIC: parse the later call's source: [ParseError { message: "a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)", span: Span { start: 123, end: 175 } }]
+PROBE PANIC: parse the later call's source: [ParseError { message: "a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)", span: Span { start: 123, end: 175 } }]
+PROBE PANIC: parse the later call's source: [ParseError { message: "a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)", span: Span { start: 140, end: 207 } }]
+PROBE PANIC: parse the later call's source: [ParseError { message: "a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)", span: Span { start: 140, end: 207 } }]
+PROBE PANIC: parse the later call's source: [ParseError { message: "a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision's own (077)", span: Span { start: 92, end: 138 } }]
+PROBE a1: anyBox after = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE a1: the later load is CLEAN
+PROBE a2:   WI-20260925-SHED7: `pl.Box`'s `SortDomain` dictionary is laid out with Some(0) subs by the typer, where its `fill` reads 1 (its conditions at offset 0) — the two layouts disagree
+PROBE a2: 1 error(s)
+PROBE a2: anyBox after = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE a3: anyBox after = [("box(v: red)", true)]
+PROBE a3: the later load is CLEAN
+PROBE b1: before = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE b2: before = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE b3: before = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE b4: before = [("box(v: red)", true)]
+PROBE b5: before = [("p1", true), ("p2", true)]
+PROBE b6: after = [("p1", true), ("p2", true)]
+PROBE b6: before = [("p1", true), ("p2", true)]
+PROBE b6: the later load is CLEAN
+PROBE b7: before = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE c1: after = [("p1", true), ("p2", true)]
+PROBE c1: before = [("p1", true), ("p2", true)]
+PROBE c1: the later load is CLEAN
+PROBE c2:   WI-20260925-SHED7: `pl.Box`'s `SortDomain` dictionary is laid out with Some(0) subs by the typer, where its `fill` reads 1 (its conditions at offset 0) — the two layouts disagree
+PROBE c2: 1 error(s)
+PROBE c2: after = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE c2: before = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE c3:   WI-20260925-SHED7: `pl.Box`'s `SortDomain` dictionary is laid out with Some(0) subs by the typer, where its `fill` reads 1 (its conditions at offset 0) — the two layouts disagree
+PROBE c3: 1 error(s)
+PROBE c3: after = [("box(v: green)", true), ("box(v: red)", true)]
+PROBE c3: before = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE c4:   9:29: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reache
+PROBE c4: 1 error(s)
+PROBE c4: after = [("box(v: red)", true)]
+PROBE c4: before = [("box(v: red)", true)]
+PROBE c5:   9:29: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reache
+PROBE c5: 1 error(s)
+PROBE c5: after = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE c5: before = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE h1: hm.C decline reason = Some("the rules of a sort's domain are the sort's rules for `SortDomain`'s `fill` and `check`, and this KB declares no `anthill.reflect.SortDomain` with those two rul")
+PROBE h1: hm.D decline reason = Some("the rules of a sort's domain are the sort's rules for `SortDomain`'s `fill` and `check`, and this KB declares no `anthill.reflect.SortDomain` with those two rul")
+PROBE h1: hm.anyC(?x) = [("?_", false)]
+PROBE h1: hm.anyD(?x) = [("?_", false)]
+PROBE h1: hm.heldC(?x) = [("?_", false)]
+PROBE h1: loaded
+PROBE h2: hm.C decline reason = Some("the rules of a sort's domain are the sort's rules for `SortDomain`'s `fill` and `check`, and this KB declares no `anthill.reflect.SortDomain` with those two rul")
+PROBE h2: hm.D decline reason = Some("the rules of a sort's domain are the sort's rules for `SortDomain`'s `fill` and `check`, and this KB declares no `anthill.reflect.SortDomain` with those two rul")
+PROBE h2: hm.heldC(?x) = [("red", true)]
+PROBE h2: hm.heldDs(?x) = [("d2", true)]
+PROBE h2: loaded
+PROBE h3: hm.C decline reason = Some("the rules of a sort's domain are the sort's rules for `SortDomain`'s `fill` and `check`, and this KB declares no `anthill.reflect.SortDomain` with those two rul")
+PROBE h3: hm.D decline reason = Some("the rules of a sort's domain are the sort's rules for `SortDomain`'s `fill` and `check`, and this KB declares no `anthill.reflect.SortDomain` with those two rul")
+PROBE h3: hm.heldC(?x) = [("red", true)]
+PROBE h3: hm.heldDs(?x) = [("d2", true)]
+PROBE h3: loaded
+PROBE m1: anyBox after = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE m1: the later load is CLEAN
+PROBE m2:   WI-20260925-SHED7: `pl.Box`'s `SortDomain` dictionary is laid out with Some(0) subs by the typer, where its `fill` reads 1 (its conditions at offset 0) — the two layouts disagree
+PROBE m2: 1 error(s)
+PROBE m2: anyBox after = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE n1: 0 error(s)
+PROBE n1: has_sort_domain = true, provides the library's SortDomain = true
+PROBE n1: mine.anyBox(?b) = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE n1: mine.mineBox(?b) = [("box(v: red)", true)]
+PROBE n2: 0 error(s)
+PROBE n2: has_sort_domain = true, provides the library's SortDomain = true
+PROBE n2: mine.anyBox(?b) = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE r1:   11:5: 'rf.Box' writes `provides anthill.reflect.SortDomain[T = Box[T = Colour]]`, but a sort has one domain, for every type of it (proposal 077 §5.1).
+PROBE r1: anyBox = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE r1: first load: 1 error(s)
+PROBE r1: has_sort_domain = true, sort_provides = true
+PROBE r1: the later load is CLEAN
+PROBE r2:   the `where` block of the provision at 12:7: a `SortDomain` block implements `fill`, its member: this block writes no rule `fill`
+PROBE r2: anyBox = [("box(v: red)", true), ("box(v: green)", true)]
+PROBE r2: first load: 1 error(s)
+PROBE r2: has_sort_domain = true, sort_provides = true
+PROBE r2: the later load is CLEAN
+PROBE r3:   13:29: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type b
+PROBE r3:   `rf.Box`'s `SortDomain` block writes `fill`, and `rf.Box` writes its own `check`: a domain's `fill` and `check` are written in one place — both in the
+PROBE r3: anyBox = [("?_", false)]
+PROBE r3: first load: 2 error(s)
+PROBE r3: has_sort_domain = false, sort_provides = true
+PROBE r3: the later load is CLEAN
+PROBE r4:   `rf.Box`'s `SortDomain` block: its `fill` (at 12:12) takes one argument, the value it fills — `fill(red)`, `fill(?x)`
+PROBE r4: anyBox = [("?_", false)]
+PROBE r4: first load: 1 error(s)
+PROBE r4: has_sort_domain = false, sort_provides = true
+PROBE r4: the later load is CLEAN
+PROBE r5:   `rf.Box`'s `SortDomain` block: its condition `PartialEq[T = T]` is not `SortDomain` at one of `Box`'s parameters, the condition a `SortDomain` block r
+PROBE r5: anyBox = [("?_", false)]
+PROBE r5: first load: 1 error(s)
+PROBE r5: has_sort_domain = false, sort_provides = true
+PROBE r5: the later load is CLEAN
+PROBE r6:   `rf.Box`'s `SortDomain` block: it provides `SortDomain` in another clause too, and a type has one domain (proposal 077 §5.1)
+PROBE r6: anyBox = [("?_", false)]
+PROBE r6: first load: 1 error(s)
+PROBE r6: has_sort_domain = false, sort_provides = true
+PROBE r6: the later load is CLEAN
+PROBE r7:   `rf.Box` writes its own `check` (at 11:10) for its `provides SortDomain` line, and no `fill`: a written domain's `check` stands beside its written `fi
+PROBE r7: anyBox = [("?_", false)]
+PROBE r7: first load: 1 error(s)
+PROBE r7: has_sort_domain = false, sort_provides = true
+PROBE r7: the later load is CLEAN

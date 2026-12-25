@@ -1,0 +1,232 @@
+//! TEMPORARY PROBE (077 S4 step 6): what a later load that writes a sort a `SortDomain` BLOCK,
+//! with rules, is told, where the sort has a domain already; and what the sort's typed column
+//! answers afterwards.
+mod common;
+
+use anthill_core::kb::load::LoadOptions;
+use common::{load_in_a_later_call, load_kb_with, rendered_load_errors};
+
+const HEAD: &str = r#"
+namespace pl
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+"#;
+
+fn probe(name: &str, body: &str, later: &str, query: &str) {
+    let first = format!("{HEAD}{body}\n  rule anyBox(?b: Box[Colour]) :- true\n  rule anyPick(?p: Pick2) :- true\nend\n");
+    let later = later.to_string();
+    let query = query.to_string();
+    let name = name.to_string();
+    let outcome = std::panic::catch_unwind(move || {
+        let mut kb = load_kb_with(&first);
+        let before = common::shown_pattern_rows(&mut kb, &query);
+        println!("PROBE {name}: before = {before:?}");
+        let verdict = load_in_a_later_call(&mut kb, &later, LoadOptions::default())
+            .map(|_| ())
+            .map_err(rendered_load_errors);
+        match verdict {
+            Ok(()) => println!("PROBE {name}: the later load is CLEAN"),
+            Err(errs) => {
+                println!("PROBE {name}: {} error(s)", errs.len());
+                for e in errs {
+                    println!("PROBE {name}:   {}", e.chars().take(300).collect::<String>());
+                }
+            }
+        }
+        let rows = common::shown_pattern_rows(&mut kb, &query);
+        println!("PROBE {name}: after = {rows:?}");
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE PANIC: {}", text.chars().take(300).collect::<String>());
+    }
+}
+
+const CONDITIONAL: &str = r#"
+  sort Box
+    sort T = ?
+    entity box(v: T)
+    provides SortDomain[Box[T]] :- SortDomain[T]
+    where
+      rule fill(box(?x)) :- SortDomain[T].fill(?x)
+    end
+  end
+  sort Pick2
+    entity p1
+    entity p2
+  end
+"#;
+
+const UNCONDITIONAL: &str = r#"
+  sort Box
+    sort T = ?
+    entity box(v: T)
+    provides SortDomain[Box[T]]
+    where
+      rule fill(box(red)) :- true
+    end
+  end
+  sort Pick2
+    entity p1
+    entity p2
+  end
+"#;
+
+const MADE: &str = r#"
+  sort Box
+    sort T = ?
+    entity box(v: T)
+  end
+  sort Pick2
+    entity p1
+    entity p2
+  end
+"#;
+
+const LATER_BLOCK_CONDITIONAL: &str = r#"
+namespace pl.Box
+  import anthill.reflect.{SortDomain}
+  import pl.Colour.{red, green}
+  provides SortDomain[pl.Box[T]] :- SortDomain[T]
+  where
+    rule fill(pl.Box.box(?x)) :- SortDomain[T].fill(?x)
+  end
+end
+"#;
+
+const LATER_BLOCK_UNCONDITIONAL: &str = r#"
+namespace pl.Box
+  import anthill.reflect.{SortDomain}
+  import pl.Colour.{red, green}
+  provides SortDomain[pl.Box[T]]
+  where
+    rule fill(pl.Box.box(green)) :- true
+  end
+end
+"#;
+
+const LATER_BLOCK_PICK: &str = r#"
+namespace pl.Pick2
+  import anthill.reflect.{SortDomain}
+  provides SortDomain[pl.Pick2]
+  where
+    rule fill(pl.Pick2.p1) :- true
+  end
+end
+"#;
+
+const LATER_LINE_PICK: &str = r#"
+namespace pl.Pick2
+  import anthill.reflect.{SortDomain}
+  rule fill(pl.Pick2.p1) :- true
+  provides SortDomain[pl.Pick2]
+end
+"#;
+
+#[test]
+fn b1_made_then_block_with_the_condition() {
+    probe("b1", MADE, LATER_BLOCK_CONDITIONAL, "pl.anyBox(?b)");
+}
+
+#[test]
+fn b2_made_then_block_with_no_condition() {
+    probe("b2", MADE, LATER_BLOCK_UNCONDITIONAL, "pl.anyBox(?b)");
+}
+
+#[test]
+fn b3_conditional_block_then_another_block() {
+    probe("b3", CONDITIONAL, LATER_BLOCK_UNCONDITIONAL, "pl.anyBox(?b)");
+}
+
+#[test]
+fn b4_unconditional_block_then_another_block() {
+    probe("b4", UNCONDITIONAL, LATER_BLOCK_UNCONDITIONAL, "pl.anyBox(?b)");
+}
+
+#[test]
+fn b5_made_with_no_parameter_then_block() {
+    probe("b5", MADE, LATER_BLOCK_PICK, "pl.anyPick(?p)");
+}
+
+#[test]
+fn b6_made_with_no_parameter_then_own_rule_and_line() {
+    probe("b6", MADE, LATER_LINE_PICK, "pl.anyPick(?p)");
+}
+
+#[test]
+fn b7_conditional_block_then_the_same_block() {
+    probe("b7", CONDITIONAL, LATER_BLOCK_CONDITIONAL, "pl.anyBox(?b)");
+}
+
+const LATER_SORT_AGAIN_WITH_A_BLOCK: &str = r#"
+namespace pl
+  import anthill.reflect.{SortDomain}
+  sort Pick2
+    entity p1
+    entity p2
+    provides SortDomain[Pick2] where
+      rule fill(p1) :- true
+    end
+  end
+end
+"#;
+
+const LATER_BOX_AGAIN_WITH_A_BLOCK: &str = r#"
+namespace pl
+  import anthill.reflect.{SortDomain}
+  sort Box
+    sort T = ?
+    entity box(v: T)
+    provides SortDomain[Box[T]]
+    where
+      rule fill(box(pl.Colour.green)) :- true
+    end
+  end
+end
+"#;
+
+const LATER_BOX_AGAIN_WITH_THE_CONDITION: &str = r#"
+namespace pl
+  import anthill.reflect.{SortDomain}
+  sort Box
+    sort T = ?
+    entity box(v: T)
+    provides SortDomain[Box[T]] :- SortDomain[T]
+    where
+      rule fill(box(?x)) :- SortDomain[T].fill(?x)
+    end
+  end
+end
+"#;
+
+#[test]
+fn c1_made_then_the_sort_again_with_a_block() {
+    probe("c1", MADE, LATER_SORT_AGAIN_WITH_A_BLOCK, "pl.anyPick(?p)");
+}
+
+#[test]
+fn c2_made_then_box_again_with_a_block() {
+    probe("c2", MADE, LATER_BOX_AGAIN_WITH_A_BLOCK, "pl.anyBox(?b)");
+}
+
+#[test]
+fn c3_conditional_block_then_box_again_with_another_block() {
+    probe("c3", CONDITIONAL, LATER_BOX_AGAIN_WITH_A_BLOCK, "pl.anyBox(?b)");
+}
+
+#[test]
+fn c4_unconditional_block_then_box_again_with_the_condition() {
+    probe("c4", UNCONDITIONAL, LATER_BOX_AGAIN_WITH_THE_CONDITION, "pl.anyBox(?b)");
+}
+
+#[test]
+fn c5_made_then_box_again_with_the_condition() {
+    probe("c5", MADE, LATER_BOX_AGAIN_WITH_THE_CONDITION, "pl.anyBox(?b)");
+}

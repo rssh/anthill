@@ -1,0 +1,515 @@
+check
+    loads
+anyInt(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+fillInt(?x)
+      ?x = ?_
+        residual: is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+chkInt(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+anyInt(3)
+      true
+    1 solution(s)
+fillInt(3)
+      true
+    1 solution(s)
+chkInt(3)
+      true
+    1 solution(s)
+anyInt(3n)
+    error: --pattern: 1:1: type mismatch in anyInt._1 (rule-column): expected Int64, got BigInt
+fillInt(3n)
+      no solutions
+chkInt(3n)
+    error: --pattern: 1:1: type mismatch in chkInt._1 (rule-column): expected Int64, got BigInt
+anyInt(3.5)
+    error: --pattern: 1:1: type mismatch in anyInt._1 (rule-column): expected Int64, got Float
+fillInt(3.5)
+      no solutions
+chkInt(3.5)
+    error: --pattern: 1:1: type mismatch in chkInt._1 (rule-column): expected Int64, got Float
+anyInt("a")
+    error: --pattern: 1:1: type mismatch in anyInt._1 (rule-column): expected Int64, got String
+fillInt("a")
+      no solutions
+chkInt("a")
+    error: --pattern: 1:1: type mismatch in chkInt._1 (rule-column): expected Int64, got String
+anyInt(true)
+    error: --pattern: 1:1: type mismatch in anyInt._1 (rule-column): expected Int64, got Bool
+fillInt(true)
+      no solutions
+chkInt(true)
+    error: --pattern: 1:1: type mismatch in chkInt._1 (rule-column): expected Int64, got Bool
+anyInt(k)
+      no solutions
+fillInt(k)
+      no solutions
+chkInt(k)
+      no solutions
+anyInt(kf(v: 3))
+      no solutions
+fillInt(kf(v: 3))
+      no solutions
+chkInt(kf(v: 3))
+      no solutions
+anyInt(kf(v: ?y))
+      no solutions
+fillInt(kf(v: ?y))
+      no solutions
+chkInt(kf(v: ?y))
+      no solutions
+anyInt(some(3))
+      no solutions
+fillInt(some(3))
+      no solutions
+chkInt(some(3))
+      no solutions
+anyInt(some(?y))
+      no solutions
+fillInt(some(?y))
+      no solutions
+chkInt(some(?y))
+      no solutions
+anyInt([1])
+      no solutions
+fillInt([1])
+      no solutions
+chkInt([1])
+      no solutions
+anyInt([?y])
+      no solutions
+fillInt([?y])
+      no solutions
+chkInt([?y])
+      no solutions
+anyInt(pt(x: 1, s: "a"))
+      no solutions
+fillInt(pt(x: 1, s: "a"))
+      no solutions
+chkInt(pt(x: 1, s: "a"))
+      no solutions
+anyBig(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, BigInt), is_bigint(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+fillBig(?x)
+      ?x = ?_
+        residual: is_bigint(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+chkBig(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+anyBig(3)
+    error: --pattern: 1:1: type mismatch in anyBig._1 (rule-column): expected BigInt, got Int64
+fillBig(3)
+      no solutions
+chkBig(3)
+    error: --pattern: 1:1: type mismatch in chkBig._1 (rule-column): expected BigInt, got Int64
+anyBig(3n)
+      true
+    1 solution(s)
+fillBig(3n)
+      true
+    1 solution(s)
+chkBig(3n)
+      true
+    1 solution(s)
+anyBig(3.5)
+    error: --pattern: 1:1: type mismatch in anyBig._1 (rule-column): expected BigInt, got Float
+fillBig(3.5)
+      no solutions
+chkBig(3.5)
+    error: --pattern: 1:1: type mismatch in chkBig._1 (rule-column): expected BigInt, got Float
+anyBig("a")
+    error: --pattern: 1:1: type mismatch in anyBig._1 (rule-column): expected BigInt, got String
+fillBig("a")
+      no solutions
+chkBig("a")
+    error: --pattern: 1:1: type mismatch in chkBig._1 (rule-column): expected BigInt, got String
+anyBig(true)
+    error: --pattern: 1:1: type mismatch in anyBig._1 (rule-column): expected BigInt, got Bool
+fillBig(true)
+      no solutions
+chkBig(true)
+    error: --pattern: 1:1: type mismatch in chkBig._1 (rule-column): expected BigInt, got Bool
+anyBig(k)
+      no solutions
+fillBig(k)
+      no solutions
+chkBig(k)
+      no solutions
+anyBig(kf(v: 3))
+      no solutions
+fillBig(kf(v: 3))
+      no solutions
+chkBig(kf(v: 3))
+      no solutions
+anyBig(kf(v: ?y))
+      no solutions
+fillBig(kf(v: ?y))
+      no solutions
+chkBig(kf(v: ?y))
+      no solutions
+anyBig(some(3))
+      no solutions
+fillBig(some(3))
+      no solutions
+chkBig(some(3))
+      no solutions
+anyBig(some(?y))
+      no solutions
+fillBig(some(?y))
+      no solutions
+chkBig(some(?y))
+      no solutions
+anyBig([1])
+      no solutions
+fillBig([1])
+      no solutions
+chkBig([1])
+      no solutions
+anyBig([?y])
+      no solutions
+fillBig([?y])
+      no solutions
+chkBig([?y])
+      no solutions
+anyBig(pt(x: 1, s: "a"))
+      no solutions
+fillBig(pt(x: 1, s: "a"))
+      no solutions
+chkBig(pt(x: 1, s: "a"))
+      no solutions
+anyFloat(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Float), is_float(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+fillFloat(?x)
+      ?x = ?_
+        residual: is_float(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+chkFloat(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+anyFloat(3)
+    error: --pattern: 1:1: type mismatch in anyFloat._1 (rule-column): expected Float, got Int64
+fillFloat(3)
+      no solutions
+chkFloat(3)
+    error: --pattern: 1:1: type mismatch in chkFloat._1 (rule-column): expected Float, got Int64
+anyFloat(3n)
+    error: --pattern: 1:1: type mismatch in anyFloat._1 (rule-column): expected Float, got BigInt
+fillFloat(3n)
+      no solutions
+chkFloat(3n)
+    error: --pattern: 1:1: type mismatch in chkFloat._1 (rule-column): expected Float, got BigInt
+anyFloat(3.5)
+      true
+    1 solution(s)
+fillFloat(3.5)
+      true
+    1 solution(s)
+chkFloat(3.5)
+      true
+    1 solution(s)
+anyFloat("a")
+    error: --pattern: 1:1: type mismatch in anyFloat._1 (rule-column): expected Float, got String
+fillFloat("a")
+      no solutions
+chkFloat("a")
+    error: --pattern: 1:1: type mismatch in chkFloat._1 (rule-column): expected Float, got String
+anyFloat(true)
+    error: --pattern: 1:1: type mismatch in anyFloat._1 (rule-column): expected Float, got Bool
+fillFloat(true)
+      no solutions
+chkFloat(true)
+    error: --pattern: 1:1: type mismatch in chkFloat._1 (rule-column): expected Float, got Bool
+anyFloat(k)
+      no solutions
+fillFloat(k)
+      no solutions
+chkFloat(k)
+      no solutions
+anyFloat(kf(v: 3))
+      no solutions
+fillFloat(kf(v: 3))
+      no solutions
+chkFloat(kf(v: 3))
+      no solutions
+anyFloat(kf(v: ?y))
+      no solutions
+fillFloat(kf(v: ?y))
+      no solutions
+chkFloat(kf(v: ?y))
+      no solutions
+anyFloat(some(3))
+      no solutions
+fillFloat(some(3))
+      no solutions
+chkFloat(some(3))
+      no solutions
+anyFloat(some(?y))
+      no solutions
+fillFloat(some(?y))
+      no solutions
+chkFloat(some(?y))
+      no solutions
+anyFloat([1])
+      no solutions
+fillFloat([1])
+      no solutions
+chkFloat([1])
+      no solutions
+anyFloat([?y])
+      no solutions
+fillFloat([?y])
+      no solutions
+chkFloat([?y])
+      no solutions
+anyFloat(pt(x: 1, s: "a"))
+      no solutions
+fillFloat(pt(x: 1, s: "a"))
+      no solutions
+chkFloat(pt(x: 1, s: "a"))
+      no solutions
+anyStr(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, String), is_string(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+fillStr(?x)
+      ?x = ?_
+        residual: is_string(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+chkStr(?x)
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+anyStr(3)
+    error: --pattern: 1:1: type mismatch in anyStr._1 (rule-column): expected String, got Int64
+fillStr(3)
+      no solutions
+chkStr(3)
+    error: --pattern: 1:1: type mismatch in chkStr._1 (rule-column): expected String, got Int64
+anyStr(3n)
+    error: --pattern: 1:1: type mismatch in anyStr._1 (rule-column): expected String, got BigInt
+fillStr(3n)
+      no solutions
+chkStr(3n)
+    error: --pattern: 1:1: type mismatch in chkStr._1 (rule-column): expected String, got BigInt
+anyStr(3.5)
+    error: --pattern: 1:1: type mismatch in anyStr._1 (rule-column): expected String, got Float
+fillStr(3.5)
+      no solutions
+chkStr(3.5)
+    error: --pattern: 1:1: type mismatch in chkStr._1 (rule-column): expected String, got Float
+anyStr("a")
+      true
+    1 solution(s)
+fillStr("a")
+      true
+    1 solution(s)
+chkStr("a")
+      true
+    1 solution(s)
+anyStr(true)
+    error: --pattern: 1:1: type mismatch in anyStr._1 (rule-column): expected String, got Bool
+fillStr(true)
+      no solutions
+chkStr(true)
+    error: --pattern: 1:1: type mismatch in chkStr._1 (rule-column): expected String, got Bool
+anyStr(k)
+      no solutions
+fillStr(k)
+      no solutions
+chkStr(k)
+      no solutions
+anyStr(kf(v: 3))
+      no solutions
+fillStr(kf(v: 3))
+      no solutions
+chkStr(kf(v: 3))
+      no solutions
+anyStr(kf(v: ?y))
+      no solutions
+fillStr(kf(v: ?y))
+      no solutions
+chkStr(kf(v: ?y))
+      no solutions
+anyStr(some(3))
+      no solutions
+fillStr(some(3))
+      no solutions
+chkStr(some(3))
+      no solutions
+anyStr(some(?y))
+      no solutions
+fillStr(some(?y))
+      no solutions
+chkStr(some(?y))
+      no solutions
+anyStr([1])
+      no solutions
+fillStr([1])
+      no solutions
+chkStr([1])
+      no solutions
+anyStr([?y])
+      no solutions
+fillStr([?y])
+      no solutions
+chkStr([?y])
+      no solutions
+anyStr(pt(x: 1, s: "a"))
+      no solutions
+fillStr(pt(x: 1, s: "a"))
+      no solutions
+chkStr(pt(x: 1, s: "a"))
+      no solutions
+lateInt(?x)
+      ?x = 3
+    1 solution(s)
+lateIntBad(?x)
+      no solutions
+lateStr(?x)
+      ?x = "a"
+    1 solution(s)
+lateStrBad(?x)
+      no solutions
+lateBig(?x)
+      ?x = 3n
+    1 solution(s)
+lateBigBad(?x)
+      no solutions
+lateFloat(?x)
+      ?x = 3.5
+    1 solution(s)
+lateFloatBad(?x)
+      no solutions
+lateChkInt(?x)
+      ?x = 3
+    1 solution(s)
+intList(?l)
+      ?l = nil
+      ?l = [?_]
+        residual: __domain_guard([?_], List[T = Int64]), is_int64(?_)
+      ?l = [?_, ?_]
+        residual: is_int64(?_), __domain_guard([?_, ?_], List[T = Int64]), is_int64(?_)
+      ?l = [?_, ?_, ?_]
+        residual: is_int64(?_), is_int64(?_), __domain_guard([?_, ?_, ?_], List[T = Int64]), is_int64(?_)
+      ?l = [?_, ?_, ?_, ?_]
+        residual: is_int64(?_), is_int64(?_), is_int64(?_), __domain_guard([?_, ?_, ?_, ?_], List[T = Int64]), is_int64(?_)
+      ?l = [?_, ?_, ?_, ?_, ?_]
+        residual: is_int64(?_), is_int64(?_), is_int64(?_), is_int64(?_), __domain_guard([?_, ?_, ?_, ?_, ?_], List[T = Int64]), is_int64(?_)
+    6 solution(s) shown, 5 conditional (residual goals undischarged) — more exist, raise --max-results
+intList([1, 2])
+      true
+    1 solution(s)
+intList([1, "a"])
+    error: --pattern: 1:1: type mismatch in cons.head (entity-field): expected Int64, got String
+intList([1, ?y])
+      ?y = ?_
+        residual: nonvar(?_), check#SortDomain(?_), is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+intList([?y, "a"])
+    error: --pattern: 1:1: type mismatch in cons.head (entity-field): expected Int64, got String
+strOpt(?o)
+      ?o = none
+      ?o = some(value: ?_)
+        residual: __domain_guard(some(value: ?_), Option[T = String]), is_string(?_)
+    2 solution(s), 1 conditional (residual goals undischarged)
+strOpt(some("a"))
+      true
+    1 solution(s)
+strOpt(some(3))
+    error: --pattern: 1:1: type mismatch in some.value (entity-field): expected String, got Int64
+strOpt(some(?y))
+      ?y = ?_
+        residual: nonvar(?_), check#SortDomain(?_), is_string(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+strOpt(none)
+      true
+    1 solution(s)
+anyPt(?p)
+      ?p = pt(x: ?_, s: ?_)
+        residual: is_int64(?_), is_string(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+anyPt(pt(x: 1, s: "a"))
+      true
+    1 solution(s)
+anyPt(pt(x: "a", s: "a"))
+    error: --pattern: 1:1: type mismatch in pt.x (entity-field): expected Int64, got String
+anyPt(pt(x: 1, s: ?s))
+      ?s = ?_
+        residual: nonvar(?_), check#SortDomain(?_), is_string(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+anyPt(pt(x: ?x, s: 3))
+    error: --pattern: 1:1: type mismatch in pt.s (entity-field): expected String, got Int64
+anyK(?v)
+      ?v = k
+      ?v = kf(v: ?_)
+        residual: is_int64(?_)
+    2 solution(s), 1 conditional (residual goals undischarged)
+anyK(kf(v: 3))
+      true
+    1 solution(s)
+anyK(kf(v: "a"))
+    error: --pattern: 1:1: type mismatch in kf.v (entity-field): expected Int64, got String
+anyK(kf(v: ?y))
+      ?y = ?_
+        residual: nonvar(?_), check#SortDomain(?_), is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+chkList([1, 2])
+      true
+    1 solution(s)
+chkList([1, "a"])
+    error: --pattern: 1:1: type mismatch in cons.head (entity-field): expected Int64, got String
+chkList([1, ?y])
+      ?y = ?_
+        residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+chkList(?l)
+      ?l = ?_
+        residual: nonvar(?_), find_dictionary(SortDomain, SortDomain, ?_, out: ?_), checkCase(?_), nonvar(?_), find_dictionary(SortDomain, SortDomain, ?_, out: ?_), checkCase(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+chkPt(pt(x: 1, s: "a"))
+      true
+    1 solution(s)
+chkPt(pt(x: 1, s: 2))
+    error: --pattern: 1:1: type mismatch in pt.s (entity-field): expected String, got Int64
+chkPt(pt(x: ?x, s: "a"))
+      ?x = ?_
+        residual: nonvar(?_), check#SortDomain(?_), nonvar(?_), check#SortDomain(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+elInt(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+elInt(3)
+      true
+    1 solution(s)
+elInt("a")
+    error: --pattern: 1:1: type mismatch in elInt._1 (rule-column): expected Int64, got String
+elStr(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, String), is_string(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+elStr("a")
+      true
+    1 solution(s)
+elStr(3)
+    error: --pattern: 1:1: type mismatch in elStr._1 (rule-column): expected String, got Int64
+notIntA(?n)
+      ?n = 1
+    1 solution(s)
+notInt3(?n)
+      no solutions
+notChkA(?n)
+      ?n = 1
+    1 solution(s)

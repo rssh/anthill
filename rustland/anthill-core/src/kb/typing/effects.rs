@@ -140,25 +140,27 @@ pub(crate) fn effect_row_of(kb: &mut KnowledgeBase, ty: &impl TermView) -> Optio
 /// has none"). Every builder of a row's provider asks it (`sort_domain_route`,
 /// `domain_dictionary_over`, `bound_is_fillable`, `fill_derive::field_fillable`), as the provider
 /// search does by finding none at the bare `Error`.
-pub(crate) fn effect_leaves_a_parameter_open(kb: &KnowledgeBase, label: &Value) -> bool {
+pub(crate) fn effect_leaves_a_parameter_open(kb: &mut KnowledgeBase, label: &Value) -> bool {
     let head = match label.head(kb) {
         ViewHead::Functor { functor, .. } => functor,
         ViewHead::Ident(s) => s,
         _ => return false,
     };
-    let Some(entry) = kb.sort_domain(head) else {
+    if kb.domain_answer(head) != Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::Effect)) {
+        return false;
+    }
+    let Some(layout) = crate::kb::fill_derive::domain_layout(kb, head) else {
         return false;
     };
-    entry.kind == crate::kb::fill_derive::SortDomainKind::Effect
-        && entry
-            .conditions
-            .iter()
-            .any(|&j| crate::kb::fill_derive::condition_arg(kb, label, &entry.params[j]).is_none())
+    layout
+        .conditions
+        .iter()
+        .any(|&j| crate::kb::fill_derive::condition_arg(kb, label, &layout.params[j]).is_none())
 }
 
 /// The head an effect row's `SortDomain` provider names, `TypeExtractor.EffectsRows`, the
-/// structural form's own: a row is no sort, and has no provider entry
-/// (`KnowledgeBase::sort_domain`). `None` in a KB that never loaded the prelude.
+/// structural form's own: a row is no sort, and has no domain of its own
+/// (`KnowledgeBase::domain_answer`). `None` in a KB that never loaded the prelude.
 pub(crate) fn effects_rows_sym(kb: &KnowledgeBase) -> Option<Symbol> {
     kb.try_resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows")
 }

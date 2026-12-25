@@ -1,0 +1,66 @@
+PROBE q0:   type 'Pair' is declared more than once in scope 'pq0': `sort` at 7:3, `sort` at 11:3 — a type is defined once. A second declaration REOPENS it: its variants and members join the first's, s
+PROBE q0: first load: 1 error(s)
+PROBE q10: after the first load: has_sort_domain = true, declined = None, parameters = ["pq4.Pair.A"]
+PROBE q10: after the second load: has_sort_domain = true, declined = None, parameters = ["pq4.Pair.A", "pq4.Pair.B"]
+PROBE q10: after the third load: has_sort_domain = true, declined = None, parameters = ["pq4.Pair.A", "pq4.Pair.B"]
+PROBE q10: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q10: pq4w.anyPair2(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q10: pq4w.anyPairAB(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q10: pq4w.heldO(?v) = []
+PROBE q10: pq4w.heldP(?v) = [("pair(a: red)", true)]
+PROBE q10: the second load is CLEAN
+PROBE q10: the third load is CLEAN
+PROBE q11:   15:3: `sort` 'G' is not allowed in a secondary entry of sort 'pq11.Pair': a type parameter is the type's identity, and identity is declared once, in the type's own declaration — a `namesp
+PROBE q11: first load: 1 error(s)
+PROBE q11: pq11.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q12:   15:3: `sort` 'B' is not allowed in a secondary entry of sort 'pq12.Pair': a type parameter is the type's identity, and identity is declared once, in the type's own declaration — a `namesp
+PROBE q12: first load: 1 error(s)
+PROBE q12: pq12.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q13:   type 'Pair' is declared more than once in scope 'pq13': `sort` at 7:3, `sort` at 11:3 — a type is defined once. A second declaration REOPENS it: its variants and members join the first's,
+PROBE q13: first load: 1 error(s)
+PROBE q13: pq13.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q14:   type 'Pair' is declared more than once in scope 'pq14': `sort` at 7:3, `sort` at 10:3 — a type is defined once. A second declaration REOPENS it: its variants and members join the first's,
+PROBE q14: first load: 1 error(s)
+PROBE q14: pq14.anyBare(?p) = [("unit2", true)]
+PROBE q14: pq14.anyPair(?p) = [("unit2", true)]
+PROBE q1:   type 'Pair' is declared more than once in scope 'pq1': `sort` at 7:3, `sort` at 10:3 — a type is defined once. A second declaration REOPENS it: its variants and members join the first's, s
+PROBE q1: first load: 1 error(s)
+PROBE q2:   15:3: `sort` 'B' is not allowed in a secondary entry of sort 'pq2.Pair': a type parameter is the type's identity, and identity is declared once, in the type's own declaration — a `namespac
+PROBE q2: first load: 1 error(s)
+PROBE q2: pq2.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q3:   3:3: `sort` 'B' is not allowed in a secondary entry of sort 'pq3.Pair': a type parameter is the type's identity, and identity is declared once, in the type's own declaration — a `namespace
+PROBE q3: first load: 1 error(s)
+PROBE q3: pq3.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q4:   3:3: `sort` 'B' is not allowed in a secondary entry of sort 'pq4.Pair': a type parameter is the type's identity, and identity is declared once, in the type's own declaration — a `namespace
+PROBE q4: after: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q4: first load: 0 error(s)
+PROBE q4: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q4: the later load: 1 error(s)
+PROBE q5:   3:3: `sort` 'B' is not allowed in a secondary entry of sort 'pq4.Pair': a type parameter is the type's identity, and identity is declared once, in the type's own declaration — a `namespace
+PROBE q5: after: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q5: after: pq4q.anyPair2(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q5: first load: 0 error(s)
+PROBE q5: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q5: pq4q.anyPair2(?p) = []
+PROBE q5: the later load: 1 error(s)
+PROBE q6: after: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q6: first load: 0 error(s)
+PROBE q6: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q6: the later load is CLEAN
+PROBE q7:   type 'Option' is declared more than once in scope 'anthill.prelude': `enum` at 2:1, `sort` at 3:3 — a type is defined once. A second declaration REOPENS it: its variants and members join t
+PROBE q7: after: pq7.anyOpt(?o) = [("none", true), ("some(value: red)", true), ("some(value: green)", true)]
+PROBE q7: first load: 0 error(s)
+PROBE q7: pq7.anyOpt(?o) = [("none", true), ("some(value: red)", true), ("some(value: green)", true)]
+PROBE q7: the later load: 1 error(s)
+PROBE q8: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q8: pq4q.anyPair2(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q8: pq4q.isPair(?n) = [("1", true)]
+PROBE q8: pq4q.pairGoal(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q8: the second load is CLEAN
+PROBE q8: the third load is CLEAN
+PROBE q9: pq4.anyPair(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q9: pq4q.anyPair2(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q9: pq4q.isPair(?n) = [("1", true)]
+PROBE q9: pq4q.pairGoal(?p) = [("pair(a: red)", true), ("pair(a: green)", true)]
+PROBE q9: the third load is CLEAN
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.21s

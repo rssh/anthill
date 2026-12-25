@@ -1104,15 +1104,17 @@ object Loader:
         case Item.ProvidesClauseItem(pc) =>
           processProvidesConditions(kb, pc, fileSym, scope, errors)
           processProvidesHead(kb, pc, fileSym, scope, errors)
-          // Proposal 077: a rule in a provision's `where` block parses; rustland loads it as a
-          // rule of the block's own sort (a `SortDomain` block's `fill` the carrier's domain).
-          // Scaland has no domain machinery to read it into, so it is refused here rather than
-          // dropped.
-          pc.rules.headOption.foreach { r =>
-            errors += LoadError.Other(
-              "a rule in a provision's `where` block is not loaded by scaland: rustland reads it " +
-              "as a rule of the block's own sort (proposal 077)", r.span)
-          }
+          // Proposal 077 — THE RULES OF A PROVISION'S `where` BLOCK (`pc.rules`) ARE READ PAST:
+          // they parse, and nothing here or in a later pass stores a clause for one (decided
+          // with the user, 2026-12-23, 077 stage S4; `docs/design/077-s4-plan.md`, question 5).
+          // Rustland loads such a rule as a rule of the block's own sort, and a `SortDomain`
+          // block's `fill` is the carrier's domain. A domain acts through a typed column and
+          // through a call by name (`SortDomain[T = Bool].fill(?x)`), and scaland has neither:
+          // it has no typer, and reads the type of a typed column past in the same way
+          // (`reallocTerm`, at `isTypedVarMarker`). So a program that writes a domain loads
+          // here, and its domain does nothing here. Until S4 the first such rule was REFUSED by
+          // name; since S4 the standard library's `Bool` writes its domain in such a block
+          // (`stdlib/anthill/prelude/bool.anthill`), and that refusal refused the library.
 
         // WI-727 (proposal 056): "at most one variadic capture parameter, and
         // trailing" is checked HERE and not in the parser — the diagnostic quotes the

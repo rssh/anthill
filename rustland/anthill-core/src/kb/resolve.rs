@@ -278,11 +278,63 @@ pub(crate) fn goal_value<V: TermView>(g: &V) -> Value {
 
 // ── Builtin tags ───────────────────────────────────────────────
 
+/// The four primitive types whose values are literals without end: a value is of one of them by
+/// the KIND of literal it is, by how it is written (`3`, `3n`, `3.5`, `"a"`). `Bool`, the fifth
+/// kind of literal, has two values and gives them (`stdlib/anthill/prelude/bool.anthill`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiteralKind {
+    Int64,
+    BigInt,
+    Float,
+    String,
+}
+
+impl LiteralKind {
+    pub(crate) const ALL: [LiteralKind; 4] =
+        [LiteralKind::Int64, LiteralKind::BigInt, LiteralKind::Float, LiteralKind::String];
+
+    /// The test of this kind, an operation of `anthill.reflect` ([`BuiltinTag::IsLiteralOf`]).
+    pub(crate) fn test_name(self) -> &'static str {
+        match self {
+            LiteralKind::Int64 => "anthill.reflect.is_int64",
+            LiteralKind::BigInt => "anthill.reflect.is_bigint",
+            LiteralKind::Float => "anthill.reflect.is_float",
+            LiteralKind::String => "anthill.reflect.is_string",
+        }
+    }
+
+    /// The prelude sort whose values the literals of this kind are.
+    pub(crate) fn sort_name(self) -> &'static str {
+        match self {
+            LiteralKind::Int64 => "Int64",
+            LiteralKind::BigInt => "BigInt",
+            LiteralKind::Float => "Float",
+            LiteralKind::String => "String",
+        }
+    }
+}
+
 /// Tag identifying a builtin operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuiltinTag {
     /// `anthill.reflect.nonvar(?x)` — succeeds if `?x` is bound to a non-variable.
     NonVar,
+    /// `anthill.reflect.is_int64(?x)` and the three beside it (`is_bigint`, `is_float`,
+    /// `is_string`) — holds where `?x` is a literal of this kind ([`LiteralKind`]). THE TESTS OF
+    /// THE FOUR PRIMITIVE TYPES' DOMAINS (proposal 077 §1, stage S4): each type's declaration
+    /// writes `rule check(?x) :- is_int64(?x)` over its own
+    /// (`stdlib/anthill/prelude/int64.anthill`). [`KnowledgeBase::builtin_is_literal_of`] has
+    /// the rules. The reflect host operations of the same names
+    /// (`eval::reflect_builtins::is_int64`) are their reading in an operation body, as
+    /// [`Self::NonVar`]'s is.
+    ///
+    /// A BUILTIN OF THE SEARCH, and not the host operation run as a goal, for two MEASURED
+    /// reasons (2026-12-23, `docs/design/077-s4-plan.md` §8). A Bool operation written as a
+    /// goal is run through the evaluator (`eq(is_int64(?x), true)`), about 30 µs a call where
+    /// the kernel's test took 4, and a domain runs its test once for each value. And a proof
+    /// made at load could not take a parameter of the type to pass it (the rule is at
+    /// [`KnowledgeBase::literal_test_holds_by_the_operands_type`]).
+    IsLiteralOf(LiteralKind),
     /// `anthill.memory.memory_alias(a, b)` — proposal 050.1: `a` and `b` are one resource.
     /// Answered by the memory half of Γ ([`ResolveConfig::memory`]) and nowhere else.
     MemoryAlias,
@@ -480,17 +532,19 @@ pub enum BuiltinTag {
     /// one, `LoadError::TypeApplicationHead`).
     TypeApplication,
     /// WI-742 (proposal 060 §2) — `anthill.kernel.domain(?x, T)`: the CONFORMANCE check.
-    /// Two things are spelled with it since WI-20260925-SHED7: a PRIMITIVE's `fill` — the
-    /// waiting type check, `Int64.__fill(?x) :- domain(?x, Int64)` (`kb::fill_derive`) —
-    /// and the whole of a typed head whose type has NO domain (a function type, a tuple, a
-    /// spec, an abstract sort; `typing::install_typed_head_domain_goals`). Writable under
-    /// `import anthill.kernel.*`.
+    /// One thing is spelled with it: the whole of a typed head whose type has NO domain (a
+    /// function type, a tuple, a spec, an abstract sort;
+    /// `typing::install_typed_head_domain_goals`). Until proposal 077 S4 an infinite
+    /// PRIMITIVE's `fill` was spelled with it too, `Int64.__fill(?x) :- domain(?x, Int64)`;
+    /// that type's domain is now the block its declaration writes, over a test of its own that
+    /// is handed no type ([`BuiltinTag::IsLiteralOf`]). No program writes the goal
+    /// (`typing::refuse_written_type_test`, 077 S3b step 2).
     ///
     /// Reads the value's CARRIED type (`value_type_term`, WI-578 — the full stored
     /// term, never collapsed to a head symbol) and answers three-valued:
     /// conforms → succeed, refuted → fail this binding, under-determined → suspend
     /// (WI-067). An UNBOUND `?x` suspends too, and rotation re-asks it once a later
-    /// goal binds it — which is what "waiting" means for a primitive's `fill`. Performs no
+    /// goal binds it. Performs no
     /// typing operation: `types_compatible` reads the load-built sort relations (proposal
     /// 060's staging rule).
     TypeDomain,
@@ -533,7 +587,7 @@ pub enum BuiltinTag {
     /// member, `check`, at the provider the evidence `D` names. [`Self::ApplyDomain`]'s twin: the
     /// same evidence, read by the same lowering ([`KnowledgeBase::lower_apply_domain`], given
     /// [`crate::kb::fill_derive::DomainMember::Check`]), which replaces it with the provider's
-    /// `check` goal (`SortDomainEntry::check`), handed `D` on its reads, and opens no rounds: a
+    /// `check` goal (`crate::kb::DomainRules`' `check`), handed `D` on its reads, and opens no rounds: a
     /// `check` generates nothing. The waiting on an unbound value is the `check` relation's own
     /// clause (`check(?x) :- nonvar(?x), checkCase(?x)`, §9), not the dispatch's.
     ///
@@ -2591,15 +2645,19 @@ pub struct SearchStream {
     /// opens with one `HashMap` probe instead of a scan of its body.
     routing_read_cache: HashMap<RuleId, SmallVec<[usize; 2]>>,
     /// Per-query cache: rule → the body position of its own `SortDomain` read where the rule is
-    /// a clause of a DERIVED `fill` ([`derived_fill_read_position`]), which the body open drops
+    /// a case of a domain's block ([`domain_case_read_position`]), which the body open drops
     /// once a marker has bound it. Static per rule, as `routing_read_cache` is.
     fill_read_cache: HashMap<RuleId, Option<usize>>,
+    /// 077 S4 step 6 — per-query cache: a sort's `fill` relation → does a goal of it open
+    /// rounds ([`SearchStream::fill_opens_rounds`]). A relation's clauses do not change while a
+    /// query runs.
+    fill_rounds_cache: HashMap<Symbol, bool>,
     /// WI-20261124-YFD7F, 077 S3b step 4 — per-query cache: rule → each of its typed columns
     /// that has a `SortDomain` read, with the body positions of the column's own goals
     /// ([`typed_column_goal_positions`]), of which the body open drops what the call does not
     /// run ([`SearchStream::typed_columns`]). Static per rule, as `fill_read_cache` is.
     typed_column_cache: HashMap<RuleId, Rc<[TypedColumnGoals]>>,
-    /// WI-20260911-09E6M — per-query cache: rule → is it a case of a DERIVED `fill` whose
+    /// WI-20260911-09E6M — per-query cache: rule → is it a case of a sort's `fill` whose
     /// constructor has fields, the case a round's budget pays for ([`SizeBudget`]). Static per
     /// rule, as `fill_read_cache` is.
     fielded_case_cache: HashMap<RuleId, bool>,
@@ -4322,7 +4380,7 @@ impl SearchStream {
                         super::fill_derive::DomainMember::Fill,
                     ),
                 };
-                let decided: Option<(Option<(Value, bool)>, Option<Substitution>)> =
+                let decided: Option<(Option<(Value, FillRounds)>, Option<Substitution>)> =
                     match lowering {
                         ApplyDomainLowering::Goal { goal, pin, rounds } => {
                             Some((Some((goal, rounds)), pin))
@@ -4353,6 +4411,15 @@ impl SearchStream {
                             new_subst.bind_waking(kb, *var, val.clone());
                         }
                     }
+                    // Asked only where no round is open: inside one the fill spends that
+                    // round's budget, whatever it would have opened.
+                    let replacement = match replacement {
+                        Some((goal, rounds)) => {
+                            let no_round = self.stack.last().unwrap().size.is_none();
+                            Some((goal, no_round && self.fill_opens_rounds(kb, rounds)))
+                        }
+                        None => None,
+                    };
                     let f = self.stack.last_mut().unwrap();
                     f.subst = new_subst;
                     match replacement {
@@ -4365,7 +4432,7 @@ impl SearchStream {
                         // generated in ONE round, fair to each other. Asking first whether the
                         // value is ground would walk it at every level of the check. A fill
                         // inside a round spends that round's budget instead.
-                        Some((goal, true)) if f.size.is_none() => {
+                        Some((goal, true)) => {
                             let g0 = &f.goals.current();
                             let fill = FrameGoal {
                                 goal,
@@ -4531,6 +4598,7 @@ impl SearchStream {
             // is `None` for every resolution but the typer's bridge, so this is
             // inert otherwise.
             let mut open_world_operand = false;
+            let mut holds_by_the_operands_type = false;
             if self.config.gamma.is_some() {
                 let frame_subst = self.stack.last().unwrap().subst.clone();
                 let goal_value = kb.reify_value(&goal_val, &frame_subst);
@@ -4579,6 +4647,16 @@ impl SearchStream {
                     && kb.domain_holds_by_the_operands_type(&goal_val, &frame_subst)
                 {
                     open_world_operand = false;
+                }
+                // 077 S4 — AND THE TEST OF A PRIMITIVE TYPE'S OWN DOMAIN, by the same rule: `y`
+                // typed `Int64`, checked `is_int64(y)`, holds. The test reads a literal's kind
+                // and a parameter is no literal, so the rule answers in its place, for a
+                // parameter written as a reference (`open_world_operand`) and for one that
+                // stands as an opaque constant alike
+                // ([`KnowledgeBase::literal_test_holds_by_the_operands_type`]).
+                if let BuiltinTag::IsLiteralOf(kind) = tag {
+                    holds_by_the_operands_type =
+                        kb.literal_test_holds_by_the_operands_type(kind, &goal_val, &frame_subst);
                 }
             }
             // NAF needs sub-resolution context — handle it specially.
@@ -4678,6 +4756,8 @@ impl SearchStream {
                 // so the open-world reading does not apply.
                 let goal_value = kb.reify_value(&goal_val, &frame.subst);
                 self.memory_relation_result(kb, &goal_value)
+            } else if holds_by_the_operands_type {
+                BuiltinResult::Success
             } else if open_world_operand {
                 BuiltinResult::Unknown {
                     cause: UnknownCause::OpenWorldParameter,
@@ -6336,6 +6416,34 @@ impl SearchStream {
         if !kb.value_mentions_opaque_skolem(goal, subst, &skolems.all) {
             return result;
         }
+        // 077 S4 — the test of a primitive type's own domain (`is_int64(c)`) reads its operand's
+        // HEAD alone. A constant that stands for every value of a parameter is no literal, and
+        // that says nothing of the values it stands for: the failure is undecided. Under a
+        // constructor (`is_int64(kf(v: c))`) the constant decides nothing, and the failure
+        // stands. A constant the typer typed at the test's type never reaches here: the test
+        // held of it before it ran (`step_builtin`, `holds_by_the_operands_type`).
+        //
+        // WHAT A STANDING FAILURE PROVES (MEASURED 2026-12-24,
+        // `wi_v69ps_s4_primitive_domains_test::a_contract_proof_does_not_decide_the_test_of_a_parameter`):
+        // `ensures notInt(result)` over the body `x`, `x: Int64`, with `notInt(?x) :- not
+        // is_int64(?x)`, is DISCHARGED — a proof that an `Int64` is no `Int64`. The kernel's
+        // test, which the four replaced, had no such rule: on the tree before 077 S4 the same
+        // postcondition through the domain's `check`, and through a typed column, was discharged.
+        // This arm is for a BUILTIN's verdict. A clause head that does not match the constant
+        // still fails, and `not` of it is still discharged, for a relation of facts and for the
+        // domain of `Bool` or of a sort with constructors alike (MEASURED 2026-12-24,
+        // `docs/measurements/077-s4/contract-not.anthill`): the open WI-20261024-S2HQX.
+        if let BuiltinTag::IsLiteralOf(_) = tag {
+            return if matches!(result, BuiltinResult::Failure)
+                && kb.operand_is_an_opaque_skolem(goal, subst, &skolems.all)
+            {
+                BuiltinResult::Unknown {
+                    cause: UnknownCause::OpaqueSkolem,
+                }
+            } else {
+                result
+            };
+        }
         // A comparison written with its result column (`eq(c, 1, false)`, `eq(c, 1, ?r)`)
         // answers what its two operands' comparison answers. Folded into the column, a
         // value-dependent verdict read as a forced one (`false` against `false` is a success),
@@ -7154,6 +7262,25 @@ impl SearchStream {
             .or_insert_with(|| is_fielded_fill_case_uncached(kb, rid))
     }
 
+    /// WI-20260911-09E6M; 077 S4 step 6 — does a `fill` goal that `rounds` describes open
+    /// rounds, where none is open ([`FrameState::SizeRounds`])? A sort's `fill` does where one
+    /// of its rules has a body: such a rule may pay for a case, or reach a `fill` that pays. A
+    /// `fill` of facts alone is answered whole with no round — an enumeration, the check of
+    /// one of its values — and it is read off the RULES, so the load's `fill` for a sort of
+    /// nullary constructors and a program's of the same facts (`Bool`'s, in the library) are
+    /// asked alike. Until that step the table of domains answered: a made `fill` by its
+    /// constructors, a written one always.
+    fn fill_opens_rounds(&mut self, kb: &KnowledgeBase, rounds: FillRounds) -> bool {
+        match rounds {
+            FillRounds::Never => false,
+            FillRounds::Always => true,
+            FillRounds::OfRelation(relation) => *self
+                .fill_rounds_cache
+                .entry(relation)
+                .or_insert_with(|| kb.rules_by_functor_iter(relation).any(|rid| !kb.is_fact(rid))),
+        }
+    }
+
     /// WI-20260911-09E6M — a visit to a [`FrameState::SizeRounds`] choice point: the next round,
     /// or, when the last round cut no member short (or a cut closed it), the end of the stream.
     ///
@@ -7828,15 +7955,16 @@ impl SearchStream {
                     found
                 }
             };
-            // A DERIVED `fill`'s own read, once a marker has bound its `out`: a filled
+            // A DOMAIN BLOCK'S CASE's own read, once a marker has bound its `out`: a filled
             // `SortDomain` read is TRUSTED, not checked, so it runs as no goal, and a fill
             // step costs what a clause per constructor written by hand does
-            // (WI-20261115-YR3N7). Unbound — the relation reached with no marker — it runs,
+            // (WI-20261115-YR3N7) — in the block the load makes and in one a program writes
+            // (077 S4 step 6). Unbound — the relation reached with no marker — it runs,
             // and builds the dictionary from its witness, the head's constructor pattern.
             let fill_read = match self.fill_read_cache.get(&rid) {
                 Some(&cached) => cached,
                 None => {
-                    let found = derived_fill_read_position(kb, rid, &fresh_nodes);
+                    let found = domain_case_read_position(kb, rid, &fresh_nodes);
                     self.fill_read_cache.insert(rid, found);
                     found
                 }
@@ -8224,6 +8352,7 @@ impl KnowledgeBase {
             cut_cache: HashMap::new(),
             routing_read_cache: HashMap::new(),
             fill_read_cache: HashMap::new(),
+            fill_rounds_cache: HashMap::new(),
             typed_column_cache: HashMap::new(),
             fielded_case_cache: HashMap::new(),
             read_layout_cache: HashMap::new(),
@@ -8858,6 +8987,7 @@ impl KnowledgeBase {
         // callers left and is deleted; see the module note below `ResolverFrame`.
         match tag {
             BuiltinTag::NonVar => self.builtin_nonvar(goal, answer_subst),
+            BuiltinTag::IsLiteralOf(kind) => self.builtin_is_literal_of(kind, goal, answer_subst, faults),
             BuiltinTag::Ground => self.builtin_ground(goal, answer_subst),
             BuiltinTag::QualifiedName => self.builtin_qualified_name(goal, answer_subst),
             BuiltinTag::ShortName => self.builtin_short_name(goal, answer_subst),
@@ -9146,6 +9276,110 @@ impl KnowledgeBase {
         }
     }
 
+    /// The kind of literal `v` DENOTES ([`LiteralKind`]), on whatever carrier it rides; `None`
+    /// for every other value: a `Bool`, a constructed value, a function value, a handle, a
+    /// variable.
+    ///
+    /// THE ONE OWNER of "which primitive type is this literal of", for both phases, as
+    /// [`Self::value_is_unbound_var`] is of its own question: the search's builtin
+    /// ([`Self::builtin_is_literal_of`]) and the reflect host operations
+    /// (`eval::reflect_builtins::is_int64`) both read it, so `pub`.
+    ///
+    /// BY CONTENT: `3` is an `Int64` as a `Value::Int`, as an interned `Const` and as a
+    /// literal's occurrence alike, read off the head through [`TermView`] without interning it.
+    /// The four carriers that ARE a literal are read first and as they stand: the view's head
+    /// of a `Value::Str` holds a copy of the string, and this runs once for each value a domain
+    /// tests.
+    pub fn value_literal_kind(&self, v: &Value) -> Option<LiteralKind> {
+        match v {
+            Value::Int(_) => return Some(LiteralKind::Int64),
+            Value::BigInt(_) => return Some(LiteralKind::BigInt),
+            Value::Float(_) => return Some(LiteralKind::Float),
+            Value::Str(_) => return Some(LiteralKind::String),
+            _ => {}
+        }
+        match v.head(self) {
+            ViewHead::Const(Literal::Int(_)) => Some(LiteralKind::Int64),
+            ViewHead::Const(Literal::BigInt(_)) => Some(LiteralKind::BigInt),
+            ViewHead::Const(Literal::Float(_)) => Some(LiteralKind::Float),
+            ViewHead::Const(Literal::String(_)) => Some(LiteralKind::String),
+            ViewHead::Const(Literal::Bool(_))
+            | ViewHead::Var(_)
+            | ViewHead::Functor { .. }
+            | ViewHead::Ident(_)
+            | ViewHead::Bottom
+            | ViewHead::Opaque => None,
+        }
+    }
+
+    /// `is_int64(?x)`, `is_bigint(?x)`, `is_float(?x)`, `is_string(?x)`
+    /// ([`BuiltinTag::IsLiteralOf`]): is `?x` a literal of `kind`. It reads the HEAD of its
+    /// operand and nothing under it, and is handed no type:
+    ///
+    /// | the operand | the answer |
+    /// |---|---|
+    /// | a variable with no value | WAITS: a later goal may bind it to a literal of the kind |
+    /// | a literal | holds or fails, by its kind ([`Self::value_literal_kind`]) |
+    /// | a constructed value, a function value, a `Bool` | fails, whatever is under its head: `is_int64(kf(v: ?y))` at once |
+    /// | an operation call that has not run | the call's state ([`Stuck::verdict`]) |
+    ///
+    /// The last row is a test written over a call (`is_int64(inc(?n))`): a domain's `check`
+    /// is handed a value, since a goal's arguments are evaluated before its head is matched
+    /// (068 §1.1). So an operand is evaluated here only where its head is an application —
+    /// a literal, the usual operand, is read as it stands.
+    ///
+    /// WHAT THE KERNEL'S TEST ANSWERED OTHERWISE (`domain(?x, Int64)`, which these replaced
+    /// in the four types' domains, 077 S4; MEASURED 2026-12-23): it waited on a value whose
+    /// type has a variable in it (`some(?y)`, `[?y]`) and on a function value whose type has
+    /// one (`idf`, a ∀); neither is a literal, and both fail here.
+    ///
+    /// IN A PROOF made at load an operand may be no value at all, a parameter that stands for
+    /// every value of its type. That is not decided here:
+    /// [`Self::literal_test_holds_by_the_operands_type`] answers it before this runs, and
+    /// `SearchStream::reconsider_verdict_over_skolem` after.
+    ///
+    /// A GOAL THAT GIVES THE TEST ANOTHER COUNT OF ARGUMENTS IS A FAULT, said by the test's
+    /// name, and the goal is left waiting: neither held nor failed. Such a goal loads, because
+    /// the typer leaves the goal of a builtin of the search to the builtin
+    /// (`typing::check_goal_atom_reading`). MEASURED 2026-12-24: `is_int64()` and `is_int64(1,
+    /// 2)` load; so does `nonvar(1, 2)`, which holds, and `nonvar()`, which fails.
+    fn builtin_is_literal_of<V: TermView>(
+        &mut self,
+        kind: LiteralKind,
+        goal: &V,
+        subst: &Substitution,
+        faults: &mut ReduceFaults,
+    ) -> BuiltinResult {
+        if !matches!(goal.head(self), ViewHead::Functor { pos_arity: 1, named_arity: 0, .. }) {
+            return BuiltinResult::Error(ResolveError::new(format!(
+                "`{}` takes one argument, the value it tests",
+                kind.test_name(),
+            )));
+        }
+        let Some(x) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
+            return BuiltinResult::Failure;
+        };
+        if self.value_is_unbound_var(&x) {
+            return BuiltinResult::delay();
+        }
+        let x = if matches!(x.head(self), ViewHead::Functor { .. }) {
+            match self.evaluate_operand(x, subst, faults) {
+                Ok(x) => x,
+                Err(stuck) => return stuck.verdict(),
+            }
+        } else {
+            x
+        };
+        if self.value_is_unbound_var(&x) {
+            return BuiltinResult::delay();
+        }
+        if self.value_literal_kind(&x) == Some(kind) {
+            BuiltinResult::Success
+        } else {
+            BuiltinResult::Failure
+        }
+    }
+
     /// `ground(?x)`: succeeds if `?x` is fully ground (no unbound variables anywhere).
     fn builtin_ground<V: TermView>(&self, goal: &V, subst: &Substitution) -> BuiltinResult {
         match self.walk_arg(goal.pos_arg(self, 0), subst) {
@@ -9340,19 +9574,76 @@ impl KnowledgeBase {
     /// it stands for may still be in the bound — a value of a sort that refines it — so the type
     /// does not refute the test, which stays undecided.
     pub(crate) fn domain_holds_by_the_operands_type(&mut self, goal: &Value, subst: &Substitution) -> bool {
+        let Some(bound) = self.walk_arg(goal.pos_arg(self, 1), subst) else {
+            return false;
+        };
+        let bound = bound.carried().clone();
+        self.operand_is_typed_within(goal, subst, &bound)
+    }
+
+    /// 077 S4 — [`Self::domain_holds_by_the_operands_type`] for the test of a primitive type's
+    /// own domain (`is_int64(x)`, [`BuiltinTag::IsLiteralOf`]): its bound is the type the
+    /// literals of `kind` are values of. A parameter typed `Int64` is an `Int64` literal for
+    /// every value it stands for, so the test holds of it in a proof, though the parameter is no
+    /// literal itself; so it holds of an operation call typed `Int64` that the proof cannot run
+    /// (`inc(y)`, over a parameter).
+    ///
+    /// WHY IT IS HERE: until 077 S4 the four types' `check` was the kernel's test, which the
+    /// rule above answered. With the library's test in its place and no rule for it, a law's
+    /// typed column no longer held of a parameter (`mul_div`'s `?b: A` at `Int64`, of `y`),
+    /// and a precondition over a typed rule (`requires anyInt(n)`) was no longer proved at a
+    /// call that passes a parameter: MEASURED 2026-12-23, three rows of
+    /// `wi_dapcn_s35e_no_type_off_a_value_test` failed, and a program that loaded was refused.
+    ///
+    /// When the rewrite of proposal 060 is built, a typed argument at a typed column runs no
+    /// test, and this is left for a test a program writes by name.
+    ///
+    /// IT ANSWERS FOR THE GOAL THE BUILTIN ANSWERS, the test of one argument, and for no other.
+    /// A goal that gives the test another count is a fault where it runs
+    /// ([`Self::builtin_is_literal_of`]), and this rule is asked before the builtin: without the
+    /// count read here, `is_int64(m, false)` over a parameter `m: Int64` held, and a
+    /// precondition written over it was proved at a call (`/code-review`, MEASURED 2026-12-24).
+    pub(crate) fn literal_test_holds_by_the_operands_type(
+        &mut self,
+        kind: LiteralKind,
+        goal: &Value,
+        subst: &Substitution,
+    ) -> bool {
+        if !matches!(goal.head(self), ViewHead::Functor { pos_arity: 1, named_arity: 0, .. }) {
+            return false;
+        }
+        let bound = Value::term(self.make_sort_ref_by_name(kind.sort_name()));
+        self.operand_is_typed_within(goal, subst, &bound)
+    }
+
+    /// Is the first operand of `goal` an occurrence the typer typed at a type with no variable
+    /// in it, which conforms to `bound`?
+    fn operand_is_typed_within(&mut self, goal: &Value, subst: &Substitution, bound: &Value) -> bool {
         let Some(operand) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
             return false;
         };
         let typed = matches!(&operand, Value::Node(occ)
             if occ.inferred_type().is_some_and(|ty| super::typing::type_is_fixed(self, &ty)));
-        let Some(bound) = self.walk_arg(goal.pos_arg(self, 1), subst).filter(|_| typed) else {
-            return false;
-        };
-        let bound = bound.carried().clone();
-        matches!(
-            super::typing::type_bound_verdict_view(self, subst, &operand, &bound),
-            super::typing::TypeBoundVerdict::Holds
-        )
+        typed
+            && matches!(
+                super::typing::type_bound_verdict_view(self, subst, &operand, bound),
+                super::typing::TypeBoundVerdict::Holds
+            )
+    }
+
+    /// Is the operand of the one-place test `goal` one of a proof's opaque constants ITSELF —
+    /// its head, and not a part under it (`kf(v: c)`)?
+    fn operand_is_an_opaque_skolem(
+        &self,
+        goal: &Value,
+        subst: &Substitution,
+        skolems: &std::collections::HashSet<Symbol>,
+    ) -> bool {
+        self.walk_arg(goal.pos_arg(self, 0), subst).is_some_and(|x| match x.head(self) {
+            ViewHead::Functor { functor, .. } => skolems.contains(&functor),
+            ViewHead::Ident(name) => skolems.contains(&name),
+            _ => false,
+        })
     }
 
     /// WI-067 / proposal 050: does a goal value reference an OPEN-WORLD binder /
@@ -9819,9 +10110,9 @@ impl KnowledgeBase {
         // that query is refused where it is typed.
         //
         // CARRIER-NEUTRALLY, one read for both operand carriers. The typer's splice (a typed
-        // head's guard, a query's typed variable) and a goal built from a term (a sort's
-        // outer-type test, `fill_derive`) ask the same question of the same pair — no program
-        // writes the goal since 077 S3b step 2 — so
+        // head's guard, a query's typed variable) and a goal built from a term (a primitive
+        // type's `fill`, which `fill_derive` built until 077 S4) ask the same question of the
+        // same pair — no program writes the goal since 077 S3b step 2 — so
         // asking it once above the carrier split is what keeps them from drifting; the
         // split below still owns the NO-VARIABLE case, where the two carriers genuinely
         // differ in how a type is walked.
@@ -10041,7 +10332,7 @@ impl KnowledgeBase {
         let call = self.make_goal_value(relation, args);
         // What each read of the relation is handed, decided at load (`typing::route_member_reads`,
         // 077 S3b): a block's reads of the spec, the dictionary, as a `SortDomain` block's `fill`
-        // is handed its own (`fill_goal`'s Written arm); a `SortDomain` read at a type over the
+        // is handed its own (`lower_apply_domain`); a `SortDomain` read at a type over the
         // provider's parameters — a typed column's, or one a goal needs (kernel-language §5.3) —
         // the dictionary the provision's condition holds at that type, a sub of this one, in a
         // block's rule and in the provider's own rule a `provides` line takes (§8.7); any other
@@ -10062,35 +10353,60 @@ impl KnowledgeBase {
                 ));
             }
         };
+        match self.routed_member_goal(call, relation, &routes, &d, subst) {
+            Ok(goal) => ApplyDomainLowering::Goal {
+                goal,
+                pin: None,
+                rounds: FillRounds::Never,
+            },
+            Err(ApplyDomainLowering::Error(why)) => ApplyDomainLowering::Error(format!("apply_member: {why}")),
+            Err(lowering) => lowering,
+        }
+    }
+
+    /// `call` — a goal of `relation`, which answers a spec's rule member at a provider — with each
+    /// requirement read of the relation handed what the load laid out for it (`routes`,
+    /// [`Self::member_reads`]): the provider's dictionary `d` at a block's read of the spec, the
+    /// sub of `d` its provision's `SortDomain` condition holds at a read at a type over the
+    /// provider's parameters, and nothing at any other read ([`within_requirements_goal`]). A
+    /// relation no read of which is handed anything is called bare. The ONE way a goal reaches a
+    /// rule member's relation: `apply_member`'s, and `apply_domain`'s and `apply_check`'s for
+    /// `SortDomain`'s `fill` and `check` (077 S4 step 5) — which had their own until that step,
+    /// handing the whole dictionary to every `SortDomain` read of a written block's clause, so a
+    /// block's call of a typed rule of its sort answered nothing
+    /// (`docs/design/077-s4-plan.md` §10.3).
+    ///
+    /// ON THE HOT PATH, once per step of a generation: no clause is scanned here.
+    fn routed_member_goal(
+        &mut self,
+        call: Value,
+        relation: Symbol,
+        routes: &[super::MemberRead],
+        d: &Value,
+        subst: &Substitution,
+    ) -> Result<Value, ApplyDomainLowering> {
+        if routes.iter().all(|route| *route == super::MemberRead::Unrouted) {
+            return Ok(call);
+        }
         let mut dicts: Vec<Value> = Vec::with_capacity(routes.len());
         for route in routes {
-            dicts.push(match route {
+            dicts.push(match *route {
                 super::MemberRead::Spec => d.clone(),
                 super::MemberRead::Condition(sub) => match self.walk_arg(d.pos_arg(self, sub), subst) {
-                    Some(held) if self.value_is_unbound_var(&held) => return ApplyDomainLowering::NotYet,
+                    Some(held) if self.value_is_unbound_var(&held) => return Err(ApplyDomainLowering::NotYet),
                     Some(held) => held.carried().clone(),
                     None => {
-                        return ApplyDomainLowering::Error(format!(
-                            "apply_member: the dictionary of `{}` handed to `{}` has no sub-dictionary \
-                             {sub}, where its provision's `SortDomain` condition is laid out",
-                            self.local_name_of(spec),
+                        return Err(ApplyDomainLowering::Error(format!(
+                            "the dictionary handed to `{}` has no sub-dictionary {sub}, where its \
+                             provision's `SortDomain` condition is laid out",
                             self.qualified_name_of(relation),
-                        ));
+                        )));
                     }
                 },
                 super::MemberRead::Unrouted => unrouted_read(self),
             });
         }
-        let goal = if dicts.iter().any(|x| !is_unrouted_read(self, x)) {
-            within_requirements_goal(self, call, relation, dicts)
-        } else {
-            call
-        };
-        ApplyDomainLowering::Goal {
-            goal,
-            pin: None,
-            rounds: false,
-        }
+        Ok(within_requirements_goal(self, call, relation, dicts))
     }
 
     /// WI-20260925-SHED7 (proposal 060 §2.3, 067 §3) — what an `apply_domain` goal lowers
@@ -10268,7 +10584,10 @@ impl KnowledgeBase {
                     TupleFill::Goal(goal) => ApplyDomainLowering::Goal {
                         goal,
                         pin,
-                        rounds: member == super::fill_derive::DomainMember::Fill,
+                        rounds: match member {
+                            super::fill_derive::DomainMember::Fill => FillRounds::Always,
+                            super::fill_derive::DomainMember::Check => FillRounds::Never,
+                        },
                     },
                     TupleFill::Holds => ApplyDomainLowering::Holds { pin },
                     TupleFill::Fail => ApplyDomainLowering::Fail,
@@ -10281,9 +10600,9 @@ impl KnowledgeBase {
             // bound value is tested against it. An unbound one waits: nothing enumerates the
             // values of a marker or of a function type. `fill` and `check` alike. An EFFECT's
             // provider and a ROW's hold no value: a bound one fails, an unbound one waits — the
-            // test reads them, and runs neither (`fill_derive::SortDomainKind::Effect`).
+            // test reads them, and runs neither (`crate::kb::SearchAnswer::Effect`).
             // 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only") — A SORT CHECKED
-            // ONLY AT LOAD (`fill_derive::SortDomainKind::TyperOnly`): `check` and `fill` hold of
+            // ONLY AT LOAD (`crate::kb::SearchAnswer::TyperOnly`): `check` and `fill` hold of
             // any value, bound or not, and bind nothing. The typer refused at load what is not of
             // the type; nothing here reads a value's sort, and nothing waits, since nothing would
             // be tested once the value is bound (the user: "I'm not sure, that check should
@@ -10368,20 +10687,21 @@ impl KnowledgeBase {
                 // `check` opens no rounds: it generates nothing.
                 // 077 S3b step 4 — a BOUND value's `check` goes to its cases, as a `fill` goes to
                 // its own: the waiting clause's `nonvar` is the question just answered here. An
-                // unbound value enters the waiting clause, and waits there (S3b step 1). The
-                // cases are handed the `fill`'s read count: a derived domain's are derived with
-                // it (`fill_derive::emit_check_wait` is given the `fill`'s `reads`), and a written
-                // domain's are scanned at the call (`fill_goal`).
+                // unbound value enters the waiting clause, and waits there (S3b step 1).
                 let x_bound = self
                     .walk_arg(goal.pos_arg(self, 1), scratch)
                     .is_some_and(|x| !self.value_is_unbound_var(&x));
-                let Some((fill, kind, reads, rounds)) = self.sort_domain(impl_sort).map(|e| match member {
-                    super::fill_derive::DomainMember::Fill => (e.fill, e.kind, e.reads, e.generates_by_size()),
-                    super::fill_derive::DomainMember::Check => match e.check_cases {
-                        Some(cases) if x_bound => (cases, e.kind, e.reads, false),
-                        _ => (e.check, e.kind, e.check_reads, false),
-                    },
-                }) else {
+                // The relation, read off the rule members by the name it is filed under there:
+                // the member's, or the cases' own (`KnowledgeBase::sort_domain_cases_key`).
+                let filed_as = self.sort_domain_member_syms().and_then(|(spec, fill, check)| {
+                    let key = match member {
+                        super::fill_derive::DomainMember::Fill => fill,
+                        super::fill_derive::DomainMember::Check if x_bound => self.sort_domain_cases_key()?,
+                        super::fill_derive::DomainMember::Check => check,
+                    };
+                    Some((spec, key, self.rule_member(impl_sort, spec, key)?.relation))
+                });
+                let Some((spec, filed_as, relation)) = filed_as else {
                     return ApplyDomainLowering::Error(format!(
                         "{}: `{}` provides no `{}`",
                         member.goal_name(),
@@ -10389,17 +10709,78 @@ impl KnowledgeBase {
                         member.name(),
                     ));
                 };
+                let cases = x_bound && member == super::fill_derive::DomainMember::Check;
+                let rounds = match member {
+                    super::fill_derive::DomainMember::Fill => FillRounds::OfRelation(relation),
+                    super::fill_derive::DomainMember::Check => FillRounds::Never,
+                };
                 // A DERIVED domain is its own sort's constructors and nothing else: no sort
                 // refines a sort with constructors (proposal 074 stage 5, WI-20261113-DY84V,
                 // refuses the `requires`; WI-1106 the `provides`), so the case WI-20261115-YR3N7
                 // added here at the call — a value of a refining sort, filled at its own sort —
                 // has nothing left to admit, and was removed with the refusal. A value another
                 // sort's constructor heads matches no clause of the fill.
-                ApplyDomainLowering::Goal {
-                    goal: self.fill_goal(fill, kind, reads, x, value),
-                    pin,
-                    rounds,
-                }
+                // 077 S4 step 5 — EACH READ OF A CLAUSE IS HANDED WHAT THE LOAD LAID OUT FOR IT, as
+                // at any spec's rule member ([`Self::routed_member_goal`]).
+                let routes: Option<SmallVec<[super::MemberRead; 4]>> = self
+                    .member_reads_of(impl_sort, spec, filed_as)
+                    .map(|routes| routes.iter().copied().collect());
+                let call = self.make_goal_value(relation, vec![x]);
+                let goal = match routes {
+                    Some(routes) => match self.routed_member_goal(call, relation, &routes, &value, scratch) {
+                        Ok(goal) => goal,
+                        Err(ApplyDomainLowering::Error(why)) => {
+                            return ApplyDomainLowering::Error(format!("{}: {why}", member.goal_name()))
+                        }
+                        Err(lowering) => return lowering,
+                    },
+                    // NOT LAID OUT: no typer run has reached the relation — a load made without the
+                    // typer, or a goal run inside the load that declares the sort, before its last
+                    // pass. A relation with no read is handed nothing either way; one with a read
+                    // has no layout to be handed by, which is said.
+                    //
+                    // AND ITS CLAUSES MAY NOT BE READ YET. A clause the load makes for a sort's
+                    // domain is written as a `where` block would write it, each field a goal
+                    // `SortDomain[T = F].fill(?v)` (`fill_derive`'s `emit_fill_clauses`), and such
+                    // a goal runs only once the typer has read it: unread, it is a goal of the
+                    // spec's own `fill`, which has no clause, and FAILS — so a sort with a field
+                    // had no value and no value of it passed, in silence (MEASURED 2026-12-25, a
+                    // load with `run_typer: false`: `open(?b: Box)` over `entity box(c: Colour, n:
+                    // Bool)` answered `[]`, definite; found by `/code-review`). Said here instead,
+                    // of the relation and of the cases a waiting `check` reaches once its value
+                    // is given.
+                    None => {
+                        let cases_behind = match member {
+                            super::fill_derive::DomainMember::Check if !cases => {
+                                self.domain_rules(impl_sort).map(|rules| rules.cases)
+                            }
+                            _ => None,
+                        };
+                        let unread = std::iter::once(relation)
+                            .chain(cases_behind)
+                            .any(|r| super::typing::holds_an_unread_member_goal(self, r));
+                        if unread {
+                            return ApplyDomainLowering::Error(format!(
+                                "{}: the rules of `{}`'s `SortDomain` hold a goal of a spec's rule \
+                                 that no typer run has read (`typing::lower_concrete_member_goals`) — \
+                                 the load that declares the sort was made without the typer, or the \
+                                 goal runs inside that load, before the typer has read its rules",
+                                member.goal_name(),
+                                self.qualified_name_of(impl_sort),
+                            ));
+                        }
+                        if super::typing::requirement_read_specs(self, relation).is_empty() {
+                            return ApplyDomainLowering::Goal { goal: call, pin, rounds };
+                        }
+                        return ApplyDomainLowering::Error(format!(
+                            "{}: the requirement reads of `{}` are laid out at load \
+                             (`typing::route_member_reads`), and no typer run has laid them out",
+                            member.goal_name(),
+                            self.qualified_name_of(relation),
+                        ))
+                    }
+                };
+                ApplyDomainLowering::Goal { goal, pin, rounds }
             }
             DomainEvidence::NotYet(_) => ApplyDomainLowering::NotYet,
             // A BOUND whose type has no domain — a function type, a tuple, a spec, an
@@ -10439,62 +10820,9 @@ impl KnowledgeBase {
         }
     }
 
-    /// `fill(?x)`, wrapped so each of the relation's `SortDomain` reads is handed `dict`
-    /// ([`within_requirements_goal`]) — the implicit parameter a parametric provider reads
-    /// its conditions through. A relation with no such read is called bare.
-    ///
-    /// ON THE HOT PATH, once per fill step: a DERIVED `fill` reads its own dictionary once in
-    /// each clause that reads a condition, `reads` of them (WI-20261115-YR3N7: a clause per
-    /// constructor, `fill(nil)` reading none), so the WHOLE dictionary goes to each, one copy
-    /// per slot of the relation's layout — the provider's `SortDomain` entry, which the caller
-    /// holds, says how many (`kind`, `reads`), with no scan. Only a written domain's clauses are
-    /// scanned for reads.
-    fn fill_goal(
-        &mut self,
-        fill: Symbol,
-        kind: super::fill_derive::SortDomainKind,
-        reads: usize,
-        x: Value,
-        dict: Value,
-    ) -> Value {
-        let goal = self.make_goal_value(fill, vec![x]);
-        // The sort's own `fill`, which a `provides SortDomain` line with no block takes
-        // (kernel-language §8.7): an ordinary rule of the sort, called as by name, its reads its
-        // own (`WrittenIn::Sort`).
-        if kind == super::fill_derive::SortDomainKind::Written(crate::kb::WrittenIn::Sort) {
-            return goal;
-        }
-        if !matches!(kind, super::fill_derive::SortDomainKind::Written(_)) {
-            return if reads > 0 {
-                within_requirements_goal(self, goal, fill, vec![dict; reads])
-            } else {
-                goal
-            };
-        }
-        let Some(spec) = self.try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC) else {
-            return goal;
-        };
-        let spec = self.canonical_sort_sym(spec);
-        let dicts: Vec<Value> = super::typing::requirement_read_specs(self, fill)
-            .into_iter()
-            .map(|s| {
-                if s.is_some_and(|s| self.canonical_sort_sym(s) == spec) {
-                    dict.clone()
-                } else {
-                    unrouted_read(self)
-                }
-            })
-            .collect();
-        if dicts.iter().any(|d| !is_unrouted_read(self, d)) {
-            within_requirements_goal(self, goal, fill, dicts)
-        } else {
-            goal
-        }
-    }
-
     /// WI-20260925-SHED7 — read a `SortDomain` evidence value: a dictionary, or a TYPE whose
     /// dictionary is built here ONE LEVEL deep, its subs the type's arguments at the
-    /// provider's conditions (`KnowledgeBase::sort_domains`' layout) — each read, and so
+    /// provider's conditions (`fill_derive::domain_layout`) — each read, and so
     /// each built, only when `fill` reaches it. `__domain_sub(e, k)` and a `Dictionary(…)`
     /// construction, the two spellings a derived `fill` clause writes, are evaluated here.
     pub(crate) fn domain_evidence(&mut self, v: Value, subst: &Substitution) -> DomainEvidence {
@@ -10590,21 +10918,18 @@ impl KnowledgeBase {
     }
 
     /// Proposal 077 S3b.6b++ — is `impl_sort`'s provider one the run-time test reads rather than
-    /// runs: `Some(true)` for a whole-type test's (`fill_derive::SortDomainKind::TypeTest`),
+    /// runs: `Some(true)` for a whole-type test's (`SearchAnswer::TypeTest`),
     /// `Some(false)` for an effect's or a closed row's, which hold no value; `None` for every
     /// other provider, whose `fill` and `check` run.
     fn reads_whole_type(&self, impl_sort: Symbol) -> Option<bool> {
-        use super::fill_derive::SortDomainKind;
+        use super::{DomainAnswer, SearchAnswer};
         if super::typing::effects_rows_sym(self).is_some_and(|r| self.canonical_sort_sym(r) == impl_sort) {
             return Some(false);
         }
-        match self.sort_domain(impl_sort)?.kind {
-            SortDomainKind::TypeTest => Some(true),
-            SortDomainKind::Effect => Some(false),
-            SortDomainKind::Derived
-            | SortDomainKind::Written(_)
-            | SortDomainKind::OuterTypeTest
-            | SortDomainKind::TyperOnly => None,
+        match self.domain_answer(impl_sort)? {
+            DomainAnswer::Search(SearchAnswer::TypeTest) => Some(true),
+            DomainAnswer::Search(SearchAnswer::Effect) => Some(false),
+            DomainAnswer::MadeRules | DomainAnswer::WrittenRules(_) | DomainAnswer::Search(SearchAnswer::TyperOnly) => None,
         }
     }
 
@@ -10680,17 +11005,17 @@ impl KnowledgeBase {
             }
             return ProviderType::Type(self.build_canonical_effects_rows(&parts));
         }
-        let Some(entry) = self.sort_domain(impl_sort).cloned() else {
+        let Some(entry) = super::fill_derive::domain_layout(self, impl_sort) else {
             return ProviderType::Fault(format!(
                 "a provider names `{}`, which has no `SortDomain`",
                 self.qualified_name_of(impl_sort),
             ));
         };
         // 077 S3b.6b++ — a sort checked only at load holds no provider at its parameters
-        // (`fill_derive::SortDomainKind::TyperOnly`): the type read off it is the bare sort, every
+        // (`SearchAnswer::TyperOnly`): the type read off it is the bare sort, every
         // parameter open, so a whole-type test around it (`(Marker[T = Int64]) -> Int64`) tests
         // nothing there, as nothing at run time tests a value of it.
-        if entry.kind == super::fill_derive::SortDomainKind::TyperOnly {
+        if super::fill_derive::is_typer_only_sort(self, impl_sort) {
             return ProviderType::Type(self.make_sort_ref(impl_sort));
         }
         let binders = super::typing::sort_domain_binder_slots(self, impl_sort);
@@ -11122,9 +11447,9 @@ impl KnowledgeBase {
             ViewHead::Var(_) => return DomainEvidence::NotYet(None),
             _ => return DomainEvidence::NoDomainType(ty),
         };
-        let Some(entry) = self.sort_domain(head).cloned() else {
-            // A tuple has no entry: its domain is its components' (asked here, past the
-            // entry every sort with a domain is found by).
+        let Some(entry) = super::fill_derive::domain_layout(self, head) else {
+            // A tuple has no domain of its own: its domain is its components' (asked here, past
+            // the question every sort with a domain answers).
             if let Some(fields) = super::typing::schema_fields(self, &ty) {
                 return self.tuple_domain_evidence(&fields);
             }
@@ -11137,12 +11462,12 @@ impl KnowledgeBase {
             }
             return DomainEvidence::NoDomainType(ty);
         };
-        // 077 S3b step 6b — a TYPE handed where a whole-type test's dictionary goes — a derived
-        // field's evidence (`fill_derive`'s `Evidence::Type`), a citation that passed the type
-        // (077 S3.3) — is tested at itself, as the type read off a dictionary is
+        // 077 S3b step 6b — a TYPE handed where a whole-type test's dictionary goes — a citation
+        // that passed the type (077 S3.3); until 077 S4 step 5 a derived field's goal too — is
+        // tested at itself, as the type read off a dictionary is
         // (`provider_type`). A dictionary built here one level deep would hold its arguments
         // unasked, where `__has_domain` asks whether each has a domain (`builtin_has_domain`).
-        if entry.kind == super::fill_derive::SortDomainKind::TypeTest {
+        if self.domain_answer(head) == Some(super::DomainAnswer::Search(super::SearchAnswer::TypeTest)) {
             return DomainEvidence::NoDomainType(ty);
         }
         let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) else {
@@ -19125,6 +19450,12 @@ impl KnowledgeBase {
     ///   caller's instantiation: groundness only grows, and the appended fill still decides.
     ///   And it sits in front of every fillable typed head, so the wholesale delay would
     ///   collapse each generating call exactly as above.
+    /// - [`BuiltinTag::IsLiteralOf`] (077 S4) — REORDERABLE, on `domain`'s argument, whose
+    ///   place it took in the four primitive types' domains: `is_int64(?x)` is a property of
+    ///   the VALUE `?x` takes, so asking it again after rotation asks the same question, and
+    ///   it waits on a variable with no value where `ho_apply` fails. Classified with
+    ///   `nonvar`, a rule that writes it before its own generator (`rule r(?x) :-
+    ///   is_int64(?x), src(?x)`) would wait as a whole before `src` ran.
     fn builtin_is_reorderable(tag: BuiltinTag) -> bool {
         !matches!(
             tag,
@@ -19731,19 +20062,30 @@ fn is_routing_only_read(kb: &KnowledgeBase, n: &NodeOccurrence) -> bool {
         || super::typing::is_typed_head_domain_pass(kb, by)
 }
 
-/// WI-20261115-YR3N7 — where the clause `rid` of a DERIVED `fill` (`kb::fill_derive`), or of a
-/// derived `check`'s cases (077 S3b step 4), holds its own `SortDomain` read in the opened
-/// `body`, or `None` for any other clause, or a clause that reads no condition. A derived clause
-/// holds at most one read, its first goal — so it is the first [`bind_citation_reads`] reports.
-fn derived_fill_read_position(
+/// WI-20261115-YR3N7 — where the clause `rid` of a domain block's `fill`, or of the cases its
+/// `check` waits in front of (077 S3b step 4), holds its own `SortDomain` read in the opened
+/// `body`, or `None` for any other clause, or a clause that reads no condition. The block the
+/// load makes from a sort's constructors (`kb::fill_derive`) and one a program writes are read
+/// by one pass (`typing::lower_block_condition_goals`), which puts the block's read of its own
+/// dictionary first — so it is the first [`bind_citation_reads`] reports — and are asked alike
+/// here (077 S4 step 6). Until then only the load's block was, and a program's block ran the
+/// read as a goal at every case it opened: MEASURED 2026-12-25, the check of `wbox(red)` at
+/// `WBox[Colour]` through a block that a program writes took 11 steps, and 10 through the
+/// same block made by the load (`wi_v69ps_s4_step6_every_fill_alike_test`, its axis [R]).
+///
+/// A first goal that is another read is one the open drops whether it was handed or not
+/// ([`is_routing_only_read`]: a typed column's, a read at the type a goal names), or one the
+/// dispatch hands nothing (a requirement of another spec, [`ReadRoute::Unrouted`]) and the
+/// caller's test of the first route keeps: so the position alone says it.
+fn domain_case_read_position(
     kb: &KnowledgeBase,
     rid: RuleId,
     body: &[Rc<NodeOccurrence>],
 ) -> Option<usize> {
     let functor = kb.rule_head_value(rid).head(kb).functor_sym()?;
-    // 077 S3b step 4 — and a derived `check` case's own read, bound by the marker as a fill
-    // case's is: the `check` costs per node what the `fill` costs.
-    if !kb.is_derived_fill_relation(functor) && !kb.is_derived_check_case_relation(functor) {
+    // 077 S3b step 4 — and a `check` case's own read, bound by the marker as a fill case's is:
+    // the `check` costs per node what the `fill` costs.
+    if !kb.is_domain_block_case_relation(functor) {
         return None;
     }
     let fd = super::typing::find_dictionary_symbol(kb)?;
@@ -19913,21 +20255,32 @@ fn untrusted_column_drops(
     }
 }
 
-/// WI-20260911-09E6M — is the clause `rid` a case of a DERIVED `fill` (`kb::fill_derive`) whose
-/// constructor has fields — the case a round's budget pays for ([`SizeBudget`])? A nullary
+/// WI-20260911-09E6M — is the clause `rid` a case of a sort's `fill` whose head is a
+/// constructor with fields — the case a round's budget pays for ([`SizeBudget`])? A nullary
 /// constructor's case is a fact, and no other relation's clause is a case.
+///
+/// WHOEVER WROTE THE RULE (077 S4 step 6, [`KnowledgeBase::is_fill_relation`]), and read off
+/// its HEAD, as proposal 076's open question 12 decides (2026-11-28): "A clause of a fair
+/// relation spends one unit when its head binds an unbound variable of the goal to a
+/// constructor of a sort that has at least one field." So a rule a program writes with the
+/// constructor in its head counts as the load's does. One that gives its value in its BODY
+/// (`rule fill(?x) :- ?x <=> wnode(?l, ?r), …`) counts nothing, and its values come in the
+/// order of its rules: "That is the author's to write otherwise …; it is documented, not
+/// detected." A tuple in a head is no constructor of a sort, and counts nothing, as a tuple's
+/// own fill counts nothing.
 fn is_fielded_fill_case_uncached(kb: &KnowledgeBase, rid: RuleId) -> bool {
     let head = kb.rule_head_value(rid);
     let Some(functor) = head.head(kb).functor_sym() else {
         return false;
     };
-    if !kb.is_derived_fill_relation(functor) {
+    if !kb.is_fill_relation(functor) {
         return false;
     }
     head.pos_arg(kb, 0).is_some_and(|ctor| {
         matches!(
             ctor.head(kb),
-            ViewHead::Functor { pos_arity, named_arity, .. } if pos_arity + named_arity > 0
+            ViewHead::Functor { functor, pos_arity, named_arity }
+                if pos_arity + named_arity > 0 && kb.is_constructor_symbol(functor)
         )
     })
 }
@@ -20032,6 +20385,18 @@ pub(crate) fn within_requirements_goal(
 
 /// WI-20260925-SHED7 — what [`KnowledgeBase::lower_apply_domain`] makes of an
 /// `apply_domain` goal.
+/// WI-20260911-09E6M; 077 S4 step 6 — whether the goal an `apply_domain` lowered to is asked
+/// round by round where no round is open ([`ApplyDomainLowering::Goal`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FillRounds {
+    /// A `check`, or a rule member of another spec: it generates nothing by size.
+    Never,
+    /// A tuple's fill: its components share the round.
+    Always,
+    /// A sort's `fill`, by the rules of this relation ([`SearchStream::fill_opens_rounds`]).
+    OfRelation(Symbol),
+}
+
 pub(crate) enum ApplyDomainLowering {
     /// Replace the goal with the provider's `fill` goal, merging the conform `pin` into σ: the
     /// joins of the bound's variables with the value's own open ones (077 S3.5e — no type read
@@ -20042,9 +20407,9 @@ pub(crate) enum ApplyDomainLowering {
         /// WI-20260911-09E6M — can the fill GENERATE a case with fields, so that it is asked
         /// round by round where no round is open, WHATEVER THE VALUE — a bound part costs
         /// nothing, and a value bound with holes has them generated in one round
-        /// ([`FrameState::SizeRounds`])? Not where it cannot: a primitive's waiting check, a
-        /// derived domain of nullary constructors only.
-        rounds: bool,
+        /// ([`FrameState::SizeRounds`])? Not where it cannot: a `check`, a domain of facts
+        /// alone ([`SearchStream::fill_opens_rounds`]).
+        rounds: FillRounds,
     },
     /// The bound's type has no domain and the value conforms: nothing is left to run.
     Holds { pin: Option<Substitution> },

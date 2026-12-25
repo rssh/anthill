@@ -28,7 +28,7 @@
 //!    taken out): the three rows of the domain's use, the two later-load rows and the one-load
 //!    provision row, each because `Base` has no domain, and `wi_atvc1`'s two `PATTERN` rows. The
 //!    sorts-left-out row passes, BY DESIGN.
-//!  * [C] every class of such a sort given the outer-type test (`why_no_outer_type_test`
+//!  * [C] every class of such a sort given the outer-type test (`why_no_domain_with_no_constructors`
 //!    answering `None`: no decline, no later-load refusal): the sorts-left-out row, `Ticker`'s
 //!    citation loading; the later operation's row; and `wi_q2c01`'s
 //!    `a_rule_variable_typed_at_the_sort_is_refused`, whose refusal of `?x: Ticker` goes once
@@ -178,6 +178,15 @@ fn its_fill_holds_of_a_value_the_typer_took() {
 /// `Base` twin was the same as the `Int64` one: `domain(?, Base)` left, and the count's flounder
 /// held `__domain_guard(?_, Base)` and `domain(?_, Base)`. FAILS under [N]: the program is refused
 /// at load; and under 6b++'s [TO], where `Base` takes the outer-type test again.
+///
+/// Since 077 S4 `Int64`'s domain is the one its declaration writes
+/// (`stdlib/anthill/prelude/int64.anthill`), so what waits is the test that block's `fill` is
+/// written over, `is_int64(?)`; until then it was the kernel's test, `domain(?, Int64)`. The
+/// guard in front of the count's column is the kernel's still. With the `fill` written over the
+/// block's `check`, as S4's step 3 was first built, the two goals `nonvar(?)` and
+/// `check#SortDomain(?)` waited (user, 2026-12-24: question 6 of `docs/design/077-s4-plan.md`;
+/// back-out [F] of `wi_v69ps_s4_primitive_domains_test`, whose header names the others that fail
+/// this row: [J], [H] and [U]).
 #[test]
 fn its_fill_generates_nothing_and_tests_nothing() {
     let src = program(
@@ -191,7 +200,7 @@ fn its_fill_generates_nothing_and_tests_nothing() {
     // THE CONTROL: `Int64`'s waiting check.
     assert_eq!(
         answers(&mut kb, "q9.generatedInt"),
-        vec![("?".to_string(), vec!["domain(?, Int64)".to_string()])]
+        vec![("?".to_string(), vec!["is_int64(?)".to_string()])]
     );
     // What each count raises, printed: the flounder of the goals it could not discharge.
     let raised = |entry: &str| {
@@ -206,7 +215,7 @@ fn its_fill_generates_nothing_and_tests_nothing() {
     assert_eq!(crate::common::run_int64(&src, "q9.Driver.generatedAtBase"), Ok(1), "one answer, unbound");
     assert_eq!(
         raised("q9.Driver.generatedAtInt"),
-        "relation_floundered(goals: [__domain_guard(?_, Int64), domain(?_, Int64)])"
+        "relation_floundered(goals: [__domain_guard(?_, Int64), is_int64(?_)])"
     );
 }
 
@@ -240,7 +249,7 @@ fn a_sort_with_an_operation_has_none() {
 /// alone (the outer-type test until 077 S3b.6b++), derived where it declared none, and a domain
 /// once derived is not derived again; with an
 /// operation `Base`'s values are no longer only those of the sorts that require it
-/// (`fill_derive::refuse_outer_type_tests_given_an_operation`, `/code-review`). THE CONTROL: the
+/// (`fill_derive::refuse_no_constructor_domains_given_an_operation`, `/code-review`). THE CONTROL: the
 /// same operation declared in the load that declares `Base` loads, and `Base` has no domain then.
 /// FAILS under [L] and [C] (the later load loads), under [N] (`Base` has no domain, so there is
 /// no test to keep), and under [K] (its refusal names another reason). FAILS under 077 S3b.6b++'s
@@ -281,7 +290,7 @@ fn a_later_load_that_gives_it_an_operation_is_refused() {
 /// `Base` takes the typer's test, the outer-type test until 077 S3b.6b++
 /// (`typing::own_values_by_a_provision_alone`). The same program
 /// in two loads has it too (the later provision's row): one rule decides both
-/// (`fill_derive::why_no_outer_type_test`). FAILS under [P] (a sort with values of its own by a
+/// (`fill_derive::why_no_domain_with_no_constructors`). FAILS under [P] (a sort with values of its own by a
 /// provision declined again): the program is refused, "requirement
 /// `anthill.reflect.SortDomain[T = q9.Base]` cannot be supplied for call to `q9.Driver.countIn`",
 /// under [N], and under [K], whose refusal at the end of the load takes `Base` for a sort whose
@@ -306,7 +315,7 @@ fn a_sort_that_provides_a_spec_at_itself_has_the_check_in_one_load() {
 /// A LATER PROVISION AT THE SORT IS NOT REFUSED, AND ITS FILL STILL CHECKS: `wi_szkv7` gives an
 /// abstract sort an equality in a later load, and so does this row, at `Base`. The provision makes
 /// `Base` a sort with values of its own and adds no value, so `Base` keeps its test, the typer's
-/// since 077 S3b.6b++ (`fill_derive::refuse_outer_type_tests_given_an_operation`'s doc). FAILS when the refusal asks
+/// since 077 S3b.6b++ (`fill_derive::refuse_no_constructor_domains_given_an_operation`'s doc). FAILS when the refusal asks
 /// whether the sort's class changed (its first form, [K]): the later load is refused, as two of
 /// `wi_szkv7`'s rows were; and under [P], which refuses it for the same reason. FAILS under [N]
 /// too: `Base` has no domain to cite. PASSES under [L], BY DESIGN.

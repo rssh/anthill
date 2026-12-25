@@ -1,0 +1,91 @@
+# Proposal 077 stage S4, step 6 as built (docs/design/077-s4-plan.md, section 13.6): THE TIME OF A
+# SEARCH BEFORE THE STEP AND WITH IT.
+#
+# MEASURED 2026-12-25. Two builds of the CLI, both with anthill-core at opt-level 2:
+#   before the step   rustland/target/077-s4-anthill-s5, the tree of stage S4 with step 5 in it
+#   with the step     rustland/target/077-s4-anthill-s6, the tree with step 6 in it, as the full
+#                     run of every crate built it. Sample 1 of part A ran on the build of the step
+#                     before the repair of finding 10, which changes nothing in a search.
+# Run:  python3 run-time.py ROUNDS <before> <after> PROGRAM ANSWERS QUERY...
+# Each query is run for 1 answer and for ANSWERS answers. The run for 1 answer is the two loads and
+# the start of the search; the difference of the two runs is the search for the other answers.
+#
+# A. GOALS THAT GENERATE VALUES (run-time.anthill): lists of lists of a colour, pairs of a list
+#    and an optional pair, trees. 30000 answers each.
+# B. A TEST OF A FUNCTION VALUE AGAINST A FUNCTION TYPE (run-time-function-values-gen.py 20000):
+#    20000 facts hold a function value each, and one rule tests each against `(Int64) -> Int64`.
+#
+# READING.
+# - A: NO DIFFERENCE THAT THIS MEASUREMENT CAN SEE. The search for the 30000 answers, by the
+#   least of 9 runs, sample 1: -1.2 %, -1.3 %, -3.6 %; sample 2: +3.9 %, -0.9 %, -7.6 %. The
+#   quartiles of the whole command in sample 2 differ by 0.5 % at most (1959.2 -> 1968.7,
+#   2562.2 -> 2555.1, 1694.4 -> 1686.9 ms). The layout of a provider is computed 0 times in
+#   these searches (layout-calls.txt).
+# - B: THE STEP IS SLOWER HERE, BY 1 TO 2 MICROSECONDS A TEST. The search for the 20000 answers:
+#   214.9 -> 233.9 ms in sample 1 (15 runs, +8.8 %), 201.5 -> 237.7 ms in sample 2 (21 runs,
+#   +18.0 %). One test costs about 10 microseconds before the step. The test reads the function
+#   type off the provider that it was handed, and for that it asks the layout of `Function`'s
+#   provider and of each argument's (`Int64` twice here). Before the step that was one read of
+#   the table for each; with the step the layout is computed each time: 3 times a test, counted
+#   (layout-calls.txt). Of the 541 tests of the domains, 25 reach this place, and each of them
+#   tests a value against a function type.
+#
+## A, sample 1 (9 runs; the build of the step before the repair of finding 10)
+9 runs of each, in turn; least, quartile, median (ms)
+
+s6t.anyLists(?l)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          576.0    587.9    593.3      569.4    589.9    595.1      -6.6
+  30000 answer(s), 30001 lines printed   1861.4   1870.2   1900.7     1838.8   1893.1   1911.6     -22.6
+  the search for the other answers                       1285.5                       1269.4     -16.0  (-1.2 %)
+
+s6t.anyPairs(?p)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          558.5    575.3    586.6      562.1    596.3    600.9      +3.6
+  30000 answer(s), 30001 lines printed   2390.4   2404.9   2429.5     2369.7   2452.1   2461.7     -20.7
+  the search for the other answers                       1831.8                       1807.6     -24.2  (-1.3 %)
+
+s6t.anyTrees(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          566.3    567.0    578.7      578.1    587.9    592.8     +11.8
+  30000 answer(s), 30001 lines printed   1566.8   1602.1   1610.6     1542.8   1608.5   1621.7     -24.0
+  the search for the other answers                       1000.5                        964.7     -35.8  (-3.6 %)
+
+## A, sample 2 (9 runs)
+9 runs of each, in turn; least, quartile, median (ms)
+
+s6t.anyLists(?l)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          569.7    612.9    620.4      584.0    629.7    649.6     +14.3
+  30000 answer(s), 30001 lines printed   1874.9   1959.2   2001.5     1940.2   1968.7   2005.5     +65.4
+  the search for the other answers                       1305.1                       1356.2     +51.1  (+3.9 %)
+
+s6t.anyPairs(?p)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          601.7    627.7    643.3      603.6    627.4    653.8      +1.9
+  30000 answer(s), 30001 lines printed   2540.0   2562.2   2596.5     2523.8   2555.1   2580.6     -16.2
+  the search for the other answers                       1938.3                       1920.2     -18.1  (-0.9 %)
+
+s6t.anyTrees(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          598.2    625.9    651.7      602.7    606.1    621.2      +4.5
+  30000 answer(s), 30001 lines printed   1671.5   1694.4   1776.4     1594.5   1686.9   1713.5     -76.9
+  the search for the other answers                       1073.3                        991.8     -81.5  (-7.6 %)
+
+## B, sample 1 (15 runs)
+15 runs of each, in turn; least, quartile, median (ms)
+
+s6t.checkF(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          971.4   1024.4   1478.6      972.4   1034.8   1475.8      +1.0
+  20000 answer(s), 20001 lines printed   1186.3   1206.6   1364.1     1206.3   1225.0   1627.0     +19.9
+  the search for the other answers                        214.9                        233.9     +19.0  (+8.8 %)
+
+## B, sample 2 (21 runs)
+21 runs of each, in turn; least, quartile, median (ms)
+
+s6t.checkF(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          967.4    980.2    993.6      952.2    967.8    980.5     -15.2
+  20000 answer(s), 20001 lines printed   1168.9   1177.9   1194.1     1189.9   1198.1   1210.4     +21.0
+  the search for the other answers                        201.5                        237.7     +36.2  (+18.0 %)

@@ -101,29 +101,53 @@ class LoaderTest extends munit.FunSuite:
     assert(kb.hasQualifiedName("anthill.reflect.Entity"))
   }
 
-  /** Proposal 077 (WI-20261127-V69PS): a rule in a provision's `where` block parses and is
-    * refused by name at scaland's load — rustland loads it, scaland has no domain machinery to
-    * read it into — not dropped. Fails with the refusal backed out: the load is clean and the
-    * clause is gone. */
-  test("proposal 077: a rule in a provision's `where` block is refused at scaland's load") {
-    val kb = KnowledgeBase()
-    Prelude.register(kb)
-    val parsed = Parser.parse(
+  /** Proposal 077 (WI-20261127-V69PS), stage S4 — scaland READS PAST the rules of a provision's
+    * `where` block: it stores no clause for one, and says nothing (decided with the user,
+    * 2026-12-23). Rustland loads such a rule as a rule of the block's own sort, and a
+    * `SortDomain` block's `fill` is the carrier's domain. A domain acts through a typed column
+    * and through a call by name, and scaland has neither: the last row shows the typed column,
+    * whose type it reads past too. Until S4 scaland REFUSED the rule by name; since S4 the
+    * standard library's `Bool` writes its domain in such a block, and the refusal refused the
+    * library.
+    *
+    * FAILS with the refusal back (measured 2026-12-23): `kbWith` reports the library's own block,
+    * `anthill/prelude/bool.anthill`, and this program's. THE CONTROL is `pick`, a rule of the
+    * sort's own body: it is a clause and answers, so that `fill` names no relation is the
+    * block's rule being read past, and not this fixture's naming. */
+  test("proposal 077: scaland reads past the rules of a provision's `where` block") {
+    val kb = anthill.codegen.scala.StdlibFixture.kbWith(anthill.kb.LoadFixture.parsed(
       """namespace v69ps
+        |  import anthill.reflect.{SortDomain}
         |  sort Colour
         |    entity red
+        |    entity green
+        |    rule pick(red) :- true
         |    provides SortDomain[T = Colour] where
         |      rule fill(red) :- true
         |    end
         |  end
-        |end""".stripMargin, "<v69ps-s2a>").getOrElse(fail("the block should parse"))
-    val errors = Loader.loadAll(kb, IndexedSeq(parsed))
-    assert(
-      errors.exists {
-        case LoadError.Other(msg, _) => msg.contains("is not loaded by scaland") && msg.contains("077")
-        case _ => false
-      },
-      s"the block's rule must be refused by name: $errors")
+        |  rule anyColour(?x: Colour) :- true
+        |end""".stripMargin, "v69ps-s4.anthill"))
+
+    /** The answers of `name(?x)`: for each, whether `?x` has a value. */
+    def valuesOf(name: String): Seq[Boolean] =
+      val sym = kb.tryResolveSymbol(name).getOrElse(fail(s"`$name` names no relation"))
+      val v = kb.alloc(Term.Var(Var.Global(kb.freshVar(kb.intern("answer")))))
+      val goal = kb.alloc(Term.Fn(sym, IArray(v), IArray.empty))
+      SearchStream.resolve(kb, goal).allSolutions(kb).toSeq.map { sol =>
+        kb.getTerm(kb.reify(v, sol.subst)) match
+          case Term.Var(_) => false
+          case _           => true
+      }
+
+    // THE CONTROL: a rule of the sort's own body is a clause, and answers its one value.
+    assertEquals(valuesOf("v69ps.Colour.pick"), Seq(true))
+    // The block's rule is no clause: no relation was made for it, under either name.
+    assertEquals(kb.tryResolveSymbol("v69ps.Colour.fill"), None)
+    assertEquals(kb.tryResolveSymbol("v69ps.Colour.fill#SortDomain"), None)
+    // What that leaves a program with: the written domain does nothing here. A column typed at
+    // the sort has one answer, and its variable has no value (rustland answers `red`).
+    assertEquals(valuesOf("v69ps.anyColour"), Seq(false))
   }
 
   test("load facts into KB") {

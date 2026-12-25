@@ -330,10 +330,7 @@ impl Evidence {
         // A constructor says the value is in the sort's domain only where the domain is derived
         // from the constructors. A written one may list fewer: over `fill(hr)`, `fill(hg)` the
         // check refutes `hb`, which `Hue` declares.
-        if !kb
-            .sort_domain(sort)
-            .is_some_and(|entry| matches!(entry.kind, crate::kb::fill_derive::SortDomainKind::Derived))
-        {
+        if kb.domain_answer(sort) != Some(crate::kb::DomainAnswer::MadeRules) {
             return false;
         }
         let Some(fields) = kb.entity_field_types(ctor).map(<[_]>::to_vec) else {
@@ -380,12 +377,30 @@ impl Evidence {
 
 /// 077 S3b step 3 — does the domain at `ty` hold every value of `ty`? Where every sort `ty`
 /// reaches — through its arguments, a tuple's components, and its constructors' field types —
-/// has a domain derived from its constructors, the outer-type test, or none. Not where one is
-/// WRITTEN: a written domain may list fewer values than its sort has (over `fill(hr)`,
+/// has a domain derived from its constructors, one of a sort with no constructors, a primitive
+/// type's, or none. Not where one is
+/// WRITTEN by a program: a written domain may list fewer values than its sort has (over `fill(hr)`,
 /// `fill(hg)` the check refutes `hb`, which `Hue` declares), and a sort whose field is at such a
 /// sort is checked through it (`entity Palette(main: Hue)`). A value the typer has at `ty` is
 /// then in its domain, and the column's check of it is owed nothing. `false` for a type with a
 /// variable: what it is at is not known here.
+///
+/// A PRIMITIVE TYPE'S WRITTEN DOMAIN HOLDS EVERY VALUE OF THE TYPE (proposal 077 S4). Its
+/// values are literals, which the typer types by their kind (`true` is a `Bool`, `3` an
+/// `Int64`), and its domain is the one the standard library writes for it (`bool.anthill`: `rule
+/// fill(true) :- true`, `rule fill(false) :- true`; `int64.anthill`: `rule check(?x) :-
+/// is_int64(?x)`, the test of an `Int64` literal, and the three types beside it alike). The
+/// two are held to agree by the library's text, as they were by the Rust code that made these
+/// domains until S4, and by a test that drives it
+/// (`wi_v69ps_s4_primitive_domains_test`). NOTHING HERE CHECKS THE BLOCK: under a library whose
+/// `Bool` leaves `false` out, a typechecked `false` is trusted at a typed column and passes with
+/// no test, while the same value asked as a query has no answer (that file's
+/// `a_block_that_leaves_false_out_answers_true_alone` pins it). Read as any written domain,
+/// a primitive type's would take the answer `false` here to every type that reaches it, and each
+/// typechecked value passed at one would be checked again when the program runs. The rule goes
+/// with the mark of a trusted call, when the rewrite of proposal 060 is built
+/// (WI-20261221-KRBX3, S3.2 and S4): there the load runs a written domain's `check` on each
+/// value a program writes (060 §8), and nothing asks this.
 pub(super) fn domain_holds_every_value(kb: &mut KnowledgeBase, ty: &Value) -> bool {
     let Ok(top) = crate::kb::node_occurrence::value_to_term(kb, ty) else {
         return false;
@@ -407,8 +422,14 @@ pub(super) fn domain_holds_every_value(kb: &mut KnowledgeBase, ty: &Value) -> bo
             if !seen.insert(head) {
                 continue;
             }
-            match kb.sort_domain(head).map(|entry| entry.kind) {
-                Some(crate::kb::fill_derive::SortDomainKind::Written(_)) => return false,
+            match kb.domain_answer(head) {
+                Some(crate::kb::DomainAnswer::WrittenRules(_))
+                    if !crate::kb::load::is_prelude_sort_qn(
+                        kb.qualified_name_of(kb.canonical_sort_sym(head)),
+                    ) =>
+                {
+                    return false
+                }
                 // A sort parameter in a field type stands for the argument `ty` writes, which
                 // the walk reads where it is written.
                 _ => {

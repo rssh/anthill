@@ -1,0 +1,243 @@
+check typed-rule-in-block
+    loads
+typed-rule-in-block: madeInner(?i)
+      ?i = mpair(first: true, second: red)
+      ?i = mpair(first: true, second: green)
+      ?i = mpair(first: false, second: red)
+      ?i = mpair(first: false, second: green)
+    4 solution(s)
+typed-rule-in-block: writtenInner(?i)
+      no solutions
+typed-rule-in-block: pickedInner(?i)
+      ?i = mpair(first: true, second: red)
+      ?i = mpair(first: true, second: green)
+      ?i = mpair(first: false, second: red)
+      ?i = mpair(first: false, second: green)
+    4 solution(s)
+typed-rule-in-block: isWO(?n)
+      no solutions
+check line-with-condition
+    loads
+line-with-condition: anyLB(?x)
+    warning: apply_domain: the type of a typed column is open where its value `?_` is filled: no citation passed it, and nothing in the clause fixed it
+      ?x = lbox(v: ?_)
+        residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, ?_), apply_domain(?_, ?_, ?_, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+line-with-condition: isLB(?n)
+    warning: apply_check: the type of a typed column is open where its value `red` is checked: no citation passed it, and nothing in the clause fixed it
+    warning: apply_check: the type of a typed column is open where its value `7` is checked: no citation passed it, and nothing in the clause fixed it
+      ?n = 1
+        residual: apply_check(?_, red, ?_, ?_)
+      ?n = 2
+        residual: apply_check(?_, 7, ?_, ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+check line-no-condition
+    loads
+line-no-condition: anyLB(?x)
+    warning: apply_domain: the type of a typed column is open where its value `?_` is filled: no citation passed it, and nothing in the clause fixed it
+      ?x = lbox(v: ?_)
+        residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, ?_), apply_domain(?_, ?_, ?_, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+line-no-condition: isLB(?n)
+    warning: apply_check: the type of a typed column is open where its value `red` is checked: no citation passed it, and nothing in the clause fixed it
+    warning: apply_check: the type of a typed column is open where its value `7` is checked: no citation passed it, and nothing in the clause fixed it
+      ?n = 1
+        residual: apply_check(?_, red, ?_, ?_)
+      ?n = 2
+        residual: apply_check(?_, 7, ?_, ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+check block-no-condition
+    loads
+block-no-condition: anyWB(?x)
+      no solutions
+    note: search truncated at --max-depth; a missing answer is UNDECIDED, not refuted
+block-no-condition: isWB(?n)
+      no solutions
+check block-with-check
+    loads
+block-with-check: anyWB(?x)
+      no solutions
+    note: search truncated at --max-depth; a missing answer is UNDECIDED, not refuted
+block-with-check: isWB(?n)
+      ?n = 1
+    1 solution(s)
+check made
+    loads
+made: isChain(?n)
+      ?n = 1
+      ?n = 2
+    2 solution(s)
+made: isPair(?n)
+      ?n = 3
+    1 solution(s)
+made: isOuter(?n)
+      ?n = 5
+    1 solution(s)
+made: isMChain(?n)
+      ?n = 7
+    1 solution(s)
+made: isBox(?n)
+      ?n = 9
+    1 solution(s)
+made: anyPair(?p)
+      ?p = pair(first: true, second: red)
+      ?p = pair(first: true, second: green)
+      ?p = pair(first: false, second: red)
+      ?p = pair(first: false, second: green)
+    4 solution(s)
+made: anyChain(?c)
+      ?c = stop
+      ?c = link(c: red, rest: stop)
+      ?c = link(c: green, rest: stop)
+      ?c = link(c: red, rest: link(c: red, rest: stop))
+      ?c = link(c: green, rest: link(c: red, rest: stop))
+      ?c = link(c: red, rest: link(c: green, rest: stop))
+    6 solution(s) shown — more exist, raise --max-results
+check unwritten-parameter
+    error: unwritten-parameter.anthill:17:23: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a variable typed at the sort is filled by its `SortDomain` — write `rule colours(?x: Colour) :- true` and the goal `colours(?x)` for `SortDomain[T = Colour].fill(?x)`
+    error: unwritten-parameter.anthill:22:35: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select
+unwritten-parameter: anyHolder(?h)
+    error: unwritten-parameter.anthill:17:23: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a variable typed at the sort is filled by its `
+    error: unwritten-parameter.anthill:22:35: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select
+unwritten-parameter: holderHolds(?n)
+    error: unwritten-parameter.anthill:17:23: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a variable typed at the sort is filled by its `
+    error: unwritten-parameter.anthill:22:35: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select
+unwritten-parameter: viaGoal(?d)
+    error: unwritten-parameter.anthill:17:23: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a variable typed at the sort is filled by its `
+    error: unwritten-parameter.anthill:22:35: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select
+unwritten-parameter: isDuo(?n)
+    error: unwritten-parameter.anthill:17:23: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a variable typed at the sort is filled by its `
+    error: unwritten-parameter.anthill:22:35: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select
+check function-with-effect
+    loads
+function-with-effect: anyMBox(?b)
+      ?b = mbox(f: ?_)
+        residual: apply_domain(() -> String @ Clock, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check function-with-effect-by-hand
+    error: function-with-effect-by-hand.anthill:11:68: type mismatch in byHand.body (rule): expected a function that performs no effect, got a function handed to `anthill.reflect.SortDomain.fill`, which performs `Clock`, and a rule body performs no effect
+check no-standard-library (--no-stdlib)
+    loads
+no-standard-library: twoHolds(?n)
+      ?n = 1
+    1 solution(s)
+no-standard-library: anyT(?x)
+      ?x = ?_
+        residual: domain(?_, Two)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check fields-over-a-parameter
+    loads
+fields-over-a-parameter: anyTup(?x)
+      ?x = tupOver(t: (true, red))
+      ?x = tupOver(t: (true, green))
+      ?x = tupOver(t: (false, red))
+      ?x = tupOver(t: (false, green))
+    4 solution(s)
+fields-over-a-parameter: anyNTup(?x)
+      ?x = namedTupOver(t: (a: true, b: red), u: (red, red))
+      ?x = namedTupOver(t: (a: true, b: red), u: (red, green))
+      ?x = namedTupOver(t: (a: true, b: red), u: (green, red))
+      ?x = namedTupOver(t: (a: true, b: red), u: (green, green))
+      ?x = namedTupOver(t: (a: true, b: green), u: (red, red))
+      ?x = namedTupOver(t: (a: true, b: green), u: (red, green))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: anyFn(?x)
+      ?x = fnOver(f: ?_, c: red)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnOver), 0), Bool, {}, impl: Function), ?_)
+      ?x = fnOver(f: ?_, c: green)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnOver), 0), Bool, {}, impl: Function), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+fields-over-a-parameter: anyFnEff(?x)
+      ?x = fnEff(f: ?_, c: true)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnEff), 0), Bool, {Clock}, impl: Function), ?_)
+      ?x = fnEff(f: ?_, c: false)
+        residual: apply_domain(Dictionary(__domain_sub(Dictionary(Dictionary(impl: Bool), impl: FnEff), 0), Bool, {Clock}, impl: Function), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+fields-over-a-parameter: anyNest(?x)
+      ?x = nest(l: nil, o: none)
+      ?x = nest(l: nil, o: some(value: nil))
+      ?x = nest(l: [(true, none)], o: none)
+      ?x = nest(l: [(false, none)], o: none)
+      ?x = nest(l: nil, o: some(value: [red]))
+      ?x = nest(l: nil, o: some(value: [green]))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: anyRec(?x)
+      ?x = rnil
+      ?x = rcons(h: (true, red), t: rnil)
+      ?x = rcons(h: (true, green), t: rnil)
+      ?x = rcons(h: (false, red), t: rnil)
+      ?x = rcons(h: (false, green), t: rnil)
+      ?x = rcons(h: (true, red), t: rcons(h: (true, red), t: rnil))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: anyMut(?x)
+      ?x = m1(x: true, next: none)
+      ?x = m1(x: false, next: none)
+      ?x = m1(x: true, next: some(value: m2(y: red, back: none)))
+      ?x = m1(x: true, next: some(value: m2(y: green, back: none)))
+      ?x = m1(x: false, next: some(value: m2(y: red, back: none)))
+      ?x = m1(x: false, next: some(value: m2(y: green, back: none)))
+    6 solution(s) shown — more exist, raise --max-results
+fields-over-a-parameter: isTup(?n)
+      ?n = 1
+    1 solution(s)
+fields-over-a-parameter: isRec(?n)
+      ?n = 3
+    1 solution(s)
+fields-over-a-parameter: isNest(?n)
+      ?n = 5
+    1 solution(s)
+fields-over-a-parameter: isMut(?n)
+      ?n = 6
+    1 solution(s)
+check order-of-values
+    loads
+order-of-values: anyMT(?x)
+      ?x = mleaf
+      ?x = mnode(l: mleaf, r: mleaf)
+      ?x = mnode(l: mleaf, r: mnode(l: mleaf, r: mleaf))
+      ?x = mnode(l: mnode(l: mleaf, r: mleaf), r: mleaf)
+      ?x = mnode(l: mleaf, r: mnode(l: mleaf, r: mnode(l: mleaf, r: mleaf)))
+      ?x = mnode(l: mleaf, r: mnode(l: mnode(l: mleaf, r: mleaf), r: mleaf))
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyWT(?x)
+      ?x = wleaf
+      ?x = wnode(l: wleaf, r: wleaf)
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf))
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf)))
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf))))
+      ?x = wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wnode(l: wleaf, r: wleaf)))))
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyBT(?x)
+      ?x = bleaf
+      ?x = bnode(l: bleaf, r: bleaf)
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf))
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf)))
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf))))
+      ?x = bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bnode(l: bleaf, r: bleaf)))))
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyMT(mnode(mnode(mleaf, mleaf), mleaf))
+      true
+    1 solution(s)
+order-of-values: anyWT(wnode(wnode(wleaf, wleaf), wleaf))
+      true
+    1 solution(s)
+order-of-values: anyMMix(?x)
+      ?x = mnone
+      ?x = mwide(p: true, q: true)
+      ?x = mwide(p: true, q: false)
+      ?x = mwide(p: false, q: true)
+      ?x = mwide(p: false, q: false)
+      ?x = mone(x: true)
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values: anyWMix(?x)
+      ?x = wnone
+      ?x = wwide(p: true, q: true)
+      ?x = wwide(p: true, q: false)
+      ?x = wwide(p: false, q: true)
+      ?x = wwide(p: false, q: false)
+      ?x = wone(x: true)
+    6 solution(s) shown — more exist, raise --max-results

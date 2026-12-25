@@ -1,0 +1,9 @@
+namespace s6b
+  sort C
+    entity red
+    entity green
+  end
+  rule anyC(?x: C) :- true
+  fact held(red)
+  rule heldC(?x: C) :- held(?x)
+end

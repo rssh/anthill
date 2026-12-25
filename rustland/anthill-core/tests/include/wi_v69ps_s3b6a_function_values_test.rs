@@ -191,8 +191,14 @@ fn a_closure_is_at_its_lambdas_type() {
 /// -> A`, and what `A` was at the call is on no part of the closure: `mkI()`'s, which answers 5,
 /// and `mkS()`'s, which answers `"s"`, each wait at `(Int64) -> Int64`, and `mkI()`'s is applied
 /// beneath the wait. `idf[T]`'s reference is a ∀, which the test does not instantiate: it waits
-/// at every column, `Int64`'s too; so does `same[T]`'s, made at `Int64` with its requirement's
-/// dictionary.
+/// at every column of a function type; so does `same[T]`'s, made at `Int64` with its
+/// requirement's dictionary.
+///
+/// AT `Int64`'S COLUMN `idf` IS REFUSED, where it waited until 077 S4 (MEASURED 2026-12-23).
+/// `Int64`'s domain is the one its declaration writes (`stdlib/anthill/prelude/int64.anthill`),
+/// whose test reads which kind of literal a value is, and a function value is none. The
+/// kernel's test, which it replaced there, compared types and waited on the ∀. A column of a
+/// function type has no domain, and is the kernel's test still.
 ///
 /// FAILS under [F] (read at `(Int64) -> A`, `mkI()`'s closure is refused where it belongs, and
 /// `idf` and `same`, read at fresh variables, are refused at every column), under [R] (`idf` and
@@ -206,7 +212,7 @@ fn a_type_that_names_a_variable_waits() {
     let applied: Vec<_> = answers(&mut kb, "madeApplied").into_iter().filter(|(_, d)| !*d).collect();
     assert_eq!(applied, expect(&[("5", false), ("\"s\"", false)]));
     assert_eq!(answers(&mut kb, "namedToString"), expect(&[("\"idf\"", false)]));
-    assert_eq!(answers(&mut kb, "namedInt"), expect(&[("\"idf\"", false)]));
+    assert_eq!(answers(&mut kb, "namedInt"), expect(&[]));
     assert_eq!(answers(&mut kb, "eqsInt"), expect(&[("\"same\"", false)]));
 }
 
@@ -235,7 +241,8 @@ fn a_closure_converted_where_it_is_used_waits() {
 
 /// CONTROL, passing under every back-out by design: no function value is an `Int64`. `inc`, `shout`
 /// and `boom` are refused at `anInt`'s column, read at their signatures now and at sorts named
-/// after them before; `gt` as before. None passes; `idf` waits (its ∀, above).
+/// after them before; `gt` as before. None passes; `idf` is refused too, where it waited until
+/// 077 S4 (above).
 #[test]
 fn no_function_value_is_an_int() {
     let mut kb = load_kb_with(PROGRAM);

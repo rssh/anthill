@@ -1,0 +1,44 @@
+check named-requirement
+    loads
+named-requirement: anyKeyed(?k)
+      ?k = keyed(v: red)
+      ?k = keyed(v: green)
+    2 solution(s)
+named-requirement: keyedBy(?k)
+      ?k = keyed(v: red)
+      ?k = keyed(v: green)
+    2 solution(s)
+named-requirement: keyedGoal(?k)
+      ?k = keyed(v: red)
+      ?k = keyed(v: green)
+    2 solution(s)
+named-requirement: isKeyed(?n)
+      ?n = 1
+    1 solution(s)
+check named-requirement-column
+    loads
+named-requirement-column: anyKeyed(?k)
+      ?k = keyed(v: red)
+      ?k = keyed(v: green)
+    2 solution(s)
+check named-requirement-goal
+    error: named-requirement-goal.anthill:16:25: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Keyed]`, got `anthill.reflect.SortDomain[T = s6g.Keyed]` is undecided (the carrier's type does not write named slot `O` of `s6g.Keyed`: the value's `O` was chosen at its construction and no dictionary travels with a value, so a provider supplied here would not be the value's own. Write `O` in that `s6g.Keyed[…]`: a witness, or a named slot the enclosing declaration declares)
+load no-standard-library (--no-stdlib)
+    loaded: 15 facts, 3 rules
+no-standard-library: anyC(?x)
+      ?x = ?_
+        residual: domain(?_, C)
+    1 solution(s), 1 conditional (residual goals undischarged)
+no-standard-library: anyC(s6b.C.red)
+      true
+    1 solution(s)
+no-standard-library: heldC(?x)
+      ?x = red
+    1 solution(s)
+check cases-name-qualified
+    error: cases-name-qualified.anthill:7:24: rule-body goal `anthill.reflect.SortDomain.__checkCase` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or import the namespace that declares `anthill.reflect.SortDomain.__checkCase`.
+check cases-name-in-block
+    error: cases-name-in-block.anthill: the `where` block of the provision at cases-name-in-block.anthill:11:7: `SortDomain` declares no rule `checkCase`. A provision's block holds that spec's own members (proposal 066); write a helper outside it, in the sort's body. A goal that reads the block's conditions is written in a member's own clause: no helper rule is handed them
+check cases-name-member
+    error: cases-name-member.anthill:7:27: rule-body goal `SortDomain.checkCase` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or import the namespace that declares `SortDomain.checkCase`.
+    error: cases-name-member.anthill:8:28: rule-body goal `SortDomain.__checkCase` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or import the namespace that declares `SortDomain.__checkCase`.

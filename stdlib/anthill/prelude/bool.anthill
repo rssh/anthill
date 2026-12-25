@@ -3,6 +3,16 @@
 -- (e.g. rustland/anthill-stl/anthill/bool.anthill) — see proposal 038.
 sort anthill.prelude.Bool
   import anthill.prelude.{Eq}
+  import anthill.reflect.{SortDomain}
+
+  -- Its domain (proposal 077 §1): the two values, one clause for each, the value in the head.
+  -- A typed variable with no value gets `true`, then `false`; a value selects its one clause.
+  -- `check` is made from these clauses. A `Bool` literal is typechecked as a `Bool` by its
+  -- kind, so both literals stand here: the load takes this domain to hold every `Bool`.
+  provides SortDomain[T = Bool] where
+    rule fill(true) :- true
+    rule fill(false) :- true
+  end
 
   -- Every operation declared here is backed by a host builtin. `ite` is NOT declared
   -- as one — see its own rule block below.

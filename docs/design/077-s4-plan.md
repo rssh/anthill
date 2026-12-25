@@ -1,0 +1,2808 @@
+# Proposal 077, stage S4: the plan
+
+**What this file is for.** Stage S4 of the ticket `WI-20261127-V69PS` is the next step. The user,
+2026-12-23: "ok", to "shall I start stage S4 of WI-20261127-V69PS now, with its plan first?" This
+file is that plan. It was written before any code was changed, and each step is recorded in it as
+it was built (sections 7, 8, 11 and 13). The whole stage was committed at once, on 2026-12-25.
+
+**What is measured, and what is read.** Section 2 is measured, on 2026-12-23, with the debug build
+of 2026-12-21 (the tree of commit 05b867c04; no source file is newer than that binary). Its
+programs are in `docs/measurements/077-s4/`, with the two scripts that run them (`run.sh`,
+`run-lib.sh`) and what they printed (`before.txt`, `before-lib.txt`). Section 3 is read from the
+code, and its numbers are counted with `grep`. Sections 4 to 6 are the plan, and nothing in them
+is run.
+
+**Words.** *A domain block*: a `provides SortDomain[…] where … end` clause in a sort, with the
+rules `fill` and `check`. *The table of domains*: what the Rust code keeps for each sort beside
+its provisions (`KnowledgeBase::sort_domains`), to find the clauses of its `fill` and of its
+`check`. No program sees it. *An infinite primitive type*: `Int64`, `BigInt`, `Float`, `String`.
+`Bool` is the fifth primitive type, and it has two values.
+
+## 1. The result in short
+
+1. **What the row S4 promises a program already holds.** The row S4 of the table in 077 §8 says:
+   "row 4's `Box` written as a provision answers 4 / 2 / 3". It does, on today's build (2.1). It
+   was built with stage S2.
+2. **So S4 changes no answer of a program.** It changes where the code of a domain is kept. Two
+   things are left of it:
+   - The domains of the five primitive types are made in Rust. 077 §1 wants them written in the
+     library.
+   - The search finds the clauses of `fill` and `check` through the table of domains. Every other
+     spec's rule members are found through one general table, built in stage S2.
+3. **Found on the way.** A domain block written inside the library's own `Bool` or `Int64` loads,
+   and is not used. There is no message (2.4).
+4. **077 §6 lists what goes.** Part of that list is gone already, and part belongs to the build of
+   the rewrite of 060 (section 3, section 5).
+5. **The questions are yours** (section 6). Questions 1, 5, 4, 6, 7, 2, 8, 9 and 10 are answered.
+   Question 3 is not asked yet.
+6. **Built so far:** steps 2, 3, 5 and 6 (sections 7, 8, 11 and 13). Step 6 moves one thing that a
+   program sees, by the answer to question 10: a `fill` that a program writes gives its values in
+   the order of their size, as a `fill` that the compiler makes does (13.3).
+
+## 2. Measured today
+
+### 2.1 `Box` with a written domain
+
+`docs/measurements/077-s4/box.anthill`, the whole file:
+
+```anthill
+namespace s4box
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  sort One
+    entity one
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where
+      rule fill(nobox) :- true
+      rule fill(box(v: ?v)) :- SortDomain[T = T].fill(?v)
+    end
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation atColour() -> Int64 effects {Error} = countAt[X = Box[T = Colour]]()
+    operation atOne() -> Int64 effects {Error} = countAt[X = Box[T = One]]()
+    operation atBoxOne() -> Int64 effects {Error} = countAt[X = Box[T = Box[T = One]]]()
+  end
+  rule qColour(?n) :- ?n <=> Driver.atColour()
+  rule qOne(?n) :- ?n <=> Driver.atOne()
+  rule qBoxOne(?n) :- ?n <=> Driver.atBoxOne()
+  rule colBC(?x: Box[T = Colour]) :- true
+  rule chk(?x) :- SortDomain[T = Box[T = Colour]].check(?x)
+end
+```
+
+Two controls stand beside it. `box-narrow.anthill` is the same file, and its domain block leaves
+the clause `rule fill(nobox) :- true` out. `box-derived.anthill` is the same file with no domain
+block.
+
+| query | `box`: as above | `box-narrow`: no clause for `nobox` | `box-derived`: no block |
+|---|---|---|---|
+| `qColour(?n)`, the values of `Box[Colour]` | 4 | 3 | 4 |
+| `qOne(?n)`, the values of `Box[One]` | 2 | 1 | 2 |
+| `qBoxOne(?n)`, the values of `Box[Box[One]]` | 3 | 1 | 3 |
+| `colBC(?x)` | `nobox`, `box(v: red)`, `box(v: green)`, `box(v: blue)` | the three `box(…)` | as `box` |
+| `chk(nobox)` | true | no answer | true |
+| `chk(box(v: red))` | true | true | true |
+
+So the written block is the domain that answers: with one clause left out, each count follows it.
+And the block reads the domain of its element through the condition `:- SortDomain[T = T]`.
+
+### 2.2 The primitive types
+
+`docs/measurements/077-s4/prims.anthill`, the whole file:
+
+```anthill
+namespace s4prim
+  import anthill.prelude.{Int64, Bool, String, List, Error}
+  import anthill.reflect.{SortDomain}
+
+  rule anyInt(?x: Int64) :- true
+  rule anyBool(?x: Bool) :- true
+  rule anyStr(?x: String) :- true
+  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+  rule fillBool(?x) :- SortDomain[T = Bool].fill(?x)
+  rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
+  rule chkBool(?x) :- SortDomain[T = Bool].check(?x)
+  rule boolList(?l: List[T = Bool]) :- true
+  rule intList(?l: List[T = Int64]) :- true
+  rule lateGood(?x) :- fillInt(?x), ?x <=> 3
+  rule lateBad(?x) :- fillInt(?x), ?x <=> "a"
+end
+```
+
+| query | answer |
+|---|---|
+| `anyBool(?x)`, `fillBool(?x)` | `true`, `false` |
+| `chkBool(true)` | true |
+| `boolList(?l)` | `nil`, `[true]`, `[false]`, `[true, true]`, `[false, true]`, `[true, false]`, `[false, false]`, `[true, true, true]`, … |
+| `anyInt(?x)` | one answer. `?x` has no value, and two goals are left waiting: `__domain_guard(?_, Int64)`, `domain(?_, Int64)` |
+| `anyStr(?x)` | the same, at `String` |
+| `anyInt(3)`, `fillInt(3)`, `chkInt(3)` | true |
+| `fillInt(?x)`, `chkInt(?x)` | one answer, and `domain(?_, Int64)` is left waiting |
+| `fillInt("a")` | no answer |
+| `chkInt("a")`, `chkBool(3)` | the query is refused when it is loaded: "type mismatch in chkInt._1 (rule-column): expected Int64, got String" |
+| `intList(?l)` | `nil`, `[?_]`, `[?_, ?_]`, …; for each element `domain(?_, Int64)` is left waiting |
+| `lateGood(?x)` | `3` |
+| `lateBad(?x)` | no answer |
+
+So the domain of `Bool` gives its two values. The domain of an infinite primitive type gives no
+value. It is the kernel's goal `domain(?x, Int64)`: it waits for a value, and then it holds of an
+`Int64` and of nothing else.
+
+### 2.3 A domain block that writes both `fill` and `check`
+
+`docs/measurements/077-s4/both-members.anthill`, its sort:
+
+```anthill
+  sort Hue
+    entity hr
+    entity hg
+    provides SortDomain[T = Hue] where
+      rule fill(?x) :- check(?x)
+      rule check(?x) :- nonvar(?x), ?x <=> hr
+    end
+  end
+  rule fillH(?x) :- SortDomain[T = Hue].fill(?x)
+  rule late(?x) :- fillH(?x), ?x <=> hr
+  rule lateBad(?x) :- fillH(?x), ?x <=> hg
+```
+
+| query | answer |
+|---|---|
+| `fillH(?x)` | one answer, and `nonvar(?_), check#SortDomain(?_)` is left waiting |
+| `fillH(hr)` | true |
+| `fillH(hg)` | no answer |
+| `late(?x)` | `hr` |
+| `lateBad(?x)` | no answer |
+
+`host-test-as-goal.anthill` is the same file, and its `check` is `rule check(?x) :-
+can_be_sort(?x)`. `can_be_sort` is a host operation of the reflect library, `operation
+can_be_sort(t: Term) -> Bool`, which holds of every value but a literal. There `fillH(?x)` waits
+in the same way, `fillH(hg)` is true, and `fillH(3)` has no answer.
+
+So a library can write, today, a domain that gives no value and tests a value that comes later,
+and it needs no `domain` goal for that. `fill` calls the block's own `check`, and `check` calls a
+test, which may be a host operation. The waiting needs no `nonvar` written: the load puts it in
+front of a written `check`. In `host-test-as-goal` the block writes no `nonvar`, and `fillH(?x)`
+is left waiting with `nonvar(?_), check#SortDomain(?_)`.
+
+### 2.4 A domain block inside the library's own `Bool` and `Int64`
+
+`run-lib.sh` copies the library, writes a block into the copy, and loads the copy with
+`prims.anthill` in one load, as the library's own files are loaded (`--no-stdlib`).
+
+| the copy of the library | query | answer | so |
+|---|---|---|---|
+| as it is | `anyBool(?x)` | `true`, `false` | this way of loading answers as the built-in library does |
+| `Bool` gets a block with `rule fill(true) :- true` alone | `anyBool(?x)` | `true`, `false` | the block is not used |
+| | `chkBool(false)` | true | |
+| `Int64` gets a block with `rule fill(?x) :- check(?x)` and `rule check(?x) :- ?x <=> 7` | `anyInt(3)`, `chkInt(3)` | true | the block is not used |
+| | `fillInt(?x)` | `domain(?_, Int64)` is left waiting | the domain made in Rust answers |
+
+Both copies load with no message. A sort of a program that writes a domain block gets that block
+(2.1), so this is a hole for the five primitive types alone.
+
+A program cannot write such a block from outside either: `prim-by-program.anthill` writes it in an
+entry at `anthill.prelude.Bool`, and is refused at load, "a provision's `where` member block is
+admitted only in a sort or enum body".
+
+## 3. What 077 §6 says goes, and where each stands
+
+| 077 §6, "What goes" | today | whose |
+|---|---|---|
+| the table of domains: `sort_domains`, `SortDomainEntry`, `SortDomainKind`, `fill_relations` | there. One entry for each sort. 24 lines in 10 files read it, beside the code that makes the domains and the code that copies the table (section 9; this row said 23 until step 4 counted again) | steps 4 to 6 |
+| `kb::sort_domain_derive`, "its demand gate and layout check" | the demand gate is gone (stage S3). The layout check is there, 77 lines | step 6 |
+| `fill_derive::FINITE_PRIMITIVES` and the primitive types' domains made in Rust | there | steps 2 and 3 |
+| `__domain_sub`, and the `Written` arm of `fill_goal` with its `__unrouted` reads | there | step 5 |
+| the typer's `own_fill_kind` | there, used in 2 places | step 5 |
+| the table arm of `typing::sort_domain_route`, and `domain_evidence_of_type` (a provider built from a type while the program runs) | there | not S4: section 5 |
+| a `domain(?x)` rule in a sort as its domain, its arity checks, its refusal with type parameters | gone, 2026-12-18 ("The old domain spellings, removed") | nothing to do |
+| "both defects of the problem's row 2" | fixed in stage S3 | nothing to do |
+| `anthill.kernel.domain` as a name a program writes | refused at load since stage S3b. The kernel's goal itself is there | not S4: section 5 |
+
+Tests that name what goes (files under `rustland/*/tests`): `apply_domain` in 13, `__fill` in 7,
+the text `domain(?_` of a waiting answer in 5, `FINITE_PRIMITIVES` in 2 (in comments).
+
+## 4. The steps
+
+Each step that changes code has tests that run the goal and assert its answers, and each test
+names the tests that fail when the step is backed out, as measured. The gate of each:
+`rustland/scripts/test.sh`, `scripts/families.sh`, and scaland `sbt testFull` (steps 2 and 3 change
+the library's text, which scaland parses). `/code-review` before each commit.
+
+**Step 1. Measure.** Done: section 2 and section 3.
+
+**Step 2. `Bool` writes its domain in the library.**
+
+- New lines in `sort anthill.prelude.Bool` (`stdlib/anthill/prelude/bool.anthill`):
+
+  ```anthill
+  import anthill.reflect.{SortDomain}
+  provides SortDomain[T = Bool] where
+    rule fill(true) :- true
+    rule fill(false) :- true
+  end
+  ```
+
+  Its `check` is made from its `fill`, as for every written domain (2.1: `chk(nobox)` follows the
+  block).
+- The load uses a domain block of a primitive type. Today it does not (2.4).
+- `FINITE_PRIMITIVES` goes, with the Rust code that makes a clause for each literal.
+- No answer of 2.2 moves. Its rows for `Bool` are the tests, with the order of `boolList`. The
+  control is the row of 2.4: the copy of the library whose block leaves `false` out must answer
+  `true` alone. On today's build it answers both, so that test fails when the step is backed out.
+- Measured before and after: the time to check and to give lists of `Bool`. The search builds the
+  goal of a written domain by another path than the goal of a domain made in Rust (read from the
+  code, not measured). If the step is slower, step 5 is where it is repaired, and the plan is
+  revised with you first.
+
+**Step 3. The four infinite primitive types write their domains in the library.** Its text is
+question 1. With it the Rust code that gives them the kernel's `domain` goal as their `fill` goes
+(`derive_primitives`, `derive_outer_type_test`), and one of the kinds of the table
+(`OuterTypeTest`). The rows of 2.2 are the tests. What a waiting answer prints changes, if the way
+chosen changes it, and the five test files that pin that text change with it.
+
+**Step 4. Measure the readers of the table.** For each of the 23 lines: what it reads, and
+whether stage S4 of the build of the rewrite (`WI-20261221-KRBX3`) removes it. That stage removes
+the test in front of a typed rule's body and the kernel's type test. Then question 2 is asked,
+with the counts. Done 2026-12-24: section 9. The lines are 24.
+
+**Step 5. One table of rule members.** `fill` and `check` of `SortDomain` are kept where the rule
+members of every other spec are kept (`rule_members`; stage S2 left the domains out of it: "They
+are filed when the `SortDomain` table goes (S4)"). A goal at `fill` or `check` finds its clauses
+there. The clauses that the load makes from a sort's constructors are made as a block's clauses
+are written, and are then treated by the code that treats a written block. `__domain_sub`,
+`fill_relations`, `own_fill_kind` and the `Written` arm of `fill_goal` go. No answer moves.
+
+*As built (section 11, 2026-12-25):* `fill_goal` is gone. `__domain_sub`, `fill_relations` and
+`own_fill_kind` stay until step 6 (11.2). The answers that moved are in 11.4.
+
+**Step 6. The rest of an entry, and the table itself.** The layout of a domain's provider is read
+from its provision, written or made at the call. The copy of the layout in the table goes, and
+with it the check that the two agree. Some providers run no clause: a tuple's, a function type's,
+an effect's, the provider of a sort that is checked only at load, a provider of one value. They
+stay cases of the search, as they are. Then `sort_domains`, `SortDomainEntry` and `SortDomainKind`
+are deleted. No answer moves.
+
+*As built (section 13, 2026-12-25):* the table and its three types are deleted. The check stays,
+because it does not check what this paragraph says (13.2). With question 10, the order of the
+values of a `fill` that a program writes moves (13.3). `__domain_sub` stays (12.3).
+
+**Stage S5, the text**, is written once, with the last stage of `WI-20261221-KRBX3` (the ticket's
+notes of 2026-12-21 and 2026-12-23).
+
+## 5. What S4 leaves to the build of the rewrite of 060
+
+Stage S4 changes where a domain comes from. It does not change when a test runs. These four are
+about when a test runs, and they are stage S4 of `WI-20261221-KRBX3`:
+
+- **The kernel's type test**, `domain` and `__domain_guard`. Its removal was step 6f of this
+  ticket. The ticket's note: "STEP 6f, the removal of the kernel's type test, is stage S4 of
+  WI-20261221-KRBX3."
+- **The test in front of a typed rule's body, and the `fill` after it.** They are the forms of
+  the goal `apply_domain` that carry a type.
+- **A type passed where a provider goes**, with the provider then built from it while the program
+  runs (`domain_evidence_of_type`). 077 §6 lists it for S4. Read from `lower_apply_domain`, not
+  counted: the type comes from the goal of a typed column. Step 4 counts it. If it has no other
+  source, it goes with the two points above, and nothing looks for a domain while the program
+  runs (decided 2026-12-19). *Step 4 measured it (9.3), and this reading was wrong: a typed
+  column hands a provider built at load, and the type comes from the clauses that the load makes
+  from a sort's constructors. So this point does not go with the two above. Step 5 of this plan
+  removes it.*
+- **The `fill` of an infinite primitive type.** With the rewrite it gives no value and leaves no
+  test waiting (the note of 2026-12-22 in 077 §1). That stage changes one line of the library.
+
+One more thing is not S4's, and no stage holds it yet. It was recorded on 2026-12-18 and is not
+changed: the head of a written `fill` is not typechecked at the type of its provision. `provides
+SortDomain[T = Inside[T = T]] where rule fill(inside(v: red)) :- true end` loads, and
+`inside(v: red)` is then counted as a value of `Inside[Bool]`
+(`docs/measurements/077-s3b/sd/own-narrowfill.anthill`). It is named here so that it is not lost.
+It is not asked now.
+
+## 6. The questions, one at a time
+
+### Question 1 (asked 2026-12-23): how does the library write the domain of an infinite primitive type?
+
+**077 §1 now** (word for word): "**A primitive's provision is written in the stdlib's source**,
+not in Rust: `Int64`'s body gains `provides SortDomain[T = Int64] where rule fill(?x) :-
+domain(?x, Int64) end`, and `Bool`'s block its two cases (`rule fill(true) :- true`, `rule
+fill(false) :- true`), in place of `fill_derive::FINITE_PRIMITIVES`."
+
+**077 §6 now** (word for word, the last item of "What goes"): "`anthill.kernel.domain` as a name a
+program writes (§9): a written goal is `SortDomain[T = T].check`, and the builtin stays only as
+the outer-type test inside the primitives' provisions."
+
+**The ticket's note of 2026-12-23** (word for word): "STAGE S4, THE DOMAINS OF THE PRIMITIVE TYPES.
+077 §1 writes `Int64`'s `fill` as `rule fill(?x) :- domain(?x, Int64)`, a test that waits for a
+value. The note that 077 §1 has since today says that such a `fill` gives no value and leaves no
+test waiting. S4 is built before the rewrite is, so it writes the `fill` that today's build needs,
+and stage S4 of WI-20261221-KRBX3 changes it. The plan of S4 says which form it writes."
+
+So the question is which form. The form of 077 §1 writes the kernel's goal `domain`, and that
+goal takes a type as its argument when the program runs. On 2026-12-14 you decided that the
+kernel's type test is removed ("WE HAVE NO DOMAIN, IT SHOULD BE ELIMINATED !!!"), and a program
+that writes it is refused at load since stage S3b. So the form of 077 §1 is not offered as a way,
+and 077 §1 and §6 get a note for it (question 3).
+
+**What the domain of `Int64` must do.** Today (2.2): give no value, wait for a value, and then
+hold of an `Int64` and of nothing else. When the rewrite of 060 is built: `fill` gives no value
+and leaves no test waiting, and `check` holds of an `Int64` and of nothing else; `narrow` runs
+`check`.
+
+**Way A. Each of the four types has a test of its own, a host operation, and its block calls
+it.**
+
+```anthill
+sort anthill.prelude.Int64
+  import anthill.reflect.{SortDomain, Term}
+  …                                                         -- the sort's text as it is today
+  operation isInt64(x: Term) -> Bool @[host_implemented]    -- is `x` a value of `Int64`
+
+  provides SortDomain[T = Int64] where
+    rule fill(?x) :- check(?x)       -- gives no value: `check` waits for one, and tests it
+    rule check(?x) :- isInt64(?x)
+  end
+end
+```
+
+- New: four host operations, one for each type. The library has no test of this kind today: the
+  reflect library has `term_as_int` and `term_as_string`, and nothing for `BigInt` and `Float`.
+  The names and the place of the four are shown to you before they are written.
+- Measured on today's build with another host test in the place of `isInt64` (2.3): the block
+  loads, waits, and tests.
+- No type is passed when the program runs: each test is its type's own.
+- When the rewrite is built, one line changes, to `rule fill(?x) :- true`. `check` stays as it is,
+  and it is the test that `narrow` runs at `Int64`.
+- What a waiting answer prints changes: `nonvar(?_), check#SortDomain(?_)`, where it prints
+  `domain(?_, Int64)` today. Five test files pin that text.
+
+**Way B. The two members are the host's.**
+
+```anthill
+  provides SortDomain[T = Int64] where
+    rule fill(?x) @[host_implemented]
+    rule check(?x) @[host_implemented]
+  end
+```
+
+- New in the language: a rule whose clauses the host gives. It is not built, and no ticket holds
+  it (it was spoken of on 2026-11-23, as host functions that give a variable its value). This is
+  the largest way.
+
+**Way C. `Bool` now. The four infinite types stay made in Rust until stage S4 of the build of the
+rewrite, which writes them once.** This is the way that keeps what is built.
+
+- No line of the library is written twice.
+- The ticket's note of 2026-12-23 says that S4 writes these domains. Way C takes that back.
+- That stage then needs the same test as way A, for `check`. So way C moves the question to
+  later, and does not answer it.
+- Until then the library's text does not show these four domains. A block written there is
+  refused with a message, where it is silently not used today (2.4).
+
+**Recommended: way A.** Its `check` is the final text, and only the line of `fill` is written
+again.
+
+**Answered (the user, 2026-12-23): "A".** The library writes the four domains as in way A. The
+names of the four host tests and their place are shown before step 3 writes them.
+
+### Question 5 (asked 2026-12-23): what does the Scala port do with the rules of a provision's `where` block?
+
+Found while step 2 was tested. Section 7.5 has the measurements.
+
+**What happens now.** The Scala port (`scaland/`) reads the same library files as the Rust
+build. Since stage S2 its loader refuses a rule in a provision's `where` block, on purpose:
+
+```
+a rule in a provision's `where` block is not loaded by scaland: rustland reads it as a rule of
+the block's own sort (proposal 077)
+```
+
+The library's `Bool` writes such a block since step 2. So the port cannot load the library:
+`sbt testFull` gives 164 failed of 820 (it was green). The Rust suite is green.
+
+**What the port is.** It has no typer. It reads the type of a typed column past: for `rule
+anyB(?x: Bool) :- true`, the goal `anyB(?x)` has one answer there, and `?x` has no value (the
+Rust build answers `true`, `false`). It has no domain of any sort, made or written: the goal
+`SortDomain[T = Bool].fill(?x)` loads there and has no answer. Both were so before step 2.
+
+**Way 1. The port reads a block's rules past.** The refusal goes. The port stores nothing for
+the rules of a block. It is what the port does with the type of a typed column.
+
+- No answer of the port changes: it answers as before step 2.
+- A program that writes a domain loads in the port, and its domain does nothing there, with no
+  message. A typed column does nothing there either.
+- Size: small. The refusal's five lines go, and its test becomes a test that the library loads
+  and that a block's rules store no clause.
+- A variant keeps the refusal for a program's block and reads only the library's block past.
+  Then one text means two things, by the file it stands in. I do not propose it.
+
+**Way 2. The port stores a block's rule, as the Rust loader does.** A rule of a block becomes a
+clause of the block's own relation (for `Bool`: `anthill.prelude.Bool.fill#SortDomain`).
+
+- Nothing in the port calls such a clause: it has no typed column and no call of a domain by
+  name. Those are the rest of proposal 077, and of 060, in Scala.
+- Size: a part of stage S2 written again in Scala (the names of a block's rules, the loader's
+  storing). Not sized: I read the port's loader only around its refusal.
+
+**Way 3. `Bool`'s domain stays made in Rust until the port can read a block.** Step 2 is taken
+back, and steps 2 and 3 wait for a port of 077 to Scala.
+
+**Recommended: way 1.** A domain acts through typed columns and through a call by name. The
+port has neither, so a stored clause (way 2) changes no answer there, and it costs a port of
+its own. Way 1 goes against the repository's rule "prefer a loud error over a silent skip" in
+one place; the port reads the types of typed columns past in the same way, and that is where a
+port of 060 and 077 to Scala would change both.
+
+**Answered (the user, 2026-12-23): "ок, way one."**
+
+### Question 4 (asked 2026-12-23): the names of the four host tests of step 3, and where they are declared
+
+Question 1 is answered with way A: each of `Int64`, `BigInt`, `Float` and `String` has a host
+test of its own, and its block calls it. The names and the place were left open.
+
+**What each test must answer** (measured on today's build, `docs/measurements/077-s4/
+prim-kinds.txt`): a literal is a value of exactly one primitive type, by how it is written.
+
+| value | `Int64` | `BigInt` | `Float` | `String` |
+|---|---|---|---|---|
+| `3` | yes | no | no | no |
+| `3n` | no | yes | no | no |
+| `3.5` | no | no | yes | no |
+| `"a"` | no | no | no | yes |
+| `true`, or a constructed value | no | no | no | no |
+
+**Way 1. In the reflect library, beside `nonvar` and `ground`.** `stdlib/anthill/reflect/
+reflect.anthill` already declares the tests of what a term is (`nonvar`, `ground`,
+`can_be_sort`) and the readers of a literal (`term_as_int`, `term_as_string`):
+
+```anthill
+-- in namespace anthill.reflect
+operation is_int64(x: Term) -> Bool @[host_implemented]     -- `x` is an Int64 literal
+operation is_bigint(x: Term) -> Bool @[host_implemented]
+operation is_float(x: Term) -> Bool @[host_implemented]
+operation is_string(x: Term) -> Bool @[host_implemented]
+```
+
+```anthill
+sort anthill.prelude.Int64
+  import anthill.reflect.{SortDomain, is_int64}
+  …                                          -- the sort's text as it is today
+  provides SortDomain[T = Int64] where
+    rule fill(?x) :- check(?x)       -- gives no value: `check` waits for one, and tests it
+    rule check(?x) :- is_int64(?x)
+  end
+end
+```
+
+- The four are in one place, with one host file (`eval/reflect_builtins.rs`), as `nonvar` is.
+- The names follow that library's (`can_be_sort`, `term_as_int`).
+- The sorts `Int64`, `BigInt`, `Float` and `String` get no new operation of their own.
+
+**Way 2. In each sort.** `operation isInt64(x: Term) -> Bool @[host_implemented]` in `sort
+anthill.prelude.Int64`, and the same in the other three (`isBigInt`, `isFloat`, `isString`).
+
+- Each test stands beside the block that calls it.
+- Each sort gets an operation whose argument is any value, and not a value of the sort.
+- Four binding files are touched, one for each sort (`rustland/anthill-stl/anthill/int64.anthill`
+  and the three beside it).
+
+**Recommended: way 1.**
+
+**Answered (the user, 2026-12-23): "Ok, way 1".**
+
+### Question 6 (asked 2026-12-24): the `fill` line of the four blocks
+
+Step 3 is built with the blocks that question 1 approved (section 8). Two things differ from
+before stage S4 because of one line of each block. One changed line repairs both.
+
+**Now (word for word, `stdlib/anthill/prelude/int64.anthill`):**
+
+```anthill
+  provides SortDomain[T = Int64] where
+    rule fill(?x) :- check(?x)
+    rule check(?x) :- is_int64(?x)
+  end
+```
+
+**New:**
+
+```anthill
+  provides SortDomain[T = Int64] where
+    rule fill(?x) :- is_int64(?x)
+    rule check(?x) :- is_int64(?x)
+  end
+```
+
+`BigInt`, `Float` and `String` alike, with `is_bigint`, `is_float` and `is_string`.
+
+**Why.** The load puts `nonvar(?x)` in front of a `check` that a block writes, so that the
+`check` waits for a value. With the line of today `fill` calls `check`, so `fill` runs `nonvar`
+and then the test. The test waits for a value by itself: `is_int64(?x)` waits while `?x` has no
+value. So `nonvar` adds nothing to this `fill`, and it costs two things.
+
+1. **Time.** A `fill` written by name takes 8.4 µs for one value, where it took 3.7 µs before
+   stage S4 (8.4).
+2. **A proof at load.** `nonvar` of a parameter is undecided in a proof. So a precondition
+   written over `fill` by name is refused at a call that passes a parameter. The whole program
+   (`docs/measurements/077-s4/proof-fill.anthill`):
+
+   ```anthill
+   namespace s4proof
+     import anthill.prelude.{Int64}
+     import anthill.reflect.{SortDomain}
+
+     rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+
+     operation needs(n: Int64) -> Int64 requires fillInt(n) = n
+     operation calls(m: Int64) -> Int64 = needs(m)
+   end
+   ```
+
+   Before stage S4 it loads. Today it is refused: "expected precondition `fillInt(m)` provable
+   at the call site, got unsatisfied precondition".
+
+**Measured** (2026-12-24, the build with step 3; the new line is in a copy of the library,
+loaded in place of the embedded one; `prims-time.txt`, run 3):
+
+| | the line of today | the new line |
+|---|---|---|
+| `fill` by name, one value | 8.3 to 8.8 µs | 3.6 to 3.9 µs |
+| `check` by name, and a typed column | | no change |
+| `proof-fill.anthill` | refused at load | loads |
+| the text of a waiting answer, `fillInt(?x)` | `nonvar(?_), check#SortDomain(?_)` | `is_int64(?_)` |
+| the 213 queries of 8.4 | | 195 print the same; 18 differ only in that text |
+
+**What changes besides.** Four lines of the library, and the comment over each. Two texts that
+`wi_dapcn_s35d_sort_with_no_constructors_test` holds. One more full test run. When the rewrite
+of 060 is built, the same line changes the same way as question 1 said, to `rule fill(?x) :-
+true`.
+
+**Way 1: the new line.**
+
+**Way 2: the line of today stays**, until the build of the rewrite changes it. The two
+differences stay until then.
+
+**Recommended: way 1.**
+
+**Answered (the user, 2026-12-24): "it can be way1".** The four blocks have the new line. What
+was measured on the build with it is in 8.10.
+
+### Question 7 (asked 2026-12-24): a note on the open ticket `WI-20261024-S2HQX`
+
+**What was found.** While step 3 was built, a proof of a contract was seen to accept a false
+postcondition (8.5, row 4, and 8.6). It is older than stage S4, and wider than the four types.
+These lines are from `docs/measurements/077-s4/contract-not.anthill`, which holds the whole
+program and its twelve verdicts:
+
+```anthill
+  sort Colour
+    entity red
+    entity green
+  end
+
+  rule isRed(red) :- true
+  rule notRed(?c) :- not isRed(?c)
+
+    operation plainNotC(c: Colour) -> Colour
+      ensures notRed(result)
+      = c
+    proof plainNotC.ensures by derivation end
+```
+
+The postcondition says that the result is not `red`. The result is `c`, and `c` may be `red`.
+The proof is accepted (measured 2026-12-24, the tree with step 3).
+
+**Why it is accepted.** Such a proof keeps the parameter `c` as a constant that stands for every
+input. The head `isRed(red)` does not match the constant, so `isRed(c)` fails, and `not` of a
+failed goal holds.
+
+**The ticket.** `WI-20261024-S2HQX` is open: "SLD: preserve UNKNOWN for unproved universal goals
+and through negation-as-failure" (your decision of 2026-10-24). Its first test is this case for
+a `forall`. It says of itself that the hazard "has not yet been measured on every current
+path". This is a measurement on one more path, the proof of a contract.
+
+**The note, word for word:**
+
+> Measured 2026-12-24, during stage S4 of WI-20261127-V69PS (proposal 077), on the tree with its
+> step 3: `proof <operation>.ensures by derivation` accepts a false postcondition `not …` over a
+> parameter. The program and its twelve verdicts are in
+> `docs/measurements/077-s4/contract-not.anthill`. With `rule isRed(red) :- true` and `rule
+> notRed(?c) :- not isRed(?c)`, the postcondition `ensures notRed(result)` of `operation
+> plainNotC(c: Colour) -> Colour = c` is accepted, and the input `red` refutes it. The same
+> holds over `SortDomain[T = Bool].check`, over `SortDomain[T = Colour].check`, and over a typed
+> column of `Bool` and of `Colour`. The postconditions without `not` (`ensures isRed(result)`)
+> are "not derivable". It is this ticket's test 1 on the path of a contract proof, whose
+> parameter is an opaque constant. Stage S4 repaired it for the four tests `is_int64`,
+> `is_bigint`, `is_float` and `is_string` alone, which are builtins of the search
+> (`resolve::SearchStream::reconsider_verdict_over_skolem`);
+> `wi_v69ps_s4_primitive_domains_test::a_contract_proof_does_not_decide_the_test_of_a_parameter`
+> holds that. `anthill prove` does not run a contract proof: the verdicts were printed by a
+> temporary test that called `kb::proof_verify::verify_proofs`.
+
+**Way 1: the note is added to the ticket.** Nothing else of the ticket changes.
+
+**Way 2: no note.** The finding stays in this file (8.6) and in `contract-not.anthill`.
+
+**Recommended: way 1.** The ticket asks for the paths where the hazard is measured, and this
+one has a program.
+
+**Answered (the user, 2026-12-24): "yes, add the note".** The note is on the ticket, word for
+word, as feedback of 2026-12-24.
+
+### Question 2 (asked 2026-12-24): is the table of domains deleted now, or after the build of the rewrite?
+
+**What the table is.** For each sort the Rust code keeps three things beside the sort's
+provisions: the relations that answer its `fill` and its `check`, the layout of its provider, and
+the kind of its domain. No program sees the table.
+
+**What is decided already.** The row S4 of the table in 077 §8 says, word for word: "delete the
+table (§6); primitives in stdlib source; hand-written domains as provisions, parameterised
+included". The second part is steps 2 and 3, which are built. The third part is built since
+stage S2 (2.1). The first part is steps 5 and 6 of this plan. The order agreed on 2026-12-21 is:
+this ticket first, with its stage S4, and then the build of the rewrite of 060
+(`WI-20261221-KRBX3`).
+
+**Why it is asked.** The build of the rewrite changes code that reads the table. If it removed
+most of those readers, the table would be deleted with less work after it. Step 4 counted that.
+
+**What step 4 counted** (section 9).
+
+- 24 lines read the table. The build of the rewrite removes 4 of them. The other 20 are moved
+  whichever is built first.
+- The build of the rewrite gives every type a third rule, `narrow`, beside `fill` and `check`
+  (its stage S3.1). With the table there, `narrow` is one more relation in each entry of the
+  table. With the table gone, it is a third rule member of `SortDomain`, kept where the rule
+  members of every spec are kept.
+- The `fill` clauses that the load makes from a sort's constructors hand, for most fields, the
+  field's type and no provider: 179 of 194 field goals in the standard library. The search then
+  builds the provider from the type while the program runs. The build of the rewrite does not
+  remove that. Step 5 of this plan does.
+
+**Way 1: now, as the row S4 says.** Steps 5 and 6 are built, and then the build of the rewrite
+starts.
+
+- Step 5: `fill` and `check` are kept where the rule members of every spec are kept, and the
+  clauses that the load makes are made as a block's clauses are written. 5 of the 24 lines move.
+- Step 6: the layout of a provider is read from its provision, and the table is deleted. 19 of
+  the 24 lines move.
+- No answer of a program moves.
+- One thing is measured before the rest of step 5 is built: the time of a load. Today the load
+  makes these clauses ready to run. Made as a block's clauses are written, they pass the typer
+  first, 280 of them in the standard library. If the load is slower, the plan is revised with
+  you before anything else is built.
+- The build of the rewrite later deletes 4 of the lines that these steps moved.
+
+**Way 2: after the build of the rewrite.** The table stays, and the build of the rewrite starts
+now, with its stage S1, a measurement.
+
+- `narrow` is added to the table.
+- Steps 5 and 6 are built after stage S4 of that build, over 20 lines and one more relation.
+- The provider built from a type while the program runs stays until then.
+- The ticket `WI-20261127-V69PS` stays open until then. The ticket of the rewrite says that it
+  waits on this one ("Its stage S4 makes a provision the one place that a domain comes from, and
+  `narrow` is derived there"), so both tickets get a note, which you approve first.
+
+**Way 3: step 5 now, step 6 after the build of the rewrite.** `fill` and `check` are rule members
+as every spec's are, so `narrow` is a third rule member, and the made clauses hand a provider.
+The layout and the kind stay in the table, which holds no relation any more, until after stage S4
+of the build of the rewrite.
+
+**Recommended: way 1.** The count gives no reason to wait: 20 of the 24 lines are moved in
+either order. With the table deleted first, the build of the rewrite has one place for `fill`,
+`check` and `narrow`. And when that build starts, the clauses that the load makes hand a
+provider, as a written block's do: the two other places of 9.3 are then the only ones where a
+provider is built from a type while the program runs.
+
+**Answered (the user, 2026-12-24): "ok".** Read as way 1, the way recommended: the question named
+three ways, and the answer names none. Its first part is a measurement that changes no code
+(section 10), so nothing is built on this reading before the user has seen it written here.
+The measurement found the load slower by about 1%, and found two more things. So the plan of
+step 5 is revised with the user first, as way 1 says: question 8.
+
+### Question 8 (asked 2026-12-24): step 5 stays as the plan has it; is about 1% of load time accepted?
+
+**What step 5 does.** A sort may write its `SortDomain`, or write none. For a sort that writes
+none, the compiler adds the `provides SortDomain[…] where … end` part that a program could
+write. From there it treats the sort as one that wrote the part itself. 077 §1 says it so: "A
+sort's domain is then an ordinary provision. What the loader derives is exactly what an author
+could write". Step 5 of this plan says the same in other words: "The clauses that the load makes
+from a sort's constructors are made as a block's clauses are written, and are then treated by
+the code that treats a written block."
+
+**The example** (`docs/measurements/077-s4/step5-fill-reading.anthill`; measured 2026-12-24 on
+the build of today). `WPair` writes its `SortDomain`, and `MPair` writes none.
+
+```anthill
+namespace s5r
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort WPair[E]
+    entity wpair(first: E, second: Colour)
+    provides SortDomain[WPair[E]] :- SortDomain[E] where
+      rule fill(wpair(?x, ?y)) :- SortDomain[E].fill(?x), SortDomain[Colour].fill(?y)
+    end
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  rule anyW(?p: WPair[Bool]) :- true
+  rule anyM(?p: MPair[Bool]) :- true
+end
+```
+
+How the `fill` rule of `WPair` reads:
+
+- `wpair(?x, ?y)` is a pattern: the constructor `wpair` with a variable for each of its two
+  fields, in the order in which the constructor declares them. `?x` is the value of the field
+  `first`, and `?y` is the value of the field `second`. The pattern is written as `some(?x)` is
+  in the example of CLAUDE.md.
+- `?x` is a value, and not a type. Its type is `E`, the type that the declaration gives the
+  field `first`. At `E = Bool` it is `true` or `false`, as the answers below show.
+- `SortDomain[E].fill(?x)` fills the variable `?x`: it gives `?x` each value of the type `E`, one
+  answer per value. No type is filled. The bracket says whose values, and the parentheses say
+  which variable gets them.
+
+| Goal | Answer of today's build |
+|---|---|
+| `anyW(?p)` | four answers: `wpair(first: true, second: red)`, `wpair(first: true, second: green)`, `wpair(first: false, second: red)`, `wpair(first: false, second: green)` |
+| `anyW(wpair(true, red))` | `true` |
+| `anyW(wpair(7, red))` | refused: "type mismatch in wpair.first (entity-field): expected Bool, got Int64" |
+| `anyM(?p)` | four answers: `mpair(first: true, second: red)`, `mpair(first: true, second: green)`, `mpair(first: false, second: red)`, `mpair(first: false, second: green)` |
+| `anyM(mpair(true, red))` | `true` |
+
+With step 5 the compiler adds to `MPair` the part that `WPair` writes:
+
+```anthill
+    provides SortDomain[MPair[E]] :- SortDomain[E] where
+      rule fill(mpair(?x, ?y)) :- SortDomain[E].fill(?x), SortDomain[Colour].fill(?y)
+    end
+```
+
+It adds one `fill` rule for each constructor, and in it one `fill` goal for each field, at the
+type of the field. Step 5 moves no answer of the table.
+
+**No syntax is added** (the user, 2026-12-24: "why we add pattern syntax ?"). Where the syntax
+of the example is described:
+
+- The `fill` rule. `docs/kernel-language.md` §5.3: "ONE CLAUSE PER CONSTRUCTOR, the constructor
+  in the clause's head and each field's own domain filled in its body", with the example
+  `rule fill(cons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T].fill(?h)`.
+- The pattern in a rule head. It is written by the grammar of a term, §5.3:
+  `Heads ::= Goal (',' Goal)*` and `Goal ::= Cut | LetBinding | Term`. An argument is, §11:
+  `FnArg ::= Term | Identifier ':' Term | VariableTerm ':' Type | LambdaExpr`. `?x` is the first
+  form. The second form writes a field by its name, `first: ?x`.
+- What the goal does. Proposal 060, "The rule": "the translation adds the goal
+  `SortDomain[B].fill(?b)` at the end of that body", and its table: "`SortDomain[B].fill(?b)`,
+  and `?b` has no value | it gives `?b` the first value of `B`. Each time one more answer is
+  read, it gives `?b` the next value."
+- A rule in the `where` part of a provision. §8.7: "The block — `provides X :- goals
+  where … end`, or `where { … }` — holds operations and rules."
+
+**The spellings clash** (the user, 2026-12-24: "The question - we have slashed syntax", read as
+"clashed", and then: "I think that fact, that syntax for type and for pattern is the same,  is a
+problem"). The clash is in the language of today, and step 5 adds nothing to it. A name before
+a colon, and a name with no `?`, read differently in different places:
+
+| Where | What is written | How it reads |
+|---|---|---|
+| the declaration of a constructor | `entity wpair(first: E, second: Colour)` | the field `first` has the TYPE `E` |
+| the head of the rule that a clause defines (§5.3, "The parameter form") | `rule adult(name: String, age: Int64) :- …` | the VARIABLE `name` has the TYPE `String` |
+| the arguments of a constructor, in a head or in a goal | `fpair(first: ?x, second: ?y)`, `fact palette(c: red())` | the field `first` has the VALUE `?x`; the field `c` has the VALUE `red()` |
+| a constructor's name after the colon, in the head of the rule that a clause defines (§5.3) | `rule p(c: Colour.red)` | the VARIABLE `c` has the TYPE of the constructor `red` |
+| a name with no `?` in a rule head or in a goal | `npair(first, second)` | two names, and no variable |
+| a name with no `?` in a pattern of `match`, `let` or `lambda` (§4.8; proposal 018) | `case some(x) -> f(x)` | the VARIABLE `x` |
+
+§5.3 says how a typed variable and a field's value are told apart: "The reclassification is
+decided by the head's RESOLVED CATEGORY, never by case: an ENTITY-CONSTRUCTOR head keeps its named
+arguments untouched", and "`rule p(c: Colour.red)` is `rule p(?c: Colour.red)` … a call builds a
+value, so `c: red()` is a datum". So `c: red()` and `c: Colour.red` read differently, and which
+reading a head gets depends on what its name resolves to, which the text of the head does not
+show. Of a name with no `?` that resolves to nothing, §5.3 says: "a **symbolic constant**, not an
+implicit variable and not an error".
+
+Removing the clash is a change of the language. It is not designed here, and step 5 does not
+depend on it: the rules that the compiler adds are written with no colon.
+
+Measured on the same file:
+
+- `FPair` writes the rule with the field names, `rule fill(fpair(first: ?x, second: ?y)) :- …`.
+  It is the same rule as `WPair`'s: `anyF(?p)` gives the same four answers.
+- `NPair` writes `rule fill(npair(first, second)) :- SortDomain[E].fill(first),
+  SortDomain[Colour].fill(second)`. The file loads with no error and no warning, and `anyN(?p)`
+  and `anyN(npair(true, red))` have no solutions. A head that is typechecked at the type of its
+  provision would refuse it. That the head of a written `fill` is not typechecked is the open
+  point of 2026-12-18. It is not asked here.
+
+So the examples of this question, and the rules that the compiler adds in step 5, are written
+with no colon: `wpair(?x, ?y)`.
+
+**How a sort's `check` is made.** `SortDomain` has two rules. `fill(?x)` gives `?x` the values
+of the type. `check(?x)` tests a value that `?x` already has. A sort has one `check`. Where a
+sort writes its `fill` rules and no `check`, the compiler adds the `check` rules from them, as
+077 §9 shows for `List`:
+
+```anthill
+List provides SortDomain[T = List[T = T]] :- SortDomain[T = T] where
+  rule fill(nil) :- true
+  rule fill(cons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T = T].fill(?h)
+
+  rule check(?x) :- nonvar(?x), checkCase(?x)
+  rule checkCase(nil) :- true
+  rule checkCase(cons(head: ?h, tail: ?t)) :- check(?t), SortDomain[T = T].check(?h)
+end
+```
+
+Each `fill` rule gives one `checkCase` rule with the same head, and each `fill` goal of its body
+is written `check`. A `check` rule does not run `fill`.
+
+Today the compiler has a second way of making `check`, for a sort that writes no `SortDomain`:
+it makes the `check` rules beside the `fill` rules, from the constructors. The user, 2026-12-24:
+"We need to remove one." With step 5 the second way goes. The compiler adds the `fill` rules as
+a program could write them, and the `check` rules come from them as above.
+
+Where the first way comes from. 077 §9 has the sentence "A written domain's `check` is derived
+from its `fill`". The sentence is the proposal's, and not the user's (the user, 2026-12-24: "I
+have no write thos"). It records two things. On 2026-12-10 the question "At a hand-written
+domain, which `check`?" had two buttons, "Derived from its fill" and "From the constructors",
+and the user's answer was the first. On 2026-12-20 the user wrote: "But actually,  we need
+ability to write SortDomain. So,  maybe back previous decision,  and think,  that if we have
+SortDomain then check is also derived from SortDomain ?" (decision 23, `060-rewrite.md` §2.1).
+
+**What was measured for step 5** (section 10).
+
+1. **The load is about 1% slower.** The typer takes 3 to 6 ms more of its 110 ms, for a program
+   with as many sorts that write no `SortDomain` as the standard library has (10.1). Way 1 of
+   question 2 says: "If the load is slower, the plan is revised with you before anything else is
+   built." That is what is asked here.
+2. **A wrong answer of today's build is repaired by step 5** (10.3). No ticket is asked for it.
+3. **The language needs one rule more** (10.4). For `sort MOuter[E]` with the field
+   `inner: MPair[E]`, the part that the compiler adds has the goal
+   `SortDomain[MPair[E]].fill(?i)`. Written by a program, that goal is refused at load today.
+   Its rule and its text for `docs/kernel-language.md` are shown to the user first, as question
+   9, before anything is built.
+
+**A second way, withdrawn 2026-12-24.** It was asked beside this one: the compiler goes on
+building the rules of a sort that writes no `SortDomain` with code of its own, apart from the
+typer, as it does today. It needed no rule of the language and added no time. It kept two ways
+of making `check`, and its text was written in the terms of the build and not of the language:
+it showed rules as the build stores them, with a kernel goal that no program writes and that
+the new 060 does not have. The user's messages of that day speak against it. Nothing of it is
+built. What today's build stores for a rule is in section 10.2, as a measurement.
+
+**Asked:** is about 1% of load time accepted, so that step 5 goes on as the plan has it?
+
+**Where it stands (2026-12-24).** The question asked next was: "Shall I write the clash up now as
+a design note with the ways to remove it, or keep the note that is in Question 8 and go on with
+step 5?" The second was recommended. The user's answer: "Ok". It is read as the second: the note
+on the clash stays in this question, and step 5 goes on. The 1% was asked five times and has no
+answer of its own. Step 5 goes on with it as a known cost, and its figure is measured again on
+the built step and reported. The user then asked: "So, what is a problem in step 5?" Question 9
+is the answer.
+
+### Question 9 (asked 2026-12-24): a `fill` goal at a type that has a type parameter inside
+
+**The problem of step 5.** Step 5 makes the compiler add, to a sort that writes no `SortDomain`,
+the part that a program could write (077 §1: "What the loader derives is exactly what an author
+could write"). For one kind of field a program cannot write that part today: a field whose type
+has a type parameter inside, such as `inner: MPair[E]`.
+
+The program (`docs/measurements/077-s4/step5-problem-made.anthill`; measured 2026-12-24 on the build of
+today). `MOuter` writes no `SortDomain`:
+
+```anthill
+namespace s5q
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  sort MOuter[E]
+    entity mouter(inner: MPair[E])
+  end
+
+  rule anyMO(?p: MOuter[Bool]) :- true
+end
+```
+
+It loads, and `anyMO(?p)` gives four answers: `mouter(inner: mpair(first: true, second: red))`,
+`mouter(inner: mpair(first: true, second: green))`,
+`mouter(inner: mpair(first: false, second: red))`,
+`mouter(inner: mpair(first: false, second: green))`.
+
+In step 5 the compiler adds this part to `MOuter`:
+
+```anthill
+    provides SortDomain[MOuter[E]] :- SortDomain[E] where
+      rule fill(mouter(?i)) :- SortDomain[MPair[E]].fill(?i)
+    end
+```
+
+When the program writes this part itself, today's build refuses the file at load
+(`docs/measurements/077-s4/step5-problem-written.anthill`, the same file with the part written in a sort `WOuter`; measured). The
+goal `SortDomain[MPair[E]].fill(?i)` is refused: "a sort's type bracket on
+`anthill.reflect.SortDomain.fill` in a rule body is not read".
+
+What a program may write today, measured (`docs/measurements/077-s4/step5-nested-goal-refused.txt`):
+
+| The goal, in a rule of `sort MOuter[E]` under the condition `SortDomain[E]` | Today |
+|---|---|
+| `SortDomain[E].fill(?x)`: the type is the parameter | loads |
+| `SortDomain[Colour].fill(?y)`, `SortDomain[List[Colour]].fill(?m)`: the type has no parameter | loads |
+| `SortDomain[MPair[E]].fill(?i)`: the type has the parameter inside | refused at load |
+
+The same holds of a `check` goal.
+
+**Why today's build refuses it** (the user, 2026-12-24: "What not loaded: SortDomain[Mpair[E]].
+?!!"). It is a gap of the build, and no decision says that the goal is refused. Read from the
+code: the compiler reads a written `fill` or `check` goal in two cases, a type that has no type
+variable, and the parameter itself. For a type that has the parameter inside it has no case, so
+the goal gets the refusal of a bracket that nothing reads (`kb/typing/block_members.rs`,
+`concrete_member_goal`: "A rule-member goal whose bracket names no variable";
+`kb/typing/rule_goal_routes.rs`, the refusal). The `SortDomain` of `MPair[E]` itself is there:
+a typed variable of a rule head of that type gets its values (below).
+
+**Where the restriction comes from** (the user, 2026-12-24: "Fromwhere thisabsurd restriction is
+coming ?" and "Where said, that wde can't write SortDomains for types with parameters inside?").
+No proposal says it, and 077 §1 says the opposite. It is said in three places, each written by
+Claude while ticket WI-20261127-V69PS was built in stages:
+
+1. The compiler. Until 2026-12-03 no written goal `SortDomain[…].fill(?x)` loaded. Stage S3.1
+   (commit `26d9adef8`, 2026-12-03) built the goal at a type with no variable, and stage S2b built
+   it at the parameter itself in a `SortDomain` block. No stage built it at a type that has the
+   parameter inside. What no stage built is refused by the older general refusal of a bracket that
+   nothing reads (commit `177ca1ff0`, 2026-11-04).
+2. `docs/design/077-s3b-check-member.md`, question 3 of 2026-12-10, "A type with a variable, or
+   held in a variable". Its two programs were `domain([1, 2], List[T = ?t])`, a type with a
+   variable `?t` that is no type parameter, and `domain(?v, ?t)`, a type that a variable holds when
+   the program runs. Its option (A), in Claude's words: "Refused, with no repair to name: the type
+   is written in the bracket, with no variable, or as the sort's parameter." The user's answer was
+   the button "Refused, no repair". The question showed no type that has a type parameter of the
+   sort inside, so that case was not put to the user, and the option's words left it out.
+3. `docs/kernel-language.md` §5.4: "A spec's rule member is the exception (proposal 077), at a
+   type with no variable." Written by Claude on 2026-12-10 (commit `e3ba66c8f`), as the correction
+   of a stale sentence. It says what the build did, as if it were the rule of the language.
+
+What the answer of 2026-12-10 does decide stays: a type with a variable that is no type parameter
+(`List[T = ?t]`), and a type that a variable holds, are not known when the program is loaded, and
+a goal at one is refused. `MPair[E]` is another case: `E` is a type parameter of the sort, and the
+clause has `SortDomain[E]`.
+
+A second restriction of the same kind, in `docs/design/077-s2-rule-members.md` (stage S2b, also
+Claude's): the condition of a `SortDomain` block "must be `SortDomain` at one of the carrier's
+parameters", so `:- SortDomain[MPair[E]]` is refused as a condition. Step 5 does not need it
+changed. It is planned to go with step 6, where the code that reads the conditions of a
+`SortDomain` block apart from other provisions is deleted; checked there. *(Checked, 12.3: it
+cannot go with step 6. It goes with stage S4 of the build of the rewrite.)*
+
+**Why `SortDomain` is restricted at all** (the user, 2026-12-24: "I can't understand -- WHY WE AT
+ALL RESTRICT SORTDOMAIN ?!!!"). No rule of the language asks for it. Both approved texts say the
+opposite. 077 §1: "A sort's domain is then an ordinary provision. What the loader derives is
+exactly what an author could write". 060, "The rule", item 2: "For each variable `?b` that a
+clause writes in its body and not in its rule head, and that has a type `B`, the translation adds
+the goal `SortDomain[B].fill(?b)` at the end of that body": `B` is any type there. The rule as it
+should be: `SortDomain[X]` is written as any other spec is, for any type `X`, and the compiler
+finds its provider when the program is loaded. If it finds none, the load refuses the goal and
+names what is missing. One limit stays, from the decision that nothing works with types when the
+program runs. It is worded under "A known variable and an unknown one", below; the wording first
+given here, "the type is known when the program is loaded", was wrong. Not checked yet: the other refusals that today's build
+gives a written `SortDomain`. Each is checked the same way, a decision of the user stands behind
+it or it goes, and the list is shown to the user.
+
+**A known variable and an unknown one** (the user, 2026-12-24: "but question was for the type of
+unknown variable.  Maybe the difference is - what was the meaing of the unknowm variable.   If
+SortDomain[MPair[E]] :-  SortDomain[E],   then E is known variable or unknown ?"). In that
+provision `E` is a known variable. "Unknown variable" had two meanings, and the question of
+2026-12-10 had the other one.
+
+The user's next message, the same day: "I have thinked known,  because we can request
+SortDomain[E],   but maybe you think about it as ubknown (but have access to SortDomain of it).
+If last is true,  than my answer was besed onthe wrong understanding of 'unknown'." Answered: the
+two readings are one. `E` is known, because the clause can request `SortDomain[E]`. The answer of
+2026-12-10 was about `?t`, for which no `SortDomain` can be requested, and it was not based on a
+wrong understanding. What was wrong is Claude's: the words of the option of that question, and
+the build, allow the parameter itself and leave out a type that has the parameter inside.
+
+The terms, in the user's sense:
+
+- A type variable is KNOWN in a clause when the clause can request its `SortDomain`: by a
+  condition of the provision that the clause is written in, or by a requirement that the rule
+  writes. Which type the variable is, the clause does not know and does not need to know.
+- A type variable is UNKNOWN in a clause when the clause cannot request its `SortDomain`.
+
+Measured on today's build (`docs/measurements/077-s4/step5-known-and-unknown-variable.anthill`):
+
+| The variable | Can the clause request its `SortDomain`? | Today |
+|---|---|---|
+| `E` in `provides SortDomain[WithCond[E]] :- SortDomain[E] where rule fill(withcond(?x)) :- SortDomain[E].fill(?x) end` | yes, by the condition: known | loads. At `WithCond[Bool]` it gives `true` and `false`, and at `WithCond[Colour]` it gives `red` and `green` |
+| `E` in the same block with the condition left out | no: unknown | refused at load |
+| `?t` in `rule sameElems(?a, ?b) :- SortDomain[List[?t]].check(?a), SortDomain[List[?t]].check(?b)` | no: unknown | refused at load |
+| `E` inside a type: `SortDomain[MPair[E]].fill(?i)` under the condition `:- SortDomain[E]` | yes: known | refused at load. This is the hole that step 5 closes |
+
+The question of 2026-12-10 had the third case, a variable of a rule body that no condition names.
+Its answer stands.
+
+So the rule that step 5 needs, in these words: a `SortDomain` goal may be written at any type
+whose type variables are all known in its clause. Under `:- SortDomain[E]`, the goal
+`SortDomain[MPair[E]].fill(?i)` is such a goal.
+
+**What the spec says now** (`docs/kernel-language.md` §5.4, word for word): "A spec's rule member
+is the exception (proposal 077), at a type with no variable. Its bracket names the provider whose
+clauses answer. `SortDomain[T = Colour].fill(?x)` answers `Colour`'s values, and
+`SortDomain[T = Colour].check(?x)` checks one (§5.3)." And of the parameter, §5.3: "In a
+provision's `where` block, the parameter's `check` reads the provision's condition (§8.7)."
+
+**The rule that step 5 needs.** A `fill` goal and a `check` goal may be written at a type that
+has a type parameter inside. The clause must have the `SortDomain` of that parameter: as a
+condition of its provision, or as a requirement that the rule writes. If the clause does not
+have it, the goal is refused at load. Nothing about it is found while the program runs: the
+`SortDomain` of `MPair[E]` is built from the `SortDomain` of `E` by the provision of `MPair`, as
+it is for a typed variable of a rule head of the type `MPair[E]` today. Measured 2026-12-24
+(`docs/measurements/077-s4/step5-typed-head-over-parameter.anthill`): in `sort W6[E]`,
+`rule innerOf(?i: MPair[E]) :- true` loads, and `W6[Bool].innerOf(?i)` gives the four pairs. So
+today a program gets these values through a typed variable of a rule head, and not through the
+written goal. Under the rewrite of 060 the clause of a rule gets no `fill` goal for a variable of
+its own head, so the written goal is how the `fill` rule of `MOuter` gets them.
+
+**Why.** 077 §1 says that a sort's domain is an ordinary provision, and that what the compiler
+adds is what a program could write. With the rule the two are the same for every field. Without
+it the compiler would write a goal that no program may write.
+
+**The text for `docs/kernel-language.md`** is written with the other text of the stage (stage
+S5), and is shown before it is applied. Proposed, in place of the first sentence quoted above:
+"A spec's rule member is the exception (proposal 077). Its bracket names a type, and the provider
+of that type answers. If the type has a type parameter of the clause inside, the clause must have
+that parameter's provider: a condition of its provision (§8.7), or a requirement that the rule
+writes. Then `SortDomain[T = MPair[E = E]].fill(?i)` gives `?i` the values of `MPair[E = E]`.
+Without that provider the goal is refused at load."
+
+**Asked:** may a program write a `fill` goal and a `check` goal at a type that has a type
+parameter inside, as the rule above says, so that step 5 is built on it?
+
+**Answered (2026-12-24).** The question as last asked, after "A known variable and an unknown
+one": "Do we agree on this rule, so that I build step 5 with it?", the rule being "A `SortDomain`
+goal may be written at any type whose type variables are all known." The user's answer, typed:
+"yes". Step 5 is built with it.
+
+### Question 10 (asked 2026-12-25): does a `fill` that a program writes give its values in the order of size?
+
+**Where it comes from.** Question 8 says what the compiler does for a sort that writes no
+`SortDomain`. It adds the `provides SortDomain[…] where … end` part, and "from there it treats
+the sort as one that wrote the part itself". Step 5 built that for the load (section 11). The
+search does not follow it yet. When the compiler wrote the `fill` rules, the search gives the
+values in the order of their size. When a program wrote the same rules, the search takes the
+rules in the order in which they are written.
+
+**What the spec says.** kernel-language §5.3: "a `fill` not asked inside another's round
+generates in ROUNDS, the k-th yielding every member built of k constructors with fields … so
+each member comes out once, in the round of its size". The sentence is about any `fill`. It does
+not say who wrote the rules.
+
+**The program** (`docs/measurements/077-s4/step5-built/question-10.anthill`, the whole file):
+
+```anthill
+namespace q10
+  import anthill.reflect.{SortDomain}
+
+  sort MTree
+    entity mleaf
+    entity mnode(left: MTree, right: MTree)
+  end
+
+  sort WTree
+    entity wleaf
+    entity wnode(left: WTree, right: WTree)
+    provides SortDomain[WTree] where
+      rule fill(wleaf) :- true
+      rule fill(wnode(?x, ?y)) :- SortDomain[WTree].fill(?x), SortDomain[WTree].fill(?y)
+    end
+  end
+
+  rule anyMTree(?t: MTree) :- true
+  rule anyWTree(?t: WTree) :- true
+end
+```
+
+`MTree` writes no `SortDomain`. The compiler adds for it the part that `WTree` writes, with
+`MTree` in the place of `WTree`. So the two sorts have the same `fill` rules.
+
+**The answers.** Measured on the build with step 5 (`question-10.txt`). The build before the
+step answers the same.
+
+| answer | `anyMTree(?t)` | `anyWTree(?t)` |
+|---|---|---|
+| 1 | `mleaf` | `wleaf` |
+| 2 | `mnode(mleaf, mleaf)` | `wnode(wleaf, wleaf)` |
+| 3 | `mnode(mleaf, mnode(mleaf, mleaf))` | `wnode(wleaf, wnode(wleaf, wleaf))` |
+| 4 | `mnode(mnode(mleaf, mleaf), mleaf)` | `wnode(wleaf, wnode(wleaf, wnode(wleaf, wleaf)))` |
+| 100 | a tree of 6 nodes | a tree of 99 nodes; the left branch of every node is a leaf |
+| 400 | a tree of 7 nodes | a tree of 103 nodes |
+
+`wnode(wnode(wleaf, wleaf), wleaf)` is a value of `WTree`: the query
+`anyWTree(wnode(wnode(wleaf, wleaf), wleaf))` is true. It is not among the first 400 answers of
+`anyWTree(?t)`. After about 100 answers the search reaches its limit of depth, and says that
+the answers it did not reach are not decided.
+
+A sort that does not hold itself gives the same values in the same order either way (`MMix` and
+`WMix` in `order-of-values.anthill`).
+
+**The ways.**
+
+- **Way 1. One order.** Every `fill` gives its values in the order of size, whoever wrote its
+  rules. `anyWTree(?t)` then answers as `anyMTree(?t)` does. This changes the order of the
+  answers of a program that writes the `fill` of a sort that holds itself. It changes no answer
+  of a sort that writes no `SortDomain`.
+- **Way 2. As it is.** The values come in the order of size for the rules that the compiler
+  wrote, and in the order of the rules for the rules that a program wrote. Then the sentence of
+  question 8 does not hold when the program runs, and the sentence of the spec is true of the
+  compiler's rules only.
+
+**Recommended: way 1, built in step 6.** It is what the two texts say. And step 6 removes the
+table that tells the search today which rules the compiler wrote; with way 2 that mark has to
+be kept in another place.
+
+**Answered 2026-12-25: way 1.** The user: "Yes, id we can build this. I remember 076 propose an
+annotarion for order".
+
+**The question was decided before it was asked.** Proposal 076, Stage D ("a fair region"), has
+it, in its open questions 11 and 12, both decided with the user on 2026-11-28. Proposal 077
+points there from its own open question 2. I asked without reading them. What they decide:
+
+1. **The annotation.** `SortDomain` declares its rule as `@[fair] rule fill(?x)`. It is written
+   once, in the library. The `fill` of every sort has it, whoever wrote the rules: "A provision's
+   `fill` is fair because the member it implements is; a provider does not write the attribute
+   and cannot remove it." `check` is not declared so: it gives no values.
+2. **What counts for the size.** "A clause of a fair relation spends one unit when its head
+   binds an unbound variable of the goal to a constructor of a sort that has at least one field."
+   A constructor with no field, a tuple, a value of a primitive type and a part that has a value
+   already count nothing. "A derived fill and a written one are treated alike."
+3. **A rule whose head is a variable.** "A written fill that binds its value in its BODY (`rule
+   fill(?x) :- ?x <=> box(v: ?v), …`) spends nothing and is not generated fairly. That is the
+   author's to write otherwise …; it is documented, not detected."
+4. **When.** Stage D of 076 is built after its stages B and C (076, open question 10, decided
+   the same day). Stage A is built; B and C are not approved yet. Until Stage D the values come
+   by size through today's mechanism.
+
+So this text of the question is withdrawn:
+
+- **Before:** "Way 1 leaves one thing to design: how the size is counted for a rule that a
+  program writes with a head that is not a constructor pattern (`rule fill(?x) :- other(?x)`).
+  It is shown with the plan of step 6, before step 6 is built."
+- **Now:** nothing is left to design. Point 3 above is the rule.
+- **Why:** it was decided on 2026-11-28.
+
+**What step 6 builds of it** (read from the code, not built yet). The search has one test of
+"does this clause count for the size". Today the test holds for a clause that the compiler made,
+whose head is a constructor with fields. Step 6 makes it point 2: a clause of any sort's `fill`
+whose head is a constructor with fields. The annotation of point 1 and the new mechanism stay
+with Stage D of 076, as point 4 says.
+
+**What it costs** (the user, 2026-12-25: "How geneeation seq I ence based on size xan be ceeated,
+withoit slowdown?"). Today's mechanism is not without a slowdown. For each size it runs the
+`fill` from the start and keeps the values of exactly that size, so it builds every smaller
+value again and drops it. Proposal 076 measured it on 2026-11-27 for `Nat`: 10 answers take 305
+steps where the same relation written depth-first takes 58, and 40 answers take 4 220 where
+depth-first takes 238. For a sort like a tree, where each size has many more values than the
+size before, 076 reasons that the cost is a constant factor (not measured). Stage D of 076 is
+the way without the slowdown: a branch that needs one more constructor than the current size
+allows is set aside with its state, and continued when the values of the current size are all
+given. Every step then runs once, and the price is the memory for the branches set aside.
+
+So with way 1 in step 6 a program's `fill` of a sort that holds itself pays what the compiler's
+`fill` pays today. Where such a sort has one value of each size (a program's own `Nat`), the
+order of its values does not change and only the cost does, until Stage D is built.
+
+### Question 3 (not asked yet): two notes in the text of 077
+
+- 077 §1 and the last item of 077 §6, both quoted in question 1: a note that says how the library
+  writes these domains, as question 1 is answered.
+- The row S4 of the table in 077 §8. What its last column promises, "row 4's `Box` written as a
+  provision answers 4 / 2 / 3", holds since stage S2: a note with the date of the measurement.
+
+## 7. Step 2 as built: `Bool` writes its domain in the library
+
+Built 2026-12-23, after the answer to question 1. This section is measured on the build that has
+the step (the debug build of 2026-12-23): `after-step2.txt` and `after-step2-lib.txt` in
+`docs/measurements/077-s4/`, written by `run.sh` and `run-lib-step2.sh`.
+
+### 7.1 What changed
+
+| file | change |
+|---|---|
+| `stdlib/anthill/prelude/bool.anthill` | the block: `provides SortDomain[T = Bool] where rule fill(true) :- true; rule fill(false) :- true end` (two lines in the file), and the import of `SortDomain` |
+| `kb/load.rs` | a primitive type gets a domain job, as every other sort does, so the block that its declaration writes is read. Until now none was queued, and that is why a block there was not used (2.4) |
+| `kb/fill_derive.rs` | the table of `Bool`'s literals and the code that made a clause for each are removed. A primitive type that writes its domain keeps it; `Bool` with no block has no domain |
+| `kb/typing/trusted_columns.rs` | the finding of 7.2 |
+
+### 7.2 A finding: on today's build a written domain is tested again when the program runs
+
+**What today's build does.** A call passes a value to a typed column. If the load has typechecked
+the value, the column runs no test of it. The load allows itself that only where the domain of
+the column's type holds every value of the type. A domain that the load makes from a sort's
+constructors does. A written domain may leave a value out: over `rule fill(hr) :- true`, `rule
+fill(hg) :- true` in `Hue`, the value `hb` is a `Hue` to the typer and is not in the domain. So
+where a type has a sort with a written domain in it, the column tests every value again.
+
+**What that does to this step.** `Bool`'s domain is a written one now. Read by that rule, every
+type with `Bool` in it would lose the saving: each typechecked `Bool` passed to a typed column
+would be tested again when the program runs. No answer would move, and each such call would cost
+more.
+
+**What is built.** The typer takes the library's domain of a primitive type to hold every value
+of the type. This is what it took of the domain made in Rust, so nothing moves. The library's
+text keeps the two in step: `true` and `false` are typechecked as `Bool` by their kind, and the
+block gives both. A test holds it there (7.4).
+
+**What the rule does not check.** Nothing compares the block with the type. A copy of the
+library whose `Bool` block leaves `false` out shows it (measured 2026-12-23): `rule viaFalse(1)
+:- b(false)` holds, because the typechecked `false` passes at the typed column with no test;
+the query `b(false)` has no answer, because a query's value is tested. Only a wrong library
+text gives this. A test holds the measured answers, and it changes when the rewrite of 060 is
+built. Found by `/code-review`.
+
+**When it goes.** With the build of the rewrite of 060 (`WI-20261221-KRBX3`, S3.2 and S4). 060 §8:
+"The load runs the check on each value the program writes at a typed position." Then a written
+domain's `check` runs once, at load, on a value that a program writes, and the mark of a
+typechecked call goes. Nothing asks whether a domain holds every value.
+
+**Step 3 meets the same rule.** The domains of `Int64`, `BigInt`, `Float` and `String` become
+written ones there, and are covered by the same sentence.
+
+### 7.3 Measured
+
+**No answer of section 2 moved.** `run.sh` on the new build prints what it printed before: 206
+lines, no difference (`diff before.txt after-step2.txt`).
+
+**The block is the domain that answers.** `run-lib-step2.sh` changes the block in a copy of the
+library:
+
+| the copy of the library | query | answer |
+|---|---|---|
+| as it is | `anyBool(?x)` | `true`, `false` |
+| | `boolList(?l)` | `nil`, `[true]`, `[false]`, `[true, true]`, `[false, true]`, `[true, false]`, … as before |
+| the block leaves `rule fill(false) :- true` out | `anyBool(?x)`, `fillBool(?x)` | `true` |
+| | `chkBool(true)` / `chkBool(false)` | true / no answer |
+| | `boolList(?l)` | `nil`, `[true]`, `[true, true]`, … |
+| the block writes `false` first | `anyBool(?x)` | `false`, `true` |
+| | `boolList(?l)` | `nil`, `[false]`, `[true]`, `[false, false]`, `[true, false]`, `[false, true]`, … |
+| `Bool` writes no block | `prims.anthill` | refused at load, at `fillBool` and `chkBool`: "`anthill.prelude.Bool` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a primitive type has the domain that its declaration writes, … and `anthill.prelude.Bool` writes none here" |
+| `Int64` writes a block whose `check` holds of 7 alone | `chkInt(7)` / `chkInt(3)` | true / no answer |
+| | `fillInt(?x)` | one answer, and `nonvar(?_), check#SortDomain(?_)` is left waiting |
+
+Before the step (2.4) the first two changed copies answered as the library unchanged, and the
+`Int64` block was not used. So the loader now reads a block of every primitive type, which is
+what step 3 needs.
+
+### 7.4 Tests
+
+New: `rustland/anthill-core/tests/include/wi_v69ps_s4_primitive_domains_test.rs`, six tests.
+Four of them load a copy of the library with one file changed, in memory.
+
+| test | what it drives |
+|---|---|
+| `the_librarys_bool_answers_as_before` | the library as it is: `true`, `false`; `check`; inside `Option` |
+| `a_block_that_leaves_false_out_answers_true_alone` | the control: the block is the domain that answers. Its last rows hold the gap of 7.2 |
+| `the_values_come_in_the_blocks_order` | `false` written first gives `false`, `true` |
+| `a_bool_that_writes_no_domain_has_none` | no block: a goal at `SortDomain[T = Bool]` is refused at load, with the reason |
+| `a_block_in_int64_is_read_too` | the loader reads a block of any primitive type (step 3 needs it) |
+| `a_typechecked_bool_is_trusted_at_a_typed_column` | the rule of 7.2: four calls, each with one column that runs no test |
+
+**Back-outs, each measured 2026-12-23** over 51 tests (this file and the three older files with
+rows at `Bool`). Each is one site of the change switched off for one build.
+
+| switched off | tests that fail |
+|---|---|
+| a primitive type gets a domain job (`load.rs`) | 12: every row over a `Bool` that has a domain |
+| the loader leaves a written primitive domain alone (`fill_derive.rs`) | 2: the library's `Bool` has a reason for no domain beside its domain; `Int64` has two tests |
+| the typer's rule of 7.2 (`trusted_columns.rs`) | 3: the trust rows, and the rows that hold the gap |
+| `Bool` with no block gets the loader's own test | 1: `a_bool_that_writes_no_domain_has_none` |
+
+The step as a whole has no switch, because the table of literals is removed. It is measured
+before the step (`before.txt`, `before-lib.txt`): a changed block answered as the library
+unchanged.
+
+The new file passes under the three load recipes (54 of 54 with the related tests, each).
+`scripts/families.sh`: green.
+
+The full Rust run on the final tree of step 2 (`scripts/test.sh`, measured 2026-12-23): 13 776
+passed, 0 failed, 26 ignored, 36 binaries. It was 13 770 on the same code before the six new
+tests were added.
+
+### 7.5 The Scala port
+
+`docs/measurements/077-s4/scaland.txt`. `sbt testFull` with the library of step 2: 820 tests,
+164 failed, each with the load error quoted in question 5. A probe, run with the port's refusal
+switched off for the probe only (the port's tree is unchanged):
+
+| program | goal | the port | the Rust build |
+|---|---|---|---|
+| `rule anyB(?x: Bool) :- true` | `anyB(?x)` | one answer, `?x` has no value | `true`, `false` |
+| `rule fillB(?x) :- SortDomain[T = Bool].fill(?x)` | `fillB(?x)` | loads; no answer | `true`, `false` |
+| `Hue` with `hr`, `hg`, and a block `rule fill(hr) :- true`; `rule anyH(?x: Hue) :- true` | `anyH(?x)` | one answer, `?x` has no value | `hr` |
+
+**Built after the answer to question 5 (way 1, 2026-12-23).** The port's loader reads the rules
+of a block past: the refusal's five lines are removed (`Loader.scala`, `ImportPass.atItem`), and
+the comment there says what the port does and why. The refusal's test is replaced
+(`LoaderTest`, "proposal 077: scaland reads past the rules of a provision's `where` block"): the
+library and a program with a block load with no error; a rule of the sort's own body answers
+(the control); the block's rule made no relation; a column typed at the sort has one answer, and
+its variable has no value.
+
+- `sbt testFull`: 820 passed, 0 failed in the core (and 1 of 1, 49 of 51 with 2 skipped, in the
+  two other parts).
+- Back-out (the refusal put back for one run): the new test fails, with the library's load
+  error.
+
+With this, step 2 is finished.
+
+### 7.6 Time
+
+`docs/measurements/077-s4/bool-time.anthill`: sixteen typed `Bool` columns, 65 536 answers
+pulled, a `Bool` given about 131 000 times. Both builds optimized alike (the test run's build),
+five runs each, in seconds:
+
+| goal | before step 2 | after step 2 |
+|---|---|---|
+| `none(?n)` (the load alone) | 0.58 to 0.87 | 0.58 to 0.60 |
+| `last(?n)` (the search) | 1.38 to 1.41 | 1.40 to 1.44 |
+
+No difference that the measurement can show.
+
+### 7.7 Left for stage S5 (the text)
+
+`docs/kernel-language.md` says of `Bool`'s domain "derived" (the listing with `Bool provides
+SortDomain[T = Bool]`, and the paragraph after it). After step 2 it is written in the library,
+and a `Bool` whose declaration writes none has none. The two sentences are shown to the user
+with the text of S5.
+
+## 8. Step 3 as built: `Int64`, `BigInt`, `Float` and `String` write their domains in the library
+
+Built 2026-12-23 and 2026-12-24, after the answers to questions 1, 4 and 6. This section is
+measured on the build that has the step, unless a sentence says otherwise. Its files are in
+`docs/measurements/077-s4/`: `prims-step3.anthill` and `run-step3.sh` (213 queries),
+`before-step3.txt`, `after-step3.txt`, `q6-fill-line.diff`, `prims-time.sh`, `prims-time.txt`,
+`proof-column.anthill`, `proof-fill.anthill`.
+
+The `fill` line of the four blocks changed once after the step was built, by question 6. 8.2 to
+8.4 say what was measured with the first line, and 8.10 what changed with the second. 8.5 to
+8.9 are of the step as it stands.
+
+### 8.1 What changed
+
+| file | change |
+|---|---|
+| `stdlib/anthill/prelude/int64.anthill`, `bigint.anthill`, `float.anthill`, `string.anthill` | each has its block. For `Int64`: `provides SortDomain[T = Int64] where rule fill(?x) :- is_int64(?x); rule check(?x) :- is_int64(?x) end` (two lines in the file). The `fill` line was `rule fill(?x) :- check(?x)` until question 6 |
+| `stdlib/anthill/reflect/reflect.anthill` | the four tests, beside `nonvar` and `ground`: `operation is_int64(x: Term) -> Bool @[host_implemented]`, and `is_bigint`, `is_float`, `is_string` alike |
+| `eval/reflect_builtins.rs`, `eval/builtins.rs`, `anthill-stl/anthill/reflect.anthill` | the host function of each test, for an operation body |
+| `kb/fill_derive.rs` | the Rust code that gave each of the four types the kernel's type test as its `fill` is removed, with its kind of the table (`OuterTypeTest`). A primitive type that writes no domain has none, and the load says why |
+| `kb/resolve.rs`, `kb/mod.rs` | what 8.3 builds: each test is also a builtin of the search, and the load has a rule for it in a proof |
+
+Nothing in the loader knows the values of a primitive type now.
+
+### 8.2 The full run on the step as first built
+
+As first built, a test was a host operation only, and a goal `is_int64(?x)` called it through
+the interpreter. `scripts/test.sh` on that tree (2026-12-23): 13 798 passed, **6 failed**, 26
+ignored, 36 binaries. The six:
+
+| test | what failed |
+|---|---|
+| `wi_dapcn_s35e_no_type_off_a_value_test`: `a_law_a_proof_uses_is_at_the_typers_types`, `a_laws_guard_passes_its_typed_relation_the_laws_type`, `a_generic_callees_law_is_at_the_callers_types` | finding B of 8.3 |
+| `wi_dapcn_s35d_sort_with_no_constructors_test::its_fill_generates_nothing_and_tests_nothing` | the text of a waiting answer, which question 1 said would change (8.5, row 1) |
+| `wi_v69ps_s3b6a_function_values_test::a_type_that_names_a_variable_waits` | a function value at an `Int64` column (8.5, row 3) |
+| `wi_v69ps_s4_primitive_domains_test::a_block_in_int64_is_read_too` | step 2's own test of an `Int64` block, written when the library had none |
+
+### 8.3 Two findings, and what is built for them
+
+**Finding A, time.** One test of one value, called as a host operation from a goal, took about
+30 µs. The kernel's test took about 4 µs. The table is in 8.4.
+
+**Finding B, a proof at load.** The whole program (`proof-column.anthill`):
+
+```anthill
+namespace s4proof
+  import anthill.prelude.{Int64}
+
+  rule anyInt(?x: Int64) :- true
+
+  operation needs(n: Int64) -> Int64 requires anyInt(n) = n
+  operation calls(m: Int64) -> Int64 = needs(m)
+end
+```
+
+Before stage S4 it loads. On the step as first built the same two operations, in a larger file,
+were refused at load (2026-12-23): "expected precondition `anyInt(m)` provable at the call site,
+got unsatisfied precondition". The back-outs [H] and [P] of 8.7 give that refusal again.
+
+Why. `needs` requires `anyInt(n)`. At the call `needs(m)` the load proves `anyInt(m)`. `m` is a
+parameter of `calls`: at load it has no value. The column of `anyInt` is typed `Int64`, so the
+proof runs the test of `Int64` on `m`. For the kernel's test the load had a rule: a parameter
+typechecked at `Int64` passes the test of `Int64`. For the library's test it had none, and the
+test of a parameter is undecided in a proof.
+
+**What is built.** Each of the four tests is also a builtin of the search, as `nonvar` and
+`ground` are. A goal `is_int64(?x)` in a rule body is run by the search itself. The host
+operation stays, for an operation body. With that:
+
+- A test of a value does not call the interpreter. The time is back (8.4). A `fill` written by
+  name stayed slower until question 6 changed its line (8.10).
+- The load has the rule for the library's test that it had for the kernel's: in a proof made at
+  load, an operand typechecked at `Int64` passes `is_int64`. The three tests of
+  `wi_dapcn_s35e…` pass again, and `proof-column.anthill` loads. The rule answers for the test
+  of one argument alone. The review of the code found that it also held of `is_int64(m,
+  false)`, a goal that is a fault where it runs; it is repaired (back-out [A] of 8.7).
+
+This stays inside way A of question 1 and way 1 of question 4. The library's text is as
+approved (the `fill` line as question 6 has it), and the four tests are declared where question
+4 put them. No type is passed when the
+program runs: the builtin reads which kind of literal a value is, and the rule of the proof
+compares types at load.
+
+**What it costs.** The load checks the arguments of a goal on a plain operation against the
+operation's parameter list. It leaves a goal on a builtin of the search to the builtin. So:
+
+| goal | the test as a plain host operation (back-out [H] of 8.7) | the test as a builtin (as built) |
+|---|---|---|
+| `is_int64(3)` | holds | holds |
+| `is_int64()` | refused at load: "expected 1 argument — the parameter list `anthill.reflect.is_int64` declares, got 0 arguments" | loads. Where the goal runs, the test names the fault ("`anthill.reflect.is_int64` takes one argument, the value it tests") and the goal is left waiting |
+
+`nonvar` and `ground` are builtins of the search too, and the load does not check their goals
+either, on the build before stage S4 too: `nonvar(1, 2)` loads and holds, and `nonvar()` loads
+and fails. The four tests say the fault. Held by
+`a_goal_that_gives_the_test_another_count_of_arguments_is_said`.
+
+**Not taken.**
+
+| way | why not |
+|---|---|
+| way C of question 1: take the four blocks back out until the rewrite of 060 is built | it has no finding at all. But the loader's own test for the four types stays in Rust until then, and question 1 was answered "A" |
+| one rule for every domain: in a proof, `check` of a domain holds of an operand typechecked at the domain's type | it is the rule of the rewrite of 060 (a typechecked argument at a typed column runs no test), which `WI-20261221-KRBX3` builds |
+| `nonvar` holds of a parameter in a proof | it is not true of a parameter typed `Term`, whose value may be a variable with no value |
+
+### 8.4 Measured: answers and time
+
+**Answers.** `run-step3.sh`, 213 queries, the build before stage S4 against the build with step
+3 (`before-step3.txt`, `after-step3.txt`). 165 answer the same. 24 differ only in the text of
+the waiting goal (8.5, row 1). 24 that waited have no answer now (8.5, row 2). The step as first
+built and the step as built print the same, byte for byte.
+
+**Time.** `prims-time.sh`: each query tests 100 000 values. Seconds of `anthill query`. All
+builds are optimized alike (the test run's build). "Before S4" and "as built" are three runs on
+a quiet machine (`prims-time.txt`, run 2, round 2). "As first built" is five runs of 2026-12-23.
+"Step 3 as built" has `fill` written over `check`, the line before question 6. The times with
+the line of today are in 8.10.
+
+| query | what it tests | before S4 | step 3 as first built | step 3 as built |
+|---|---|---|---|---|
+| `lastNone(?n)` | nothing: the control | 0.89 to 0.91 | 0.87 to 0.89 | 0.91 to 0.92 |
+| `lastCol(?n)` | a column typed `Int64` | 1.70 to 1.71 | 3.94 to 4.02 | 1.64 to 1.65 |
+| `lastChk(?n)` | `SortDomain[T = Int64].check`, by name | 1.26 to 1.28 | 3.41 to 3.61 | 1.21 to 1.23 |
+| `lastFill(?n)` | `SortDomain[T = Int64].fill`, by name | 1.26 to 1.29 | 4.08 to 4.12 | 1.74 to 1.76 |
+| `lastWordNone(?n)` | nothing: the control for strings | 0.89 to 0.94 | 0.89 to 1.47 | 0.90 to 0.93 |
+| `lastStr(?n)` | a column typed `String` | 1.74 to 1.78 | 4.04 to 5.30 | 1.72 to 1.74 |
+| `lastListNone(?n)` | nothing: the control for lists | 0.74 to 0.75 | 0.72 to 0.74 | 0.77 to 0.79 |
+| `lastList(?n)` | a column typed `List[Int64]`, lists of 40 numbers | 2.91 to 2.96 | 5.04 to 5.14 | 2.94 to 2.97 |
+
+The time of one test of one value is the query's time less its control's, over 100 000:
+
+| | before S4 | step 3 as first built | step 3 as built |
+|---|---|---|---|
+| a column typed `Int64` | 8.0 µs | 31 µs | 7.3 µs |
+| `check` by name | 3.7 µs | 26 µs | 3.1 µs |
+| `fill` by name | 3.7 µs | 32 µs | 8.4 µs |
+
+### 8.5 What differs from before stage S4
+
+| # | what | before S4 | now | held by |
+|---|---|---|---|---|
+| 1 | the text of a waiting answer, `fillInt(?x)` | `domain(?_, Int64)` | `is_int64(?_)` | `wi_dapcn_s35d…::its_fill_generates_nothing_and_tests_nothing`. Questions 1 and 6 said so |
+| 2 | a value that is no literal and has a variable in it, at one of the four types: `fillInt(some(?y))`, `fillInt([?y])` | waits | no answer | `a_value_that_is_no_literal_is_refused_at_once` |
+| 3 | a function value whose type has a variable in it, at a column typed `Int64` | waits | no answer | `wi_v69ps_s3b6a…::a_type_that_names_a_variable_waits` |
+| 4 | a postcondition `not …` over the test of a parameter, in `proof … by derivation` | proved, and it is false | undecided | `a_contract_proof_does_not_decide_the_test_of_a_parameter` |
+
+Two more rows stood here while `fill` was written over `check`: a `fill` by name took 8.4 µs
+for one value where it took 3.7, and a precondition written over `fill` by name was refused at
+load. Question 6 took both away (8.10).
+
+**Rows 2 and 3 have one cause.** The kernel's test compared types, and waited on a value whose
+type has a variable in it. The library's test reads which kind of literal a value is.
+`some(?y)` is no literal, whatever `?y` becomes. So "no answer" is the answer that the wait
+came to in the end.
+
+**Row 4.** From the tests' program `CONTRACTS`:
+
+```anthill
+  rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
+  rule notChk(?x) :- not chkInt(?x)
+
+  sort Box
+    entity box(value: Int64)
+
+    operation chkNot(x: Int64) -> Int64
+      ensures notChk(result)
+      = x
+    proof chkNot.ensures by derivation end
+  end
+```
+
+The postcondition says that the result is no `Int64`. The result is `x`, an `Int64`. On the
+tree before stage S4 the proof was accepted (measured 2026-12-24, the same lines in a test
+binary built from that tree). Such a proof keeps the parameter `x` as a constant that stands
+for every input. The constant is no number, so the kernel's test failed of it, and `not` of a
+failed goal holds. Now the failure of a test of that constant is undecided, and the proof is
+not accepted. With that rule switched off (back-out [S] of 8.7) it is accepted again.
+
+### 8.6 Measured, and not this step's
+
+- **The load checks no goal on a builtin of the search against its parameter list.** It is
+  so for `nonvar` and `ground` before stage S4 (8.3, "What it costs"). One rule for every
+  builtin that is declared as an operation would refuse `is_int64()` and `nonvar(1, 2)` at
+  load alike. It is not built in this step.
+- **A test written as a value in a rule body is left waiting.** `rule r(1) :- is_int64(3) =
+  true` leaves `eq(is_int64(3), true)` waiting. `nonvar(3) = true` does the same, on both
+  builds. The goals `is_int64(3)` and `not is_int64("a")` answer. In an operation body the
+  value form works: `operation intIn(x: Term) -> Bool = is_int64(x)`.
+- **A true postcondition over a parameter is not proved.** `ensures rawInt(result)` over the
+  body `x`, with `x: Int64` and `rule rawInt(?x) :- is_int64(?x)`: undecided. On the tree before
+  stage S4 the same postcondition through `check` was not proved either ("not derivable").
+- **A contract proof accepts `not …` over a parameter, for any relation of facts.** It is row
+  4 of 8.5, and it is wider than the four types. Measured 2026-12-24
+  (`docs/measurements/077-s4/contract-not.anthill`, with its table of verdicts): with `rule
+  isRed(red) :- true` and `rule notRed(?c) :- not isRed(?c)`, the postcondition `ensures
+  notRed(result)` of `operation plainNotC(c: Colour) -> Colour = c` is accepted, and the input
+  `red` refutes it. The same holds over the domain of `Bool` and of a sort with constructors,
+  by `check` and by a typed column. The open ticket `WI-20261024-S2HQX` is about it. Step 3
+  repairs it for the four tests alone, because they are builtins of the search.
+
+### 8.7 The tests, and what each back-out fails
+
+`rustland/anthill-core/tests/include/wi_v69ps_s4_primitive_domains_test.rs` has 15 tests: five
+of step 2 and ten of step 3. Each drives the search or the load and compares the answers.
+
+A back-out takes one change out of one build and runs 85 tests: that file and seven files of
+older tests of domains. With nothing taken out the 85 pass. After each run the changed file was
+restored, and compared with its copy by sha256. There are fourteen: [A] was added with the
+repair of the review (8.8), and [F] with question 6. All fourteen were run again on the tree
+with the new `fill` line (measured 2026-12-24), and the table has those numbers.
+
+| back-out | what is taken out | tests that fail, of 85 |
+|---|---|---|
+| [J] | the load reads the block of a primitive type | 26 |
+| [T] | the typer takes a primitive type's written domain to hold every value of the type | 4 |
+| [D] | the reason that is recorded for a primitive type that writes no domain | 2 |
+| [H] | the four tests as builtins of the search: a goal runs the host operation | 8 |
+| [P] | in a proof, a parameter typechecked at the type passes the type's test | 5 |
+| [F] | the `fill` line of question 6: with it out, `Int64`'s block has `rule fill(?x) :- check(?x)` again | 4 |
+| [Y] | that rule reads the parameter's type: without it, a parameter of any type passes | 2 |
+| [A] | that rule reads the goal's count of arguments: without it, `is_int64(m, false)` holds of a parameter `m: Int64` | 1 |
+| [U] | the test waits on a variable with no value: without it, the test fails there | 8 |
+| [C] | the fault for another count of arguments: without it, the goal fails | 1 |
+| [E] | the test evaluates an operand that is a call | 1 |
+| [V] | the test refuses a value that is no literal at once: without it, it waits as the kernel's did | 1 |
+| [K] | the four host operations | 1 |
+| [S] | in a contract proof, the test's failure over a parameter is undecided | 1 |
+
+Every back-out fails a test. The names of the tests are in the header of the test file, and
+each test says at its place which back-outs fail it and what it answered.
+
+Under [H] every answer is the same as built. What the builtins change is the time (8.4), the
+proofs made at load (8.3), the refusal of 8.3, "What it costs", and the text of a waiting
+`fill` (`eq(is_int64(?), true)` for `is_int64(?)`).
+
+[U] failed one test while `fill` was written over `check`: a `fill` reached the test only after
+`check` had waited for a value. With the line of today the test's own wait is what makes a
+`fill` wait, and eight tests hold it.
+
+### 8.8 The checks on the step as it stands
+
+Measured 2026-12-24, on the tree with the repair of the review and the `fill` line of question
+6 in it.
+
+| check | result |
+|---|---|
+| the full run, `scripts/test.sh` | 13 813 passed, 0 failed, 26 ignored, 36 binaries |
+| the 85 tests of 8.7, the load as the product makes it | 85 passed |
+| the 85 tests, the library and the program in one load (`ANTHILL_TEST_FRESH_LOAD=1`) | 85 passed |
+| the 85 tests, two loads with no copy (`ANTHILL_TEST_TWO_STEP_LOAD=1`) | 85 passed |
+| the generated programs, `scripts/families.sh` | passed; no verdict file changed |
+| the Scala port, `sbt testFull` | 820 passed, 0 failed |
+
+The full run before stage S4 was 13 798 passed. The 15 more are the tests of 8.7. Two earlier
+full runs of the step, before the review's repair and after it, were 13 812 passed and 0 failed
+each, with `fill` written over `check`.
+
+The review of the code (`/code-review`, high) found one defect to repair. The rule of 8.3 for
+a proof made at load did not read how many arguments the goal has, so it held of
+`is_int64(m, false)` over a parameter `m: Int64`, a goal that is a fault where it runs. It is
+repaired: the rule answers for the test of one argument alone. A test has the case (`rawTwo`),
+and back-out [A] of 8.7 fails it. With the repair [P] refuses twelve calls of that test's
+program and [H] eleven. A second review, of the change that question 6 made, found nothing
+important.
+
+### 8.9 Left for stage S5 (the text)
+
+Six places say that the kernel builds the domain of an infinite primitive type, or that its
+`check` is the clause its `fill` is. After step 3 the library writes the domain, and after
+question 6 each member has its own line. They are shown to the user with the text of S5.
+
+| file | line | text of today |
+|---|---|---|
+| `docs/kernel-language.md` | 3315 | "(`Int64`, `BigInt`, `Float`, `String`) is infinite, and its `fill` is the conformance check, waiting while its value is unbound." |
+| `docs/kernel-language.md` | 3387 | "An infinite primitive's `check` is the conformance check its `fill` is." |
+| `docs/kernel-language.md` | 3459 | "The kernel builds them: a typed column's guard, a query's typed variable's, and the `fill` of an infinite primitive." |
+| `docs/proposals/077-rule-members-and-domain-provisions.md` | 127 | "`Int64`'s body gains `provides SortDomain[T = Int64] where rule fill(?x) :- domain(?x, Int64) end`" |
+| `docs/proposals/077-rule-members-and-domain-provisions.md` | 442 | "an infinite primitive's `fill` … the same clause, through the provision written in stdlib source (§1); `check` is the same clause" |
+| `docs/proposals/077-rule-members-and-domain-provisions.md` | 444 | "the residual `domain(?_, Int64)` … the waiting clause's body (`nonvar(?_), checkCase(?_)`, as measured above), or a primitive's outer-type test" |
+
+### 8.10 After question 6: `fill` is written over the type's test
+
+Question 6 is answered with way 1 (the user, 2026-12-24). In each of the four blocks the `fill`
+line calls the type's test, where it called `check`:
+
+```anthill
+  provides SortDomain[T = Int64] where
+    rule fill(?x) :- is_int64(?x)
+    rule check(?x) :- is_int64(?x)
+  end
+```
+
+Measured 2026-12-24. "With `fill` over `check`" is the build of step 3 before the answer, and
+"as it stands" is a build of the tree with the new line. Both are optimized alike.
+
+| | with `fill` over `check` | as it stands |
+|---|---|---|
+| the 213 queries of 8.4 | | 195 print the same; 18 differ only in the text of a waiting answer (`q6-fill-line.diff`) |
+| the text of a waiting answer, `fillInt(?x)` | `nonvar(?_), check#SortDomain(?_)` | `is_int64(?_)` |
+| `proof-fill.anthill`, a precondition written over `fill` by name | refused at load | loads |
+| `fill` by name, one value that is there | 8.4 µs | 3.3 to 3.5 µs |
+| `fill` by name, written before its value comes | 11.1 µs | 4.1 µs |
+| `check` by name, one value | 3.1 µs | 2.9 to 3.0 µs |
+| a column typed `Int64`, one value | 7.3 µs | 7.0 µs |
+
+Before stage S4 a `fill` by name took 3.7 to 3.8 µs for one value (`prims-time.txt`, runs 2 and
+4). The times of the new line are in runs 4 and 5 of that file.
+
+**Places the 213 queries do not reach.** `q6-contexts.anthill` has 21 more queries: a `fill`
+under `not`, the same variable filled twice, a `fill` through another variable, in
+alternatives, in a quantifier, and inside a value that comes later. The two builds answer all
+21 the same. Six print the other text for a waiting answer.
+
+**What changed besides the four lines.**
+
+- `int64s_block_is_the_test_that_answers` edits the two lines of the block apart. With `check`
+  written over `?x <=> 7`, `fill` still takes `3`: each member is its own line now.
+- A new test, `a_precondition_over_fill_by_name_is_proved_of_a_typed_parameter`, loads the
+  program of `proof-fill.anthill`. Its control is a library with the line before question 6,
+  which refuses the call.
+- `wi_dapcn_s35d…::its_fill_generates_nothing_and_tests_nothing` holds the new text of a waiting
+  answer.
+- Back-out [F] of 8.7 puts the line before question 6 back into `int64.anthill`. Four tests
+  fail.
+
+When the rewrite of 060 is built, the same line becomes `rule fill(?x) :- true`, as question 1
+said.
+
+## 9. Step 4 as measured: who reads the table of domains
+
+Read 2026-12-24 from the code of the tree with step 3 in it, and counted with `grep`. One claim
+is measured by a run (9.3). No code is changed. The files of 9.3 are in
+`docs/measurements/077-s4/`: `step4-evidence.anthill`, `step4-made-clauses.txt`.
+
+"The build of the rewrite" is the ticket `WI-20261221-KRBX3`, and a stage named in this section
+is a stage of that ticket.
+
+### 9.1 The count
+
+24 lines in 10 files read the table. Section 3 said 23. Counted again on the tree before stage
+S4, the lines are 24 there too. Each line asks one of seven things.
+
+| what the line asks of the table | lines | where | when it is asked | with the build of the rewrite |
+|---|---|---|---|---|
+| which relation answers `fill` or `check` at a provider, and how its goal is built | 1 | `resolve.rs`: `lower_apply_domain` | while the program runs | stays. A `fill` goal and the check of `narrow` are answered there |
+| is this relation a `fill`, or a case of a `check`, that the load made from constructors | 2 | `kb/mod.rs`: `is_derived_fill_relation`, `is_derived_check_case_relation` | while the program runs | stay. Three places of the search ask: for the order of the clauses, for the size of a round, and for the clause's own read of its provider |
+| is this clause one of a domain's own | 1 | `typing/rules.rs`: `own_fill_kind` | at load | goes. It has two callers. One is the pass that puts a test and a `fill` at a typed column (stage S4). The other is the pass that gives a column with no written type the type found in the body (stage S3.2) |
+| the relations of a block that has conditions | 1 | `typing/block_members.rs`: `conditional_blocks` | at load | stays |
+| has the sort a domain | 5 | `typing/rules.rs`: `domain_made_at_the_call`, `bound_is_fillable`, a debug assertion in `ground_domain_dictionary`. `typing/provides_index.rs`: `spec_has_any_providers`. `typing/relation.rs`: `sort_domain_route` | at load. `bound_is_fillable` is asked while the program runs too, by the goal `__has_domain` | stay |
+| the layout of the sort's provider: its parameters, its conditions and where they start, the sort's own type | 9 | `resolve.rs`: `provider_type`, `domain_evidence_of_type`. `typing/fact_goals.rs`: `dictionary_named_type`. `typing/rules.rs`: `made_domain_view`, `made_domain_conditions`, `domain_dictionary_over`, `bound_is_fillable`. `typing/requires.rs`: `provision_layout_key`. `typing/relation.rs`: `sort_domain_route` | the first three while the program runs, the other six at load | `dictionary_named_type` goes (stage S2). It reads a type off the provider that a citation passed, for a goal over typed facts and for a clause's type variable, and 060 §4 decides both at load. The other eight stay |
+| of which kind the domain is | 5 | `resolve.rs`: `reads_whole_type`. `typing/rules.rs`: `type_test_type`. `typing/effects.rs`: `effect_leaves_a_parameter_open`. `typing/trusted_columns.rs`: `construction_conforms`, `domain_holds_every_value` | `reads_whole_type` while the program runs, the other four at load | the two of `trusted_columns.rs` go, with the mark of a trusted call (stages S3.2 and S4). The other three stay |
+
+So the build of the rewrite removes 4 of the 24 lines. The other 20 are moved whichever is built
+first.
+
+By the steps of this plan: step 5 moves the first four rows of the table, 5 lines. Step 6 moves
+its last three rows, 19 lines.
+
+### 9.2 Beside the 24 lines
+
+- Two functions in the file that makes the domains answer other code. `is_typer_only_sort` is
+  asked in twelve places, three of the search and nine of the typer. `tests_the_whole_type` is
+  asked in one place of the typer. Both ask of which kind a domain is. Two of the three places
+  of the search are in the goals of a typed column, which go in stage S4. The others stay.
+- The table has a second map, `fill_relations`, from a relation back to its sort. Its three
+  readers are counted above: `own_fill_kind` and the two `is_derived_…`.
+- The code that makes the domains reads the table in nine lines (`fill_derive.rs`; the two
+  functions above are among them), the load in one (`load.rs`), and the check of the layout in
+  one (`sort_domain_derive.rs`, 77 lines, which step 6 deletes). Two lines copy the table
+  (`deep_clone.rs`, `layer.rs`).
+- Six test files ask the table itself, through `has_sort_domain` or
+  `sort_domain_decline_reason`.
+
+### 9.3 Measured: where a type is handed in place of a provider
+
+Section 5 left this count to step 4, and its sentence was wrong.
+
+- **Section 5 says (word for word):** "Read from `lower_apply_domain`, not counted: the type
+  comes from the goal of a typed column."
+- **Measured:** the goals of a typed column hand a provider that the load built. A type is handed
+  by the `fill` and the `check` that the load makes from a sort's constructors, at each field
+  whose type has no parameter of the sort in it.
+- **Why it matters:** stage S4 of the build of the rewrite removes the goals of a typed column.
+  It does not remove the clauses that the load makes. So a provider is still built from a type
+  while the program runs after that stage, unless step 5 of this plan is built.
+
+`step4-evidence.anthill`, its sorts and its one rule that is read here:
+
+```anthill
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Box
+    entity box(value: Int64)
+  end
+  sort Pair[A]
+    entity pair(a: A, b: Colour)
+  end
+  sort Chain
+    entity stop
+    entity link(c: Colour, rest: Chain)
+  end
+  sort Outer[A]
+    entity outer(inner: Pair[A = A], many: List[T = Colour])
+  end
+  sort WBox
+    entity wbox(value: Int64)
+    provides SortDomain[T = WBox] where
+      rule fill(wbox(value: ?v)) :- SortDomain[T = Int64].fill(?v)
+    end
+  end
+
+  rule anyBox(?b: Box) :- true
+```
+
+What each clause hands to the `fill` of a field, read off the clauses that the CLI prints
+(`query --mode functor`; the build of this tree, 2026-12-24):
+
+| clause | field | what it hands |
+|---|---|---|
+| the `fill` that the load makes for `Box` | `value: Int64` | the type `Int64` |
+| the `fill` that the load makes for `Pair[A]` | `a: A` | a part of the provider that the clause was handed |
+| | `b: Colour` | the type `Colour` |
+| the `fill` that the load makes for `Chain` | `c: Colour` | the type `Colour` |
+| | `rest: Chain` | the type `Chain` |
+| the `fill` that the load makes for `Outer[A]` | `inner: Pair[A]` | a provider built at load, over a part of the provider that the clause was handed |
+| | `many: List[Colour]` | the type `List[Colour]` |
+| the `fill` that `WBox` writes in its block | `value: Int64` | a provider of `Int64` built at load |
+| the typed column of `anyBox` | | a provider of `Box` built at load |
+
+The `check` of each sort hands what its `fill` hands (printed for `Box` and for `WBox`).
+
+`Box` and `WBox` differ in one thing: `WBox` writes its domain. So a clause written in a block
+gets its provider at load, and the same clause made by the load gets the type. Step 5 makes the
+second as the first is written.
+
+Counted over the standard library (`step4-made-clauses.txt`; a temporary test binary, removed
+after the run):
+
+| | `fill` | `check` |
+|---|---|---|
+| clauses that the load makes from constructors | 139 | 141 |
+| field goals that hand the field's type | 179 | 179 |
+| field goals that hand a part of the provider that the clause was handed | 9 | 9 |
+| field goals that hand a provider built at load | 3 | 3 |
+| field goals that hand the provider that the clause was handed, at the sort's own type | 3 | 3 |
+
+The 141 are the 139 and the two cases copied from the `fill` that `Bool` writes. So 179 of 194
+field goals hand a type. For each of them the search builds the provider from the type while the
+program runs, one level of the type at a time, and reads the table for the layout
+(`domain_evidence_of_type`).
+
+Two more places hand a type in place of a provider. They are read from the code, and not counted
+by a run:
+
+- A goal of a typed column for which no provider was passed and none was built: the search takes
+  the column's type. It goes with the goals of a typed column, in stage S4.
+- A call by name at a type that has no domain passes the type itself (the record of 2026-12-19:
+  "A call by name at a type with no domain still passes the type itself"). And a goal
+  `SortDomain[T = T]` written in a rule of a sort, at the sort's own parameter `T`, asks while
+  the program runs whether what the call passed has a domain (the goal `__has_domain`). No stage
+  of either ticket names these two. They are named here so that they are not lost, and they are
+  not asked now.
+
+## 10. Step 5 as measured, before it is built
+
+Measured 2026-12-24 on the tree with step 3 in it (`rustland/target/077-s4-anthill-q6`,
+optimized). No code is changed. The files are in `docs/measurements/077-s4/`:
+`step5-load-gen.py`, `step5-load-time.txt`, `step5-shapes.anthill`,
+`step5-typed-rule-in-block.anthill`, `step5-nested-goal-refused.txt`.
+
+### 10.1 The time of a load
+
+Two programs with the same 78 sorts. In `made` no sort writes a domain, so the load makes 139
+`fill` clauses with 190 field goals: about what it makes for the standard library (139 clauses,
+194 field goals). In `written` each sort writes the same `fill` in a `SortDomain` block. The
+control: four goals answer the same on both, and a fifth is refused the same on both.
+
+| | `made` | `written` | difference |
+|---|---|---|---|
+| the whole command `anthill load`, by the clock (30 runs: least, quartile, median) | 756, 766, 776 ms | 768, 789, 803 ms | 13 to 26 ms |
+| the typer (`type_check_sorts`; 30 runs) | 105.5, 108.4, 110.8 ms | 109.4, 111.8, 114.7 ms | 3.5 to 3.9 ms |
+| the typer, the lower half of 50 more runs | 112.5 to 118.3 ms | 115.7 to 124.3 ms | 3.2 to 6.0 ms |
+| reading the items of the program, and the scan of its names | 4.0 to 4.3 ms | 11.5 to 11.8 ms | 7.5 to 7.6 ms |
+| the phase that makes the domains (`derive_sort_domains`) | 1.9 to 2.2 ms | 1.0 to 1.2 ms | 0.9 to 1.0 ms faster |
+
+The machine was not quiet: one run in five was far slower than the others, so each number is
+taken from many runs made in turn, and two earlier runs of 15 and of 40 gave the typer -2.5 ms
+and +11.7 ms. The 7.5 ms are for the 295 more lines of text, which a load that writes the
+clauses itself does not read. What is left for step 5 as the plan has it is the typer's 3 to 6
+ms: about 1% of the load of the library with an empty program (550 to 570 ms for the whole
+command).
+
+Not measured: a block with conditions, which 15 of the library's 194 field goals need, and the
+time that the compiler takes to generate the rules itself, as it does today.
+
+### 10.2 A made clause beside a block's clause, as the typer leaves it
+
+`step5-shapes.anthill`: `MPair[A]` writes no domain, and `WPair[A]` writes the same domain in
+a block (`rule fill(wpair(a: ?a, b: ?b)) :- SortDomain[T = A].fill(?a), SortDomain[T =
+Colour].fill(?b)`). Printed by the CLI (`query --mode functor`):
+
+```text
+__fill(mpair(a: ?#2, b: ?#1)) :-
+    find_dictionary(SortDomain, SortDomain, mpair(a: ?#2, b: ?#1), out: ?#0),
+    apply_domain(__domain_sub(?#0, 0), ?#2),
+    apply_domain(Colour, ?#1)
+fill#SortDomain(wpair(a: ?#1, b: ?#0)) :-
+    find_dictionary(SortDomain, SortDomain, wpair(a: ?#1, b: ?#0), out: ?#2),
+    apply_domain(__domain_sub(?#2, 0), ?#1),
+    apply_domain(Dictionary(impl: Colour), ?#0)
+```
+
+The two differ in the last goal: the type `Colour`, and a provider of `Colour` built at load.
+At the field `a: A` both hand the same part of the provider that the clause was handed. The
+two clauses of a list (`MList[A]`, `WList[A]`) hand the same at both fields. The `check`
+clauses follow their `fill`. So the typer's pass over a block (`typing/block_members.rs`)
+writes what the load makes: its own text says so ("this pass writes the block's clause the same
+way").
+
+One thing follows for the plan. Section 3 and step 5 say that `__domain_sub` goes in step 5. It
+is not a second way beside a block's: both clauses use it for a part of the provider that the
+clause was handed. So step 5 does not remove it. 077 §6 lists it among what goes. When and how
+it goes is planned with step 6, and asked then.
+
+### 10.3 A wrong answer on today's build
+
+`step5-typed-rule-in-block.anthill`. Three sorts hold the same value, a pair over the sort's
+parameter and a list of colours. `MOuter[A]` writes no domain. `WOuter[A]` writes its domain in
+a `SortDomain` block, and fills the pair through a typed rule of the sort. `POuter[A]` writes
+the same body in the block of another spec, `Pick`:
+
+```anthill
+  sort WOuter[A]
+    entity wouter(inner: MPair[A = A], many: List[T = Colour])
+    rule anyInner(?x: MPair[A = A]) :- true
+    provides SortDomain[T = WOuter[A = A]] :- SortDomain[T = A] where
+      rule fill(wouter(inner: ?i, many: ?m)) :- anyInner(?i), SortDomain[T = List[T = Colour]].fill(?m)
+    end
+  end
+
+  rule anyMO(?x: MOuter[A = Bool]) :- true
+  rule anyWO(?x: WOuter[A = Bool]) :- true
+  rule pickB(?x) :- Pick[T = POuter[A = Bool]].pick(?x)
+```
+
+The file loads with no error.
+
+| goal | answers |
+|---|---|
+| `anyMO(mouter(inner: mpair(a: true, b: red), many: []))` | `true` |
+| `anyWO(wouter(inner: mpair(a: true, b: red), many: []))` | no solutions. **Wrong** |
+| `pickB(pouter(inner: mpair(a: true, b: red), many: []))` | `true` |
+| `anyMO(mouter(inner: ?i, many: []))` | 4 answers |
+| `anyWO(wouter(inner: ?i, many: []))` | no solutions, "search truncated at --max-depth". **Wrong** |
+| `pickB(pouter(inner: ?i, many: []))` | the same 4 answers |
+| `WOuter[A = Bool].anyInner(?i)` | the same 4 answers |
+
+So `anyInner` answers when it is called by name, and when another spec's block calls it. It
+answers nothing when the `SortDomain` block of its own sort calls it. The build made before
+stage S4 answers the same, so this stage did not bring it.
+
+**The cause** is read from the code, and not measured by a run. A goal at `fill` reaches a
+block through `resolve.rs` `fill_goal`. Its arm for a written domain hands the whole provider
+of `WOuter[Bool]` to every `SortDomain` read of the clause. The read of this clause is the one
+that `anyInner` needs, at `A`: it must get the part of that provider held for `A`. The block of
+another spec is reached through `apply_member`, which hands each read what the load laid out
+for it (`typing::route_member_reads`). 077 §6 lists this arm among what goes, and step 5
+removes it. The file is the test of that part of step 5: it fails when the step is backed out.
+
+No ticket is asked for it: the repair is inside step 5.
+
+### 10.4 What a program cannot write today
+
+`step5-nested-goal-refused.txt`, each program with its refusal word for word.
+
+| what the program writes, in `sort W[A]` with the field `inner: MPair[A]` | the load |
+|---|---|
+| in the block: `rule fill(w1(inner: ?i)) :- SortDomain[T = MPair[A = A]].fill(?i)` | refused: "a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read" |
+| the block's condition at that type: `:- SortDomain[T = MPair[A = A]]` | refused: "is not `SortDomain` at one of `W2`'s parameters" |
+| in a rule of the sort: `SortDomain[T = MPair[A = A]].check(?x)` | refused, as the first |
+| in a rule of the sort: `SortDomain[T = MPair[A = A]].fill(?x)` | refused, as the first |
+| the control: a block with `SortDomain[T = A].fill(?a)` and `SortDomain[T = List[T = Colour]].fill(?m)` | loads |
+
+So a `fill` or a `check` goal is read at a parameter of its sort and at a type with no
+parameter, and at no other type. The one way left to fill such a field in a block is a typed
+rule of the sort, and that is the program of 10.3.
+
+Section 2.1 and question 2 say that a domain written as a provision, "parameterised included",
+is built since stage S2. That holds for a field at a parameter and for a field at a type with
+no parameter. It does not hold for a field at a type over a parameter.
+
+### 10.5 What follows for step 5
+
+Question 8 (section 6) keeps step 5 as the plan has it; its second way is withdrawn
+(2026-12-24). Parts of step 5 in the build, read from the code:
+
+1. **A goal at `fill` or `check` is answered as a goal at any spec's rule member is.** `fill`
+   and `check` are filed in the table of rule members for every sort whose domain runs clauses,
+   and the search hands each read of a clause what the load laid out for it. `fill_goal` and its
+   two arms go. The test is the program of 10.3.
+2. **A made clause hands a provider built at load at each field whose type has no parameter.**
+   After it, no clause that the load makes hands a type, and the count of 9.3 (179 of 194) is 0.
+3. **The three questions that the search asks of the second map** (9.1, row 2: the order of the
+   clauses, the size of a round, the clause's own read) are answered from the table of rule
+   members and the clauses. `fill_relations` goes, and `own_fill_kind` reads the table of rule
+   members.
+
+Points 1 and 2 are built (section 11). Point 3 is moved to step 6 (11.2). The load is not
+slower (11.7).
+
+## 11. Step 5 as built
+
+Built 2026-12-24 and 2026-12-25, after the answers to questions 8 and 9. This section is
+measured on the build that has the step, unless a sentence says otherwise. "Before the step" is
+the build with step 3 in it. The files are in `docs/measurements/077-s4/step5-built/`: twelve
+programs, `run.sh` with `before.txt` and `after.txt` (the answers of the two builds),
+`made-clauses.txt`, `load-time.py` with `load-time.txt`.
+
+### 11.1 What is built
+
+| part | what it does | where |
+|---|---|---|
+| 1. The rule of question 9 | In the `where` block of a provision, a `SortDomain` goal may be written at a type that has a type parameter of the sort inside: `SortDomain[MPair[E]].fill(?i)`. The provision must have the condition `SortDomain[E]`. The provider of `MPair[E]` is put together in the clause, from the provider that the condition gives for `E` | `kb/typing/block_members.rs` |
+| 2. One way from a goal to its rules | A goal at `fill` or `check` of `SortDomain` finds its rules as a goal at a rule of any other spec does. `fill` and `check` of every sort that has rules for them are kept in the table of rule members. Each clause is handed what the load laid out for it. The search's own way for `SortDomain` is removed | `kb/mod.rs`, `kb/typing/block_members.rs`, `kb/resolve.rs` |
+| 3. The compiler writes what a program could write | For a sort that writes no `SortDomain`, the compiler makes one `fill` rule for each constructor. Its body has one goal for each field: `SortDomain[F].fill(?v)`, at the field's type `F`. The typer then reads these rules as it reads the rules of a `where` block. The code that built them in another form, apart from the typer, is removed | `kb/fill_derive.rs` |
+| 4. One way to make `check` | The `check` rules of such a sort are copies of its `fill` rules, as they are for a sort that writes its `fill`. The code that made them from the constructors a second time is removed | `kb/fill_derive.rs` |
+
+The example of question 8. For
+
+```anthill
+sort MPair[E]
+  entity mpair(first: E, second: Colour)
+end
+```
+
+the compiler adds what this part says:
+
+```anthill
+provides SortDomain[MPair[E]] :- SortDomain[E] where
+  rule fill(mpair(?x, ?y)) :- SortDomain[E].fill(?x), SortDomain[Colour].fill(?y)
+end
+```
+
+### 11.2 Not built in step 5
+
+| what | why | where it goes |
+|---|---|---|
+| The second map of the table of domains (`fill_relations`) and the typer's `own_fill_kind`. Section 4 and 10.5 (point 3) said that step 5 removes them | Both answer one question: is this rule one of a domain's own, and did the compiler make it. Step 5 keeps the table of domains, so the question is still answered from it. A program that is loaded with no standard library has domains too, for a sort whose constructors have no field, and there is no `SortDomain` there to keep the rules under | step 6, with the table |
+| The search still knows which `fill` rules the compiler made. It treats them in its own way in two things: the order of the clauses, and what counts for the size of a value | It keeps every answer of a sort that writes no `SortDomain` where it was. It is question 10 | step 6: question 10 is answered, way 1, by the rule that proposal 076 decided |
+| `__domain_sub` | 10.2: a clause of a block uses it too | step 6 |
+| The goal of question 9 in a rule that is not in a `where` block | Step 5 does not need it: what the compiler adds is always a `where` block. Question 9 decided its rule too ("or by a requirement that the rule writes"). The load refuses the goal and says where such a goal is read | 11.8 |
+
+### 11.3 No rule that the compiler makes hands a type
+
+The count of 9.3 again, over the standard library (`made-clauses.txt`; a temporary test binary,
+removed after the run):
+
+| what a field goal is handed | before the step | with the step |
+|---|---|---|
+| the field's type | 179 | 0 |
+| a provider that is built once, when the program is loaded | 0 | 179 |
+| a provider put together in the clause, over a part of the provider that the clause was handed | 3 | 3 |
+| a part of the provider that the clause was handed | 9 | 9 |
+| the provider that the clause was handed, at the sort's own type | 3 | 3 |
+
+The numbers are of the `fill` rules, 139 of them. The `check` rules, 141, have the same numbers.
+So for these rules the search builds no provider from a type while the program runs. The two
+other places that hand a type (the end of 9.3) are not changed.
+
+### 11.4 The answers
+
+**No answer of a sort that writes no `SortDomain` moves.**
+
+- The 213 queries of step 3 (`run-step3.sh`). One line differs: the text of the goals that are
+  left over in the one answer of `chkList(?l)` that is not decided.
+- `made.anthill`, seven goals over five sorts: one with no parameter, one that holds itself, one
+  with a parameter, one that holds itself over its parameter, one whose field is a pair over its
+  parameter.
+- `fields-over-a-parameter.anthill`, eleven goals over eight sorts: a field that is a tuple over
+  the parameter, a function over it, a function with an effect over it, a list of tuples, and
+  two sorts that hold each other.
+- `function-with-effect.anthill` and `no-standard-library.anthill`.
+
+**What moves**, each in a program that writes its `SortDomain`:
+
+| program | what it writes | before the step | with the step |
+|---|---|---|---|
+| `typed-rule-in-block` (the program of 10.3) | the `fill` rule of a `where` block calls a typed rule of its sort, `anyInner(?i)` | loads. `writtenInner(?i)` and `isWO(?n)` have no answer: wrong | `writtenInner(?i)` gives the four pairs, and `isWO(?n)` gives 1 and 3 |
+| `line-with-condition` | `rule fill(lbox(?v)) :- anyE(?v)` in the sort, and the line `provides SortDomain[LBox[E]] :- SortDomain[E]` | loads. `anyLB(?x)` gives one answer that is not decided | `anyLB(?x)` gives `lbox(v: red)` and `lbox(v: green)` |
+| `block-with-check` | a `where` block that writes `fill` and `check`, each over `anyE` | loads. `anyWB(?x)` has no answer | `anyWB(?x)` gives the two boxes |
+| `line-no-condition` | the line of `line-with-condition` with the condition left out | loads. The answers are not decided | refused at load, once: "expected a condition `SortDomain[T = E]` on `LBox`'s provision of `SortDomain` … write `:- SortDomain[T = E]` on the provision" |
+| `block-no-condition` | the block with the condition left out | loads. No answer | refused at load, once, in the same words |
+| `unwritten-parameter` | a goal at `Duo[A = Bool]`, where `Duo` has a second parameter that the type does not write | refused at load | loads (11.5, finding 1) |
+
+The first three are one fault, the cause of 10.3: a clause of a written `SortDomain` was handed
+the provider of its own sort where it needed the provider of the sort's parameter. The two
+programs with the condition left out could never answer: `anyE` needs the `SortDomain` of `E`,
+and the provision does not ask for it. They now get the refusal that the block of any other
+spec gets.
+
+### 11.5 Findings
+
+**Finding 1. A goal at a type that leaves a parameter unwritten.** `unwritten-parameter.anthill`:
+
+```anthill
+sort Duo
+  sort A = ?
+  sort B = ?
+  entity duo(first: A, second: B)
+end
+
+sort Holder
+  entity holder(d: Duo[A = Bool])
+end
+```
+
+The compiler's `fill` rule for `Holder` has the goal `SortDomain[Duo[A = Bool]].fill(?d)`.
+Before the step a program could not write that goal: it was refused as "a sort's type bracket …
+is not read". No decision stands behind that refusal. It is a limit of the build, of the kind
+that question 9 found. With the step the goal is read, in the compiler's rule and in a
+program's. It answers what the field answered before (kernel-language §5.3: "A condition at a
+type nothing fixes holds for a bound value, at some type, and binds nothing"): `duo(true, 3)` is
+a value of it, `duo(3, 3)` is not, and a variable with no value gets `duo(first: true, …)` and
+`duo(first: false, …)`, each not decided in its second field.
+
+The same reading covers a type written with no type argument at all, where every parameter is
+unwritten: `SortDomain[List].check(?v)` holds of a list of any elements, and
+`SortDomain[List].fill(?l)` gives the empty list and then lists whose elements are not decided.
+Before the step the load refused these goals too. The review of the step found that they load
+now, and a test holds their answers. One difference is left, and is not decided: a FIELD of such
+a type (`entity bad(l: List)`) still gives its sort no domain ("names a parameterised sort with
+no type arguments", from WI-743), so the compiler writes no such goal.
+
+**Finding 2. A field that holds a function with an effect.** `function-with-effect.anthill`:
+
+```anthill
+sort MBox
+  entity mbox(f: () -> String @ {Clock})
+end
+```
+
+The compiler's rule is `rule fill(mbox(?f)) :- SortDomain[() -> String @ {Clock}].fill(?f)`. A
+rule body may hand no function that performs an effect to a relation (kernel-language §5: "A
+function a rule hands over is held to its own row"; `docs/design/068-implementation.md` records
+it as decided with the user on 2026-10-23). A program that writes this goal is refused by that
+check, before the step and with it (`function-with-effect-by-hand.anthill`): "expected a
+function that performs no effect, got a function handed to `anthill.reflect.SortDomain.fill`,
+which performs `Clock`". Before the step the compiler's rule did not pass that check, because
+it was not made as a goal of a relation. With the step it is one, and the check is not asked of
+a rule that the compiler makes. So for this one kind of field the compiler writes a rule that a
+program may not write. `anyMBox(?b)` answers as before. Whether a program may write the goal is
+not decided: it is a question for the user, not asked yet.
+
+**Finding 3. A program loaded with no standard library.** `SortDomain` is not declared there, so
+the compiler cannot write a goal of it. A sort with a field has no domain there now. Before the
+step it had rules that no goal reached. `no-standard-library.anthill` answers the same on both
+builds.
+
+**Finding 4. The same `fill` rules give other values when a program writes them.**
+`order-of-values.anthill` has a tree that writes no `SortDomain`, `MTree`, and a tree that
+writes the rules that the compiler adds, `WTree`. `anyMT(?x)` gives every tree, in the order of
+its size. `anyWT(?x)` gives trees whose left branch is a leaf, each one node larger than the
+one before, until the search reaches its limit of depth, at about the hundredth answer. Both
+builds answer so. It is question 10.
+
+**Finding 5, from part 1.** A `fill` rule of a block whose head writes a type with the parameter
+(`rule fill(?x: Typed[E]) :- …`) lost the `check` that the compiler copies from it. Repaired
+with part 1.
+
+**Finding 6, from the review. A load that is made without the typer.** The Rust library can load
+a program and stop before the typer (`LoadOptions { run_typer: false }`); the tests use it, the
+command line and `anthill-todo` do not. The rules that the compiler writes in part 3 run only
+after the typer has read them. In such a load they are not read. The first build of the step
+then gave a typed variable at a sort with a field no value, and said nothing: the query
+`open(?b: Box)` over `entity box(c: Colour, n: Bool)` answered with no solutions. Repaired: the
+search now records an error that names the sort, and the answer is not a definite "no". A sort
+whose constructors have no field answers there as before.
+
+### 11.6 The tests, and what each back-out fails
+
+Two new files, `wi_v69ps_s4_goal_over_parameter_test.rs` (part 1, twelve tests) and
+`wi_v69ps_s4_one_table_test.rs` (parts 2 to 4, twelve tests, two of them added after the
+review). Each back-out is one change of the code taken out, in one build, and run over the tests
+of the three files of stage S4: 37 of them, and 39 with the two that the review added.
+
+| back-out | tests that fail |
+|---|---|
+| [O] part 1: the goal at a type that has a parameter inside is not read | 8 of part 1: the load is refused |
+| [G] part 1: a part of the type with no variable gets no provider | 8 of part 1 |
+| [K] part 1: every parameter is given the first condition | 3 of part 1 |
+| [S] part 1: the place of a condition is counted from the wrong start | 1 of part 1 |
+| [C] part 1: the copy of a `fill` rule loses its type parameter | 8 of part 1 |
+| [H] part 1: the refusal names no variable | 4 of part 1 |
+| [W] part 2: a clause is handed the provider of its own sort where it needs the parameter's | 4: the three tests over a typed rule that a block or a line calls, and the test of a `check` that the block writes |
+| [J] part 2: the copies are refused too | 1: three refusals for one fault |
+| [P] part 3: a goal of the compiler's rule is handed the type | 1: the test that reads what each rule hands. Every answer stays, so only that test sees it |
+| [U] part 3: a type that leaves a parameter unwritten is not read | 2: the load is refused, in the test of `Duo[A = Bool]` and in the test of `SortDomain[List]` |
+| [E] part 3: the compiler's rule is asked the check of finding 2 | 1: the load is refused |
+| [D] part 3: a sort with a field is given a domain where `SortDomain` is not declared | 1: the load stops |
+| [X] part 4: the `check` is not copied from the `fill` | 36 of 37: the load of the standard library stops |
+| [Y] part 4: the `check` lacks the copy of the second `fill` rule | 6: each tests a value of a sort that writes no `SortDomain` |
+| [N] the review: the search does not say that a rule was not read by the typer | 1: the test of finding 6. Both queries have no answer and no error |
+
+The first six were measured over the twelve tests of part 1 alone (2026-12-24), the next eight
+over all 37, and [N] and [U] again over all 39 (2026-12-25).
+
+### 11.7 Time
+
+`load-time.txt`: 30 runs of each build in turn, on an empty program and on the two programs of
+10.1.
+
+| | before the step | with the step |
+|---|---|---|
+| the typer in the load of the standard library, least of 30 runs, three samples | 256.3, 257.5, 254.3 ms | 257.5, 254.3, 251.3 ms |
+| the same, the quartile | 273.2, 272.9, 273.6 ms | 273.2, 273.9, 272.1 ms |
+| the typer in the load of `made` (78 sorts that write no `SortDomain`), least and quartile | 108.4, 118.0 ms | 108.6, 119.3 ms |
+
+So the step costs nothing that the measurement can see. Question 8 named 3 to 6 ms, about 1%.
+That number compared a block that a program writes with the rules that the compiler makes. A
+block that a program writes also costs what the compiler's rules do not: its text is read, and
+its provision and its rule heads are checked as written ones.
+
+The time of a query was not measured. By the count of 11.3, a query builds fewer providers
+with the step than before it.
+
+### 11.8 The refusals of a written `SortDomain` goal that are left
+
+Question 9 promised the list: for each refusal, a decision of the user stands behind it, or it
+goes. Measured on the build with the step.
+
+| what the program writes | the load | what stands behind it |
+|---|---|---|
+| in a `where` block, a goal at a type that has the parameter inside, with the condition written | loads | built in step 5 (question 9) |
+| a goal at a type that leaves a parameter unwritten, `SortDomain[Duo[A = Bool]]` | loads | built in step 5 (finding 1) |
+| the goal at a type that has the parameter inside, in a rule of the sort that is not in a `where` block | refused | nothing. Question 9 allows it where the rule writes the requirement. Not built |
+| a goal at a type that holds a variable which is no type parameter, `SortDomain[List[?t]]` | refused | the user's answer of 2026-12-10 |
+| a goal at a type with no type argument, `SortDomain[List]` | loads | came with step 5 (finding 1). A FIELD of that type still gives its sort no domain (WI-743): not decided |
+| a goal that hands a function with an effect (finding 2) | refused | the decision of 2026-10-23 for any relation. For a `SortDomain` goal, nothing |
+| a condition of a `SortDomain` block at a type that is no parameter, `:- SortDomain[MPair[E]]` | refused | nothing. It does not go with step 6, as this row said first: it goes with stage S4 of the build of the rewrite (12.3) |
+| a second `SortDomain` for one sort | refused | the user, 2026-12-16: "One domain per sort" (this row said 2026-12-19 first). For a clause that a later load writes, see 13.4, finding 4 |
+| a rule in a `SortDomain` block that is no rule of `SortDomain` | refused | decided 2026-12-19 |
+
+### 11.9 The checks on the step as it stands
+
+All of 2026-12-25.
+
+| check | result |
+|---|---|
+| the tests of `anthill-core` that are kept in one binary, optimized, before the review | 11 050 passed, 0 failed, 7 ignored |
+| the full run of every crate, before the two repairs of the review | 13 835 passed, 0 failed, 26 ignored, 36 binaries |
+| the review (`/code-review high`) | two findings, both repaired: findings 1 and 6 of 11.5, each with a test and a back-out (11.6) |
+| the 39 tests of the three files of stage S4, after the repairs | pass |
+| the full run of every crate, after the repairs | 13 837 passed, 0 failed, 26 ignored, 36 binaries |
+| the generated families (`scripts/families.sh`), after the repairs | pass: seven families, 8 465 programs; no verdict file changed |
+| the two other ways to load (`ANTHILL_TEST_FRESH_LOAD=1`, `ANTHILL_TEST_TWO_STEP_LOAD=1`), after the repairs, over the 301 tests of the domains (the files `wi_v69ps_`, `wi743`, `wi_5tk6b`, `wi_dapcn_s35d`, `wi_yr3n7`, `wi_yfd7f`, `wi_rah0z`) | 301 passed, 0 failed, under each |
+| the programs of `step5-built/` and the program of question 10, on the build of the tree after the repairs | every answer as recorded in `after.txt` and `question-10.txt` |
+| the Scala port | not run: step 5 changes no text of the standard library |
+
+Not committed by itself: step 5 is committed with step 6 (13.7).
+
+### 11.10 Left for stage S5 (the text)
+
+- kernel-language §5.4: the sentence that question 9 corrects, shown before it is applied.
+- kernel-language §5.3, where it says how the compiler makes a sort's `fill` and `check`: one
+  `fill` rule for each constructor, written as a program would write it, and `check` copied
+  from it.
+- kernel-language §8.7, the `where` block: a `SortDomain` block whose rule calls a typed rule of
+  its sort needs the condition, and the refusal where it is left out.
+
+## 12. Step 6 as planned, before it is built
+
+Read 2026-12-25 from the code of the tree with step 5 in it. Two programs are measured on that
+build (12.2). No code is changed yet. The files are in `docs/measurements/077-s4/step6/`.
+
+### 12.1 What the table of domains holds, and where each thing is read from afterwards
+
+The table has one entry for each sort that has a domain. 68 functions read it (counted with a
+script, by the names of the table, of its fields and of its kinds). The entry has nine fields.
+
+| field of an entry | what it says | where it is read from when the table is gone |
+|---|---|---|
+| `fill`, `check`, `check_cases` | the relations whose rules answer `fill` and `check` | the table of rule members, where step 5 put them. The rules that a `check` waits in front of get one fixed name there |
+| `kind`: made by the compiler, or written by the program | who wrote the rules | the same table: it says for each rule member where it is written (in a `where` block, in the sort's own body, or made by the compiler) |
+| `kind`: a function type, an effect, a sort checked only at load | the three domains that no rule answers. The search answers a goal at one of them by itself | the same table: it says for these three that the search answers. So one lookup says who answers `fill` at a sort, and a sort cannot have both rules and such a kind |
+| `params` | the sort's type parameters | the load's record of a sort's parameters, which is kept apart from the table already |
+| `conditions`, `sub_offset` | the layout of the sort's provider: which parameter's provider it holds, and where | the sort's provision of `SortDomain`: the one a program writes, or the one made where a goal needs it. The typer lays out the provider of every spec from its provision; `SortDomain` is laid out by the same code. The check that the table and the typer agree is deleted with the table (`kb/sort_domain_derive.rs`) |
+| `own_type` | the sort at its own parameters, `List[T]` | built from the sort's parameters where it is needed |
+| `fielded` | whether a `fill` goal needs rounds by size | not kept. Question 10: every `fill` is treated alike |
+
+The second map of the table (`fill_relations`, from a relation back to its sort) becomes the
+way back from a relation to its rule member, for every spec.
+
+### 12.2 What question 10 changes in the search
+
+The search asks "is this a `fill` that the compiler made" in three places. With way 1 it asks
+"is this the `fill` of a sort" in each.
+
+| place | today | with way 1 |
+|---|---|---|
+| what counts for the size of a value | a rule that the compiler made, whose head is a constructor with fields | a rule of any sort's `fill`, whose head is a constructor with fields (proposal 076, open question 12) |
+| the order in which the rules are tried | the compiler's `fill` rules: in the order written. Every other relation: the rules with no body first, then the others (kernel-language §8.3) | the rules of any sort's `fill`: in the order written |
+| the rule's own read of its provider | a rule that the compiler made does not run the read when the provider was handed to it | the same for a rule that a program writes in a `where` block (12.4, to be measured when it is built) |
+
+The second row follows from the answer to question 10. Way 1 says that `anyWTree(?t)` answers
+as `anyMTree(?t)` does, and that no answer of a sort that writes no `SortDomain` moves. Both
+hold only if a program's `fill` rules are tried as the compiler's are. The sentence of
+kernel-language §8.3 that says this of "a sort's derived domain" is corrected in stage S5, and
+is shown first.
+
+Measured on the build with step 5 (`rule-order.anthill`): for a sort that does not hold itself,
+the compiler's `fill`, a program's copy of the same rules and an ordinary relation with the
+same two clauses give the same values in the same order (`mnone`, `mdot(c: red)`, `mdot(c:
+green)`). The order of the rules shows only inside one size, in a sort that holds such a sort
+twice. It is measured with the tests of the part.
+
+### 12.3 What does not go in step 6
+
+| what | why it stays | until |
+|---|---|---|
+| The typer's own form of "the provider of the k-th condition of this block" (`__domain_sub`) | 10.2 said that when and how it goes is planned with step 6. Read again: since step 5 no code makes it apart from the typer. It is the form in which the typer writes a call through a condition of a `where` block, for a block of any spec. 077 §6 lists it as "a call through the condition" that was made by hand; that hand-made use is gone. So nothing is left to remove, and no program sees it | it stays |
+| The refusal of a condition of a `SortDomain` block that is not `SortDomain` at a parameter of the sort (11.8) | Question 9 and 11.8 said that it is planned to go with step 6. Checked: it cannot. One place still builds a provider from a type while the program runs (the end of 9.3), and it can fill a condition only when the condition is the `SortDomain` of a parameter | stage S4 of the build of the rewrite, which removes that place |
+| Question 9's goal in a rule that is not in a `where` block | not a part of the table. Its rule is decided (question 9). It is built with the rewrite, where a rule's written requirements are read | the build of the rewrite |
+| A sort's domain where no standard library is loaded | `SortDomain` is not declared there, so there is no spec to keep the rules under. Measured: nothing reaches such rules today (`anyC(?x)` over two colours is left not decided there). The compiler then makes no rules there, and says why | it goes with the table |
+
+### 12.4 The parts, in the order built
+
+1. The way back from a relation to its rule member, for every spec. `fill_relations` is
+   deleted. No answer moves.
+2. Question 10, way 1: the three places of 12.2. The order of the values of a program's own
+   `fill` moves, for a sort that holds itself.
+3. The relations are read from the table of rule members. No answer moves.
+4. The three domains that no rule answers are kept in the table of rule members.
+   `SortDomainKind` is deleted. No answer moves.
+5. The layout is read from the provision. `SortDomainEntry`, `sort_domains` and
+   `kb/sort_domain_derive.rs` are deleted. No answer moves.
+
+Each part has tests that run goals, and each test names what fails when the part is backed out,
+as measured. After part 5: the full run of every crate, the generated families, the two other
+ways to load, and `/code-review`.
+
+## 13. Step 6 as built
+
+Built 2026-12-25, after the answers to questions 2 and 10. This section is measured on the build
+that has the step, unless a sentence says otherwise. "Before the step" is the build with step 5
+in it. "The committed tree" is `0b3f8a076`, which has no step of stage S4. The files are in
+`docs/measurements/077-s4/step6/`: the three programs of question 10; seven programs of parts 3
+to 5, with `run-parts-3-5.sh`, `parts-3-5-before.txt` and `parts-3-5-after.txt`; and the folder
+`probes/`, seven test files of 46 programs that no test of the suite held, with what the committed
+tree and this build answer to each (`answers-committed-0b3f8a076.txt` and `answers-step6.txt`
+for the first five files, `answers-params-committed-0b3f8a076.txt` and `answers-params-step6.txt`
+for the sixth, and for the seventh `answers-redecl-committed-0b3f8a076.txt`,
+`answers-redecl-step6-before-the-review.txt` and `answers-redecl-step6.txt`). The files of the
+time are named in 13.6, and `value-in-a-field-type.anthill` is the program of finding 11.
+
+### 13.1 What is built
+
+| part | what it does | where |
+|---|---|---|
+| 1. The way back from a relation to its rule member | For a relation that holds the rules of a rule member, the KB says which member it is, of which spec, at which sort. It is kept for every spec. The second map of the table of domains (`fill_relations`) is deleted | `kb/mod.rs` |
+| 2. Question 10, way 1 | The search asked "is this a `fill` that the compiler made" in four places. It asks "is this the `fill` of a sort" in each (13.3) | `kb/resolve.rs`, `kb/mod.rs` |
+| 3. The relations | A goal at `fill` or `check` of a sort finds its rules in the table of rule members, and nowhere else. A sort's `check` has one rule that waits until its argument has a value, and the rules that then test the value. The second group is kept in the same table, under one fixed name that no program can write (13.4, finding 3) | `kb/mod.rs`, `kb/resolve.rs`, `kb/typing/` |
+| 4. Who answers | Where rules answer, the table of rule members says who wrote them. For a sort that writes no `SortDomain`, one record says that the compiler made its provision: the sort at its own parameters, and whether rules answer or the search answers by itself (a function type, an effect, a sort that is checked only at load). `SortDomainKind` is deleted | `kb/mod.rs`, `kb/fill_derive.rs` |
+| 5. The layout of a provider | Where a sort's provider holds the provider of each parameter is computed when it is asked, from the sort's declaration and its provision. No copy is kept. `SortDomainEntry`, the table `sort_domains` and the file `kb/sort_domain_derive.rs` are deleted | `kb/fill_derive.rs`, `kb/load.rs`, `kb/typing/` |
+
+### 13.2 Where the build differs from the plan of section 12
+
+| section 12 said | built | why |
+|---|---|---|
+| 12.1: the three domains that no rule answers are kept in the table of rule members | They are kept in the record of part 4 | A rule member is a relation with rules, and these three have none. The record is written in one place, which refuses a sort that has rules in the table. So one lookup still says who answers, and a sort cannot have both |
+| 12.1: the sort at its own parameters (`own_type`) is built where it is needed | It is kept in the record of part 4 | One reader of it, in the typer, only reads the KB and cannot build a term there |
+| 12.1: the parameters are read from "the load's record of a sort's parameters" | They are read from the sort's declaration | 12.1 named the wrong record. That one is written only while a domain is made, and is taken away where the sort gets none. The declaration has the parameters of every sort |
+| 12.1: the check that the table and the typer agree is deleted with the table | The check stays. Its file is deleted; the check is in `kb/fill_derive.rs` | 12.1 was wrong about what it checks. It never compared a copy with its source. A domain's rules read the provider of a parameter at a fixed place of the sort's provider, and the typer decides where that place is. The check refuses a later load that makes the two differ (13.4, finding 4). Without it such a load is accepted, and a rule reads a place that the provider does not have |
+| 12.1 did not say where the places of the conditions start | They start where the typer puts them, for every sort | The table said 0 for a sort whose provision has no condition. That was the cause of the crash of 13.4, finding 1 |
+| 12.2: three places in the search | four | The fourth was a field of the table (`fielded`): whether a `fill` goal is run in rounds, one size of value after another. It is read from the rules now: a `fill` that has a rule with a body is run in rounds |
+
+### 13.3 The answers
+
+**What moves is the order of the values of a `fill` that a program writes** (question 10, way 1).
+In `every-fill-alike.anthill`, each sort whose name starts with `W` writes the rules that the
+compiler adds for the sort beside it whose name starts with `M`.
+
+| goal | before the step | with the step |
+|---|---|---|
+| `anyWTree(?t)`: a tree that holds two trees | The fourth tree is `wnode(wleaf, wnode(wleaf, wnode(wleaf, wleaf)))`. The left branch never leaves `wleaf` | The fourth tree is `wnode(wnode(wleaf, wleaf), wleaf)`. Every tree comes, in the order of its size, as `anyMTree(?t)` gives them |
+| `anyLTree(?t)`: the same rules, written as the sort's own rule `fill` with a `provides` line | as `anyWTree(?t)` | as `anyMTree(?t)` |
+| `anyWTwo(?t)`: a pair of two shapes. The second value | `wtwo(wnone, wdot(red))` | `wtwo(wdot(red), wnone)`, as `anyMTwo(?t)` gives it. Inside one size, the rules are tried in the order written |
+| `anyBTree(?t)`: its rules give the value in their body, `rule fill(?t) :- ?t <=> bnode(?x, ?y), …` | the order of its rules | The same. Such a rule counts nothing for the size (proposal 076, open question 12: "it is documented, not detected") |
+
+What it costs, in steps of the search: the first 40 trees take 836 steps, for `MTree` and for
+`WTree`. `WTree`'s took 282 before, in the order of its rules. A `fill` that has only facts costs
+what it cost: `anyWColour(?c)` takes 12 steps, as `anyColour(?c)` does.
+
+One test of an earlier stage held the old order, for a list that a program writes, and is
+corrected: `a_conditional_blocks_recursion_reads_its_own_dictionary` in
+`wi_v69ps_provision_rule_members_test.rs`. Both lists of one colour come before a list of two
+now.
+
+**One more answer moves, and it is an older bug** (13.4, finding 7). A program has a spec of its
+own that is named `SortDomain`, and a sort has a `where` block for that spec. A typed column at
+the sort gives all the sort's values now. On the committed tree it gave the values of the block.
+
+**What does not move.** Parts 1, 3, 4 and 5 move no other answer of a program that loads. The
+evidence is the 524 tests of the domains, which pass (13.5), and the 46 programs of `probes/`.
+Each of the 46 answers on this build what it answers on the committed tree, but for these lines:
+
+| the lines that differ | why |
+|---|---|
+| the refusal of 13.2's check says "its `fill` reads 1", where it said "its derived `fill` reads 1" (four programs) | the words of the message |
+| three programs with no standard library: the load records why a sort has no domain there | finding 5, and the first line of finding 6. The answers are the same |
+| `anyBox(?b)` gives both boxes, where it gave one | finding 7 |
+| the same, in the KB that a refused load leaves | finding 8 |
+| a goal at `SortDomain[Pair[A = Colour]]` loads, after a later load declared `Pair` again | step 5 moved it (finding 9) |
+| `Box` of the seventh file has no domain, and says why, where it had one | finding 7: the block of the program's own spec is no domain of the sort. The answers are the same (finding 10) |
+
+The programs of the earlier steps were run again on this build. The queries of step 3
+(`run-step3.sh`, 515 lines) print what the build with step 5 prints. The programs of step 5
+(`step5-built/run.sh`, 235 lines) differ from `step5-built/after.txt` in 8 lines, all in
+`order-of-values.anthill`: `anyWT(?x)` and `anyBT(?x)` give their trees in the order of size
+now, as `anyMT(?x)` does. Both sorts write their `fill`, so this is question 10 again.
+
+### 13.4 Findings
+
+**Finding 1. A crash that is older than stage S4.** `named-requirement.anthill`:
+
+```anthill
+sort Keyed
+  requires O: WeakOrd[Colour]
+  entity keyed(v: Colour)
+end
+
+rule anyKeyed(?k: Keyed) :- true
+```
+
+`Keyed` has one type parameter, `O`. It comes from the name of the requirement. No field has the
+type `O`, so the provision of `SortDomain` that the compiler makes for `Keyed` has no condition.
+The load of this program stopped: "index out of bounds: the len is 0 but the index is 0". So it
+did before the step, and on the committed tree. The table said that the places of the conditions
+start at 0 in such a provider, and the code that builds the provider then made no place for the
+requirement.
+
+With the step the program loads. `anyKeyed(?k)` gives `keyed(v: red)` and `keyed(v: green)`. So
+do a column at `Keyed[O = ByName]` and the goal `SortDomain[Keyed[O = ByName]].fill(?k)`, where
+`ByName` is a provider that the file writes. `SortDomain[Keyed[O = ByName]].check(?v)` holds of
+`keyed(red)` and does not hold of `7`.
+
+**Finding 2. Measured, and not asked: a column and a goal at `Keyed`, with `O` not written.**
+`rule anyKeyed(?k: Keyed) :- true` loads now, and gives both values
+(`named-requirement-column.anthill`). `rule keyedGoal(?k) :- SortDomain[Keyed].fill(?k)` is
+refused at load, before the step and with it (`named-requirement-goal.anthill`): "the carrier's
+type does not write named slot `O` of `s6g.Keyed` … Write `O` in that `s6g.Keyed[…]`". Whether
+the column and the goal should agree is not decided.
+
+**Finding 3. The name under which the rules behind a `check` are kept.** As first built, part 3
+kept them under the name `SortDomain.__checkCase`. A probe found that a program could then write
+the goal `anthill.reflect.SortDomain.__checkCase(?x)` in a rule body, and it loaded. Before the
+step the load refused it: "names nothing … this goal can NEVER match". The name has a `#` in it
+now, and no identifier has one. The three probe programs (`cases-name-*.anthill`) are refused
+with the step in the words of the build before it.
+
+**Finding 4. A later load that writes a second clause of `SortDomain` for a sort.** The Rust
+library can load a program in several loads. `probes/later_clause.rs.txt` loads a sort `Box` in
+one load, with the rule `anyBox(?b: Box[Colour])`, and a second clause of `SortDomain` for `Box`
+in a later load.
+
+| `Box` in the first load | the clause of the later load | the committed tree | with the step |
+|---|---|---|---|
+| writes `SortDomain[Box[T]] :- SortDomain[T]` | the same clause again | loads | loads |
+| writes `SortDomain[Box[T]] :- SortDomain[T]` | `SortDomain[Box[T]]`, with no condition | refused | refused |
+| writes `SortDomain[Box[T]]`, with no condition | `SortDomain[Box[T]] :- SortDomain[T]` | loads | loads |
+| writes no `SortDomain` | `SortDomain[Box[T]] :- SortDomain[T]` | loads | loads |
+| writes no `SortDomain` | `SortDomain[Box[T]]`, with no condition | refused | refused |
+
+The two refusals are the check of 13.2. The rules of `Box` read the provider of `T` at one place
+of `Box`'s provider. With two clauses that differ, the typer keeps no such place. In every line,
+`anyBox(?b)` answers after the later load what it answered before it.
+
+As first built, part 5 refused the third line too. It counted the condition of the later clause,
+which no rule of `Box` reads. It counts the conditions of the clause that the sort's rules were
+written for now, and the line is as on the committed tree.
+
+Not decided, and not asked: three of the five later loads are accepted, and each writes a second
+clause of `SortDomain` for a sort that has a domain. "One domain per sort" (the user, 2026-12-16)
+is checked among the clauses of one load. The loader does not read a later load's clause for a
+sort that has a domain already.
+
+**Finding 5. A program that is loaded with no standard library.** `SortDomain` is not declared
+there, so there is no rule of it to keep a sort's rules under (12.3). The compiler makes no
+rules there now, and records why for each sort. Before the step it made them for a sort whose
+constructors have no field, and no goal reached them. `no-standard-library.anthill`: four facts
+and one rule fewer are loaded (15 facts and 3 rules, where 19 and 4 were). `anyC(?x)` gives one
+answer whose column is not decided, `anyC(red)` holds, and `heldC(?x)` gives `red`, on both
+builds.
+
+**Finding 6. Three crashes of the step as first built, found by probes and repaired.** After
+part 5 passed its tests, I read the step's own code for places where it stops the program, and
+wrote a program for each (`probes/`). Three stopped the step's build where the committed tree
+answers. No test of the suite holds any of the three programs. Each has a test now (13.5).
+
+| the program | the committed tree | the step as first built | the step now |
+|---|---|---|---|
+| No standard library; the program declares a sort `anthill.reflect.SortDomain` of its own, with no rule; a sort `C` writes a domain for it (`probes/home_made.rs.txt`) | loads; `heldC(?x: C) :- held(?x)` gives `red` | the load stops | loads, and gives `red`. The load records why `C` has no domain there, as it does for a sort that writes none (finding 5) |
+| The program's own spec is named `SortDomain`, in the program's namespace, and a sort has a `where` block for it (finding 7) | loads, with a wrong answer | stops at the first question whether the sort provides the library's `SortDomain` | loads, with the right answer |
+| A `SortDomain` clause that is refused, written for one type of its sort; then a later load into the KB that the refused load left (finding 8) | the refused block's rule answers | stops at the same question | the sort has the provision that the compiler makes |
+
+The cause of the second and the third is one. The loader found a sort's `SortDomain` block by
+the name of the block's rule alone. The table of domains then held the sort's own type for it,
+and one reader took that for a provision of the sort. With the table deleted, that reader found
+rules and no provision. Two repairs: the loader reads a block as the sort's domain only where
+the block's `provides` clause was accepted (`load::sort_domain_block_writes`), and that reader
+asks the record of the provisions that the compiler makes (`typing::domain_made_at_the_call`).
+
+**Finding 7. An answer that the step moves: an older bug.** The whole program:
+
+```anthill
+namespace s6o
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort SortDomain
+    sort T = ?
+    rule fill(?x)
+  end
+
+  sort Box
+    entity box(v: Colour)
+    provides SortDomain[Box] where
+      rule fill(box(red)) :- true
+    end
+  end
+
+  rule anyBox(?b: Box) :- true
+  rule viaOwn[A](?x: A) :- SortDomain[A], SortDomain.fill(?x)
+  rule ownBox(?b: Box) :- viaOwn(?b)
+end
+```
+
+`SortDomain` here is the program's own spec, `s6o.SortDomain`. The library's
+`anthill.reflect.SortDomain` is not named. `Box` writes no domain, so its values are both boxes.
+
+| goal | the committed tree | with the step |
+|---|---|---|
+| `anyBox(?b)` | `box(v: red)` only | `box(v: red)`, `box(v: green)` |
+| `ownBox(?b)`: the program's own spec at `Box` | `box(v: red)` | `box(v: red)` |
+
+On the committed tree the block was read as `Box`'s written domain of the library's
+`SortDomain`. The name of a block's rule is made of the rule's name and the last name of the
+spec as written, and both specs end in `SortDomain`.
+
+Named, and not built: two specs whose names end the same, each with a `where` block on one sort,
+give their rules one name, and the rules of the two blocks are then one relation's. The loader
+checks one block of a spec at a sort; it does not check this. No program of the repository
+writes it.
+
+**Finding 8. The KB that a refused load leaves.** `sort Box[T] … provides SortDomain[Box[Colour]]
+where rule fill(box(red)) :- true end` is refused at load: "a sort has one domain, for every type
+of it". Nothing of the clause is recorded. The rules of its block were read before the clause
+was, and they stayed. On the committed tree a later load into that KB could write `anyBox(?b:
+Box[Colour])`, and got `box(v: red)`, from the refused block. With the step the rules of a
+refused clause's block are taken out, `Box` has the provision that the compiler makes, and the
+later load gets both boxes. Only a program that goes on after a refused load sees this: the
+Rust library can, the command line stops at the refusal.
+
+**Finding 9. Two more crashes of the step as first built: a type parameter that is written
+outside its sort's declaration.** A sort's type parameters are written once, in its declaration.
+The load refuses a sort that is declared twice. It also refuses a second entry to a sort
+(`namespace <the sort> … end`) that writes a type parameter. After either refusal the load goes
+on, so that it can report the other errors of the file. `probes/params.rs.txt` has 15 programs of
+this kind. Two of them stopped the step's build, where the committed tree reports the one error:
+
+| the program | the committed tree | the step as first built | the step now |
+|---|---|---|---|
+| `sort Pair entity unit2 end`, and after it `sort Pair sort A = ? entity pair(a: A) end` | one error: `Pair` is declared more than once | the load stops | the one error |
+| `sort Pair sort A = ? entity pair(a: A) end`, and after it `namespace s6p2.Pair sort B = ? end` | one error: `B` is not allowed in a second entry to `Pair` | the load stops | the one error |
+
+The cause. The compiler wrote the rules of a sort's domain over the type parameters that the
+sort's first declaration writes. Part 5 reads where a provider holds its parameters' providers
+from the type parameters that the sort has, and in these two programs the sort has one more. As
+first built, part 5 stopped the program where the two lists differ. The repair: the rules are
+written over the type parameters that the sort has. There is one list now, so a rule and the
+provider that it reads cannot differ.
+
+A third program stopped the repair's first form: a second entry that writes a type parameter
+which takes a parameter of its own, `namespace s6p3.Pair sort [G] { sort [T] } end`. The load
+refuses the entry before it reads `G`. `G` is then a type parameter of `Pair` whose name stands
+in no table of names, and the first form looked the name up there. The name is put into the
+table where the list is read now.
+
+In all 15 programs the KB that the refused load leaves answers what it answers on the committed
+tree (`probes/answers-params-committed-0b3f8a076.txt`, `probes/answers-params-step6.txt`), with
+one difference, which step 5 made and not step 6: after a later load has declared `Pair` again
+with a second type parameter, the goal `SortDomain[Pair[A = Colour]].fill(?p)` loads, where the
+committed tree refuses it. Step 5 reads a `SortDomain` goal at a type that leaves a type
+parameter not written (11.5, finding 1).
+
+Named, and not built: a later load may declare a sort of an earlier load again, with a
+constructor and a type parameter of its own, and no error is reported. The load refuses a second
+declaration inside one load, and after a load that is sealed, as the standard library's is. The
+sort's domain stays the one that the first load made, on both trees.
+
+**Finding 10. A wrong answer of the step as built, found by the code review and repaired.**
+The repair of finding 8 takes out the rules of a block whose clause is refused. As built, it took
+out every rule that has the name of such a block's rule, wherever the rule is written. A later
+load that declares the sort again could then take out rules that an earlier load accepted. The
+whole program is `probes/redecl.rs.txt`. Its first load:
+
+```anthill
+namespace rd1
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort SortDomain
+    sort T = ?
+    rule fill(?x)
+  end
+
+  sort Wrap
+    sort T = ?
+    entity wrap(v: T)
+  end
+
+  sort Box
+    entity box(w: Wrap)
+    provides SortDomain[Box] where
+      rule fill(box(wrap(red))) :- true
+    end
+  end
+
+  rule ownBox(?b) :- SortDomain[Box].fill(?b)
+end
+```
+
+Its later load:
+
+```anthill
+namespace rd1
+  sort Box
+    entity other
+  end
+end
+```
+
+`SortDomain` is the program's own spec here, not the library's. `Box` has no domain of the
+library's: its field is at `Wrap`, written with no type argument. Each tree accepts both loads
+with no error.
+
+| `ownBox(?b)` | the committed tree | the step before the review | the step now |
+|---|---|---|---|
+| after the first load | `box(w: wrap(v: red))` | the same | the same |
+| after the later load | `box(w: wrap(v: red))` | no answer, and no error | `box(w: wrap(v: red))` |
+
+The repair: the load takes out only the rules that are written inside the declaration that it
+is reading. A `where` block is written in its sort's own declaration, so the rules of a refused
+clause's block are there. A rule that an earlier load accepted is not.
+
+The second declaration of `Box` in a later load is what finding 9 names and does not build. This
+finding does not wait for it: the repair holds whether such a declaration is accepted or not.
+
+One more program was run for this repair (`probes/twice.rs.txt`, its first program): a sort that
+is declared twice in one load, each declaration with a block whose clause is refused. The load
+reports four errors, nothing is left of either block, and a later load's typed column gives both
+boxes (`probes/answers-twice-step6.txt`).
+
+**Finding 11. Measured, and not asked: a domain written in a block, in a sort with a field whose
+type holds a value.** `value-in-a-field-type.anthill`:
+
+```anthill
+sort Foo
+  sort T = ?
+  sort N = ?
+  entity foo(v: T)
+end
+
+sort Holder
+  entity holder(f: Foo[T = Colour, N = 3], c: Colour)
+  provides SortDomain[Holder] where
+    rule fill(holder(foo(red), red)) :- true
+  end
+end
+```
+
+The compiler makes no rules for a sort that has such a field. It then does not read the sort's
+own block either, and reports nothing. The program loads. `Holder` has no domain: a typed column
+at `Holder` gives one answer whose column is not decided, and the goals
+`SortDomain[Holder].fill(?h)` and `SortDomain[Holder].check(?v)` are left not decided, with the
+warnings that `Holder` provides no `fill` and no `check`. The build before step 5, the build with
+step 5 and this build answer alike. It is older than the step, and the step does not move it.
+Whether the block is read there, or the load refuses it, is not decided.
+
+### 13.5 The tests, and what each back-out fails
+
+Two new files: `wi_v69ps_s4_step6_every_fill_alike_test.rs` (parts 1 and 2, five tests) and
+`wi_v69ps_s4_step6_no_table_test.rs` (parts 3 to 5 and the repairs, ten tests). Each back-out is
+one change of the code taken out, in one build, and run over the tests of the domains: the files
+`wi_v69ps_`, `wi743`, `wi_5tk6b`, `wi_dapcn_s35d`, `wi_yr3n7`, `wi_yfd7f`, `wi_rah0z`, `wi_shed7`,
+`wi_09e6m`, `wi_80zv8` and `wi_hwd8a`. With no change taken out, all of them pass.
+
+| back-out | tests that fail |
+|---|---|
+| [F] part 2: only a `fill` that the compiler made counts for the size of a value | 5: the order of size, the order inside one size, the cost (19 steps for 23), the rule that `fill` calls, and the corrected test of 13.3 |
+| [O] part 2: only the rules of a `fill` that the compiler made are tried in the order written | 1: the order inside one size |
+| [R] part 2: only a block that the compiler made reads its own provider at no step | 1: the cost, 24 steps for 23 |
+| [A] part 2: every `fill` is run in rounds, one that has only facts too | 1: the cost, 15 steps for 12 |
+| [B] part 2: a `fill` that a program writes is always run in rounds, as before the step | 1: the cost, 15 steps for 12 |
+| [C] part 2: a rule head that is any term with arguments counts for the size, where a constructor's counts | none. No test tells the two apart |
+| [T] part 1: the copy of a rule that `fill` calls is not known as a part of the sort's `check` | 1: 122 steps for 84. No answer moves |
+| [K] part 1: the way back from a relation to its rule member is not written | 22 |
+| [L] part 5: the places of the conditions start at 0 where the provision has no condition | 1: the load of finding 1 stops |
+| [N] parts 3 to 5: no sort is refused a domain where `SortDomain` declares no rule | 3: the load stops (finding 5, and the first line of finding 6) |
+| [M] the repair of finding 6, first line: a sort that writes its domain is not refused one there | 1: the load stops |
+| [X] part 3: the rules behind a `check` are kept under a name that a program can write | 1: the program of finding 3 loads |
+| [Y] part 5: the check of 13.2 reports nothing | 1: the two later loads of finding 4 are accepted |
+| [W] part 5: the conditions are read from every clause of the provision | 1: the third line of finding 4 is refused |
+| [P] the repair of findings 7 and 8: a block is read as the sort's domain by the name of its rule alone | 2: one box (finding 7), and no provision of `SortDomain` (finding 8) |
+| [Q] the same repair, its second half: the reader of finding 6 asks whether the sort has a domain | none by itself. With [P]: the 2, and the test of finding 8 stops the program |
+| [D] the repair of finding 9: the two lists of type parameters must be the same | 1: the first two programs of finding 9 stop |
+| [G] the same repair: the name of a type parameter is looked up | 1: the third program of finding 9 stops |
+| [E] the repair of finding 10: the rules of a block that is not read as the sort's domain are taken out wherever they are written, as the step did before the review | 1: after the later load, the goal has no answer (finding 10) |
+| [I] the same repair: no such rule is taken out | 1: the rule of the refused block of finding 8 is still there after the refused load |
+| [S] part 4: the three domains that no rule answers are forgotten | 514 of 519: the load of the standard library stops, and every test that loads it fails |
+
+[F] to [S] without [A] were measured over the 519 tests that stood before the repairs; [A], [M],
+[N] again, [P], [Q] and both together over the 522 after the first three repairs; [D] and [G]
+over the 523 after the repair of finding 9, with the 17 tests of a sort that is declared twice
+(`wi_4zrtg`); [E] and [I] over the 524 of now, with the same 17.
+
+Two back-outs fail no test. [C]: no program that I found tells the two readings apart. [Q] by
+itself: the state that it guards cannot be reached while [P]'s repair stands. It is the second
+half of the first build of the step, and is measured with [P].
+
+One guard has no test, and says so where it is written: where a sort's own declaration writes a
+type parameter that is not in the list of the sort's parameters, the compiler makes no rules for
+the sort and records why. No program is known to reach it. It replaces the stop of finding 9.
+
+### 13.6 Time
+
+Two builds of the command line, both optimized: the build with step 5 in it, and the build with
+step 6 in it. The files: `load-time.txt`; `run-time.txt`, with `run-time.anthill`, `run-time.py`
+and `run-time-function-values-gen.py`; `layout-calls.txt`, with `probes/layout_calls.rs.txt`.
+
+| what is measured | before the step | with the step |
+|---|---|---|
+| the typer in the load of the standard library, least of 30 runs, three samples | 255.4, 254.2, 257.2 ms | 256.6, 252.6, 255.2 ms |
+| the same, the quartile | 265.3, 263.9, 264.2 ms | 263.4, 260.0, 259.4 ms |
+| the typer in the load of `made` (78 sorts that write no `SortDomain`), least and quartile | 109.6, 112.8 ms | 107.8, 110.3 ms |
+| the part of the library's load that makes the domains, the quartile | 4.5 ms | 4.6 ms |
+| a search for 30000 values of a type (lists of lists of a colour; pairs; trees), sample 1 | 1285.5, 1831.8, 1000.5 ms | 1269.4, 1807.6, 964.7 ms |
+| the same, sample 2 | 1305.1, 1938.3, 1073.3 ms | 1356.2, 1920.2, 991.8 ms |
+| a search that tests 20000 function values against `(Int64) -> Int64`, two samples | 214.9, 201.5 ms | 233.9, 237.7 ms |
+
+A load costs what it cost. So does a search that generates values: the differences go in both
+directions (82 ms less to 51 ms more), and two samples of one build differ by as much (20 to
+107 ms).
+
+**One kind of goal is slower: a test of a value against a function type, by 1 to 2 microseconds
+a test.** That is 9 % and 18 % of the test in the two samples; one test took about 10
+microseconds before the step.
+
+The cause is part 5. It computes where a provider holds its parameters' providers when that is
+asked, and before the step that was one read of the table.
+
+| who asks | how often, counted |
+|---|---|
+| the typer, when a program is loaded | 56 to 222 times in the load of a small program. It does not show in the time of a load |
+| the search, in a goal that generates values or checks a value of a sort | 0 times, in 25 goals. The typer built the whole provider of the column at load |
+| the search, in a test of a value against a function type | 3 times a test for `(Int64) -> Int64`: for `Function` once and for `Int64` twice. The test reads the function type off the provider that it was handed |
+
+Of the 541 tests of the domains, 25 reach that third line, and each of them tests a value against
+a function type. 4 more reach a second place, once each: a type is handed where a provider goes,
+and the provider is built from it.
+
+Not repaired in this step. A repair keeps the computed layout from one load to the next. That is
+a copy again, and every place that changes a sort's parameters, its requirements or its provision
+would have to forget it.
+
+Decided after the step was reported (the user, 2026-12-25): "about time - we can have cache, but
+it should be cache, not parrallel source of truth". So the repair is a cache: the layout is still
+computed from the provision, nothing else writes it, and it is forgotten wherever what it is
+computed from changes. It is built after this stage is committed.
+
+### 13.7 The checks on the step as it stands
+
+All on 2026-12-25, on the tree as it stands, with the repair of finding 10 in it.
+
+| check | result |
+|---|---|
+| the full run of every crate (`rustland/scripts/test.sh`), before the review | 13 851 passed, 0 failed, 26 ignored, 36 binaries |
+| the review (`/code-review high`) | one finding, repaired: finding 10, with a test and two back-outs (13.5) |
+| the full run of every crate, after the repair | 13 852 passed, 0 failed, 26 ignored, 36 binaries. Step 5 ended at 13 837; the 15 more are the tests of 13.5 |
+| the generated families (`scripts/families.sh`) | pass: seven families, 8 465 programs; no verdict file changed |
+| the two other ways to load (`ANTHILL_TEST_FRESH_LOAD=1`, `ANTHILL_TEST_TWO_STEP_LOAD=1`), over the 524 tests of the domains and the 17 of `wi_4zrtg` | 541 passed, 0 failed, under each |
+| the programs of steps 3 and 5 on the build of this tree | what the build with step 5 prints, but for the 8 lines of 13.3 |
+| every test file is registered once; no probe file and no counter is left in the tree | checked |
+| the Scala port (`sbt testFull`), on the tree as it is committed | 820 passed, 0 failed. Step 6 changes no text of the standard library and no file of the port; the run is for steps 2 and 3, which do |
+
+Three probes were run in this tree after the full run. The counter and the printed line of 13.6
+changed the code while they ran and restored it, and the restored files were compared with their
+copies. The last program of finding 10 was a test file, removed again. No other text of the code
+changed after the full run.
+
+Committed on 2026-12-25, with steps 1 to 5 of the stage.
+
+### 13.8 Left for stage S5 (the text)
+
+Each is shown before it is applied.
+
+- kernel-language §8.3, the order in which clauses are tried: "A sort's derived domain (§5.3) is
+  tried in clause order alone inside each round of its generation". With the step that holds of
+  the `fill` of any sort, one that a program writes too, and the order inside one size is the
+  order in which its rules are written.
+- kernel-language §5.3, where it says that a `fill` generates in rounds by size: what counts for
+  the size is a rule of a `fill` whose head is a constructor with fields, in a program's `fill`
+  as in the compiler's. A rule that gives its value in its body counts nothing (proposal 076,
+  open question 12).
+- Proposal 077 §6, "What goes". The table of domains is deleted. Two things of that list stay:
+  the check that a domain's rules and the typer agree on a provider's layout (13.2), and the
+  typer's own form of a call through a condition of a `where` block (12.3). The paragraph "The
+  per-sort table" and point 3 under it describe the table as it was.

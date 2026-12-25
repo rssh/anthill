@@ -1,0 +1,134 @@
+//! TEMPORARY PROBE (077 S4 step 6, the review's finding): a later load declares again a sort that
+//! an earlier load gave no domain, and that has a block of the program's own spec named
+//! `SortDomain`. Does the earlier load's block still answer?
+mod common;
+
+use anthill_core::kb::load::LoadOptions;
+use common::{load_in_a_later_call, load_outcome, rendered_load_errors};
+
+fn probe(name: &str, src: &'static str, later: &'static str, queries: &[&str]) {
+    let name = name.to_string();
+    let shown = name.clone();
+    let queries: Vec<String> = queries.iter().map(|q| q.to_string()).collect();
+    let outcome = std::panic::catch_unwind(move || {
+        let (mut kb, errs) = load_outcome(src).kb_and_errors();
+        let errs = rendered_load_errors(errs);
+        println!("PROBE {name}: first load: {} error(s)", errs.len());
+        for e in &errs {
+            println!("PROBE {name}:   {}", e.chars().take(300).collect::<String>());
+        }
+        for sort in ["Box", "Wrap"] {
+            if let Some(s) = kb.try_resolve_symbol(&format!("{name}.{sort}")) {
+                println!(
+                    "PROBE {name}: {sort}: has a domain = {}, why not = {:?}",
+                    kb.has_sort_domain(s),
+                    kb.sort_domain_decline_reason(s).map(|r| r.chars().take(90).collect::<String>())
+                );
+            }
+        }
+        for q in &queries {
+            let rows = common::shown_pattern_rows(&mut kb, q);
+            println!("PROBE {name}: {q} = {rows:?}");
+        }
+        match load_in_a_later_call(&mut kb, later, LoadOptions::default()).map(|_| ()).map_err(rendered_load_errors) {
+            Ok(()) => println!("PROBE {name}: the later load is CLEAN"),
+            Err(errs) => {
+                println!("PROBE {name}: the later load: {} error(s)", errs.len());
+                for e in errs {
+                    println!("PROBE {name}:   {}", e.chars().take(300).collect::<String>());
+                }
+            }
+        }
+        for q in &queries {
+            let rows = common::shown_pattern_rows(&mut kb, q);
+            println!("PROBE {name}: after: {q} = {rows:?}");
+        }
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE {shown}: PANIC: {}", text.chars().take(400).collect::<String>());
+    }
+}
+
+/// `Box` has no domain: its field is at `Wrap` written with no type argument.
+const NO_DOMAIN_AND_AN_OWN_BLOCK: &str = r#"
+namespace rd1
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort SortDomain
+    sort T = ?
+    rule fill(?x)
+  end
+
+  sort Wrap
+    sort T = ?
+    entity wrap(v: T)
+  end
+
+  sort Box
+    entity box(w: Wrap)
+    provides SortDomain[Box] where
+      rule fill(box(wrap(red))) :- true
+    end
+  end
+
+  rule ownBox(?b) :- SortDomain[Box].fill(?b)
+end
+"#;
+
+const BOX_AGAIN: &str = r#"
+namespace rd1
+  sort Box
+    entity other
+  end
+end
+"#;
+
+#[test]
+fn r1_no_domain_and_an_own_block_then_the_sort_again() {
+    probe("rd1", NO_DOMAIN_AND_AN_OWN_BLOCK, BOX_AGAIN, &["rd1.ownBox(?b)"]);
+}
+
+/// The same with a domain: the control, where the later job is dropped before it reads the block.
+const A_DOMAIN_AND_AN_OWN_BLOCK: &str = r#"
+namespace rd2
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort SortDomain
+    sort T = ?
+    rule fill(?x)
+  end
+
+  sort Box
+    entity box(v: Colour)
+    provides SortDomain[Box] where
+      rule fill(box(red)) :- true
+    end
+  end
+
+  rule ownBox(?b) :- SortDomain[Box].fill(?b)
+end
+"#;
+
+const BOX_AGAIN_2: &str = r#"
+namespace rd2
+  sort Box
+    entity other
+  end
+end
+"#;
+
+#[test]
+fn r2_a_domain_and_an_own_block_then_the_sort_again() {
+    probe("rd2", A_DOMAIN_AND_AN_OWN_BLOCK, BOX_AGAIN_2, &["rd2.ownBox(?b)"]);
+}

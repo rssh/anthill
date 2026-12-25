@@ -1,0 +1,11 @@
+PROBE rd1: first load: 0 error(s)
+PROBE rd1: Box: has a domain = true, why not = None
+PROBE rd1: Wrap: has a domain = true, why not = None
+PROBE rd1: rd1.ownBox(?b) = [("box(w: wrap(v: red))", true)]
+PROBE rd1: the later load is CLEAN
+PROBE rd1: after: rd1.ownBox(?b) = [("box(w: wrap(v: red))", true)]
+PROBE rd2: first load: 0 error(s)
+PROBE rd2: Box: has a domain = true, why not = None
+PROBE rd2: rd2.ownBox(?b) = [("box(v: red)", true)]
+PROBE rd2: the later load is CLEAN
+PROBE rd2: after: rd2.ownBox(?b) = [("box(v: red)", true)]

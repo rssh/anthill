@@ -1,0 +1,72 @@
+-- Proposal 077 stage S4, step 5 (docs/design/077-s4-plan.md, section 10.2).
+-- A CLAUSE THAT THE LOAD MAKES BESIDE THE SAME CLAUSE WRITTEN IN A BLOCK, as the typer leaves it.
+--
+-- MPair and MList write no domain: the load makes it. WPair and WList write the same domain in
+-- a `SortDomain` block.
+--
+-- MEASURED 2026-12-24, rustland/target/077-s4-anthill-q6 (the tree of stage S4 with step 3 in
+-- it, optimized): `anthill query -p <this file> --mode functor <relation>` prints
+--
+--   s5w.MPair.__fill
+--     __fill(mpair(a: ?#2, b: ?#1)) :- find_dictionary(SortDomain, SortDomain, mpair(a: ?#2, b: ?#1), 
+--         out: ?#0), apply_domain(__domain_sub(?#0, 0), ?#2), apply_domain(Colour, ?#1)
+--   s5w.WPair.fill#SortDomain
+--     fill#SortDomain(wpair(a: ?#1, b: ?#0)) :- find_dictionary(SortDomain, SortDomain, wpair(a: ?#1, 
+--         b: ?#0), out: ?#2), apply_domain(__domain_sub(?#2, 0), ?#1), apply_domain(Dictionary(impl: Colour), ?#0)
+--   s5w.MPair.__checkCase
+--     checkCase(mpair(a: ?#2, b: ?#1)) :- find_dictionary(SortDomain, SortDomain, mpair(a: ?#2, b: 
+--         ?#1), out: ?#0), apply_check(__domain_sub(?#0, 0), ?#2), apply_check(Colour, ?#1)
+--   s5w.WPair.__checkCase
+--     checkCase(wpair(a: ?#1, b: ?#0)) :- find_dictionary(SortDomain, SortDomain, wpair(a: ?#1, b: 
+--         ?#0), out: ?#2), apply_check(__domain_sub(?#2, 0), ?#1), apply_check(Dictionary(impl: Colour), ?#0)
+--   s5w.MPair.__check
+--     check(?#1) :- nonvar(?#1), find_dictionary(SortDomain, SortDomain, ?#1, out: ?#0), checkCase(?#1)
+--   s5w.WPair.__check
+--     check(?#1) :- nonvar(?#1), find_dictionary(SortDomain, SortDomain, ?#1, out: ?#0), checkCase(?#1)
+--   s5w.MList.__fill
+--     __fill(mnil)
+--     __fill(mcons(head: ?#2, tail: ?#1)) :- find_dictionary(SortDomain, SortDomain, mcons(head: ?#2, 
+--         tail: ?#1), out: ?#0), apply_domain(?#0, ?#1), apply_domain(__domain_sub(?#0, 0), ?#2)
+--   s5w.WList.fill#SortDomain
+--     fill#SortDomain(wnil)
+--     fill#SortDomain(wcons(head: ?#1, tail: ?#0)) :- find_dictionary(SortDomain, SortDomain, 
+--         wcons(head: ?#1, tail: ?#0), out: ?#2), apply_domain(?#2, ?#0), apply_domain(__domain_sub(?#2, 0), ?#1)
+--
+-- READING. The two clauses of a pair differ in one goal: at the field `b: Colour`, whose type
+-- has no parameter, the made clause hands the type (`apply_domain(Colour, …)`) and the written
+-- one a provider built at load (`apply_domain(Dictionary(impl: Colour), …)`). At the field
+-- `a: A` both hand the same part of the provider that the clause was handed
+-- (`__domain_sub(…, 0)`). The two clauses of a list hand the same at both fields. The `check`
+-- clauses follow their `fill`.
+namespace s5w
+  import anthill.prelude.{Int64, Bool, String, List, Option}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort MPair[A]
+    entity mpair(a: A, b: Colour)
+  end
+  sort MList[A]
+    entity mnil
+    entity mcons(head: A, tail: MList[A = A])
+  end
+
+  sort WPair[A]
+    entity wpair(a: A, b: Colour)
+    provides SortDomain[T = WPair[A = A]] :- SortDomain[T = A] where
+      rule fill(wpair(a: ?a, b: ?b)) :- SortDomain[T = A].fill(?a), SortDomain[T = Colour].fill(?b)
+    end
+  end
+  sort WList[A]
+    entity wnil
+    entity wcons(head: A, tail: WList[A = A])
+    provides SortDomain[T = WList[A = A]] :- SortDomain[T = A] where
+      rule fill(wnil) :- true
+      rule fill(wcons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T = A].fill(?h)
+    end
+  end
+end

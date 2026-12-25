@@ -1,0 +1,125 @@
+# Proposal 077 stage S4, step 4 (docs/design/077-s4-plan.md, section 9).
+# WHAT THE `fill` AND THE `check` CASES THAT THE LOAD MAKES FROM A SORT'S CONSTRUCTORS HAND FOR
+# EACH FIELD, counted over the standard library.
+#
+# MEASURED 2026-12-24, the tree of stage S4 with step 3 in it (unoptimized test build).
+# The probe is a temporary test binary, `rustland/anthill-core/tests/zz_077_s4_step4_probe.rs`
+# (removed after the run; its text is below the output). Run:
+#   cd rustland && scripts/test.sh -p anthill-core --test zz_077_s4_step4_probe -- --nocapture
+#
+# HOW TO READ IT. A clause counts as a `fill` where its head prints `__fill(…)`, and as a `check`
+# case where its head prints `checkCase(…)`. 141 is 139 and the two cases copied from the `fill`
+# that `Bool` writes in its block (`checkCase(true)`, `checkCase(false)`). The list of types
+# counts a `fill` goal and a `check` goal each, so `String` is handed by 96 goals of each.
+#
+# OUTPUT
+PROBE clauses: {"check": 141, "fill": 139}
+PROBE check a part of the provider handed    9
+PROBE check a provider built at load         3
+PROBE check the field's type                 179
+PROBE check the provider handed              3
+PROBE fill  a part of the provider handed    9
+PROBE fill  a provider built at load         3
+PROBE fill  the field's type                 179
+PROBE fill  the provider handed              3
+PROBE distinct types handed: 34
+PROBE    192  String
+PROBE     30  Option(T: String)
+PROBE     22  Int64
+PROBE     16  Float
+PROBE     14  List(T: String)
+PROBE      8  OperationSpec
+PROBE      6  Bool
+PROBE      6  ExecutionPlatform
+PROBE      4  FileConvention
+PROBE      4  List(T: (String, String))
+PROBE      4  List(T: Tool)
+PROBE      4  Option(T: Int64)
+PROBE      4  ParamSpec
+PROBE      4  ReceiverForm
+PROBE      2  BigInt
+PROBE      2  LanguageMapping
+PROBE      2  List(T: Binding)
+PROBE      2  List(T: Builtin)
+PROBE      2  List(T: CarrierBinding)
+PROBE      2  List(T: EffectMapping)
+PROBE      2  List(T: ExternalProject)
+PROBE      2  List(T: NamespaceMapping)
+PROBE      2  List(T: ParamSpec)
+PROBE      2  List(T: ProofWitness)
+PROBE      2  List(T: ReceiverRule)
+#
+# THE PROBE
+//! TEMPORARY PROBE — proposal 077 stage S4, step 4 (docs/design/077-s4-plan.md, section 9).
+//! Counts, over the standard library, what each field goal of a `fill` and of a `check` case
+//! that the load makes from a sort's constructors is handed: a part of the provider the clause
+//! was handed, a provider built at load, or the field's TYPE. Removed after the measurement.
+mod common;
+
+use std::collections::BTreeMap;
+
+use anthill_core::persistence::print::TermPrinter;
+
+fn first_arg(goal: &str) -> &str {
+    let open = goal.find('(').expect("an application");
+    let rest = &goal[open + 1..];
+    let mut depth = 0usize;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' if depth == 0 => return &rest[..i],
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => return &rest[..i],
+            _ => {}
+        }
+    }
+    rest
+}
+
+#[test]
+fn what_the_made_clauses_hand() {
+    let kb = common::load_stdlib_kb();
+    let printer = TermPrinter::new(&kb);
+    let mut clauses: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut handed: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut types: BTreeMap<String, usize> = BTreeMap::new();
+    for rid in kb.live_rule_ids() {
+        let head = printer.print_value(kb.rule_head_value(rid));
+        let member = if head.starts_with("__fill(") {
+            "fill"
+        } else if head.starts_with("checkCase(") {
+            "check"
+        } else {
+            continue;
+        };
+        *clauses.entry(member).or_default() += 1;
+        for goal in kb.rule_body_nodes(rid) {
+            let text = printer.print_occurrence(goal);
+            if !(text.starts_with("apply_domain(") || text.starts_with("apply_check(")) {
+                continue;
+            }
+            let arg = first_arg(&text);
+            let kind = if arg.starts_with("__domain_sub(") {
+                "a part of the provider handed"
+            } else if arg.starts_with("Dictionary(") {
+                "a provider built at load"
+            } else if arg.starts_with('?') {
+                "the provider handed"
+            } else {
+                *types.entry(arg.to_string()).or_default() += 1;
+                "the field's type"
+            };
+            *handed.entry((member, kind)).or_default() += 1;
+        }
+    }
+    println!("PROBE clauses: {clauses:?}");
+    for ((member, kind), n) in &handed {
+        println!("PROBE {member:5} {kind:32} {n}");
+    }
+    let mut by_count: Vec<(&String, &usize)> = types.iter().collect();
+    by_count.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    println!("PROBE distinct types handed: {}", by_count.len());
+    for (ty, n) in by_count.iter().take(25) {
+        println!("PROBE   {n:4}  {ty}");
+    }
+}

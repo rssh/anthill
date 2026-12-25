@@ -1,0 +1,58 @@
+# Proposal 077 stage S4, step 5 as built (docs/design/077-s4-plan.md, section 11): THE TIME OF A
+# LOAD BEFORE THE STEP AND WITH IT.
+#
+# MEASURED 2026-12-25. Two builds of the CLI, both with anthill-core at opt-level 2:
+#   before the step   rustland/target/077-s4-anthill-q6, the tree of stage S4 with step 3 in it
+#   with the step     rustland/target/077-s4-anthill-s5, the tree with step 5 in it
+# The programs are written by ../step5-load-gen.py:
+#   empty     a namespace with nothing in it
+#   made      78 sorts and no block: the load makes 139 `fill` clauses with 190 field goals
+#   written   the same sorts, each with its `fill` written in a `SortDomain` block
+# Run:  python3 load-time.py 30 <before> <after> <directory of the programs> empty made written
+#
+# The command makes two loads: the standard library's, then the program's own. The library has
+# 139 `fill` clauses that the load makes, with 194 field goals (made-clauses.txt).
+#
+# READING.
+# - THE STEP COSTS NOTHING THAT THIS MEASUREMENT CAN SEE. The typer's phase of the library's load
+#   is measured three times below (it is the same load under each program): least 256.3 -> 257.5,
+#   257.5 -> 254.3, 254.3 -> 251.3 ms; quartile 273.2 -> 273.2, 272.9 -> 273.9, 273.6 -> 272.1 ms.
+#   The typer's phase of `made`'s own load: least 108.4 -> 108.6, quartile 118.0 -> 119.3 ms.
+# - Section 10.1 of the plan expected the typer to be 3 to 6 ms slower. It compared a block that
+#   a program writes with the clauses that the load makes, on one build. A block that a program
+#   writes also costs what the clauses that the load now makes do not: its text is read, and its
+#   rule heads and its provision are checked as written ones.
+# - The machine was not quiet (the medians move by up to 14 ms either way between the three
+#   samples of the same load), so the reading uses the least and the quartile.
+#
+30 runs of each, in turn; least, quartile, median (ms)
+
+empty
+                                                         before the step             with the step   difference of the medians
+  the whole command, by the clock                  562.3   599.5   613.4     565.3   595.6   622.3     +8.9
+  the library's load: derive_sort_domains            4.6     4.9     5.1       4.4     4.6     5.2     +0.1
+  the library's load: type_check_sorts             256.3   273.2   286.8     257.5   273.2   288.2     +1.4
+  the library's load: ALL PHASES                   457.8   485.3   502.9     456.3   485.4   508.2     +5.3
+  the program's load: derive_sort_domains            0.1     0.1     0.1       0.1     0.1     0.1     -0.0
+  the program's load: type_check_sorts               5.6     5.9     6.3       5.7     6.0     6.4     +0.1
+  the program's load: ALL PHASES                    25.2    26.7    27.6      25.4    26.7    27.2     -0.3
+
+made
+                                                         before the step             with the step   difference of the medians
+  the whole command, by the clock                  768.1   818.8   842.4     769.2   818.4   854.3    +12.0
+  the library's load: derive_sort_domains            4.6     4.9     5.1       4.4     4.7     5.0     -0.1
+  the library's load: type_check_sorts             257.5   272.9   286.2     254.3   273.9   285.3     -0.9
+  the library's load: ALL PHASES                   458.9   490.3   502.6     457.6   487.0   517.1    +14.5
+  the program's load: derive_sort_domains            1.9     2.2     2.5       2.0     2.2     2.3     -0.2
+  the program's load: type_check_sorts             108.4   118.0   121.8     108.6   119.3   121.9     +0.1
+  the program's load: ALL PHASES                   218.1   231.1   236.8     217.7   233.0   241.5     +4.7
+
+written
+                                                         before the step             with the step   difference of the medians
+  the whole command, by the clock                  782.2   836.6   859.2     784.7   834.7   853.9     -5.3
+  the library's load: derive_sort_domains            4.6     4.9     5.1       4.4     4.7     4.9     -0.2
+  the library's load: type_check_sorts             254.3   273.6   288.9     251.3   272.1   281.4     -7.5
+  the library's load: ALL PHASES                   456.0   486.6   500.5     457.4   486.0   504.3     +3.8
+  the program's load: derive_sort_domains            1.1     1.2     1.3       1.2     1.3     1.4     +0.1
+  the program's load: type_check_sorts             112.6   120.9   125.5     113.6   121.4   125.8     +0.4
+  the program's load: ALL PHASES                   230.5   245.9   252.3     230.9   245.4   252.0     -0.3

@@ -38,10 +38,10 @@
 //! predicate, so the two phases cannot drift.
 
 use super::builtins::{expect_args, require_symbol, resolve_host_name};
-use super::{EvalError, Interpreter, Value};
+use super::{EvalError, HostEnv, Interpreter, Value};
 use crate::intern::Symbol;
 use crate::kb::reflect_reader as reader;
-use crate::kb::resolve::ResolveConfig;
+use crate::kb::resolve::{LiteralKind, ResolveConfig};
 use crate::kb::term::{Literal, Term as CoreTerm, TermId, Var};
 use crate::kb::KnowledgeBase;
 
@@ -903,6 +903,70 @@ pub(super) fn nonvar_op(interp: &mut Interpreter, args: &[Value]) -> Result<Valu
 pub(super) fn ground_op(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [x] = expect_args::<1>("ground", args)?;
     Ok(Value::Bool(interp.kb().value_is_ground_no_subst(&x)))
+}
+
+// ── Which primitive type a value is of (proposal 077 §1, stage S4) ──────────
+
+/// One of the four tests below: is `x` a literal of `kind`
+/// ([`KnowledgeBase::value_literal_kind`], the one owner of the question). It READS THE HEAD of
+/// `x` and nothing under it, and waits where the head is a variable its caller has not bound
+/// ([`HostEnv::read`]).
+fn is_literal_of(
+    op: &'static str,
+    kind: LiteralKind,
+    interp: &Interpreter,
+    args: &[Value],
+    env: &HostEnv,
+) -> Result<Value, EvalError> {
+    let [x] = args else {
+        return Err(EvalError::ArityMismatch {
+            op,
+            expected: 1,
+            got: args.len(),
+        });
+    };
+    // The read's name is spelled only where the call waits: this runs once for each value a
+    // domain tests.
+    if env.is_unfilled(interp.kb(), x) {
+        env.read(interp.kb(), x, &format!("`{op}`"))?;
+    }
+    Ok(Value::Bool(interp.kb().value_literal_kind(x) == Some(kind)))
+}
+
+/// `is_int64(x: Term) -> Bool` — is `x` a value of `Int64`: an `Int64` literal. THE TEST OF
+/// `Int64`'S DOMAIN (proposal 077 §1, stage S4): the library's `Int64` writes `provides
+/// SortDomain[T = Int64] where rule fill(?x) :- is_int64(?x); rule check(?x) :- is_int64(?x) end`
+/// (`stdlib/anthill/prelude/int64.anthill`), where the loader gave the sort the kernel's type
+/// test until then. The three below are `BigInt`'s, `Float`'s and `String`'s. Each literal is a
+/// value of exactly one of the four types, and a `Bool` of none
+/// (`kb::typing::value_type::literal_sort`, which the kernel's test read).
+///
+/// IT TAKES NO TYPE: each test is its own type's, so nothing passes a type when the program
+/// runs.
+///
+/// IT SEES VARIABLES (`eval::builtins::HOST_FNS_SEEING_VARS`), by that table's rule: its answer
+/// depends on the head of `x` alone. `is_int64(?x)` waits, since `?x` may be bound to `3`; and
+/// `is_int64(kf(v: ?y))` is `false` whatever `?y` is bound to, so it is answered at once.
+/// MEASURED as a function never handed a variable: a `check` of `kf(v: ?y)` at `Int64` waited
+/// on `?y` there, where the kernel's test refused the value. The kernel's test itself waited on
+/// a value whose type is open (`some(?y)`, `[?y]`); this refuses those too.
+pub(super) fn is_int64(interp: &mut Interpreter, args: &[Value], env: &HostEnv) -> Result<Value, EvalError> {
+    is_literal_of("is_int64", LiteralKind::Int64, interp, args, env)
+}
+
+/// `is_bigint(x: Term) -> Bool` — is `x` a `BigInt` literal (`3n`); see [`is_int64`].
+pub(super) fn is_bigint(interp: &mut Interpreter, args: &[Value], env: &HostEnv) -> Result<Value, EvalError> {
+    is_literal_of("is_bigint", LiteralKind::BigInt, interp, args, env)
+}
+
+/// `is_float(x: Term) -> Bool` — is `x` a `Float` literal (`3.5`); see [`is_int64`].
+pub(super) fn is_float(interp: &mut Interpreter, args: &[Value], env: &HostEnv) -> Result<Value, EvalError> {
+    is_literal_of("is_float", LiteralKind::Float, interp, args, env)
+}
+
+/// `is_string(x: Term) -> Bool` — is `x` a `String` literal (`"a"`); see [`is_int64`].
+pub(super) fn is_string(interp: &mut Interpreter, args: &[Value], env: &HostEnv) -> Result<Value, EvalError> {
+    is_literal_of("is_string", LiteralKind::String, interp, args, env)
 }
 
 // ── Sort ↔ Term (identity passthroughs — Types ARE Terms) ────────

@@ -1,0 +1,22 @@
+-- Which literal is a value of which primitive type, to today's build: the answers that the
+-- four host tests of step 3 must give.
+namespace s4kind
+  import anthill.prelude.{Int64, BigInt, Float, String, Bool}
+  import anthill.reflect.{SortDomain}
+
+  rule anyInt(?x: Int64) :- true
+  rule anyBig(?x: BigInt) :- true
+  rule anyFloat(?x: Float) :- true
+  rule anyStr(?x: String) :- true
+  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+  rule fillBig(?x) :- SortDomain[T = BigInt].fill(?x)
+  rule fillFloat(?x) :- SortDomain[T = Float].fill(?x)
+  rule fillStr(?x) :- SortDomain[T = String].fill(?x)
+end
+
+-- A constructed value, for the last line of the table: no primitive type holds it.
+namespace s4kind
+  sort K
+    entity k
+  end
+end

@@ -2533,8 +2533,8 @@ fn constrain_literal_arg(
 
 /// 077 S3b step 2 (proposal 077 §6, §9; WI-20261127-V69PS) — A PROGRAM DOES NOT WRITE THE
 /// KERNEL'S TYPE TESTS. It asks whether a value is an `X` with `SortDomain[T = X].check(?x)`.
-/// `anthill.kernel.domain` — the outer-type test a primitive's `check`, a sort with no
-/// constructors' `fill` and a typed head's conformance check are built on — and
+/// `anthill.kernel.domain` — the outer-type test a typed head's conformance check is, and
+/// until proposal 077 S4 an infinite primitive's `fill` and `check` were — and
 /// `anthill.kernel.__domain_guard`, the guard in front of a typed head's body, are the kernel's
 /// own. A goal of either written in a rule body, a constraint or a query, at any depth (under a
 /// negation, in a branch, under a quantifier), is refused at the goal, naming the `check` to
@@ -2788,7 +2788,7 @@ fn constrain_check_test(
         return;
     }
     // 077 S3b.6b++ (decided with the user 2026-12-14) — at a type checked only at load, the
-    // `check` and the `fill` hold of any value (`fill_derive::SortDomainKind::TyperOnly`): they
+    // `check` and the `fill` hold of any value (`crate::kb::SearchAnswer::TyperOnly`): they
     // narrow nothing, and the argument is held as a column's at the type
     // ([`constrain_typer_only_at`]). A `fill` at any other type is typed as its call is.
     if !at_parameter && typer_only_type(kb, &ty) {

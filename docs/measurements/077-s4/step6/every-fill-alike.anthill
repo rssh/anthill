@@ -1,0 +1,101 @@
+namespace s6e
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  -- the same two values, written as the rules of a SortDomain
+  sort WColour
+    entity wred
+    entity wgreen
+    provides SortDomain[WColour] where
+      rule fill(wred) :- true
+      rule fill(wgreen) :- true
+    end
+  end
+
+  -- MTree writes no SortDomain: the compiler adds the rules
+  sort MTree
+    entity mleaf
+    entity mnode(left: MTree, right: MTree)
+  end
+
+  -- WTree writes the rules that the compiler adds for MTree
+  sort WTree
+    entity wleaf
+    entity wnode(left: WTree, right: WTree)
+    provides SortDomain[WTree] where
+      rule fill(wleaf) :- true
+      rule fill(wnode(?x, ?y)) :- SortDomain[WTree].fill(?x), SortDomain[WTree].fill(?y)
+    end
+  end
+
+  -- LTree writes the same rules as the sort's own rule `fill`, with a `provides` line
+  sort LTree
+    entity lleaf
+    entity lnode(left: LTree, right: LTree)
+    rule fill(lleaf) :- true
+    rule fill(lnode(?x, ?y)) :- SortDomain[LTree].fill(?x), SortDomain[LTree].fill(?y)
+    provides SortDomain[LTree]
+  end
+
+  -- BTree gives the value in the BODY of its rules
+  sort BTree
+    entity bleaf
+    entity bnode(left: BTree, right: BTree)
+    provides SortDomain[BTree] where
+      rule fill(?t) :- ?t <=> bleaf
+      rule fill(?t) :- ?t <=> bnode(?x, ?y), SortDomain[BTree].fill(?x), SortDomain[BTree].fill(?y)
+    end
+  end
+
+  -- a constructor with a field is declared BEFORE one with none
+  sort MShape
+    entity mdot(c: Colour)
+    entity mnone
+  end
+  sort MTwo
+    entity mtwo(a: MShape, b: MShape)
+  end
+  sort WShape
+    entity wdot(c: Colour)
+    entity wnone
+    provides SortDomain[WShape] where
+      rule fill(wdot(?c)) :- SortDomain[Colour].fill(?c)
+      rule fill(wnone) :- true
+    end
+  end
+  sort WTwo
+    entity wtwo(a: WShape, b: WShape)
+    provides SortDomain[WTwo] where
+      rule fill(wtwo(?a, ?b)) :- SortDomain[WShape].fill(?a), SortDomain[WShape].fill(?b)
+    end
+  end
+
+  -- a sort with a type parameter
+  sort MBox[E]
+    entity mbox(v: E)
+  end
+  sort WBox[E]
+    entity wbox(v: E)
+    provides SortDomain[WBox[E]] :- SortDomain[E] where
+      rule fill(wbox(?v)) :- SortDomain[E].fill(?v)
+    end
+  end
+
+  rule anyColour(?c: Colour) :- true
+  rule anyWColour(?c: WColour) :- true
+  rule anyMTree(?t: MTree) :- true
+  rule anyWTree(?t: WTree) :- true
+  rule anyLTree(?t: LTree) :- true
+  rule anyBTree(?t: BTree) :- true
+  rule anyMTwo(?t: MTwo) :- true
+  rule anyWTwo(?t: WTwo) :- true
+  rule anyMBox(?b: MBox[Colour]) :- true
+  rule anyWBox(?b: WBox[Colour]) :- true
+  rule anyMBoxes(?l: List[MBox[Colour]]) :- true
+  rule anyWBoxes(?l: List[WBox[Colour]]) :- true
+end

@@ -1,0 +1,10 @@
+-- 077 stage S4, step 3, finding B: a precondition over a typed rule, proved at load at a call
+-- that passes a parameter. See docs/design/077-s4-plan.md §8.3.
+namespace s4proof
+  import anthill.prelude.{Int64}
+
+  rule anyInt(?x: Int64) :- true
+
+  operation needs(n: Int64) -> Int64 requires anyInt(n) = n
+  operation calls(m: Int64) -> Int64 = needs(m)
+end

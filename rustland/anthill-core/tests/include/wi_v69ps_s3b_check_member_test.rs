@@ -7,7 +7,8 @@
 //!
 //! BY KIND OF DOMAIN (`fill_derive`): derived from the constructors, cases beside `fill`'s, the
 //! waiting clause handing them the dictionary where they read it; `Bool`, a case per literal; an
-//! infinite primitive and a sort with no constructors, the outer-type test its `fill` is; a WRITTEN
+//! infinite primitive, the `check` its block writes over the type's own test (077 S4: until
+//! then the kernel's type test, which its `fill` was); a sort with no constructors, no test; a WRITTEN
 //! domain, the block's own `check` where it writes one, else derived from its `fill` (decision (A),
 //! user 2026-12-10): each `fill` clause copied into a case, its `fill` goals made `check` goals. So
 //! a written domain that lists fewer values than its type has checks the others false. A block's
@@ -418,10 +419,10 @@ fn a_waiting_checks_answer_names_its_cases_as_the_spec_does() {
     assert!(!residual.contains("__"), "{residual}");
 }
 
-/// A PRIMITIVE'S `check`: `Bool`'s is a case per literal and generates nothing; `Int64`'s and a
-/// sort's with no constructors is the outer-type test its `fill` is, which holds for a value of a
-/// sort that requires `Base`. FAILS under [D] (`true` is refuted), [W] (`?b` is two definite
-/// answers) and [V].
+/// A PRIMITIVE'S `check`: `Bool`'s is a case per literal and generates nothing; `Int64`'s is the
+/// one its block writes, over `is_int64` (077 S4), which waits for a value; a sort's with no
+/// constructors runs no test, and holds for a value of a sort that requires `Base`. FAILS under
+/// [D] (`true` is refuted), [W] (`?b` is two definite answers) and [V].
 #[test]
 fn a_primitives_check() {
     let mut kb = kb();

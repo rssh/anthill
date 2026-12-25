@@ -1,0 +1,21 @@
+-- A block that writes both members of `SortDomain`. Its `fill` gives no value: it calls the
+-- block's own `check`, which waits for a value and then tests it. This is the shape that the
+-- domain of an infinite primitive type needs, written with what a library can write today.
+namespace s4both
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain, nonvar}
+
+  sort Hue
+    entity hr
+    entity hg
+    provides SortDomain[T = Hue] where
+      rule fill(?x) :- check(?x)
+      rule check(?x) :- nonvar(?x), ?x <=> hr
+    end
+  end
+  rule colH(?x: Hue) :- true
+  rule fillH(?x) :- SortDomain[T = Hue].fill(?x)
+  rule chkH(?x) :- SortDomain[T = Hue].check(?x)
+  rule late(?x) :- fillH(?x), ?x <=> hr
+  rule lateBad(?x) :- fillH(?x), ?x <=> hg
+end

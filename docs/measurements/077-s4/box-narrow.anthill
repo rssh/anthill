@@ -1,0 +1,39 @@
+-- THE CONTROL of box.anthill: the same `Box`, and its written domain leaves `nobox` out. If
+-- the written provision is the one that answers, the counts are 3 / 1 / 1, and not 4 / 2 / 3.
+namespace s4boxn
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  sort One
+    entity one
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where
+      rule fill(box(v: ?v)) :- SortDomain[T = T].fill(?v)
+    end
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation atColour() -> Int64 effects {Error} = countAt[X = Box[T = Colour]]()
+    operation atOne() -> Int64 effects {Error} = countAt[X = Box[T = One]]()
+    operation atBoxOne() -> Int64 effects {Error} = countAt[X = Box[T = Box[T = One]]]()
+  end
+  rule qColour(?n) :- ?n <=> Driver.atColour()
+  rule qOne(?n) :- ?n <=> Driver.atOne()
+  rule qBoxOne(?n) :- ?n <=> Driver.atBoxOne()
+  rule colBC(?x: Box[T = Colour]) :- true
+  rule chk(?x) :- SortDomain[T = Box[T = Colour]].check(?x)
+end

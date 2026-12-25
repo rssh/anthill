@@ -1,0 +1,12 @@
+-- A sort that writes its domain with one clause: the row of `scaland.txt` on the Rust build.
+namespace s4own
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+    end
+  end
+  rule anyH(?x: Hue) :- true
+end

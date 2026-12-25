@@ -84,7 +84,7 @@ pub(super) fn route_rule_goal_requirements(
                 written.extend(kb.rule_equation_rhs_node(rid));
                 // An equation's head is renamed by no block (`block_rule_names_of` reads an
                 // application's), so no equation is a block's rule.
-                let at = WrittenIn::Clause { of_a_block: false };
+                let at = WrittenIn::Clause { rid, of_a_block: false };
                 refuse_unread_brackets(kb, &written, &[], false, at, &mut refused);
             }
             if !law {
@@ -121,7 +121,7 @@ pub(super) fn route_rule_goal_requirements(
             // A written domain's `check` copied from its `fill` is of the block `fill` is written in,
             // and of no block where `fill` is the sort's own (kernel-language §8.7).
             let of_a_block = kb.is_clause_of_a_block(rid);
-            let at = WrittenIn::Clause { of_a_block };
+            let at = WrittenIn::Clause { rid, of_a_block };
             refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, at, &mut own);
         }
         route_clause_goals(kb, &mut routing, rid, relation, &mut own);
@@ -4298,6 +4298,12 @@ pub(super) fn type_reaches_the_head(kb: &mut KnowledgeBase, rid: RuleId, ty: &Va
 
 /// Is `ty` a type the clause has fixed: no variable, no wildcard and no unwritten slot in it?
 pub(super) fn instance_is_concrete(kb: &mut KnowledgeBase, ty: &Value) -> bool {
+    instance_names_no_variable(kb, ty) && !leaves_a_slot_open(kb, ty)
+}
+
+/// Does `ty` name no variable and no wildcard? A slot it leaves unwritten is neither
+/// (`Duo[A = Bool]`, `Duo`'s `B` unwritten).
+pub(super) fn instance_names_no_variable(kb: &mut KnowledgeBase, ty: &Value) -> bool {
     fn names_a_variable<V: TermView>(kb: &KnowledgeBase, ty: &V) -> bool {
         if type_var_name_of_view(kb, ty).is_some() {
             return true;
@@ -4308,7 +4314,7 @@ pub(super) fn instance_is_concrete(kb: &mut KnowledgeBase, ty: &Value) -> bool {
             _ => false,
         }
     }
-    type_is_ground(kb, ty) && !names_a_variable(kb, ty) && !leaves_a_slot_open(kb, ty)
+    type_is_ground(kb, ty) && !names_a_variable(kb, ty)
 }
 
 /// The type of a rule-body goal's argument that is a construction (`pr(a: 4, b: 5)`, `[5]`),
@@ -6488,12 +6494,12 @@ fn same_instance_at_the_goal(
         })
 }
 
-/// Where the goals [`refuse_unread_brackets`] walks are written, as its refusal names the place,
-/// and whether the clause is a provision's `where` block's, whose parameter's domain is read
-/// through a condition of the provision.
+/// Where the goals [`refuse_unread_brackets`] walks are written, as its refusal names the place:
+/// the clause, whose frame names a variable its bracket holds, and whether it is a provision's
+/// `where` block's, whose parameter's domain is read through a condition of the provision.
 #[derive(Clone, Copy)]
 enum WrittenIn {
-    Clause { of_a_block: bool },
+    Clause { rid: RuleId, of_a_block: bool },
     Query,
 }
 
@@ -6504,6 +6510,50 @@ impl WrittenIn {
             WrittenIn::Query => "a query",
         }
     }
+}
+
+/// The type variables the type in a `SortDomain` goal's bracket HOLDS, as its refusal names them
+/// ([`refuse_unread_brackets`]): the type parameters, each by the name its declaration wrote, and
+/// every other variable, one of the clause's or the query's own, by its own name. `None` for a
+/// bracket of another spec, for a type that is one variable — the parameter itself, which has
+/// hints of its own — and for a type that holds none.
+fn sort_domain_bracket_variables(
+    kb: &KnowledgeBase,
+    node: &NodeOccurrence,
+    written_in: WrittenIn,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let Some(Expr::Apply {
+        recv_type: Some(recv), ..
+    }) = node.as_expr()
+    else {
+        return None;
+    };
+    if !is_sort_domain_spec(kb, recv.head(kb).functor_sym()?) {
+        return None;
+    }
+    let at = recv.named_field(kb, "T")?.to_value();
+    if matches!(at.head(kb), ViewHead::Var(_)) {
+        return None;
+    }
+    let frame: &[VarId] = match written_in {
+        WrittenIn::Clause { rid, .. } => kb.rule_globals(rid),
+        WrittenIn::Query => &[],
+    };
+    let (mut parameters, mut own) = (Vec::new(), Vec::new());
+    for var in type_vars_of(kb, &at) {
+        let held = match var {
+            Var::Global(v) | Var::Rigid(v) => Some(v),
+            Var::DeBruijn(q) => frame.len().checked_sub(1 + q as usize).map(|i| frame[i]),
+        };
+        match held.and_then(|v| kb.type_param_of_canonical_var(v)) {
+            Some(parameter) => parameters.push(short_name_of(kb.local_name_of(parameter)).to_string()),
+            None => own.push(match held {
+                Some(v) => format!("?{}", kb.local_name_of(v.name())),
+                None => "?".to_string(),
+            }),
+        }
+    }
+    (!parameters.is_empty() || !own.is_empty()).then_some((parameters, own))
 }
 
 /// A sort's bracket on a relation named in `written` — a clause's body, or an equation's —
@@ -6605,8 +6655,43 @@ fn refuse_unread_brackets(
                 _ => None,
             };
             let member_of_a_spec = rule_member_spec(kb, relation).is_some();
+            // 077 S4 step 5 — a `SortDomain` goal at a type that HOLDS a type variable
+            // (`SortDomain[T = MPair[E = E]].fill(?i)`) is read where the clause has the
+            // `SortDomain` of each variable it holds: in a provision's `where` block, from the
+            // provision's condition at it (`block_members`' `Lowered::Over`). Left here, one has
+            // none, and the refusal names them.
+            let held = sort_domain_bracket_variables(kb, &node, written_in);
             let domain = match (is_fill, at_parameter, bracket_spec) {
-                (true, true, Some(_)) if at_sort_parameter && !matches!(written_in, WrittenIn::Clause { of_a_block: true }) => "; a value of the sort's parameter \
+                _ if held.is_some() => {
+                    let (parameters, own) = held.expect("checked");
+                    let quoted = |names: &[String]| names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+                    if !own.is_empty() {
+                        format!(
+                            "; the bracket's type holds {}, which is no type parameter, so no \
+                             `SortDomain` is passed for it",
+                            quoted(&own),
+                        )
+                    } else {
+                        let conditions = parameters
+                            .iter()
+                            .map(|p| format!("SortDomain[T = {p}]"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let read = if matches!(written_in, WrittenIn::Clause { of_a_block: true, .. }) {
+                            format!("write `:- {conditions}` on the provision")
+                        } else {
+                            format!("`provides SortDomain[T = …] :- {conditions} where …`")
+                        };
+                        format!(
+                            "; the bracket's type holds the type parameter{} {}, and such a goal \
+                             is read in a provision's `where` block, through a `SortDomain` \
+                             condition of the provision at each parameter the type holds — {read}",
+                            if parameters.len() == 1 { "" } else { "s" },
+                            quoted(&parameters),
+                        )
+                    }
+                }
+                (true, true, Some(_)) if at_sort_parameter && !matches!(written_in, WrittenIn::Clause { of_a_block: true, .. }) => "; a value of the sort's parameter \
                      is filled by a typed column — `rule r(?x: T) :- …` fills `?x` through the \
                      dictionary the citation passes at `T`"
                     .to_string(),

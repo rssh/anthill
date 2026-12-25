@@ -5,6 +5,15 @@ sort anthill.prelude.String
   import anthill.prelude.{Eq, Ord, Int64}
   import anthill.prelude.Additive.{sub}
   import anthill.prelude.{PartialEq}
+  import anthill.reflect.{SortDomain, is_string}
+
+  -- Its domain (proposal 077 §1). `String` has values without end, so `fill` gives none: it
+  -- waits for a value and then tests it, as `check` does. The test of both is `is_string`, of
+  -- the reflect library: it holds of a `String` literal (`"a"`) and of no other value.
+  provides SortDomain[T = String] where
+    rule fill(?x) :- is_string(?x)
+    rule check(?x) :- is_string(?x)
+  end
 
   -- WI-876: `String`'s ORDERING (lexicographic by code unit), declared here and
   -- backed by the host in `rustland/anthill-stl/anthill/string.anthill`'s

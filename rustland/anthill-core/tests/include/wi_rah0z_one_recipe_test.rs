@@ -104,6 +104,13 @@ const WAYS_OUT: &[&str] = &[
 /// also at the site.
 const PINNED: &[(&str, usize, &str)] = &[
     (
+        "include/wi_v69ps_s4_primitive_domains_test.rs",
+        1,
+        "loads a copy of the library with one file's text changed (`Bool`'s domain block, \
+         `Int64`'s): only one call over the library's files and the program takes a library \
+         text other than the shared one",
+    ),
+    (
         "include/wi_zjndg_default_body_own_instance_test.rs",
         1,
         "one row types the library's `Additive.sub` beside the program's witness at every \

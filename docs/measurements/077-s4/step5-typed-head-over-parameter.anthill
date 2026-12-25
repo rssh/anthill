@@ -1,0 +1,31 @@
+-- Proposal 077 stage S4, question 9 (docs/design/077-s4-plan.md, section 6): A TYPED VARIABLE OF
+-- A RULE HEAD AT A TYPE THAT HAS A TYPE PARAMETER INSIDE, `MPair[E]` in `sort W6[E]`.
+--
+-- MEASURED 2026-12-24, rustland/target/077-s4-anthill-q6 (the tree of stage S4 with step 3 in it,
+-- optimized). `anthill check` passes, and `anthill query -p <this file> -i 's5c.*' 'anyI(?i)'`
+-- gives 4 answers: mpair(first: true, second: red), mpair(first: true, second: green),
+-- mpair(first: false, second: red), mpair(first: false, second: green).
+-- The same with the head `rule innerOf(?i: MPair[E]) :- SortDomain[E]`.
+--
+-- The written goal `SortDomain[MPair[E]].fill(?i)` in a rule of the same sort is refused at load
+-- today: step5-problem-written.anthill, step5-nested-goal-refused.txt.
+namespace s5c
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  sort W6[E]
+    entity w6(inner: MPair[E])
+    rule innerOf(?i: MPair[E]) :- true
+  end
+
+  rule anyI(?i) :- W6[Bool].innerOf(?i)
+end

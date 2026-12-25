@@ -1,0 +1,21 @@
+namespace s5l1
+  import anthill.prelude.{Bool, Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    rule fill(lbox(?v)) :- anyE(?v)
+    provides SortDomain[LBox[E]] :- SortDomain[E]
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+  fact cand(1, lbox(red))
+  fact cand(2, lbox(7))
+  rule isLB(?n) :- cand(?n, ?v), SortDomain[LBox[Colour]].check(?v)
+end

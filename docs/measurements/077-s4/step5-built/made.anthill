@@ -1,0 +1,50 @@
+namespace s5m
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Box
+    entity box(value: Int64)
+  end
+
+  sort Pair[E]
+    entity pair(first: E, second: Colour)
+  end
+
+  sort Chain
+    entity stop
+    entity link(c: Colour, rest: Chain)
+  end
+
+  sort MChain[E]
+    entity mstop
+    entity mlink(head: E, rest: MChain[E])
+  end
+
+  sort Outer[E]
+    entity outer(inner: Pair[E], many: List[Colour])
+  end
+
+  fact cand(1, link(red, link(green, stop)))
+  fact cand(2, stop)
+  fact cand(3, pair(true, red))
+  fact cand(4, pair(red, red))
+  fact cand(5, outer(pair(false, green), [red]))
+  fact cand(6, outer(pair(green, green), [red]))
+  fact cand(7, mlink(true, mlink(false, mstop)))
+  fact cand(8, mlink(red, mlink(green, mstop)))
+  fact cand(9, box(3))
+
+  rule isChain(?n) :- cand(?n, ?v), SortDomain[Chain].check(?v)
+  rule isPair(?n) :- cand(?n, ?v), SortDomain[Pair[Bool]].check(?v)
+  rule isOuter(?n) :- cand(?n, ?v), SortDomain[Outer[Bool]].check(?v)
+  rule isMChain(?n) :- cand(?n, ?v), SortDomain[MChain[Bool]].check(?v)
+  rule isBox(?n) :- cand(?n, ?v), SortDomain[Box].check(?v)
+
+  rule anyPair(?p: Pair[Bool]) :- true
+  rule anyChain(?c: Chain) :- true
+end

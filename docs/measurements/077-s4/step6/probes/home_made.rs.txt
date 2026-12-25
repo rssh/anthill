@@ -1,0 +1,133 @@
+//! TEMPORARY PROBE (077 S4 step 6): a KB with no standard library whose program declares an
+//! `anthill.reflect.SortDomain` of its own, and a sort that writes a domain for it.
+mod common;
+
+use common::load_kb_bare;
+
+/// `SortDomain` declared with no rule.
+const NO_RULES: &str = r#"
+namespace anthill.reflect
+  sort SortDomain
+    sort T = ?
+  end
+end
+
+namespace hm
+  import anthill.reflect.{SortDomain}
+  sort C
+    entity red
+    entity green
+    rule fill(red) :- true
+    provides SortDomain[C]
+  end
+  sort D
+    entity d1
+    entity d2
+  end
+  rule anyC(?x: C) :- true
+  rule anyD(?x: D) :- true
+  rule heldC(?x) :- anyC(?x), ?x = red
+end
+"#;
+
+fn probe(name: &str, src: &'static str, queries: &[&str]) {
+    let name = name.to_string();
+    let shown = name.clone();
+    let queries: Vec<String> = queries.iter().map(|q| q.to_string()).collect();
+    let outcome = std::panic::catch_unwind(move || {
+        let mut kb = load_kb_bare(&[src]);
+        println!("PROBE {name}: loaded");
+        for sort in ["hm.C", "hm.D"] {
+            if let Some(s) = kb.try_resolve_symbol(sort) {
+                println!(
+                    "PROBE {name}: {sort} decline reason = {:?}",
+                    kb.sort_domain_decline_reason(s).map(|w| w.chars().take(160).collect::<String>())
+                );
+            }
+        }
+        for q in &queries {
+            let rows = common::shown_pattern_rows(&mut kb, q);
+            println!("PROBE {name}: {q} = {rows:?}");
+        }
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE {shown}: PANIC: {}", text.chars().take(400).collect::<String>());
+    }
+}
+
+#[test]
+fn h1_a_home_made_spec_with_no_rules() {
+    probe("h1", NO_RULES, &["hm.anyC(?x)", "hm.anyD(?x)", "hm.heldC(?x)"]);
+}
+
+/// The program of the test row: `SortDomain` declared with no rule, a sort that writes a domain
+/// in its own rule and a provision line, and a typed column over a fact.
+const TEST_PROGRAM: &str = r#"
+namespace anthill.reflect
+  sort SortDomain
+    sort T = ?
+  end
+end
+
+namespace hm
+  import anthill.reflect.{SortDomain}
+  sort C
+    entity red
+    entity green
+    rule fill(red) :- true
+    provides SortDomain[C]
+  end
+  sort D
+    entity d1
+    entity d2
+  end
+  fact held(red)
+  fact heldD(d2)
+  rule heldC(?x: C) :- held(?x)
+  rule heldDs(?x: D) :- heldD(?x)
+end
+"#;
+
+/// The same, the domain written as a block.
+const TEST_PROGRAM_BLOCK: &str = r#"
+namespace anthill.reflect
+  sort SortDomain
+    sort T = ?
+  end
+end
+
+namespace hm
+  import anthill.reflect.{SortDomain}
+  sort C
+    entity red
+    entity green
+    provides SortDomain[C]
+    where
+      rule fill(red) :- true
+    end
+  end
+  sort D
+    entity d1
+    entity d2
+  end
+  fact held(red)
+  fact heldD(d2)
+  rule heldC(?x: C) :- held(?x)
+  rule heldDs(?x: D) :- heldD(?x)
+end
+"#;
+
+#[test]
+fn h2_the_test_program() {
+    probe("h2", TEST_PROGRAM, &["hm.heldC(?x)", "hm.heldDs(?x)"]);
+}
+
+#[test]
+fn h3_the_test_program_as_a_block() {
+    probe("h3", TEST_PROGRAM_BLOCK, &["hm.heldC(?x)", "hm.heldDs(?x)"]);
+}

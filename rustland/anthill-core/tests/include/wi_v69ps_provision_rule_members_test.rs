@@ -678,12 +678,24 @@ end
 /// the lowering at the top level only (the goal under it is refused as unread). Since 077 S3.1 it
 /// also FAILS with `sort_domain_derive`'s `already` answering nothing (measured: the load is
 /// refused, the block's goals unread).
+///
+/// Since 077 S4 step 6 the list's `fill`, which the program writes, gives its lists IN THE ORDER
+/// OF SIZE, as a `fill` that the compiler makes does (question 10 of `docs/design/077-s4-plan.md`;
+/// `wi_v69ps_s4_step6_every_fill_alike_test`): both lists of one colour before a list of two.
+/// Until then the head of a list never left `red`: `lnil`, `lcons(red, lnil)`, `lcons(red,
+/// lcons(red, lnil))`. The trees are built through `Pick`, which is no `SortDomain`, and keep the
+/// order of their rules. The list FAILS under that step's [F], with those three answers first.
 #[test]
 fn a_conditional_blocks_recursion_reads_its_own_dictionary() {
     let mut kb = crate::common::load_kb_with(RECURSIVE);
     assert_eq!(
-        shown_n(&mut kb, "v69ps.rec.lists", 3),
-        ["lnil", "lcons(h: red, t: lnil)", "lcons(h: red, t: lcons(h: red, t: lnil))"]
+        shown_n(&mut kb, "v69ps.rec.lists", 4),
+        [
+            "lnil",
+            "lcons(h: red, t: lnil)",
+            "lcons(h: green, t: lnil)",
+            "lcons(h: red, t: lcons(h: red, t: lnil))",
+        ]
     );
     let mut interp = crate::common::interp_for(RECURSIVE);
     for (entry, want) in [

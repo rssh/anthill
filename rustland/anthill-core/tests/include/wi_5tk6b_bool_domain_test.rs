@@ -4,7 +4,13 @@
 //! `Bool` selects its one clause, a check; an unbound one matches both heads, `true` then `false`.
 //! Before, `Bool` was a primitive like `Int64`, its `fill` the waiting type check: `?x: Bool` over
 //! an unbound `?x` answered one undecided row. `Int64` and `String` keep that check — they are
-//! INFINITE, the line `Bool` sits on the other side of (`fill_derive::FINITE_PRIMITIVES`).
+//! INFINITE, the line `Bool` sits on the other side of.
+//!
+//! SINCE 077 S4 (2026-12-23) THE TWO CLAUSES ARE WRITTEN IN THE LIBRARY, in `Bool`'s own
+//! declaration (`prelude/bool.anthill`: `provides SortDomain[T = Bool] where rule fill(true) :-
+//! true; rule fill(false) :- true end`), and the loader makes none: its table of the type's
+//! literals is removed. No row here moved. The rows that measure the written block are
+//! `wi_v69ps_s4_primitive_domains_test`'s, over a library whose block is changed.
 //!
 //! NO `Bool.domain` (user, 2026-11-27), and since 077 S3b no `.domain` for any sort: the value
 //! face is removed, every fill reaches `Bool.__fill` through `apply_domain`, and a goal or a
@@ -12,7 +18,10 @@
 //! answered nothing in silence.
 //!
 //! BACK-OUT, measured 2026-11-27, each axis a temporary mutation in one build, over this file
-//! and `wi743` (30 rows):
+//! and `wi743` (30 rows). [L] and [V] were mutations of the loader's table of literals, which is
+//! gone: they are not measured again. Their successor is 077 S4's [J], the block read by
+//! nothing (measured 2026-12-23): it fails [L]'s four rows of this file and
+//! `a_primitive_has_no_value_face`.
 //!  * [L] the literal clauses not derived (`Bool` back on the waiting check) — 5 fail:
 //!    `an_unbound_bool_column_enumerates_true_then_false`, `a_spine_of_free_bool_cells_fills`,
 //!    `a_bool_inside_a_value_enumerates`, `a_rigid_type_variable_at_bool_counts_two` and

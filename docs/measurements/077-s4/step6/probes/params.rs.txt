@@ -1,0 +1,449 @@
+//! TEMPORARY PROBE (077 S4 step 6): a sort whose type parameters are not the list its first
+//! declaration writes — declared twice, or a parameter added in a `namespace <Sort>` entry, in the
+//! same load or in a later one. Step 6 reads a sort's parameters off its declaration where a copy
+//! made with its domain was read.
+mod common;
+
+use anthill_core::kb::load::LoadOptions;
+use common::{load_in_a_later_call, load_outcome, rendered_load_errors};
+
+fn probe(name: &str, src: &'static str, later: Option<&'static str>, queries: &[&str]) {
+    let name = name.to_string();
+    let shown = name.clone();
+    let queries: Vec<String> = queries.iter().map(|q| q.to_string()).collect();
+    let outcome = std::panic::catch_unwind(move || {
+        let (mut kb, errs) = load_outcome(src).kb_and_errors();
+        let errs = rendered_load_errors(errs);
+        println!("PROBE {name}: first load: {} error(s)", errs.len());
+        for e in &errs {
+            println!("PROBE {name}:   {}", e.chars().take(200).collect::<String>());
+        }
+        for q in &queries {
+            let rows = common::shown_pattern_rows(&mut kb, q);
+            println!("PROBE {name}: {q} = {rows:?}");
+        }
+        if let Some(later) = later {
+            match load_in_a_later_call(&mut kb, later, LoadOptions::default()).map(|_| ()).map_err(rendered_load_errors) {
+                Ok(()) => println!("PROBE {name}: the later load is CLEAN"),
+                Err(errs) => {
+                    println!("PROBE {name}: the later load: {} error(s)", errs.len());
+                    for e in errs {
+                        println!("PROBE {name}:   {}", e.chars().take(260).collect::<String>());
+                    }
+                }
+            }
+            for q in &queries {
+                let rows = common::shown_pattern_rows(&mut kb, q);
+                println!("PROBE {name}: after: {q} = {rows:?}");
+            }
+        }
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE {shown}: PANIC: {}", text.chars().take(400).collect::<String>());
+    }
+}
+
+const TWICE_PARAMETER_SECOND: &str = r#"
+namespace pq1
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    entity unit2
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  sort Holder
+    sort T = ?
+    entity hold(p: Pair[A = T])
+  end
+  rule anyHolder(?h: Holder[Colour]) :- true
+end
+"#;
+
+const TWICE_PARAMETER_FIRST: &str = r#"
+namespace pq0
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  sort Pair
+    entity unit2
+  end
+  sort Holder
+    sort T = ?
+    entity hold(p: Pair[A = T])
+  end
+  rule anyHolder(?h: Holder[Colour]) :- true
+end
+"#;
+
+const ENTRY_ADDS_A_PARAMETER: &str = r#"
+namespace pq2
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  rule anyPair(?p: Pair[Colour]) :- true
+end
+
+namespace pq2.Pair
+  sort B = ?
+end
+"#;
+
+const ENTRY_FIRST: &str = r#"
+namespace pq3.Pair
+  sort B = ?
+end
+
+namespace pq3
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  rule anyPair(?p: Pair[A = Colour]) :- true
+end
+"#;
+
+const FIRST_LOAD: &str = r#"
+namespace pq4
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  rule anyPair(?p: Pair[Colour]) :- true
+end
+"#;
+
+const LATER_ENTRY: &str = r#"
+namespace pq4.Pair
+  sort B = ?
+end
+"#;
+
+const LATER_ENTRY_AND_COLUMN: &str = r#"
+namespace pq4.Pair
+  sort B = ?
+end
+
+namespace pq4q
+  rule anyPair2(?p: pq4.Pair[A = pq4.Colour]) :- true
+end
+"#;
+
+#[test]
+fn q0_declared_twice_the_parameter_in_the_first() {
+    probe("q0", TWICE_PARAMETER_FIRST, None, &[]);
+}
+
+#[test]
+fn q1_declared_twice_the_parameter_in_the_second() {
+    probe("q1", TWICE_PARAMETER_SECOND, None, &[]);
+}
+
+#[test]
+fn q2_an_entry_adds_a_parameter_in_the_same_load() {
+    probe("q2", ENTRY_ADDS_A_PARAMETER, None, &["pq2.anyPair(?p)"]);
+}
+
+#[test]
+fn q3_the_entry_stands_before_the_sort() {
+    probe("q3", ENTRY_FIRST, None, &["pq3.anyPair(?p)"]);
+}
+
+#[test]
+fn q4_a_later_load_adds_a_parameter() {
+    probe("q4", FIRST_LOAD, Some(LATER_ENTRY), &["pq4.anyPair(?p)"]);
+}
+
+#[test]
+fn q5_a_later_load_adds_a_parameter_and_a_column() {
+    probe("q5", FIRST_LOAD, Some(LATER_ENTRY_AND_COLUMN), &["pq4.anyPair(?p)", "pq4q.anyPair2(?p)"]);
+}
+
+/// A later load declares the first load's sort again, with a parameter of its own.
+const LATER_SORT_AGAIN_WITH_A_PARAMETER: &str = r#"
+namespace pq4
+  sort Pair
+    sort B = ?
+    entity other(b: B)
+  end
+end
+"#;
+
+/// A later load declares a LIBRARY sort again, with a parameter of its own; then a column at it.
+const LATER_LIBRARY_SORT_AGAIN: &str = r#"
+namespace anthill.prelude
+  sort Option
+    sort X = ?
+    entity nothing_at_all(x: X)
+  end
+end
+"#;
+
+const FIRST_LOAD_WITH_AN_OPTION: &str = r#"
+namespace pq7
+  import anthill.prelude.{Option}
+  sort Colour
+    entity red
+    entity green
+  end
+  rule anyOpt(?o: Option[Colour]) :- true
+end
+"#;
+
+#[test]
+fn q6_a_later_load_declares_the_sort_again_with_a_parameter() {
+    probe("q6", FIRST_LOAD, Some(LATER_SORT_AGAIN_WITH_A_PARAMETER), &["pq4.anyPair(?p)"]);
+}
+
+#[test]
+fn q7_a_later_load_declares_a_library_sort_again_with_a_parameter() {
+    probe("q7", FIRST_LOAD_WITH_AN_OPTION, Some(LATER_LIBRARY_SORT_AGAIN), &["pq7.anyOpt(?o)"]);
+}
+
+/// The first load, a later load that declares `Pair` again with a parameter of its own, and a
+/// third load that writes a typed column and a `fill` goal at `Pair`.
+const THIRD_LOAD: &str = r#"
+namespace pq4q
+  import anthill.reflect.{SortDomain}
+  rule anyPair2(?p: pq4.Pair[A = pq4.Colour]) :- true
+  rule pairGoal(?p) :- SortDomain[pq4.Pair[A = pq4.Colour]].fill(?p)
+  fact cand(1, pq4.Pair.pair(pq4.Colour.red))
+  fact cand(2, 7)
+  rule isPair(?n) :- cand(?n, ?v), SortDomain[pq4.Pair[A = pq4.Colour]].check(?v)
+end
+"#;
+
+fn three_loads(name: &str, second: Option<&'static str>) {
+    let name = name.to_string();
+    let shown = name.clone();
+    let outcome = std::panic::catch_unwind(move || {
+        let mut kb = common::load_kb_with(FIRST_LOAD);
+        if let Some(second) = second {
+            match load_in_a_later_call(&mut kb, second, LoadOptions::default()).map(|_| ()).map_err(rendered_load_errors) {
+                Ok(()) => println!("PROBE {name}: the second load is CLEAN"),
+                Err(errs) => println!("PROBE {name}: the second load: {} error(s): {}", errs.len(), errs.join(" | ").chars().take(300).collect::<String>()),
+            }
+        }
+        match load_in_a_later_call(&mut kb, THIRD_LOAD, LoadOptions::default()).map(|_| ()).map_err(rendered_load_errors) {
+            Ok(()) => println!("PROBE {name}: the third load is CLEAN"),
+            Err(errs) => {
+                println!("PROBE {name}: the third load: {} error(s)", errs.len());
+                for e in errs {
+                    println!("PROBE {name}:   {}", e.chars().take(1200).collect::<String>());
+                }
+            }
+        }
+        for q in ["pq4.anyPair(?p)", "pq4q.anyPair2(?p)", "pq4q.pairGoal(?p)", "pq4q.isPair(?n)"] {
+            let rows = common::shown_pattern_rows(&mut kb, q);
+            println!("PROBE {name}: {q} = {rows:?}");
+        }
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE {shown}: PANIC: {}", text.chars().take(400).collect::<String>());
+    }
+}
+
+#[test]
+fn q8_a_third_load_after_the_sort_is_declared_again() {
+    three_loads("q8", Some(LATER_SORT_AGAIN_WITH_A_PARAMETER));
+}
+
+#[test]
+fn q9_the_control_a_later_load_with_no_declaration_between() {
+    three_loads("q9", None);
+}
+
+/// What the KB says of `pq4.Pair` after each of three loads, the second declaring it again
+/// with a parameter and a constructor of its own.
+const THIRD_LOAD_WIDE: &str = r#"
+namespace pq4w
+  import anthill.reflect.{SortDomain}
+  rule anyPair2(?p: pq4.Pair[A = pq4.Colour]) :- true
+  rule anyPairAB(?p: pq4.Pair[A = pq4.Colour, B = pq4.Colour]) :- true
+  fact candO(pq4.Pair.other(pq4.Colour.red))
+  fact candP(pq4.Pair.pair(pq4.Colour.red))
+  rule heldO(?v: pq4.Pair[A = pq4.Colour, B = pq4.Colour]) :- candO(?v)
+  rule heldP(?v: pq4.Pair[A = pq4.Colour, B = pq4.Colour]) :- candP(?v)
+end
+"#;
+
+fn said_of_pair(kb: &anthill_core::kb::KnowledgeBase, name: &str, when: &str) {
+    let Some(pair) = kb.try_resolve_symbol("pq4.Pair") else {
+        println!("PROBE {name}: {when}: no `pq4.Pair`");
+        return;
+    };
+    let params: Vec<String> = kb.type_param_syms_of(pair).iter().map(|&s| kb.qualified_name_of(s).to_string()).collect();
+    println!(
+        "PROBE {name}: {when}: has_sort_domain = {}, declined = {:?}, parameters = {params:?}",
+        kb.has_sort_domain(pair),
+        kb.sort_domain_decline_reason(pair).map(|r| r.chars().take(160).collect::<String>()),
+    );
+}
+
+#[test]
+fn q10_what_the_kb_says_of_a_sort_declared_again_in_a_later_load() {
+    let name = "q10".to_string();
+    let outcome = std::panic::catch_unwind(move || {
+        let mut kb = common::load_kb_with(FIRST_LOAD);
+        said_of_pair(&kb, &name, "after the first load");
+        match load_in_a_later_call(&mut kb, LATER_SORT_AGAIN_WITH_A_PARAMETER, LoadOptions::default()).map(|_| ()).map_err(rendered_load_errors) {
+            Ok(()) => println!("PROBE {name}: the second load is CLEAN"),
+            Err(errs) => println!("PROBE {name}: the second load: {} error(s): {}", errs.len(), errs.join(" | ").chars().take(300).collect::<String>()),
+        }
+        said_of_pair(&kb, &name, "after the second load");
+        match load_in_a_later_call(&mut kb, THIRD_LOAD_WIDE, LoadOptions::default()).map(|_| ()).map_err(rendered_load_errors) {
+            Ok(()) => println!("PROBE {name}: the third load is CLEAN"),
+            Err(errs) => {
+                println!("PROBE {name}: the third load: {} error(s)", errs.len());
+                for e in errs {
+                    println!("PROBE {name}:   {}", e.chars().take(1200).collect::<String>());
+                }
+            }
+        }
+        said_of_pair(&kb, &name, "after the third load");
+        for q in ["pq4.anyPair(?p)", "pq4w.anyPair2(?p)", "pq4w.anyPairAB(?p)", "pq4w.heldO(?v)", "pq4w.heldP(?v)"] {
+            let rows = common::shown_pattern_rows(&mut kb, q);
+            println!("PROBE {name}: {q} = {rows:?}");
+        }
+    });
+    if let Err(panic) = outcome {
+        let text = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_else(|| "a panic that is no string".to_string());
+        println!("PROBE q10: PANIC: {}", text.chars().take(400).collect::<String>());
+    }
+}
+
+/// A secondary entry, after the sort, writes a marked structured parameter.
+const ENTRY_ADDS_A_STRUCTURED_PARAMETER: &str = r#"
+namespace pq11
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  rule anyPair(?p: Pair[Colour]) :- true
+end
+
+namespace pq11.Pair
+  sort [G] {
+    sort [T]
+  }
+end
+"#;
+
+/// A secondary entry, after the sort, writes a bracket parameter.
+const ENTRY_ADDS_A_BRACKET_PARAMETER: &str = r#"
+namespace pq12
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  rule anyPair(?p: Pair[Colour]) :- true
+end
+
+namespace pq12.Pair
+  sort [B]
+end
+"#;
+
+/// Declared twice; the second writes a structured parameter and a constructor.
+const TWICE_STRUCTURED_SECOND: &str = r#"
+namespace pq13
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  sort Pair
+    sort [G] {
+      sort [T]
+    }
+    entity other
+  end
+  rule anyPair(?p: Pair[Colour]) :- true
+end
+"#;
+
+/// Declared twice, the parameter in the second, and a column at the sort.
+const TWICE_PARAMETER_SECOND_AND_A_COLUMN: &str = r#"
+namespace pq14
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pair
+    entity unit2
+  end
+  sort Pair
+    sort A = ?
+    entity pair(a: A)
+  end
+  rule anyPair(?p: Pair[Colour]) :- true
+  rule anyBare(?p: Pair) :- true
+end
+"#;
+
+#[test]
+fn q11_an_entry_adds_a_structured_parameter() {
+    probe("q11", ENTRY_ADDS_A_STRUCTURED_PARAMETER, None, &["pq11.anyPair(?p)"]);
+}
+
+#[test]
+fn q12_an_entry_adds_a_bracket_parameter() {
+    probe("q12", ENTRY_ADDS_A_BRACKET_PARAMETER, None, &["pq12.anyPair(?p)"]);
+}
+
+#[test]
+fn q13_declared_twice_a_structured_parameter_in_the_second() {
+    probe("q13", TWICE_STRUCTURED_SECOND, None, &["pq13.anyPair(?p)"]);
+}
+
+#[test]
+fn q14_declared_twice_the_parameter_in_the_second_and_a_column() {
+    probe("q14", TWICE_PARAMETER_SECOND_AND_A_COLUMN, None, &["pq14.anyPair(?p)", "pq14.anyBare(?p)"]);
+}

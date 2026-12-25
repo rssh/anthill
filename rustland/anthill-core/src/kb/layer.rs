@@ -185,18 +185,23 @@ kb_scoped_fields!(
     type_param_canonical_vids,
     type_var_provider_requirements,
     domain_params,
-    sort_domains,
+    // 077 S4 step 6 — the provisions a layer's load makes, beside the rules it files for them.
+    made_domains,
     // Proposal 077 S3b.6b++ — written by a layer's typing and its routing, of its clauses and
     // of the clauses its routing reads again: back with the clauses.
     typer_only_reliance,
     typer_only_reliance_routed,
     // …and written where a layer's typer run has typed its bodies, of its operations.
     typer_only_op_reliance,
-    fill_relations,
     written_check_copies,
     domain_jobs,
     // Proposal 077 S2c — a layer's blocks file their members beside its domains.
     rule_members,
+    // 077 S4 step 6 — and the way back from each relation to its member, written with it.
+    rule_member_code,
+    // 077 S4 step 5 — RESOLVED names, cached: a layer that declares them is discarded with them.
+    sort_domain_syms,
+    sort_domain_cases_sym,
     // Proposal 077 S3b — and its typer what each member's reads are handed.
     member_reads,
     block_jobs,
@@ -511,14 +516,16 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         type_param_canonical_vids: _,
         type_var_provider_requirements: _,
         domain_params: _,
-        sort_domains: _,
+        made_domains: _,
         typer_only_reliance: _,
         typer_only_reliance_routed: _,
         typer_only_op_reliance: _,
-        fill_relations: _,
         written_check_copies: _,
         domain_jobs: _,
         rule_members: _,
+        rule_member_code: _,
+        sort_domain_syms: _,
+        sort_domain_cases_sym: _,
         member_reads: _,
         block_jobs: _,
         sort_domain_declined: _,

@@ -1,0 +1,20 @@
+## anyMTree(?t)
+  ?t = mleaf
+  ?t = mnode(left: mleaf, right: mleaf)
+  ?t = mnode(left: mleaf, right: mnode(left: mleaf, right: mleaf))
+  ?t = mnode(left: mnode(left: mleaf, right: mleaf), right: mleaf)
+  ?t = mnode(left: mleaf, right: mnode(left: mleaf, right: mnode(left: mleaf, right: mleaf)))
+5 solution(s) shown — more exist, raise --max-results
+## anyWTree(?t)
+  ?t = wleaf
+  ?t = wnode(left: wleaf, right: wleaf)
+  ?t = wnode(left: wleaf, right: wnode(left: wleaf, right: wleaf))
+  ?t = wnode(left: wleaf, right: wnode(left: wleaf, right: wnode(left: wleaf, right: wleaf)))
+  ?t = wnode(left: wleaf, right: wnode(left: wleaf, right: wnode(left: wleaf, right: wnode(left: wleaf, right: wleaf))))
+5 solution(s) shown — more exist, raise --max-results
+## anyMTree(mnode(mnode(mleaf, mleaf), mleaf))
+  true
+1 solution(s)
+## anyWTree(wnode(wnode(wleaf, wleaf), wleaf))
+  true
+1 solution(s)

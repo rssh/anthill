@@ -1,0 +1,29 @@
+-- Proposal 077 stage S4, step 6 (docs/design/077-s4-plan.md, section 13.6): THE TIME OF A SEARCH
+-- that generates values of a type with type arguments. Each list and each pair below is made
+-- through the provider of its type, and the provider of an argument is built from the argument's
+-- type when a `fill` first reads it. Until step 6 the place of each argument's provider was read
+-- from a table; with the step it is computed where it is asked.
+namespace s6t
+  import anthill.prelude.{List, Option}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  sort Pair
+    sort A = ?
+    sort B = ?
+    entity pair(a: A, b: B)
+  end
+
+  sort Tree
+    entity leaf
+    entity node(l: Tree, r: Tree)
+  end
+
+  rule anyLists(?l: List[List[Colour]]) :- true
+  rule anyPairs(?p: Pair[List[Colour], Option[Pair[Colour, Colour]]]) :- true
+  rule anyTrees(?t: Tree) :- true
+end
