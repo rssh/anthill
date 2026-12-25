@@ -1706,7 +1706,16 @@ does — which is refused, naming `requires` (MEASURED 2026-12-21: a
 `SortRequiresInfo` row whose spec was `Other[T = Int64]` or `42` loaded clean and required
 nothing). A guarded `rule SortRequiresInfo(sort_ref: S, spec: Main) :- …` is not: no
 requirement is read off a rule, and `anthill run` finds an entry point that holds only where
-its guard does through one, which `requires` cannot say.
+its guard does through one, which `requires` cannot say. So are `OperationInfo` and
+`ProvisionMemberInfo`, the records of an operation's declaration and of the provision whose
+`where` block an operation is written in: a clause the loader stores as a fact is refused,
+naming `operation` and `provides … where`. The record of an operation is read as its
+signature, so a program's own would stand in for the declaration (MEASURED 2026-12-25: beside
+`fact OperationInfo(name: chk, return_type: String)`, `operation chk() -> Int64 = "not a
+number"` loaded and answered a `String`). A record in the loader's form that disagrees
+with the declaration is refused by no check of its form; until an entity's own conditions
+say what a record of it must be (proposal 072, WI-20261225-273QN), a program writes none of
+these.
 
 **A clause is not headed by a sort's type application.** `fact WeakOrd[T = Red]` and
 `rule WeakOrd[T = Red] :- …` are load errors naming `provides WeakOrd[…]`: an instance of a

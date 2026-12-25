@@ -49,3 +49,9 @@ THE WORK: the part drafted and shown to the user before it is written into docs/
 
 ACCEPTANCE: the part agreed with the user and written into 072, under ~2 000 words in all; WPBXQ's acceptance carries its rows. Documentation only.
 
+## Changes
+
+### 2026-12-25T08:38:33Z — feedback — user
+
+2026-12-25, measured while writing WI-20261221-0H36M's last batch, and the user's decision on it ("yes"). OPEN QUESTION (a), FORM NOT TRUTH, HAS A CONSEQUENCE: the typer reads the FIRST OperationInfo fact of an operation (op_info::build_op_signatures), so a program's written before the declaration replaced the loader's. Beside fact OperationInfo(name: chk, return_type: String), operation chk() -> Int64 = "not a number" loaded and go() -> String = chk() answered "not a number"; a fact naming only chk left chk's requires unchecked. The forged record is in normal form, so no check of a record's form refuses it; a condition that admits such a record has to be checked against the declaration, or the record refused. Until this part says how, a program's own clause stored as a fact of OperationInfo or ProvisionMemberInfo is refused at load as the other three loader records are (kernel-language §5.1, refuse_if_head_is_a_loader_record), and the two readers' leftover cases are panics in every build. When the conditions land, that refusal is to be replaced by them.
+

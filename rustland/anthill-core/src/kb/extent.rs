@@ -1498,6 +1498,14 @@ pub(crate) enum FactWriteShapeError {
         row: usize,
         established: usize,
     },
+    /// Kernel-language §5.1 — the row is one of the loader's records (`SortProvidesInfo`,
+    /// `OperationInfo`, …), which a program does not write, at load
+    /// (`LoadError::ClauseOfLoaderRecord`) or while it runs. `written_with` is the clause that
+    /// writes it (`load::loader_record_written_with`).
+    LoaderRecord {
+        functor: String,
+        written_with: &'static str,
+    },
 }
 
 impl std::fmt::Display for FactWriteShapeError {
@@ -1517,6 +1525,14 @@ impl std::fmt::Display for FactWriteShapeError {
                  argument(s), and a row of {row} would give it a second arity — the clauses \
                  of one name all have one arity"
             ),
+            FactWriteShapeError::LoaderRecord {
+                functor,
+                written_with,
+            } => write!(
+                f,
+                "fact mutation refused: {}",
+                crate::kb::load::clause_of_loader_record_message("fact", functor, written_with)
+            ),
         }
     }
 }
@@ -1529,6 +1545,18 @@ impl KnowledgeBase {
         let Some(functor) = target.head(self).functor_sym() else {
             return Ok(());
         };
+        // A row is a fact, so every loader record is refused here — the run-time door to what
+        // the load refuses a program's clause of (/code-review, 2026-12-25: a program's
+        // `KB.assert(kb, ProvisionMemberInfo(operation: 42, provided: 7), …)` stored a row the
+        // typer's reader panics on, and an `OperationInfo` row would be read as a signature).
+        // A host's own write (`assert_fact`) does not pass this door, as the loader's does not.
+        if let Some(written_with) = crate::kb::load::loader_record_written_with(self, functor, true)
+        {
+            return Err(FactWriteShapeError::LoaderRecord {
+                functor: self.qualified_name_of(functor).to_string(),
+                written_with,
+            });
+        }
         if self.has_bodied_rule(functor) {
             let rid = self
                 .rules_by_functor_iter(functor)

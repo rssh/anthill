@@ -88,137 +88,61 @@ end
     assert!(rec.type_params.is_empty(), "got {:?}", rec.type_params);
 }
 
-/// A `type_params` entry that is not a variable is REPORTED, not dropped.
+/// A hand-written `OperationInfo` is refused at load as the loader's record
+/// (WI-20261221-0H36M, user 2026-12-25; kernel-language §5.1), so the three shapes this file
+/// wrote by hand — a `type_params` entry that is not a variable, a `type_params` field that is
+/// not a list, and a record with only its declared fields — are refused for that, and the WI-849
+/// report does not fire: the record is never stored, so nothing decodes it.
 ///
-/// This is the case `extract_type_params`' `filter_map` used to swallow. It is reached
-/// from ordinary user source — MEASURED, not assumed, and the measurement is the reason
-/// the report is a typer diagnostic rather than the panic WI-849 originally specified:
-/// a panic here would be a panic on user input.
+/// The report stands (`typing/sorts.rs`): the loader writes every entry as a variable, so it is
+/// reached by a record a host asserts itself, which no row here builds. These rows replace three
+/// that drove it from source — two asserting the report, and the control that a hand-written
+/// record with only its declared fields loaded. Their premise, that a hand-written fact naming a
+/// real operation is shadowed by the loader's, did not hold: `build_op_signatures` keeps the
+/// FIRST fact per name, and one written before the declaration was read first (MEASURED
+/// 2026-12-25: `fact OperationInfo(name: chk, return_type: String)` made `operation chk() ->
+/// Int64 = "not a number"` load). `wi_0h36m_loader_record_written_by_a_program_test` has those.
 ///
-/// WI-851 BRIEFLY CLOSED THE SOURCE PATH, and it was closing it for the wrong reason.
-/// `type_params` was not a declared field of the stdlib `OperationInfo` entity while the
-/// loader emitted it anyway, so an undeclared-label refusal fired here and this program
-/// was refused TWICE. That was not defence in depth — it was
-/// WI-20260823-GMG6N's schema drift, and the same gap made every `OperationInfo` fact
-/// unreachable from anthill. `type_params` is declared now, so the label refusal
-/// correctly does NOT fire and the WI-849 report is the whole diagnosis, which is what
-/// this report exists for: a value in the slot that is not a variable.
-///
-/// `name: Driver` deliberately targets a symbol the loader emits NO `OperationInfo`
-/// fact for. Naming a real operation would put this fact SECOND for that name, and
-/// `build_op_signatures` / `lookup_operation_info` both consult only the FIRST fact per
-/// name — so the malformed one would never be decoded and the test would pass vacuously.
+/// FAILS WHEN BACKED OUT (`refuse_if_head_is_a_loader_record` without the record): the first two
+/// programs are refused by the WI-849 report instead, and the third loads.
 #[test]
-fn a_type_param_entry_that_is_not_a_variable_is_reported() {
-    let errs = try_load_kb_with(
-        r#"
-namespace test.wi849.handwritten
-  import anthill.prelude.{Int64}
-  import anthill.reflect.{OperationInfo}
-  import anthill.prelude.List.{cons, nil}
+fn a_hand_written_operation_info_is_refused_as_the_loaders_record() {
+    for (case, type_params) in [
+        (
+            "entry",
+            "\n                     type_params: cons(head: 42, tail: nil()),",
+        ),
+        ("notalist", "\n                     type_params: 42,"),
+        ("declared_only", ""),
+    ] {
+        let errs = try_load_kb_with(&format!(
+            r#"
+namespace test.wi849.{case}
+  import anthill.prelude.{{Int64}}
+  import anthill.reflect.{{OperationInfo}}
+  import anthill.prelude.List.{{cons, nil}}
   sort Driver
     operation victim(n: Int64) -> Int64 = n
   end
   fact OperationInfo(name: Driver, params: nil(), return_type: Int64,
-                     effects: nil(), requires: nil(), ensures: nil(),
-                     type_params: cons(head: 42, tail: nil()), meta: anthill.reflect.quoted(term: meta()))
+                     effects: nil(), requires: nil(), ensures: nil(),{type_params}
+                     meta: anthill.reflect.quoted(term: meta()))
 end
-"#,
-    )
-    .err()
-    .expect("a non-variable type_params entry must be refused, not silently dropped");
-    // Asserts the SYMBOL and the RENDERED ENTRY, not just the shared phrase. A
-    // substring-only assertion passed while the message called a SORT an "operation"
-    // and printed the entry as `Fn { functor: Symbol(16), … TermId(3060) }`
-    // (/code-review) — both invisible to a test that only looks for the sentence.
-    let report = errs
-        .iter()
-        .find(|e| e.contains("type parameter that is not a variable"))
-        .unwrap_or_else(|| panic!("the WI-849 report must fire; got: {errs:?}"));
-    assert!(
-        report.contains("`OperationInfo` fact naming 'test.wi849.handwritten.Driver'"),
-        "the report must name the symbol the FACT claims, and must not call a sort an \
-         operation: {report:?}",
-    );
-    assert!(
-        report.contains("(42)"),
-        "the offending entry must render as source text, not internal ids: {report:?}",
-    );
-    // WI-20260823-GMG6N: `type_params` IS a declared field now, so WI-851's
-    // unknown-label refusal correctly no longer fires and this report stands alone.
-    //
-    // That is the improvement, not a loss. The label was undeclared by MISTAKE — the
-    // loader emitted an eighth slot against a seven-field declaration, which made every
-    // `OperationInfo` fact unreachable from anthill and made a hand-written one refused
-    // for the wrong reason (a spelling complaint) instead of the right one (the entry is
-    // not a variable). The assertion this replaces pinned that accident.
-    assert!(
-        !errs
-            .iter()
-            .any(|e| e.contains("'OperationInfo' has no field 'type_params'")),
-        "`type_params` is declared, so the unknown-label refusal must NOT fire — the \
-         WI-849 report is the whole diagnosis; got: {errs:?}",
-    );
-}
-
-/// A `type_params` field that is not a LIST at all is reported too — the same
-/// silent-drop class one layer out. `type_params: 42` used to decode to zero entries and
-/// zero reports (`list_to_vec` breaks out of the walk and returns what it has), so the
-/// operation simply appeared to declare no type parameters. Found by /code-review; the
-/// WI-849 delivery notes had MEASURED this spelling and used it only to argue the arm's
-/// reachability, never closing it.
-#[test]
-fn a_type_params_field_that_is_not_a_list_is_reported() {
-    let errs = try_load_kb_with(
-        r#"
-namespace test.wi849.notalist
-  import anthill.prelude.{Int64}
-  import anthill.reflect.{OperationInfo}
-  import anthill.prelude.List.{nil}
-  sort Driver
-    operation victim(n: Int64) -> Int64 = n
-  end
-  fact OperationInfo(name: Driver, params: nil(), return_type: Int64,
-                     effects: nil(), requires: nil(), ensures: nil(),
-                     type_params: 42, meta: anthill.reflect.quoted(term: meta()))
-end
-"#,
-    )
-    .err()
-    .expect("a non-list type_params field must be refused");
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("type parameter that is not a variable")),
-        "a field that is not a list must report, not decode to zero entries: {errs:?}",
-    );
-}
-
-/// The CONTROL for the above: a hand-written `OperationInfo` fact still loads. Without
-/// this, the test above would pass on an implementation that rejected hand-written
-/// `OperationInfo` facts wholesale — a different behaviour that happens to produce an
-/// error too.
-///
-/// It OMITS `type_params`, which since WI-20260823-GMG6N is a declared REQUIRED field —
-/// so the loader's named-arg completion fills it with a fresh variable rather than
-/// leaving it absent, and this control is also what pins
-/// `op_info::type_param_entries`' reading of a variable in that slot as "unspecified"
-/// rather than as a malformed entry. Back that reading out and this fails with
-/// `type parameter that is not a variable (?type_params)`.
-#[test]
-fn a_hand_written_operation_info_with_only_declared_fields_still_loads() {
-    try_load_kb_with(
-        r#"
-namespace test.wi849.handwritten_ok
-  import anthill.prelude.{Int64}
-  import anthill.reflect.{OperationInfo}
-  import anthill.prelude.List.{nil}
-  sort Driver
-    operation victim(n: Int64) -> Int64 = n
-  end
-  fact OperationInfo(name: Driver, params: nil(), return_type: Int64,
-                     effects: nil(), requires: nil(), ensures: nil(), meta: anthill.reflect.quoted(term: meta()))
-end
-"#,
-    )
-    .unwrap_or_else(|errs| panic!("only-declared-fields must still load: {errs:?}"));
+"#
+        ))
+        .err()
+        .unwrap_or_else(|| panic!("{case}: a hand-written `OperationInfo` must be refused"));
+        assert!(
+            errs.iter()
+                .any(|e| e
+                    .contains("a fact whose head is `anthill.reflect.OperationInfo` is refused")),
+            "{case}: refused as the loader's record: {errs:?}"
+        );
+        assert!(
+            !errs
+                .iter()
+                .any(|e| e.contains("type parameter that is not a variable")),
+            "{case}: the record is never stored, so the WI-849 report does not fire: {errs:?}"
+        );
+    }
 }

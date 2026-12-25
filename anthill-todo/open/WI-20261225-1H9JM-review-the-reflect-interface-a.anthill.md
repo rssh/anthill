@@ -60,3 +60,7 @@ ACCEPTANCE: the design agreed with the user and written; the follow-up tickets f
 
 2026-12-25, with the user: the TIED site kb/simp_rewrite.rs:2000 is now its own ticket, WI-20261225-FAX95 (Open, a bug), depending on this one; when the macro-implementation tickets are filed it gets an edge to them too.
 
+### 2026-12-25T09:24:41Z — feedback — user
+
+2026-12-25, found by /code-review on WI-20261221-0H36M's last batch: KB.assert's refusals reach a program as a host panic. KB.assert is declared operation assert(kb: KB, term: Term, sort: Type) -> Option[T = StoredRef[T = Term]], with no error channel, and the generated bridge (anthill-stl reflect/bridge.rs, fn assert) does kb.assert_checked_persistent(...).unwrap_or_else(|e| panic!("KB.assert: {e}")). So every refusal of the run-time write door (KnowledgeBase::check_fact_mutation_target) aborts the interpreter instead of raising: a row of another arity (wi_6wvjb), a row beside a bodied rule, and since that batch a row of one of the loader's records (SortProvidesInfo, OperationInfo, ProvisionMemberInfo, ...). None means 'a registered constraint rejected the fact', so it is no channel for a refusal either. For the review: KB.assert's contract — an Error in its row, or a result that says why — and the bridge's other panics on a refused read (KB.stored_facts_of).
+
