@@ -9,7 +9,7 @@
 
 - acceptance: cargo-test, scaland-sbt-test
 
-- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is
+- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is, WI-20261225-QB9P5-resolver-choice-points-by
 
 ## Description
 
