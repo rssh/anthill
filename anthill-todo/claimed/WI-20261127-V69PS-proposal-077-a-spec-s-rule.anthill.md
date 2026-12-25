@@ -88,3 +88,27 @@ THE REST OF STEP 6c WAITS ON THAT TEXT. It is the check in front of a typed rule
 
 THE BUILD of the rewrite is WI-20261221-KRBX3, and it waits on this ticket (agreed with the user 2026-12-21). Stage S4 here (the table of domains removed; the primitive types' domains in the standard library; a domain written by hand as a provision) does not depend on the rewrite (my reading). Stage S5, the text, does in part: what it says of the check in front of a body is written once, in that ticket's last stage.
 
+### 2026-12-22T00:00:29Z — feedback — claude
+
+2026-12-21. Reviewed against the rewrite of proposal 060 (docs/design/077-review-after-060.md).
+
+STAGE S3b IS CLOSED HERE WITH WHAT IS BUILT: steps 1, 2, 3, 4, 5, 6a, 6b and 6c.1. Step 6c.1 is committed and pushed.
+
+NOT BUILT IN THIS TICKET: the rest of step 6c (`Set`, `Stream`, `Map` checked through the value's provider) and the domains of step 6d. Under the rewrite a type needs a `check` that runs only where an untyped value comes to a variable of that type (060-rewrite.md, decision 38). They are built when a program needs one.
+
+STEP 6e GOES: a column with no written type has no type (decision 8). STEP 6f, the removal of the kernel's type test, is stage S4 of WI-20261221-KRBX3. Steps 3, 4 and 5 stay as built until that ticket replaces them.
+
+THE TWO FIXES OF STEP 6d THAT ARE TYPING AT LOAD STAY HERE: a column whose type is written with a type constructor (`Concat`, `Without`) is read as the type it reduces to, and a column at a type with a higher-kinded parameter keeps the constructor written there bare.
+
+The description's line that calls open question 8 "DECIDED, AND BINDING ON THE STAGES" is replaced by the rewrite of 060 (decisions 7 and 38).
+
+THE NEXT STEP IS S4: the per-sort table is deleted, and the primitive types' domains are written in the standard library. It does not wait on the rewrite: it changes where a domain comes from, and not when a test runs.
+
+### 2026-12-23T14:32:40Z — feedback — claude
+
+2026-12-23. REVIEWED AGAIN, AFTER THE TEXT OF PROPOSAL 060 WAS APPROVED AND WRITTEN (docs/design/060-077-ticket-review.md §3). The thirteen changes to proposal 077 that go with that text are written into 077. The two notes of 2026-12-21 hold as written. Two things are added.
+
+STAGE S5, THE TEXT. The description lists "060 section 2.3, 066 section 3, 067 section 3". 060 has no section 2.3 now: `SortDomain` is 077's, and the old text of 060 is kept in docs/design/060-before-the-rewrite.md. Proposal 067 is withdrawn. So S5 is docs/kernel-language.md §5.3 and §8.7, and 066 §3. What kernel-language says of a typed column's test and of its `fill` is written in the last stage of WI-20261221-KRBX3, as the note of 2026-12-21 says.
+
+STAGE S4, THE DOMAINS OF THE PRIMITIVE TYPES. 077 §1 writes `Int64`'s `fill` as `rule fill(?x) :- domain(?x, Int64)`, a test that waits for a value. The note that 077 §1 has since today says that such a `fill` gives no value and leaves no test waiting. S4 is built before the rewrite is, so it writes the `fill` that today's build needs, and stage S4 of WI-20261221-KRBX3 changes it. The plan of S4 says which form it writes.
+

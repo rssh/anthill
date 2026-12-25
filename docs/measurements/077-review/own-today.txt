@@ -1,0 +1,30 @@
+--- own-written.anthill: ownOpen(?l)
+  ?l = [true, true]
+  ?l = [true, false]
+2 solution(s)
+--- own-written.anthill: ownOpen([true, false])
+  true
+1 solution(s)
+--- own-written.anthill, stored: ownOpen
+  ownOpen(?#0) :- __domain_guard(?#0, List[T = Bool]), apply_check(?#1, ?#0, Dictionary(Dictionary(impl: Bool), impl: List)), srcOpen(?#0), apply_domain(?#1, ?#0, Dictionary(Dictionary(impl: Bool), impl: List)), find_dictionary(SortDomain, SortDomain, ?#0, out: ?#1)
+1 result(s)
+--- own-way2.anthill: ownOpen(?l)
+  ?l = [true, ?_]
+    residual: nonvar(?_), checkCase(?_), nonvar(?_), checkCase(?_)
+1 solution(s), 1 conditional (residual goals undischarged)
+--- own-way2.anthill: ownOpen([true, false])
+  true
+1 solution(s)
+--- own-way2.anthill, stored: ownOpen
+  ownOpen(?#1) :- apply_check(?#2, ?#1, Dictionary(Dictionary(impl: Bool), impl: List)), srcOpen(?#0), apply_check(Dictionary(Dictionary(impl: Bool), impl: List), ?#0), unify(?#1, ?#0), find_dictionary(SortDomain, SortDomain, ?#1, out: ?#2)
+1 result(s)
+--- own-way1.anthill: ownOpen(?l)
+  ?l = [true, true]
+  ?l = [true, false]
+2 solution(s)
+--- own-way1.anthill: ownOpen([true, false])
+  true
+1 solution(s)
+--- own-way1.anthill, stored: ownOpen
+  ownOpen(?#3) :- apply_check(?#4, ?#3, Dictionary(Dictionary(impl: Bool), impl: List)), srcOpen(?#2), apply_check(Dictionary(Dictionary(impl: Bool), impl: List), ?#2), unify(?#3, ?#2), unify(?#2, [?#1, ?#0]), apply_domain(Dictionary(impl: Bool), ?#1), apply_domain(Dictionary(impl: Bool), ?#0), find_dictionary(SortDomain, SortDomain, ?#3, out: ?#4)
+1 result(s)

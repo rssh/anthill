@@ -1,0 +1,22 @@
+-- 2026-12-22: a rule that writes a new variable and passes it up to its caller, inside a value
+-- (docs/design/060-rewrite.md §2.42). Its answers today are in fill-up-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  -- ?e is new in `wrap`. It is a part of the value that `wrap` gives ?l, so the caller gets it.
+  rule wrap(?l: List[List[Bool]]) :- ?l <=> [?e]
+
+  -- The caller's next goal gives that part a value. ?l is typed by wrapOne's own rule head.
+  rule wrapOne(?l: List[List[Bool]]) :- wrap(?l), ?l <=> [[true]]
+
+  -- The same two goals. ?m is new in the caller.
+  rule existsWrapOne() :- wrap(?m), ?m <=> [[true]]
+
+  -- Two other ways to write wrapOne (docs/design/060-rewrite.md §2.44).
+  -- B: the goal that gives the part comes first.
+  rule wrapOneB(?l: List[List[Bool]]) :- ?l <=> [[true]], wrap(?l)
+
+  -- C: the part is a variable of the rule head, so the caller writes it.
+  rule wrapC(?l: List[List[Bool]], ?e: List[Bool]) :- ?l <=> [?e]
+  rule wrapOneC(?l: List[List[Bool]]) :- wrapC(?l, ?e), ?l <=> [[true]]
+end

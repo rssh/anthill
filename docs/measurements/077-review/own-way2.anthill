@@ -1,0 +1,9 @@
+-- 2026-12-22: docs/design/060-rewrite.md §2.45, point 8. own-written.anthill AS THE LOAD WOULD
+-- STORE IT UNDER WAY 2, written by hand: the test, and nothing lists.
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  rule srcOpen(?r) :- ?r <=> [true, ?]
+  rule ownOpen(?l) :- srcOpen(?v), SortDomain[List[Bool]].check(?v), ?l <=> ?v
+end

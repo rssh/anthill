@@ -1,0 +1,22 @@
+-- 2026-12-22: a goal that needs the value, after a goal of a typed rule whose body gives none
+-- (docs/design/060-rewrite.md §2.40). Its answers today are in fill-order-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool, Int64}
+
+  rule anyBools(?l: List[Bool]) :- true          -- the body gives ?l no value
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  rule colour(?x: Colour) :- true                -- the body gives ?x no value
+  rule outer(?x: Colour) :- colour(?x)           -- ?x is typed by outer's own rule head
+
+  -- ?m is new in the body: today anyBools lists it, before List.length runs
+  rule lenNew(?n: Int64) :- anyBools(?m), List.length(?m, ?n)
+
+  -- ?l is typed by lenHead's own rule head: today anyBools does not list it
+  rule lenHead(?l: List[Bool], ?n: Int64) :- anyBools(?l), List.length(?l, ?n)
+end

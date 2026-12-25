@@ -1,0 +1,20 @@
+--- wrap(?l)   (four answers asked)
+  ?l = [nil]
+  ?l = [[true]]
+  ?l = [[false]]
+  ?l = [[true, true]]
+4 solution(s) shown — more exist, raise --max-results
+--- wrapOne(?l)
+  ?l = [[true]]
+1 solution(s)
+--- existsWrapOne()
+  true
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+--- wrapOneB(?l)
+  ?l = [[true]]
+1 solution(s)
+--- wrapOneC(?l)
+  ?l = [[true]]
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted

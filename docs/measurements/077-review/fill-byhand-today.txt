@@ -1,0 +1,33 @@
+--- noRedW()
+  true
+1 solution(s)
+--- existsOneW()
+  true
+1 solution(s)
+--- existsNoneW()
+  no solutions
+--- qBoth(?l)
+  ?l = [true]
+1 solution(s)
+--- qWrapOneA(?l)
+  ?l = [[true]]
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+--- qWrapOneB(?l)
+  ?l = [[true]]
+1 solution(s)
+--- qWrapOneC(?l)
+  ?l = [[true]]
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+--- inlineC(?l)
+  ?l = [[true]]
+1 solution(s)
+--- qAnyList(?l)   (three answers asked)
+  ?l = nil
+  ?l = [true]
+  ?l = [false]
+3 solution(s) shown — more exist, raise --max-results
+--- stored: wrapCW
+  wrapCW(?#1, ?#0) :- __domain_guard(?#1, List[T = ?#2]), apply_check(?#4, ?#1, List[T = ?#2], Dictionary(?#3, impl: List)), unify(?#1, [?#0]), apply_domain(?#4, ?#1, List[T = ?#2], Dictionary(?#3, impl: List)), find_dictionary(SortDomain, SortDomain, ?#1, out: ?#4), find_dictionary(SortDomain[T = ?#2], SortDomain, ?#2, out: ?#3, domain_param: true)
+1 result(s)

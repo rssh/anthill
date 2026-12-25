@@ -1,0 +1,24 @@
+-- 2026-12-22: docs/design/060-rewrite.md §2.48, point 8. THE TRANSLATION, WRITTEN BY HAND, of
+-- rule-item1-written.anthill: every column untyped, and the fill written as a goal at the end
+-- of the body that writes the variable. Names ending in T are the translated rules. A name
+-- beginning with q stands for a query: the fill at the end of the query is the last goal.
+-- Answers: rule-item1-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  rule colourT(?c) :- true
+  rule isRedT(?c) :- ?c <=> red
+  rule passT(?c) :- colourT(?c)
+  rule hasRedT() :- colourT(?c), isRedT(?c), SortDomain[Colour].fill(?c)
+
+  rule qColour(?c) :- colourT(?c), SortDomain[Colour].fill(?c)     -- the query colour(?c)
+  rule qPass(?c) :- passT(?c), SortDomain[Colour].fill(?c)         -- the query pass(?c)
+  rule qIsRed(?c) :- isRedT(?c), SortDomain[Colour].fill(?c)       -- the query isRed(?c)
+end

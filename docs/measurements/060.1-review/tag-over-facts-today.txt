@@ -1,0 +1,15 @@
+Measured 2026-12-23 on the CLI built 2026-12-21 (rustland/target/debug/anthill), from this directory:
+
+  anthill query --max-steps 100000 -p tag-over-facts.anthill -i "m.*" -i "anthill.prelude.*" "<query>"
+
+query                    answers today
+tag[T = Int64](?x)       ?x = wrap(v: 1)       1 solution
+tag[T = Colour](?x)      ?x = wrap(v: red)     1 solution
+tagInt(?x)               ?x = wrap(v: 1)       1 solution
+tagColour(?x)            ?x = wrap(v: red)     1 solution
+tag(?x)                  refused: "the type of `tag`'s column `_1` is left open at this goal: it is
+                         `Wrap[T = ?T]`, and nothing fixes `tag`'s type parameter `T` ... A relation
+                         reads no type off a value (proposal 060.1 section 9): write it in the bracket"
+
+This is today's build. The rules of the rewritten proposal 060 are not built: what they give for
+this file is read from the text (docs/design/060.1-review-after-060.md, section 2), not run.

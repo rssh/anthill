@@ -1,0 +1,21 @@
+--- srcOpenU(?r)
+  ?r = [true, ?_]
+    residual: nonvar(?_), checkCase(?_)
+1 solution(s), 1 conditional (residual goals undischarged)
+--- ownOpenNoFill(?l)
+  ?l = [true, ?_]
+    residual: nonvar(?_), checkCase(?_)
+1 solution(s), 1 conditional (residual goals undischarged)
+--- ownOpenW(?l)
+  ?l = [true, true]
+  ?l = [true, false]
+2 solution(s)
+--- ownOpenThenW(?l)
+  ?l = [true, false]
+1 solution(s)
+--- stored: ownOpenNoFill
+  ownOpenNoFill(?#2) :- apply_check(?#3, ?#2, Dictionary(Dictionary(impl: Bool), impl: List)), srcOpenU(?#2), unify(?#2, [?#1, ?#0]), find_dictionary(SortDomain, SortDomain, ?#2, out: ?#3)
+1 result(s)
+--- stored: ownOpenW
+  ownOpenW(?#2) :- apply_check(?#3, ?#2, Dictionary(Dictionary(impl: Bool), impl: List)), srcOpenU(?#2), unify(?#2, [?#1, ?#0]), apply_domain(Dictionary(impl: Bool), ?#1), apply_domain(Dictionary(impl: Bool), ?#0), find_dictionary(SortDomain, SortDomain, ?#2, out: ?#3)
+1 result(s)

@@ -1,0 +1,9 @@
+-- 2026-12-21: a typed rule called in a clause that holds a cut
+-- (docs/design/077-review-after-060.md, finding 3; proposal 077, open question 8, amended 2026-12-10).
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  rule pair(?l: List[Bool]) :- ?l <=> [?, ?]
+  rule firstPair(?l: List[Bool]) :- pair(?l), !
+  rule allPairs(?l: List[Bool]) :- pair(?l)
+end

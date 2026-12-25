@@ -67,10 +67,13 @@ type.
 - **Callee.** The clause the call opens.
 - **Citation.** A goal that names a sort's rule through the sort, with the sort's type arguments in
   a bracket: `Fwd[A = Int64].go(?t)`.
-- **Proven argument.** An argument the caller proves, at load, to be of the callee's column type.
-  It is a literal, a construction of proven parts, an effect-free call's result at its declared
-  type, or a variable of one of the caller's own typed columns. A call runs none of a typed
-  column's tests on a proven argument (WI-20261124-YFD7F).
+- **Proven.** A value is proven at a type if the typing of its clause gives it that type. The
+  typing is done at load (kernel-language §5.3). In proposal 060's rewrite a value that nothing
+  proves is not passed at a typed position: the load refuses the clause, and the program narrows
+  the value (not built). In today's build a call runs none of a typed column's tests on a proven
+  argument (WI-20261124-YFD7F). Proposals 060.1 and 077 say *trusted* of a citation that passes
+  such a value. Both words mean that the load has typechecked the value, and new text says
+  *typechecked* (the user, 2026-12-23: "trusted means typechecked").
 
 ## Waiting
 
@@ -90,12 +93,15 @@ then tests `red`.
 - **`SortDomain`.** The spec of a domain, with two rules, `fill` and `check`. The loader derives
   it for every sort with constructors, one clause per constructor. A sort may write its own, in a
   `SortDomain` provision.
-- **Fill.** `SortDomain[T = X].fill(?x)`. It gives each unbound variable in `?x` the values of
-  `X`'s domain, one answer per value. On a ground value it tests the value.
+- **Fill.** `SortDomain[T = X].fill(?x)`. If `?x` has no value, it gives `?x` the values of `X`'s
+  domain, one answer per value. If `?x` has a value, it does nothing, and it does not go into the
+  value (proposal 060's rewrite; not built). Today's build goes into a value: it gives each
+  unbound variable in the value the values of its type, and it tests a ground value.
 - **Check.** `SortDomain[T = X].check(?x)`. It tests a value against `X`'s domain. It waits on an
   unbound variable.
 - **Walk.** Going over every part of a value: every element of a list, every field of an entity.
-  A check and a fill walk the value.
+  A check walks the value. In today's build a fill walks it too. In proposal 060's rewrite a fill
+  does not (not built).
 - **Guard** (the conformance guard). A test that a value is of a typed column's type. It does not
   test the domain: at `Hue`, whose domain leaves out `hb`, the guard holds of `hb`. It waits on an
   unbound variable.

@@ -1,0 +1,24 @@
+--- lenNew(?n)
+  ?n = 0
+  ?n = 1
+  ?n = 2
+  ?n = 3
+  ?n = 4
+  ?n = 5
+6 solution(s) shown — more exist, raise --max-results
+--- lenHead(?l, ?n)
+  ?l = nil, ?n = 0
+  ?l = [true], ?n = 1
+  ?l = [false], ?n = 1
+  ?l = [true, true], ?n = 2
+  ?l = [false, true], ?n = 2
+  ?l = [true, false], ?n = 2
+6 solution(s) shown — more exist, raise --max-results
+--- lenHead([true], ?n)
+  ?n = 1
+1 solution(s)
+--- outer(?x)
+  ?x = red
+  ?x = green
+  ?x = blue
+3 solution(s)

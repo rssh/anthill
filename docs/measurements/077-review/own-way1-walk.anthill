@@ -1,0 +1,18 @@
+-- 2026-12-22: docs/design/060-rewrite.md §2.45, point 9. own-written.anthill AS THE LOAD WOULD
+-- STORE IT UNDER WAY 1, written by hand, with ONE goal at the end: the fill of the list type as
+-- it works today, which goes through the value. Every goal here is one that the load can write.
+-- (own-way1.anthill names the two elements instead, which the load cannot do.)
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  rule srcOpen(?r) :- ?r <=> [true, ?]
+  rule ownOpen(?l) :- srcOpen(?v), SortDomain[List[Bool]].check(?v), ?l <=> ?v, SortDomain[List[Bool]].fill(?v)
+
+  -- a longer list, with two elements that have no value
+  rule srcOpen3(?r) :- ?r <=> [?, true, ?]
+  rule ownOpen3(?l) :- srcOpen3(?v), SortDomain[List[Bool]].check(?v), ?l <=> ?v, SortDomain[List[Bool]].fill(?v)
+
+  -- a goal in between gives the second element a value: the goal at the end gives nothing
+  rule ownOpenThen(?l) :- srcOpen(?v), SortDomain[List[Bool]].check(?v), ?l <=> ?v, ?l <=> [?, false], SortDomain[List[Bool]].fill(?v)
+end

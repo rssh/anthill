@@ -1,0 +1,11 @@
+-- 2026-12-22: a cut, and the moment at which the values of a variable are listed
+-- (docs/design/060-rewrite.md §2.38). Its answers today are in cut-bool-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{Bool}
+
+  rule anyBool(?b: Bool) :- true                  -- its body gives ?b no value; a fill lists true and false
+  rule allBool(?b: Bool) :- anyBool(?b)           -- no cut
+  rule firstBool(?b: Bool) :- anyBool(?b), !      -- the cut after the call
+  rule cutThenBool(?b: Bool) :- !, anyBool(?b)    -- the cut before the call: the values are listed after it
+  rule cutOnly(?b: Bool) :- !                     -- the body gives ?b no value: the clause's own fill lists, after the cut
+end

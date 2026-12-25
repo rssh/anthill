@@ -1,0 +1,12 @@
+-- 2026-12-22: docs/design/060-rewrite.md §2.45, point 8. own-written.anthill AS THE LOAD WOULD
+-- STORE IT UNDER WAY 1, written by hand: the test, and a fill at the end of the body.
+-- `?v <=> [?a, ?b]` is the hand's: it knows that the list has two elements. The load does not,
+-- and in its place the test gives back the variables that it met with no value.
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  rule srcOpen(?r) :- ?r <=> [true, ?]
+  rule ownOpen(?l) :- srcOpen(?v), SortDomain[List[Bool]].check(?v), ?l <=> ?v,
+                      ?v <=> [?a, ?b], SortDomain[Bool].fill(?a), SortDomain[Bool].fill(?b)
+end

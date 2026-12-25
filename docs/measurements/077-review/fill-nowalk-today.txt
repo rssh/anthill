@@ -1,0 +1,18 @@
+--- anyBools([true, ?c])
+  ?c = true
+  ?c = false
+2 solution(s)
+--- twoCells(?l)
+  ?l = [true, true]
+  ?l = [false, true]
+  ?l = [true, false]
+  ?l = [false, false]
+4 solution(s)
+--- srcOpen(?r)
+  ?r = [true, ?_]
+    residual: nonvar(?_), checkCase(?_)
+1 solution(s), 1 conditional (residual goals undischarged)
+--- ownOpen(?l)
+  ?l = [true, true]
+  ?l = [true, false]
+2 solution(s)

@@ -129,3 +129,20 @@ WHAT THE REWRITE CHANGES OF §9. Item 2's "an untyped column's inferred type is 
 
 SO S5 WAITS. Its text would describe items 2 and 4 as they are built today. WI-20261221-KRBX3's last stage writes the text once.
 
+### 2026-12-23T18:17:56Z — feedback — claude
+
+REVIEWED 2026-12-23 AGAINST THE APPROVED REWRITE OF PROPOSAL 060 (docs/design/060.1-review-after-060.md; decisions 50 and 51 in docs/design/060-rewrite.md §2.1). Proposal 060.1 has a new §10: eleven rows that say what the rewrite changes in it, and a pointer at each of the 22 passages that change. Its built text is not rewritten. Nothing of the rewrite is built: what is built stays until WI-20261221-KRBX3 is built.
+
+WHAT CHANGES FOR THIS TICKET, beyond the note of 2026-12-21, which was written before decisions 49 and 50.
+
+- §9 item 4, the example itself. `rule tag[T](?x: Wrap[T]) :- holder(h: ?x)`, over facts of `holder` at two types, is refused at load (060 §4, the third example; the user, 2026-12-23: "Agree with way A"). The goal does not take its type from the `SortDomain` that the citation passed. This takes back the lookup of 060.1 §8.16, built in S3.4: the facts kept under the type that the citation's `SortDomain` names. A rule that reads `holder` writes the type. One rule for every type reads the facts through a rule with no typed column, with a clause for each type, and narrows (§10, row 6). A receiver bracket at a type parameter of its own clause (§8.25, and item 6's example) is refused in the same way.
+- §8.13. A goal over facts that no entity declares is not refused: such facts have no type. A new variable at facts that write different types is refused, as before (§10, rows 3 and 4).
+- §8.18. No citation carries a mark. "Trusted" means that the load has typechecked the value which the citation passes; with the rewrite every citation is so, and one that passes another value is refused at load. Both things that §8.18 set aside are taken (§10, rows 7 and 8).
+- Item 4, the rule of 2026-12-05 for a later load. Its example loads with the rewrite: the facts of `kw` are untyped, so they are kept under no type. How a later load is judged stays as kernel-language §8.3 has it, and 060 writes no rule of its own (§10, row 10).
+- The status line's refusal of `rule g[A](?a: A) :- src(?a), Summable[A]` over `fact src(7)`. With the rewrite it loads, and each value that `src` gives is tested at the type that the citation fixed. Where the goal of the body has a typed column, the rule is refused, as today (§10, row 11).
+- Items 1, 2 and 3 of §9 stand.
+
+OF THIS TICKET'S "ALSO FLIPS": "`rule tag[T](x: Wrap[T = T]) :- holder(h: x)` loads and `tag[T = Int64]` answers `wrap(1)` alone" is built, and was measured again on 2026-12-23 (docs/measurements/060.1-review/tag-over-facts-today.txt). It becomes a refusal at load with stage S2 of WI-20261221-KRBX3.
+
+LEFT, as before: S5, the kernel-language text, written once with the last stage of WI-20261221-KRBX3; and the two carried cases (`countAt` / `topAt`; the 0RRQP case), which this review did not run. Read from the rules, not run: the rule `tag3` of the 0RRQP case has its goal on `holder` at the type variable `?t` of its own head, so decision 50 refuses `tag3` itself. To be gone through when that case is taken up.
+

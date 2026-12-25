@@ -23,3 +23,7 @@ REVIEWED 2026-12-21 (docs/design/060-068-ticket-review.md §3.4): STILL AS DESCR
 
 THIS IS POINT 3a OF THE DRAFT OF THE NEW 060 (docs/design/060-draft.md §10, "a goal that no clause applies to": not decided there). This ticket and gap 3 of WI-20261205-SQ17T both ask for the refusal. It does not wait on the new 060 (my reading): where every clause of the relation has one type at the column, it can be built on today's tree. Where the clauses have different types at the column (`p(true, ?y)` over a clause at `Int64` and a clause at `String`), the answer is the new 060's (WI-20261221-KRBX3, stages S0 and S2). Recommended before that ticket's stage S3.
 
+### 2026-12-23T14:32:46Z — feedback — claude
+
+2026-12-23. THE TEXT OF PROPOSAL 060 IS APPROVED, AND IT LEAVES THIS TICKET'S QUESTION OPEN (060 §10, item 4; docs/design/060-rewrite.md §2.1, decision 32). A goal that no clause applies to has no answer, and 060 adds no refusal at load for it. So one sentence of the note of 2026-12-21 is corrected: where the clauses have different types at the column (`p(true, ?y)` over a clause at `Int64` and a clause at `String`), the answer is not the new 060's either. Whether the load refuses such a goal is decided in this ticket, for both cases.
+

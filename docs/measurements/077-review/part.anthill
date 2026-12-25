@@ -1,0 +1,35 @@
+-- 2026-12-21: a typed rule that takes its value from an untyped rule, called with a variable that
+-- is a part of the caller's own typed column (docs/design/077-review-after-060.md, finding 2).
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.prelude.List.{cons}
+  import anthill.reflect.{SortDomain}
+
+  rule src3(?r) :- ?r <=> [2, 3]            -- an untyped column
+  rule src3(?r) :- ?r <=> "junk"
+
+  operation len2(r: List[Int64]) -> Int64 = match r     -- it raises on any value but a list
+    case nil -> 0
+    case cons(h, t) -> 1
+
+  rule ownT(?r: List[Int64]) :- src3(?r)
+
+  -- ?r is a part of the head's typed column ?b, by the last goal
+  rule viaPart(?b: List[Int64], ?n) :- ownT(?r), ?n <=> len2(?r), ?b <=> cons(head: 1, tail: ?r)
+
+  -- control: the same two goals, and ?r is a part of no head column
+  rule viaNoPart(?n) :- ownT(?r), ?n <=> len2(?r)
+
+  -- control: a typed head column as in viaPart, and ?r is no part of it
+  rule viaOtherColumn(?b: List[Int64], ?n) :- ownT(?r), ?n <=> len2(?r), ?b <=> [1]
+
+  -- viaPart with the goal that makes ?r a part of ?b written first
+  rule viaPartFirst(?b: List[Int64], ?n)
+    :- ?b <=> cons(head: 1, tail: ?r), ownT(?r), ?n <=> len2(?r)
+
+  -- ownT with the test written by hand at the place where the untyped value comes in:
+  -- src3 gives its value to ?u, ?u is tested, and only then ?r gets it
+  rule ownTested(?r: List[Int64]) :- src3(?u), SortDomain[List[Int64]].check(?u), ?r <=> ?u
+  rule viaPartTested(?b: List[Int64], ?n)
+    :- ownTested(?r), ?n <=> len2(?r), ?b <=> cons(head: 1, tail: ?r)
+end

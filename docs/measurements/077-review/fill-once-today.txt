@@ -1,0 +1,10 @@
+--- both(?l)
+  ?l = [true]
+1 solution(s)
+--- existsOne()
+  true
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+--- viaNew(?r)
+  ?r = [true]
+1 solution(s)

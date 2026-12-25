@@ -1,0 +1,15 @@
+--- m.pair(?l)
+  ?l = [true, true]
+  ?l = [false, true]
+  ?l = [true, false]
+  ?l = [false, false]
+4 solution(s)
+--- firstPair(?l)
+  ?l = [true, true]
+1 solution(s)
+--- allPairs(?l)
+  ?l = [true, true]
+  ?l = [false, true]
+  ?l = [true, false]
+  ?l = [false, false]
+4 solution(s)

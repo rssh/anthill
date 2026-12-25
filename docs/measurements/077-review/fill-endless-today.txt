@@ -1,0 +1,10 @@
+--- existsNone()
+  no solutions
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+--- bothNone(?l)
+  no solutions
+--- lenIsOne(?l)
+  ?l = [true]
+  ?l = [false]
+2 solution(s)
+note: search truncated at --max-depth; a missing answer is UNDECIDED, not refuted

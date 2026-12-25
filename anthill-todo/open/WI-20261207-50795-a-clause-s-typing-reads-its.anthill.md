@@ -29,3 +29,7 @@ MEASURED 2026-12-21 for that question (docs/measurements/060-rewrite/tickets/lat
 
 The question is decided in WI-20261221-KRBX3's stage S0. This ticket is then built, or closed by the answer.
 
+### 2026-12-23T14:32:44Z — feedback — claude
+
+2026-12-23. THE QUESTION IS DECIDED, AND THE TEXT IS APPROVED (docs/design/060-rewrite.md §2.1, decision 28; the user, 2026-12-21: "yes"; proposal 060 §3). A variable that a goal has at an untyped column has no proof, wherever that goal is written. So the order of the two goals does not change what loads: both orders are refused at load, with one message, and the program narrows the value that `carSrc` gives. This ticket asked that both orders load. It stays open until step S3.2 of WI-20261221-KRBX3 builds the rule: its two clauses are a test there, and it is delivered with that step.
+

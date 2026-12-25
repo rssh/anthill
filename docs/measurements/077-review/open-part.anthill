@@ -1,0 +1,19 @@
+-- 2026-12-22: docs/design/060-rewrite.md §2.45, points 6 and 7. An untyped rule gives a list
+-- whose second element has no value. Way 1 is written BY HAND for a list of two elements.
+-- Answers: open-part-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  -- an untyped rule: the second element is a variable with no name and no value
+  rule srcOpenU(?r) :- ?r <=> [true, ?]
+
+  -- THE CONTROL: no fill is written, so nothing lists the second element
+  rule ownOpenNoFill(?l) :- srcOpenU(?l), ?l <=> [?a, ?b]
+
+  -- way 1, by hand: the two elements get names, and each has its fill at the end of the body
+  rule ownOpenW(?l) :- srcOpenU(?l), ?l <=> [?a, ?b], SortDomain[Bool].fill(?a), SortDomain[Bool].fill(?b)
+
+  -- the same, with a goal in between that gives the second element a value
+  rule ownOpenThenW(?l) :- srcOpenU(?l), ?l <=> [?a, ?b], ?b <=> false, SortDomain[Bool].fill(?a), SortDomain[Bool].fill(?b)
+end

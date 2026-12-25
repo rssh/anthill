@@ -1,0 +1,6 @@
+--- ownT(?r)
+  ?r = [2, 3]
+1 solution(s)
+--- two(?r)
+  ?r = [2, 3]
+1 solution(s)

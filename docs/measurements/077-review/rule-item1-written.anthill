@@ -1,0 +1,17 @@
+-- 2026-12-22: docs/design/060-rewrite.md §2.48, point 8. WHAT THE PROGRAMMER WRITES.
+-- rule-item1.anthill is the same program translated by hand. Answers of both:
+-- rule-item1-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  rule colour(?c: Colour) :- true
+  rule isRed(?c: Colour) :- ?c <=> red
+  rule pass(?c: Colour) :- colour(?c)
+  rule hasRed() :- colour(?c), isRed(?c)
+end

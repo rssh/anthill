@@ -1,0 +1,15 @@
+-- 2026-12-23: an untyped rule calls a typed rule with its own column, on today's build
+-- (docs/design/060-077-ticket-review.md §2.3). Measured: the CLI built 2026-12-21.
+namespace m
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  -- a typed rule: its column gives the colours
+  rule p(?x: Colour) :- true
+
+  -- an untyped rule that passes its own column at p's typed column
+  rule q(?v) :- p(?v)
+end

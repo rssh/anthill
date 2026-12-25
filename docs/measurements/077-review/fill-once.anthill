@@ -1,0 +1,19 @@
+-- 2026-12-22: which rule runs the fill when a typed rule calls a typed rule
+-- (docs/design/060-rewrite.md §2.38). Its answers today are in fill-once-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  rule anyList(?l: List[Bool]) :- true
+  rule isOne(?l: List[Bool]) :- ?l <=> [true]
+
+  -- ?l is typed by both's own rule head: today anyList and isOne run no fill here, and both's
+  -- fill runs after both's whole body.
+  rule both(?l: List[Bool]) :- anyList(?l), isOne(?l)
+
+  -- ?m is a new variable, and nothing joins it with a variable of the rule head: today anyList
+  -- runs its fill, before isOne has run.
+  rule existsOne() :- anyList(?m), isOne(?m)
+
+  -- ?m is new, and `<=>` joins it with ?r, which the rule head types: today anyList runs no fill.
+  rule viaNew(?r: List[Bool]) :- anyList(?m), ?m <=> [true], ?r <=> ?m
+end

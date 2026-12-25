@@ -1,528 +1,802 @@
-# 060: Clause-level type declarations compile to generated body goals
+# 060: A type in a rule head
 
-**Canonical reference:** [`kernel-language.md` §5.3](../kernel-language.md#53-rule).
-The reference records the delivered `require[X]` subset, the directional-rewrite
-typed patterns and the typed relational heads (WI-742).
+## Status: Rewritten with the user, 2026-12-20 to 2026-12-23, and approved 2026-12-23. The rules as written here are not built as a whole: the build is WI-20261221-KRBX3. What is built is stated in [`kernel-language.md` §5.3](../kernel-language.md#53-rule), which changes when these rules are built. The text as it stood before the rewrite is kept in [`../design/060-before-the-rewrite.md`](../design/060-before-the-rewrite.md): a reference "060 §2.3" written before 2026-12-23, in code, in `kernel-language.md` or in another proposal, means a section of that text. Each decision, in the user's words: [`../design/060-rewrite.md`](../design/060-rewrite.md) §2.1. A chapter to read beside this text, which tells the translation goal by goal: [`../design/060-translation.md`](../design/060-translation.md).
 
-## Status: Draft (2026-08-07). The **language** half of the requirement channel (WI-1040) and of typed relational heads (WI-742). Mechanics — goal encoding, crossings, σ-carrier — are owned by [`../design/requirement-channel.md`](../design/requirement-channel.md); this proposal owns the surface and its rules. The staging invariant is assumed throughout: after the typing pass, run time performs no typing operations (channel doc §2.1).
+## Relates to: 052 (a rule's columns), 058 (providers), 060.1 (a rule's written requirement), 072 (a constructor's `requires`), 077 (`SortDomain`; the changes to it that go with this text are written there), 079 (the keyword `requires`).
 
-## Relates to: 058 (§3.3 bracket selection, §3.4 named slots, §3.8 conditional provisions, §3.10 instances are never chosen at run time), 052 (relation column types — the consumer of typed heads), 043 / WI-582 (typed patterns on `@[simp]` heads), WI-300 (the delivered `requires(X)` guard tier), [`../design/constrained-term-substrate.md`](../design/constrained-term-substrate.md) (the desugaring `head(…) :- conforms(typeof(?x), T), body` — meaning this proposal turns into code), 055 (types in value position).
+**Words.** Bound, unbound, ground, column, goal, caller, callee, proven, fill, check, walk,
+provider and refines are defined in [`docs/terms.md`](../terms.md).
 
 ## The rule
 
-> **A type-level declaration written in a rule clause compiles, at typing time, into a
-> generated goal in the clause body. At run time the generated goal only reads the
-> CARRIED TYPE of a value (`value_type_term`, WI-578) and the `provides`/sort-ops
-> tables built at load. It performs no typing operations — no inference, no type
-> unification, no instance selection.**
+> A rule head may write a type on a column: `rule p(?x: T) :- body`. When the program is loaded,
+> the translation can add three kinds of goal, described below, to the program's clauses:
+> `narrow`, which tests a value (item 1), and `fill` and `fillEach`, which give values (item 2).
+> It adds no other goal, and to a clause that needs none of the three it adds nothing. When a
+> query is answered, the added goals run.
+>
+> 1. **The type tests.** Where a goal of `body` gives `?x` a value that nothing proves, the
+>    translation adds a test after that goal: the goal `narrow` (§3). When a query is answered,
+>    the test runs the check of `T` on the value, and `?x` gets the value only if the check holds.
+>    Such a value comes from an untyped column, or from `<=>` with a value that has no proof (§3).
+>    The translation adds no test for a proven value.
+> 2. **The type lists.** For each variable `?b` that a clause writes in its body and not in its
+>    rule head, and that has a type `B`, the translation adds the goal `SortDomain[B].fill(?b)` at
+>    the end of that body. For a query, it adds the goal at the end of the query. If the body
+>    writes `?b` only inside a `|`, each side that writes `?b` is a body of its own for it: the
+>    goal stands at the end of that side (§1). When a query is answered and `?b` has no value, the
+>    goal gives `?b` each value of `B`, one answer per value.
+>    If `?b` has a value, the goal does nothing. The translation adds no `fill` goal for a
+>    variable of a rule head: the clause of `p` gets none for `?x`. The one exception is a clause
+>    that holds a cut (§3). If `?x` has no value when the body of `p` ends, its values come from
+>    the `fill` goal of the clause or the query where that variable is in no rule head. With each
+>    test of item 1, the translation adds one more goal at the end of `body`: the goal `fillEach`
+>    (§3). The test gives `fillEach` the parts of the tested value that have no value. When a
+>    query is answered, `fillEach` gives each of them the values of its type, in the same way.
+> 3. **The type selects.** The clause speaks only of the values of `T`. A goal whose argument is of
+>    another type gets no answer from it. Which clauses apply to a goal is decided when the program
+>    is loaded. Where it cannot be decided then, the goal is refused.
+> 4. **A value is proven before it is passed.** A value reaches a typed column only with a proof of
+>    its type. If nothing proves it, the load refuses the clause, and says to narrow the value (§3).
+> 5. **A type is its check.** "`v` is a `T`" means that `T`'s check holds of `v` (proposal 077). The
+>    load runs that check on each value the program writes.
+> 6. **Nothing is hidden.** While the program runs, a value is walked only where the program writes
+>    it: a type on a head column, or a written check. A column with no written type has no type,
+>    and nothing runs there.
+> 7. **Types are decided at load.** While the program runs, no type is found: no value is looked at
+>    for its type, and no type is passed from one goal to the next.
 
-All selection happens in the typing pass; run time reads the value's carried type
-— a stored term, nothing is computed or collapsed — and selects from the
-load-built tables with it (the head constructor picks the entry, the type
-arguments flow to the sub-dictionary fetches). Even a typed head's conformance test
-is such a read: sort relations are facts, so conformance at a ground carried
-type is lookup over stored relations, not derivation.
+**An example of items 1 and 2.** Written:
 
-Replaced in part by 073 §6.2 (2026-11-09): a requirement no caller passes is refused at
-load, not fetched from the carried type.
+```anthill
+namespace m
+  import anthill.prelude.{List, Bool}
 
-Three instances, one mechanism:
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
 
-| written | generated body goal | does |
+  rule colour(?c: Colour) :- true
+  rule isRed(?c: Colour) :- ?c <=> red
+  rule hasRed() :- colour(?c), isRed(?c)
+
+  rule srcOpen(?r) :- ?r <=> [true, ?]
+  rule ownOpen(?l: List[Bool]) :- srcOpen(?l)
+end
+```
+
+Translated, by hand. This is what the load makes of the five rules. It is not a program to write.
+A head stands here without the types of its columns: they are kept in the head term (§6).
+
+```anthill
+  rule colour(?c) :- true
+  rule isRed(?c) :- ?c <=> red
+  rule hasRed() :- colour(?c), isRed(?c), SortDomain[Colour].fill(?c)
+
+  rule srcOpen(?r) :- ?r <=> [true, ?]
+  rule ownOpen(?l) :- srcOpen(?v), narrow[List[Bool]](?v, ?l, ?open), fillEach(?open)
+```
+
+| goal that the translation adds | item | why |
 |---|---|---|
-| `requires(X)` — delivered (WI-300) | `find_dictionary(…)`, check-only | **guard**: the clause fires only where X resolves |
-| `require[X]` — WI-1040 | `find_dictionary(…, out: ?d)` | guard + **bind**: X's dictionary is in clause scope; covered calls dispatch through it |
-| `?x: T` on a relational head — WI-742 | a type test before the body, `SortDomain[T].fill(?x)` after it (§2.3) | guard + **column type** (052's declared column, true by construction) + **generator** where `T` has values to list (§2.2) |
+| nothing in `colour` and `isRed` | 1, 2 | their `?c` is in the rule head, and the load has proven `red` |
+| `SortDomain[Colour].fill(?c)` at the end of `hasRed` | 2 | `?c` stands at `colour`'s typed column, and `hasRed` writes `?c` only in its body |
+| `narrow[List[Bool]](?v, ?l, ?open)` in `ownOpen` | 1 | `srcOpen` has no typed column, so nothing proves the value that it gives `?l` |
+| `fillEach(?open)` at the end of `ownOpen` | 2 | it goes with the `narrow` goal. Here the second element of the value has no value |
 
-The generated goal is ordinary: it delays on unbound operands, wakes by rotation,
-participates in the body like any goal. The engine sees one more goal, never a type
-(constrained-term-substrate's M1, satisfied by construction).
+| query | translated | answers |
+|---|---|---|
+| `colour(?c)` | `colour(?c), SortDomain[Colour].fill(?c)` | `red`, `green`, `blue` |
+| `hasRed()` | `hasRed()` | `true`: `isRed` gives `?c` the value `red`, and the `fill` goal does nothing |
+| `ownOpen(?l)` | `ownOpen(?l), SortDomain[List[Bool]].fill(?l)` | `[true, true]`, `[true, false]`: `fillEach` gives the second element its two values |
 
-## 1. `require[X]` — a dictionary into clause scope
+## 1. A typed column
 
-Three spellings, three distinct things, no overload:
+**What this section is for.** The rule says where the translation adds a goal. This section says
+what each added goal does when a query is answered, and why a `fill` goal stands at the end.
 
-```anthill
-sort S requires Eq[T] … end                       -- DECLARES a slot (unchanged)
+`check` and `fill` are the two rules of a type's `SortDomain` (proposal 077). `narrow` and
+`fillEach` are rules of the library (§3).
 
-p(?x, ?y) :- requires(Eq[T]), eq(?x, ?y)          -- guard only (delivered)
-p(?x, ?y) :- require[Eq[T]], eq(?x, ?y)           -- in scope; eq dispatches through it
-p(?x, ?y) :- ?d = require[Eq[T]], f(?x, ?d)       -- named; passed by hand
-```
-
-- **No grammar change.** `require[X]` already parses (WI-311 unified application);
-  what is added is an interpretation. The **converter owns the name**, as it owns
-  `requires` / `unify` / `eq`: both legal spellings are rewritten away there, so a
-  kernel-vocabulary entry would be reached only by an illegal one — where it would
-  turn a loud error into a name that resolves to nothing and then fails silently.
-- **The output variable is the translation's, not the surface's.** For a bare
-  `require[X]` the translation synthesizes a fresh output variable and weaves the
-  covered calls to dispatch through it; the author names one (`?d = require[X]`)
-  only to pass it by hand. A bare `require[X]` nothing consumes degenerates to
-  the check-only guard — `out`'s presence in the lowered goal is a translation
-  decision (is anything consuming this dictionary?), never a surface obligation.
-- **Position is restricted**: a bare body goal, or the RHS of a top-level `=`.
-  Nested deeper in a term it is refused loudly — no general lifting.
-- **Requirements stay on the right of `:-`.** In a head, `require[X]` would *assert*
-  the requirement rather than demand it — refused.
-- The bracket names the spec instance being asked for — the input side, exactly
-  058 §3.3's `f[Spec = W](…)`. The output `?d` is an ordinary logical variable,
-  **not** a type parameter (058 §3.10's rule stands: a value never fills a named slot).
-
-## 2. `?x: T` on a relational head — the WI-742 answer
-
-The WI-582 restriction (`?x: T` only on `@[simp]`/`@[unfold]` heads) is enforcement
-coverage, not semantics. Lifted by this rule: on a relational head the annotation
-compiles to a type test prepended to the body and the fill of `T`'s `SortDomain`
-appended after it (§2.3) — the head itself stays structurally bare, so the
-discrimination tree indexes it identically. The fill is called by name for a sort
-with no parameters, through the dictionary a ground type builds for a parameterised
-one, and through a requirement read — which a citation fills — for a type variable.
-
-**Admission dependency (C666A, delivered 2026-08-24).** An unguarded predicate head
-is now refused when it reaches a declared predicate only through a whole-scope
-non-enclosing edge (`requires`, conversion-style `provides`, or wildcard import).
-That is the unsafe half of this proposal's typeclass-method shape. WI-742 must recognize
-the generated type test tied to the contributing carrier and admit that guarded join
-at C666A's check; the unguarded refusal remains.
-
-Mode-directed, three-valued, never NAF-decided (WI-067):
-
-| `?x` at the read | outcome |
+| goal | what it does when a query is answered |
 |---|---|
-| bound, carried type conforms to T — and, where T's `SortDomain` has cases, the fill holds (§2.2) | hold — keep the binding |
-| bound, refuted | fail this binding (the schema is true by construction) |
-| bound, under-determined | suspend |
-| unbound, T's `SortDomain` has cases (§2.2) | **enumerate** — a choice point over T's values |
-| unbound, T an infinite primitive (its fill is the waiting type check, §2.3) | delay + rotate; re-asked when a later goal binds it |
-| still unbound at the end | flounder **loudly** (WI-737 route), never a silent non-check |
+| `SortDomain[B].fill(?b)`, and `?b` has a value | nothing. It does not go into the value |
+| `SortDomain[B].fill(?b)`, and `?b` has no value | it gives `?b` the first value of `B`. Each time one more answer is read, it gives `?b` the next value. After the last value it gives no more answers |
+| `narrow[T](?v, ?x, ?open)` | it tests the value of `?v` with the check of `T`. If the test does not hold, the goal gives no answer. If it holds, `?x` gets the value, and `?open` gets the parts of the value that have no value, each with the `SortDomain` of its type |
+| `fillEach(?open)` | for each part in `?open`, what a `fill` goal does for a variable |
 
-052's `relation_clause_columns` already reads the bound first — the typing half is
-wired; this gives it the loader path. An **untagged equational** head keeps today's
-loud rejection (no body to prepend to, no wakeup site).
+Item 2 holds for a variable inside a value too. Over `rule twoColours(?l: List[Colour]) :- true`,
+the query `twoColours([red, ?c])` writes `?c`, and the typing gives `?c` the type `Colour`. The
+query is translated to `twoColours([red, ?c]), SortDomain[Colour].fill(?c)`. Its answers have `?c`
+as `red`, then `green`, then `blue`.
 
-### 2.1 The parameter form — no sigil in the defined-predicate head
+**Why a `fill` goal stands at the end.** The goals of the body run first. If one of them gives the
+variable a value, the `fill` goal does nothing. If the `fill` goal stood in front, it would give
+each value of the type in turn, and the body would test each. For a recursive type, such as a
+list, the values have no end, and neither has the search after the last answer.
 
-In the head of the predicate a rule **defines**, `name: Type` introduces a typed
-clause variable — no `?`:
+**A side of `|`.** Over `rule anyList(?l: List[Bool]) :- true` and `rule isOne(?l: List[Bool]) :-
+?l <=> [true]`, the body of `rule orTrue() :- (anyList(?m), isOne(?m) | true)` is translated to
+`(anyList(?m), isOne(?m), SortDomain[List[Bool]].fill(?m) | true)`. Only the left side writes
+`?m`, so the goal stands at its end. `orTrue()` answers `true`, and the search ends. With the goal
+at the end of the whole body, the right side would leave `?m` with no value, and the goal would
+give it lists without end.
+
+**The order of the values.** A `fill` goal gives the values by size, smallest first. So a reader
+can take a part of an infinite domain. Over `rule anyList(?l: List[Bool]) :- true`, the query
+`anyList(?l)` gives `[]`, then `[true]`, then `[false]`, and so on for as long as answers are
+read. A type with too many values to give, such as `Int64`, has a `fill` that gives none. It
+leaves the variable with no value. A value that the variable gets later is proven, or is tested
+before the variable gets it, as any value is.
+
+**A second spelling.** In the head of the rule that a clause defines, `name: Type` means `?name:
+Type`. The body then writes the name bare, as an operation's body does (kernel-language §5.3, "The
+parameter form"; built):
 
 ```anthill
-rule adult(p: Person, age: Int) :- person(p), age_of(p, age), gte(age, 18)
--- ≡ rule adult(?p: Person, ?age: Int) :- person(?p), age_of(?p, ?age), gte(?age, 18)
+rule adult(name: String, age: Int64) :- person(name: name, age: age), gte(age, 18)
 ```
 
-This is the notation the language already uses at its other declaration site:
-`operation f(a: Int, b: Int) = a + b` introduces `a`, `b` sigil-free and the body
-references them bare. 052 says a rule *is* such an operation (stream-valued, its
-head declaring column names and types), so the head parameter list is the same
-form, not a new convention. The schema `adult : Relation[(p: Person, age: Int)]`
-is then written where it holds.
+A bare name with no type is not a variable. The load refuses it as an unresolved name.
 
-How it lands, in four steps:
-
-1. **Parsing — unchanged.** `p: Person` already parses as a `named_arg`
-   (`grammar.js:1309`). An interpretation, not a production (the 060 pattern).
-2. **Classification — by resolved category, never by case.** The loader resolves
-   the head functor (WI-896): the rule's own defined predicate → each
-   `name: Type` is a typed variable introduction; an **entity-constructor** head
-   → named args stay named args (`fact palette(c: red())` untouched — and note
-   entities are commonly lowercase, so spelling can never be the discriminator).
-   The classification is asked at every head that has one, not only a relational
-   clause's head atom: an EQUATION's LHS and a BODY-LESS head reach it too, so
-   the two spellings agree on firing and on refusal alike (WI-20260910-7NBZX).
-3. **Scope — bare body references, loud typos.** The introduced names are
-   clause-scoped, referenced bare like operation parameters; a body typo is an
-   unresolved-name error, never a silent fresh variable. Clause-scoped means per
-   RULE: a multi-head rule's heads share one body, so one parameter name is one
-   variable across all of them (WI-20260909-C7ANM).
-4. **Compilation — identical to §2.** Head structurally bare (indexed as today),
-   the type test and the fill of §2 generated, bounds read by
-   `relation_clause_columns`. A parameter is a **column in the position it is
-   written**, so the two spellings agree on order as well as meaning and may be
-   interleaved (`rule g(x: Red, ?d)` vs `rule g(?d, x: Red)`). `Term::Fn` files a
-   call's arguments into a positional list and a named list, which loses that
-   interleaving; the parse store carries the written order across the split
-   (WI-20260909-C7ANM).
-
-Bounds of the form:
-
-- **Only the defined-predicate head.** In every other position `name: Type`
-  stays a named argument — a sort is a legal argument *value* (055), so
-  `f(kind: Int)` passes the type `Int` as data and must keep meaning that.
-- **The annotation is the introduction marker.** Untyped bare `p(x, y)` stays a
-  loud unresolved-name error — an unresolved bare name is never an implicit
-  variable (a typo would become a fresh variable that silently never fails, and
-  a rule's meaning would flip when a matching name is later defined).
-- **`?` remains** for body-local existentials and untyped variables.
-- **Measured** (2026-08-07, textual scan of stdlib/examples/anthill-todo): every
-  named-arg `fact`/`rule` head on a lowercase functor in the corpus is an entity
-  constructor (`palette`, `parent`) — the reclassified population is empty. The
-  loader-verified re-measurement belongs at implementation, at the
-  classification site.
-
-### 2.2 The generator arm — a typed head lists its type's values
-
-A typed head is a generator where its type has values to list: the fill (§2.3)
-enumerates them when `?x` is unbound and checks membership when it is bound. The
-author writes no domain expression — they write a sort, and the loader derives its
-`SortDomain` provision (§2.3). A domain wanted as a value is a typed rule cited by
-name:
+## 2. A column with no written type
 
 ```anthill
-sort Colour { entity red  entity green  entity blue }
-
-rule colours(?x: Colour) :- true
-colours.takeN(5)          -- 3 rows, every one definite
+fact palette(red)
+fact palette(green)
+rule anyColour(?x) :- palette(?x)
 ```
 
-This section was first written over a type-keyed goal, `domain_member(?x, T)`, and a
-value face `<Sort>.domain`; §2.3 retired both (2026-09-25, 2026-11-02). The rules
-below are the ones that stayed:
+`anyColour`'s column has no written type, so it has no type. The translation adds no goal for it:
+no test, and no `fill` goal. A value that comes out of `anyColour` has no proof of a type (§3).
 
-- **Derived for any closed ADT**, not only an all-nullary one. A sort with a
-  recursive constructor has a fair, lazy, infinite domain: `takeN` is fine, a full
-  drain does not return — finiteness decides only whether the stream ENDS. It is
-  generated by size, in rounds, which is what makes it fair; §2.3's two rules order
-  the members of one size (WI-20260911-09E6M).
-- **Domain-defining, not a generator hint.** Where `T` has cases, both modes read
-  them: mode (in) checks conformance and membership, mode (out) enumerates. A mode
-  split — generate from a subset but accept anything conforming — would make the
-  relation's answers depend on call mode, and is refused. For a derived domain
-  membership is conformance, and mode (in) is a CHECK, not a generation: a bound value
-  selects the one clause its constructor heads (§2.3, "The head decides the mode"), so no
-  case is proposed to it and refuted.
-- **Rule-local narrowing stays an ordinary body goal.** A sort's domain is the sort's
-  everywhere; "this rule's `x` ranges over a subset" is written as a goal.
-- **A sort that defines its own domain** provides `SortDomain`'s `fill` (§2.3's decided
-  item). Not built: today a 1-ary relation `domain(?x)` written in the sort's body is
-  read as it, its clauses are not generated from, and a parameterised sort's written
-  one is refused.
-- **An unwritten parameter is a rule-scoped type variable.** `?x: List` means
-  `?x: List[T = ?t]`, recursively and once per occurrence (§8.1's unwritten-slot
-  expansion on the rule side); the variable rides the rule's frame and opens fresh per
-  firing, so two citations of one rule are two instantiations.
-- **A free type is read off the value, not guessed.** With `?x` bound, the value fixes
-  its own type (WI-578) and the fill runs at it. With `?x` unbound and the type still
-  free, the goal delays and residualizes: there is no one domain to range over, and
-  listing every type's would enumerate types.
-
-### 2.3 The domain through the requirement channel — `SortDomain` (WI-20260911-5G28A; designed 2026-09-25)
-
-For a caller's RIGID `X` the type is a name, not a domain, so the domain reaches the clause as a
-DICTIONARY, handed in by the citation's caller
-([`060-typedomains-implementation.md`](../design/060-typedomains-implementation.md); the build plan
-in [`060-implementation.md`](../design/060-implementation.md) §7.3). The dictionary is
-`SortDomain`'s:
+A *typed position* is a typed column of a goal, a typed field of an entity, or a parameter or the
+declared result of an operation. A rule that passes its own column to a typed position writes the
+column's type:
 
 ```anthill
-namespace anthill.reflect
-  sort SortDomain
-    sort T = ?
-    provides Fillable[T = T]       -- proposal 067
+rule viaColour(?x) :- colour(?x)                        -- refused at load
+rule viaColourT(?x: Colour) :- colour(?x)               -- loads
+
+rule len(?l, ?n) :- List.length(?l, ?n)                 -- refused at load
+rule lenT(l: List, n: Int64) :- List.length(l, n)       -- loads
+```
+
+`List` with no type argument is a list of any element type. `lenT([1, 2], ?n)` answers `2`.
+
+## 3. The caller proves what it passes
+
+In a clause body, the load proves each value passed at a typed position. The proof is the typing
+of the clause. The load does this typing as it does today (kernel-language §5.3): one typing over
+the whole clause, from every position that declares a type. A value is *proven* at a type if that
+typing gives it the type.
+
+This proposal changes what the typing reads of a rule that a goal calls. It reads the types that
+the heads of the rule's clauses write, and nothing else. A column with no written type declares
+none (§2). Where the clauses write different types at a column, the goal takes the clauses that
+apply to it (§4).
+
+The rest of this section is what this proposal adds to the typing. A value the program writes is
+checked too, when the load runs (§8).
+
+**A variable at an untyped column has no proof.** If a goal of the body has a variable at an
+untyped column, that goal may give the variable any value. So the variable has no proof, wherever
+that goal is written: before the typed position or after it. It has none even where another goal
+has it at a typed column. Its value is passed at a typed position through `narrow`, which gives it
+to a second, typed variable.
+
+The same holds for a column of the clause's own head with no type (§2): the caller may pass any
+value there. It holds too for what `<=>` joins with such a variable: another variable, a part of
+it, or a value built of it. The one exception is a typed variable of the rule head.
+
+**A typed variable of the rule head has its type at every goal of the body.** The load asks for
+no other proof of it, wherever the goal is written. A goal of the body may have
+such a variable at an untyped column, and `<=>` may join it with a value that has no proof. A value
+that the variable has goes there as it is. A value that comes from there is tested before the
+variable gets it: the translation adds the `narrow` goal after that goal (item 1 of the rule). If
+that value, or a part of it, is not there yet, it is tested when it is there, and the variable
+gets it then. If no goal of the body gives the part a value, `fillEach` gives it the values of its
+type at the end of the body (item 2). So no goal is given a value of another type.
+
+A *new* variable is one that is not in the rule head and in no earlier goal of the body. Nothing
+can have given it a value. At a typed column of a rule it needs no proof, if no goal has it at an
+untyped column: the column gives it its type, and the translation adds its `fill` goal at the end
+of the body (item 2). Over `rule hasColour() :- colour(?c)`, the body is translated to
+`colour(?c), SortDomain[Colour].fill(?c)`.
+
+**A new variable is not an argument of an operation.** This holds for every operation. An
+operation computes its result from the values of its arguments, and a new variable has no value. A
+typed column of a rule is different: it takes a new variable, and gives it its type. So the load
+refuses a call of an operation with a new variable, and says to write first a goal that has the
+variable at a typed column of a rule.
+
+If a typed variable has no value when a call of an operation is reached, the call waits. The call
+runs when the variable gets a value. A goal that runs later gives it, in the same body or in the
+body of a caller, or the variable's `fill` goal does (item 2 of the rule). Over `rule colour(?c:
+Colour) :- true` and `operation code(c: Colour) -> Int64`, the body of `rule codes(?n) :-
+colour(?c), ?n <=> code(?c)` is translated to `colour(?c), ?n <=> code(?c),
+SortDomain[Colour].fill(?c)`. The call `code(?c)` waits for `?c`. The `fill` goal gives `?c` the
+value `red`, and the call runs with `red`. Each time one more answer is read, the call runs with
+the next colour.
+
+**`narrow` gives a value a type.** The standard library has two rules for it:
+
+```anthill
+narrow[A](?x, ?y: A, ?open)
+rule narrowAndFill[A](?x, ?y: A) :- narrow[A](?x, ?y, ?open), fillEach(?open)
+```
+
+`narrow` has three columns. Its first column has no type, so it takes any value. Its second column
+is typed. The goal tests the value of `?x` with the check of `A`. If the value is not an `A`, the
+goal has no answer. If it is, `?y` gets the value. `?open` gets the list of the parts of the value
+that have no value, each with the `SortDomain` of its type. If `?x` has no value, the goal tests
+nothing, and `?open` is empty. `?y` and `?x` are then one variable, and a value that it gets later
+is tested when it is there. `?y` gets the values of `A` from its own `fill` goal, as any typed
+variable does (item 2 of the rule).
+
+After the goal, `?y` is proven an `A`: it stands at a typed column. `?x` has no type, as before.
+So no variable changes its type inside a body.
+
+`narrow` has no clause written in Anthill. It is given with the library for every type, as `check`
+and `fill` are (proposal 077).
+
+The program says where the parts with no value get their values: where it writes
+`fillEach(?open)`. `narrowAndFill` is the two goals together, for a program that does not care
+where: the parts get their values when that goal ends. Over `rule srcOpen(?r) :- ?r <=> [true, ?]`:
+
+```anthill
+rule useA(?l: List[Bool]) :- srcOpen(?r), narrowAndFill[List[Bool]](?r, ?l), ?l <=> [?, false]
+rule useB(?l: List[Bool]) :- srcOpen(?r), narrow[List[Bool]](?r, ?l, ?open), ?l <=> [?, false], fillEach(?open)
+rule useC(?l: List[Bool]) :- srcOpen(?r), narrow[List[Bool]](?r, ?l, ?)
+```
+
+| goal | the second element of the list | answers |
+|---|---|---|
+| `useA(?l)` | gets `true`, then `false`, when `narrowAndFill` ends. The next goal keeps `false` | `[true, false]` |
+| `useB(?l)` | gets `false` from `?l <=> [?, false]`. `fillEach` then does nothing for it | `[true, false]` |
+| `useC(?l)` | stays with no value | `[true, ?]` |
+
+A written check, `SortDomain[A].check(?x)`, is a goal that tests a value. It proves nothing to the
+load: after it, `?x` has no type, as before.
+
+A value with no proof is not passed at a typed position. The load refuses the clause, and says to
+narrow the value.
+
+```anthill
+rule isInts(?l: List[Int64]) :- true
+
+rule src(?l) :- ?l <=> [1, 2]                -- an untyped column
+rule src(?l) :- ?l <=> "junk"
+
+rule viaSrc() :- src(?l), isInts(?l)                                                     -- refused at load
+rule viaSrcLate() :- isInts(?l), src(?l)                                                 -- refused at load
+rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)                                    -- refused at load
+rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l), isInts(?l)           -- refused at load
+rule viaSrcNarrowed() :- src(?l), narrowAndFill[List[Int64]](?l, ?ints), isInts(?ints)   -- loads
+```
+
+`src`'s column has no type, and `src` gives a list and a string. Nothing proves that the value it
+gives is a list of integers. `viaSrcLate` writes the two goals the other way round. `?l` still
+gets its value from `src`, so it is refused too. `viaAliasLate` gives the value a second name,
+`?m`, with `<=>`. `?m` is the value of `?l`, so it is refused too. `viaSrcChecked` writes a check.
+The check tests the value, and `?l` has no type after it, so that clause is refused too.
+
+`viaSrcNarrowed` passes the value through `narrowAndFill`, and its `narrow` goal tests it: every
+element of the list is looked at, and `"junk"` fails. So `?ints` is proven, and `isInts` is passed
+it. `viaSrcNarrowed()` is true.
+
+A typed variable of the rule head has its type at every goal of the body:
+
+```anthill
+rule own(?l: List[Int64]) :- src(?l), isInts(?l)        -- loads
+rule ownLate(?l: List[Int64]) :- isInts(?l), src(?l)    -- loads
+```
+
+`src` has `?l` at an untyped column, and gives a list and a string. `?l` is a typed variable of
+the rule head, so each value that `src` gives is tested before `?l` gets it. `"junk"` fails that
+test, and `isInts` is never passed it. `own(?l)` and `ownLate(?l)` each answer `[1, 2]`.
+
+A new variable is not an argument of an operation:
+
+```anthill
+operation inc5(n: Int64) -> Int64 = match n
+  case 5 -> 6
+
+rule src2(?n) :- ?n <=> 5                           -- an untyped column
+rule src2(?n) :- ?n <=> "junk"
+rule ownI(?n: Int64) :- src2(?n)
+rule useInt(?n: Int64, ?x) :- ?x <=> inc5(?n)
+
+rule opFirst(?x) :- ?x <=> inc5(?n), ownI(?n)       -- refused at load
+rule opLast(?x) :- ownI(?n), ?x <=> inc5(?n)        -- loads
+rule opInRule(?x) :- useInt(?n, ?x), ownI(?n)       -- loads
+```
+
+In `opFirst`, `?n` is new at the call `inc5(?n)`: no goal before the call has `?n` at a typed
+column of a rule. In `opLast`, `ownI` gives `?n` at a typed column before the call. In
+`opInRule`, the call is inside the typed rule `useInt`, and `?n` is new at a typed column of a
+rule. In both, `ownI` tests each value that `src2` gives before `?n` gets it, so `inc5` is called
+with `5` alone. `opLast(?x)` and `opInRule(?x)` each answer `6`.
+
+A host operation's result is proven at its declared type, as any operation's is. A host function
+that returns another value is a fault of the host. A debug switch, off by default, tests each host
+result, and stops the run at a wrong one.
+
+A call runs no test and no `fill` goal in the rule that it calls, for the columns of that rule's
+head. The caller has proven each value that it passes, and a new variable has no value. Over `rule
+outer(?x: Colour) :- colour(?x)`, the query `outer(?x)` answers the three colours. Neither `outer`
+nor `colour` has a `fill` goal: `?x` is in both rule heads. The query writes `?x` in no rule head,
+so the `fill` goal stands at the end of the query, and it gives the three colours once.
+
+**A cut.** A cut keeps the first answer of the goals written before it. So the values of a typed
+variable that those goals have are given before the cut. In front of each cut, the translation
+adds a `fill` goal for each typed variable that a goal written before the cut has, also for a
+typed variable of the rule head. Over `rule anyBool(?b: Bool) :- true` and `rule firstBool(?b:
+Bool) :- anyBool(?b), !`, the body of `firstBool` is translated to `anyBool(?b),
+SortDomain[Bool].fill(?b), !`, and the query `firstBool(?b)` answers `true`.
+
+A query's values are typed at load, as a clause's are.
+
+## 4. Clauses of one rule at different types
+
+**What this section is for.** A rule may have several clauses, and one column may have a different
+type in each of them. A clause with a typed column speaks only of the values of that type: `rule
+p(?x: String, …)` says nothing about `5`. So a goal must get its answers only from the clauses
+whose column has the type of its argument.
+
+Before, a test in front of each clause's body made that choice, when the program ran. That test is
+gone (§3). So the choice is made when the program is loaded. This section says how it is made, and
+what happens when it cannot be made then.
+
+**The rule.** When the program is loaded, the type of a goal's argument is compared with the type
+of the column, for each clause of the rule that the goal calls. There are three cases:
+
+1. *The clause applies.* Every value of the argument's type is a value of the column's type. When
+   the goal runs, it is matched with this clause. Example: an `Int64` at a column typed `Int64`.
+2. *The clause does not apply.* No value of the argument's type is a value of the column's type.
+   The clause gives this goal no answer. It is as with a head that does not match a goal: over
+   §2's facts, `fact palette(red)` gives no answer to the goal `palette(green)`. The goal is not
+   false by that: another clause may answer it, as `fact palette(green)` does. Example: an `Int64`
+   at a column typed `String`.
+3. *It is not known at load.* Then the choice cannot be made. The load refuses the rule that has
+   the goal, and the program must say more.
+
+A goal gets its answers from the clauses that apply. A new variable (§3) has no type before the
+goal, so it excludes no clause. It gets its type from the column. If the clauses that apply write
+different types at that column, the variable has no one type, and the load refuses the rule or the
+query that has the goal. The program then writes a clause for each type, and in each it passes the
+variable through `narrowAndFill` in front of the goal.
+
+If the rule that a goal calls has a type parameter, the goal fixes it (kernel-language §5.3: "Each
+citation fixes the parameter"). The column's type is then compared as the goal fixed it: over
+`rule isList[E](?l: List[E]) :- true`, the goal `isList([1, 2])` fixes `E` as `Int64`, and the
+column's type is `List[Int64]`. An argument whose type is a type parameter of the clause that has
+the goal is case 3 at a column of another type (the third example).
+
+**Cases 1 and 2: an example.**
+
+```anthill
+rule p(?x: Int64, ?y: String) :- ?y <=> "Int"         -- clause 1
+rule p(?x: String, ?y: String) :- ?y <=> "String"     -- clause 2
+
+rule q(?y: String) :- p(5, ?y)
+```
+
+For the goal `p(5, ?y)` in `q`:
+
+| clause | the column's type | the goal's argument | decided at load |
+|---|---|---|---|
+| 1 | `Int64` | `5`, an `Int64` | case 1: clause 1 applies |
+| 2 | `String` | `5`, an `Int64` | case 2: an `Int64` is never a `String`, so clause 2 does not apply |
+
+So `q(?y)` answers `"Int"`. Clause 1 gives the answer. Clause 2 gives none, and its body does not
+run.
+
+| goal | answers | the clauses that apply |
+|---|---|---|
+| `p(5, ?y)` | `"Int"` | clause 1 |
+| `p("a", ?y)` | `"String"` | clause 2 |
+| `p(?x, ?y)`, where `?x` is new | refused at load | both, and they write `Int64` and `String` at the column of `?x` |
+
+The last row is the rule `pBoth`. The program writes `pAny` in its place:
+
+```anthill
+rule pBoth(?y: String) :- p(?x, ?y)                                      -- refused at load
+
+rule pAny(?v, ?y: String) :- narrowAndFill[Int64](?v, ?n), p(?n, ?y)     -- loads
+rule pAny(?v, ?y: String) :- narrowAndFill[String](?v, ?s), p(?s, ?y)    -- loads
+```
+
+In `pBoth`, `?x` is new, and the two clauses of `p` write `Int64` and `String` at its column. In
+the first clause of `pAny`, `?n` is an `Int64` before the goal `p(?n, ?y)`, so clause 1 of `p`
+applies there. In the second clause, `?s` is a `String`, and clause 2 applies. `pAny(?v, ?y)`
+answers `"Int"` and `"String"`, and `pAny(5, ?y)` answers `"Int"`.
+
+**Case 3, first example: the argument has no type.**
+
+```anthill
+fact seed(5)
+fact seed("a")
+rule which(?v, ?y: String) :- seed(?v), p(?v, ?y)        -- refused at load
+```
+
+`?v` comes from `seed`, and `seed`'s column has no type. So nothing is known of `?v` at load: it
+may be an `Int64`, a `String`, or anything else. No clause of `p` can be chosen, and `which` is
+refused. The program says more: it writes a clause for each type, and narrows the value in each
+(§3).
+
+```anthill
+rule whichC(?v, ?y: String) :- seed(?v), narrowAndFill[Int64](?v, ?n), p(?n, ?y)
+rule whichC(?v, ?y: String) :- seed(?v), narrowAndFill[String](?v, ?s), p(?s, ?y)
+```
+
+In the first clause, `?n` is an `Int64`. So for `p(?n, ?y)` there, clause 1 of `p` applies. In the
+second clause, `?s` is a `String`, and clause 2 applies. `whichC(?v, ?y)` answers `(5, "Int")` and
+`("a", "String")`.
+
+**Case 3, second example: the argument's type is wider than the column's.**
+
+```anthill
+sort Figure
+end
+enum Square requires Figure
+  entity square(s: Int64)
+end
+enum Disc requires Figure
+  entity disc(r: Int64)
+end
+
+rule kind(?f: Figure, ?k) :- ?k <=> "figure"     -- clause 1
+rule kind(?q: Square, ?k) :- ?k <=> "square"     -- clause 2
+```
+
+`Square` refines `Figure`: every `Square` is a `Figure`. Every `Disc` is a `Figure` too. No `Disc`
+is a `Square`.
+
+| goal | the argument's type | clause 1, at `Figure` | clause 2, at `Square` | answers |
+|---|---|---|---|---|
+| `kind(square(s: 2), ?k)` | `Square` | applies: every `Square` is a `Figure` | applies: the same type | `"figure"`, `"square"` |
+| `kind(disc(r: 1), ?k)` | `Disc` | applies: every `Disc` is a `Figure` | does not apply: no `Disc` is a `Square` | `"figure"` |
+| `kind(?f, ?k)`, where `?f` is a `Figure` | `Figure` | applies: the same type | case 3: some `Figure`s are `Square`s, and some are not | refused at load |
+
+The third row is this rule:
+
+```anthill
+rule viaFig(?f: Figure, ?k) :- kind(?f, ?k)      -- refused at load
+```
+
+The program says more by writing the choice itself, as a pattern in a body:
+
+```anthill
+rule kindP(?f: Figure, ?k) :- ?k <=> "figure"
+rule kindP(?f: Figure, ?k) :- ?f <=> square(s: ?), ?k <=> "square"
+
+rule viaP(?f: Figure, ?k) :- kindP(?f, ?k)       -- loads
+```
+
+Both clauses of `kindP` are at `Figure`, so both apply to the goal `kindP(?f, ?k)`. The second
+clause asks in its body whether `?f` is built by `square`. `viaP(square(s: 2), ?k)` answers `"figure"`
+and `"square"`, and `viaP(disc(r: 1), ?k)` answers `"figure"`. A pattern is the ordinary match of
+two terms. It is not a test of a type.
+
+"Every `Square` is a `Figure`" holds because `Figure` writes no domain of its own (§8). If `Figure`
+wrote one by hand, it would not be known that every `Square` is in it. A `Square` passed at
+`Figure` would then be case 3. The clause narrows it: `narrowAndFill[Figure](?q, ?f)`.
+
+**Case 3, third example: the argument's type is a type parameter of its own clause.**
+
+```anthill
+rule viaT[T](?x: T, ?y: String) :- p(?x, ?y)          -- refused at load
+```
+
+`?x` is a `T`, and `T` is a type parameter of `viaT`. Inside `viaT` the load does not know `T`:
+each citation of `viaT` fixes it later (kernel-language §5.3). So it is not known at load whether
+clause 1 of `p` applies, and the same holds for clause 2. `viaT` is refused. The program says more
+as `pAny` does: a clause for each type, with `narrowAndFill` in front of the goal.
+
+## 5. Facts
+
+A fact is a clause with no body, and it has the same mechanism as a rule. A fact with no declared
+type is untyped, as an untyped rule's columns are. So a value that a goal takes from it has no
+proof (§3).
+
+```anthill
+fact seed(5)
+fact seed("a")
+rule isInt(?x: Int64) :- true
+
+rule ints(?v) :- seed(?v), isInt(?v)                           -- refused at load
+rule intsC(?v) :- seed(?v), narrowAndFill[Int64](?v, ?n), isInt(?n)   -- loads
+rule seedInt(?v: Int64) :- seed(?v)                            -- loads
+```
+
+Nothing proves that the value from `seed` is an `Int64`, so `ints` is refused. `intsC` narrows the
+value: `?n` is an `Int64`. `seedInt` writes the type on its own column, and each value that `seed`
+gives is tested before `?v` gets it. `intsC(?v)` and `seedInt(?v)` each answer `5`.
+
+A fact of an entity has the types that its entity's fields declare. Over `entity person(name:
+String, age: Int64)` and `fact person(name: "ann", age: 30)`, the goal `person(name: ?n, age: ?a)`
+gives `?a` at `Int64`.
+
+## 6. The rule head as a term
+
+The head of a clause is one kernel term with three parts:
+`anthill.kernel.TypedHead(relation, argument types, arguments)`.
+
+| the program | its head |
+|---|---|
+| `rule p(?x: Int64, ?y: String) :- …` | `TypedHead(p, types(Int64, String), args(?x, ?y))` |
+| `rule u(?x, ?y: String) :- …` | `TypedHead(u, types(?, String), args(?x, ?y))` |
+| `rule r(?a, ?b) :- …` | `TypedHead(r, types(?, ?), args(?a, ?b))` |
+| `fact seed(5)` | `TypedHead(seed, types(?), args(5))` |
+| `fact person(name: "ann", age: 30)` | `TypedHead(person, types(String, Int64), args(name: "ann", age: 30))` |
+
+A goal is the same term. Its argument types hold what the load knows of each argument, and `?`
+where the load knows nothing.
+
+| the goal | its term |
+|---|---|
+| `p(5, ?y)`, where `?y` is new (§3) | `TypedHead(p, types(Int64, ?), args(5, ?y))` |
+| `p(?n, ?y)` in `rule viaN(?n: Int64, ?y: String) :- p(?n, ?y)` | `TypedHead(p, types(Int64, String), args(?n, ?y))` |
+| `seed(?v)` in §4's `whichC` | `TypedHead(seed, types(?), args(?v))` |
+
+A goal reaches a clause if the two terms match. `Int64` matches `Int64`, and does not match
+`String`. A `?` on either side matches anything. So the choice of §4, the untyped column of §2 and
+the fact of §5 are one rule. Nothing about a type is kept beside the term.
+
+Which clauses a goal reaches is chosen when the program is loaded (§4). Whether one sort refines
+another is asked there, and nowhere else. The load writes its choice into the goal: the goal is
+written at the column type of each clause it has chosen. A `Square` passed to a column at `Figure`
+is written at `Figure`. So when the program runs, nothing is decided by a type. The search finds
+the clauses of a goal by its term, as it finds the clauses of any goal. The types are constants in
+that term, written at load, as they would be a part of a name.
+
+A goal's argument types are written at load. A `?` in a goal stands at a typed column only where
+the argument is a new variable: any other argument with no type is refused there at load (§3). The
+spellings `types(…)` and `args(…)` stand in for names not chosen yet.
+
+## 7. A requirement at a rule's type parameter
+
+A rule declares a requirement as a goal after `:-`, as proposal 079 writes it:
+
+```anthill
+rule cmp[A](?a: A, ?b: A, ?c: Int64) :- requires WeakOrd[A], WeakOrd.compare(?a, ?b, ?c)
+```
+
+Each citation passes a provider of `WeakOrd` at the type it fixes for `A`. The load finds the
+provider, or refuses the citation. A requirement at a type no citation fixes is refused at load. No
+provider is chosen when the program runs (058 §3.10). The keyword may be left out. The spellings
+`require[X]`, `?d = require[X]` and `requires(X)` are not goals.
+
+A typed column at a type parameter is such a requirement too: each citation passes the
+`SortDomain` of the type it fixes (077 §4).
+
+**Which goal reads that `SortDomain`.** A goal that the translation adds names a type:
+`SortDomain[E].fill(?x)`, `narrow[List[E]](?v, ?l, ?open)`. Where that type has a type parameter
+of the rule, the load does not know the type: each citation fixes it. So the added goal reads the
+`SortDomain` that the citation passed. The `SortDomain` of a type that is built from other types
+is put together at the goal that names the type: `List`'s with the element's, `Two`'s with those
+of its two fields. If a part is a type parameter of the clause that has the goal, the part is the
+`SortDomain` that this clause was passed.
+
+Written:
+
+```anthill
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  sort Two[A, B]
+    entity two(a: A, b: B)
+  end
+
+  rule dup[E](?l: List[E]) :- ?l <=> [?x, ?x]
+  rule dupTwos[F](?l: List[Two[F, Bool]]) :- dup[Two[F, Bool]](?l)
+  rule colourDups(?l: List[Two[Colour, Bool]]) :- dupTwos[Colour](?l)
+end
+```
+
+Translated, by hand. This is what the load makes of the three rules. It is not a program to write.
+A bracket at a rule head says that the clause is passed the `SortDomain` of that type parameter. A
+bracket at a goal says which `SortDomain` the goal passes.
+
+```anthill
+  rule dup[E](?l) :- ?l <=> [?x, ?x], SortDomain[E].fill(?x)
+  rule dupTwos[F](?l) :- dup[Two[F, Bool]](?l)
+  rule colourDups(?l) :- dupTwos[Colour](?l)
+```
+
+| goal that the translation adds | item | why |
+|---|---|---|
+| `SortDomain[E].fill(?x)` at the end of `dup` | 2 | `?x` is an `E`: `<=>` joins it with an element of `?l`, a `List[E]`. `dup` writes `?x` only in its body |
+| nothing in `dupTwos` and `colourDups` | 1, 2 | their `?l` is in the rule head |
+
+| goal in the translated text | `SortDomain` | where it comes from |
+|---|---|---|
+| `dupTwos[Colour](?l)`, in `colourDups` | it passes `Colour`'s | the load finds it |
+| `dup[Two[F, Bool]](?l)`, in `dupTwos` | it passes `Two[F, Bool]`'s | put together from `Two`'s, the one that `dupTwos` was passed for `F`, and `Bool`'s |
+| `SortDomain[E].fill(?x)`, in `dup` | it reads `E`'s | the one that `dup` was passed for `E`: the goal in `dupTwos` passed it |
+
+The query `colourDups(?l)` answers six lists, one for each pair of a colour and a boolean. The
+first is `[two(a: red, b: true), two(a: red, b: true)]`. A `narrow` goal reads its `SortDomain`
+in the same way.
+
+## 8. A value the program writes
+
+`fill` and `check` are the two rules of a type's `SortDomain` (proposal 077). "`v` is a `T`" means
+that `SortDomain[T].check(v)` holds.
+
+For a sort with constructors the load derives the domain. Its check asks for a constructor of the
+sort and for the types of the parts, and for nothing more. A sort may write its domain instead
+(077 §1). It then says which of the values that its constructors build are values of the sort:
+
+```anthill
+sort Pair
+  entity pair(a: Colour, b: Colour)
+  provides SortDomain[Pair] where
+    rule fill(pair(a: ?a, b: ?b))
+      :- SortDomain[Colour].fill(?a), SortDomain[Colour].fill(?b), ?a != ?b
   end
 end
+
+rule isPair(?p: Pair) :- true
 ```
 
-- **`SortDomain provides Fillable`** (user, 2026-09-25). `Fillable` is the interface
-  ([proposal 067](067-fillable.md)): one rule, `fill(?x)`, which fills `?x` with a value of `T`.
-  `SortDomain` is the implementation the loader derives for every sort with constructors, and its
-  `fill` IS the sort's domain — what a typed head generates from, and checks against.
-- **ONE MECHANISM.** The type-keyed goals this proposal first wrote — `domain(?x, T)` and the
-  derived `domain_member(?x, T)` — were built for a type the rule can NAME; `SortDomain` covers
-  that case too, so they retired into it rather than stand beside it (060-implementation §7.3, "`SortDomain`
-  is the ONLY domain mechanism").
+The constructor builds nine pairs. `isPair(?p)` answers six: the pairs of two different colours.
 
-**What a typed head means** (user, 2026-09-25):
+**The load runs the check on each value the program writes at a typed position.**
+
+| the program writes | the check, run by the load | what the load does |
+|---|---|---|
+| `isPair(pair(a: red, b: green))` | holds | the value is proven; nothing runs later |
+| `isPair(pair(a: red, b: red))` | fails | a load error |
+| `isPair(pair(a: red, b: ?c))`, with `?c` a `Colour` | waits on `?c` | no proof: the clause narrows the value (§3) |
 
 ```anthill
-rule p(?x: T) :- body      ≡      rule p(?x) :- body, SortDomain[T].fill(?x)
+rule withRed(?c: Colour) :- narrowAndFill[Pair](pair(a: red, b: ?c), ?p), isPair(?p)
 ```
 
-`SortDomain[T]` is the clause's REQUIREMENT — filled by a citation's caller (S2's channel), or
-resolved at the call from what the values pin. The goal goes AFTER the body: a generator ahead of
-it enumerates a recursive type forever before the body can prune it — WI-743 measured `word(?w)
-:- domain(?w, List[T = Letter]), ?w <=> [?, ?, ?]` not terminating, and the twin with the goal
-last answering 27 and stopping.
+`withRed(?c)` answers `green` and `blue`. At a derived domain the check never waits once the parts
+are proven, so a construction of proven parts is always proven there.
 
-**Derived per entity.** Each entity has a one-case `SortDomain`, and a sort's is their `combine`
-(067 §2):
-
-```
-SortDomain[List] = combine(SortDomain[List.nil], SortDomain[List.cons])
-```
-
-An entity's case is ONE CLAUSE: the constructor over fresh fields in its HEAD, and a body that
-fills each field — so for `List`:
+**An operation body has no goals, so it cannot narrow.** So a value that the load cannot prove
+there is a load error:
 
 ```anthill
-List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]      -- derived
-  rule fill(nil)
-  rule fill(cons(head: ?h, tail: ?t)) :- fill(?t),                  -- the tail first
-                                         SortDomain[T].fill(?h)     -- then the head, through its SortDomain
+operation mk(c: Colour) -> Pair = pair(a: red, b: c)       -- refused at load
 ```
 
-**The head decides the mode** (user, 2026-11-15, WI-20261115-YR3N7). A bound value selects the one
-clause whose head its constructor matches, so mode (in) is a check: no case is proposed and
-refuted, and none is left to try. An unbound `?x` matches every head, in clause order, so mode
-(out) generates — in the order the two rules below give. Nothing else picks the mode: it is how a
-goal selects clauses, the index over clause heads. The shape first derived put the cases in ONE
-clause's body, `fill(?x) :- ?x <=> nil() | (?x <=> cons(head: ?h, tail: ?t), …)`, which proposes
-each constructor to `?x` in turn and so generates even where it checks: MEASURED 2026-11-15, a list
-of `Product(id: Int64, price: Int64)` checked through a typed column cost 16 resolution steps per
-element and left an untried case per element on the search; the same domain written one clause per
-constructor cost 6, and generated the same lists in the same order.
+Whether the result is a `Pair` depends on `c`. A typed rule builds such a value: `rule mkPair(?c:
+Colour, ?p: Pair) :- ?p <=> pair(a: red, b: ?c)`. The load cannot prove the value, so it is tested
+before `?p` gets it.
 
-**The dictionary names whose `fill` runs — the value never does** (067 §3). Every fill call runs
-the member of the provision its dictionary names, and every sub-domain below that dictionary comes
-out of its slots: a recursive field is handed the same dictionary, a field typed by a parameter the
-condition's slot, a value of a refining sort a dictionary for its own sort put together from those
-slots. A type builds a dictionary only at the top, where no caller hands one — never below one, so
-a sub-domain a caller handed for a rigid type is never replaced by the one its type would name:
-inside `countAt[X]` below, the asked type is a rigid `X`, a name, and only the dictionary knows its
-domain. A relation reached by a sort's name — `<Sort>.domain`, cited or written in the sort's body —
-could do none of this: it takes no requirements, so it cannot receive a caller's sub-domain, which
-is why it is superseded (the decided item below). **A value of a refining sort** (kernel-language
-§8.2) is a case of the DERIVED domain it refines, and the call applies that case: where the
-dictionary's `impl` is a derived domain and the value's constructor is not one of that sort's own,
-the call runs the `fill` of the value's own sort with a dictionary put together from the handed
-one's slots — so `other(7)` under `sort Other requires Base` is filled at `Other` wherever `Base`'s
-dictionary is handed, rigid or not, with the sub-domains it carries. A hand-written or primitive
-`impl` has no such case: its own clauses decide.
-The case is the call's because no clause can hold it: as an indexed clause (`Base.fill(other(n:
-?n)) :- …`) its head would match an unbound `?x` and list the refining sorts' values, and with a
-variable head it would be tried, and refuted, beside every value of `Base`'s own.
+A written domain should come to mean a constructor with a proof: `entity pair(a: Colour, b: Colour)
+requires a != b` (proposal 072, not built). An operation then proves the condition where it builds
+the value.
 
-**Per field.** Each field's type decides how it is filled and what the provision requires:
+## 9. What was weighed
 
-| field's type | example | filled by | the provision |
-|---|---|---|---|
-| the sort itself | `cons`'s `tail: List` | `fill` — the recursion | requires nothing |
-| a type parameter | `cons`'s `head: T` | the parameter's `SortDomain` | is CONDITIONAL on it (058 §3.8) |
-| a concrete type | `box(c: Colour, n: Int64)` | that type's `Fillable` | holds only if it has one |
+- **The test: in the callee, or at the caller.** Before, a clause tested each value it was given,
+  with tests nobody wrote. Decided: the caller proves (§3). A value a rule cannot take is then a
+  load error, and not a missing answer. The cost: more is written. The order of a typed goal and
+  an untyped goal does not decide whether a clause loads (§3).
+- **What gives a value with no type a type: a written check, or a typed column.** Weighed: a check
+  proves its variable in the goals written after it. Decided: a typed column, and nothing else;
+  `narrow` is the rule that has one (§3). A variable then has one type in the whole clause, and
+  the load follows no order of goals for a check.
+- **A list, in this proposal, of what proves a value.** Weighed: §3 lists each way a value gets
+  its type. Decided: no list. How a clause is typed is written once, in kernel-language §5.3, and
+  §3 points to it.
+- **A short sign for `narrow`.** Weighed: `?x ?: A`, the value of `?x` tested as an `A`. Decided:
+  no sign. `narrow` is written by its name. `?: A` already reads as a variable with a type and no
+  name, so `?:` is not one sign.
+- **When a value that nothing proves is tested: after the body, or before the typed variable gets
+  it.** Decided: before (the rule, item 1). After the body, a goal that waits for the variable
+  would be given the value before the test.
+- **Which values a typed column tests: every value that its variable gets, or only a value that
+  nothing proves.** Decided: only that (the rule, item 1). A test of every value walks again what
+  typed code has built, and it stands in front of the body of the rule that is called.
+- **A typed column of the clause that a goal of its body has at an untyped column: refused, or
+  proven.** Decided: proven (§3). A value from that goal is tested before the variable gets it, so
+  a refusal would protect nothing.
+- **Where a typed variable gets its values: in the rule that is called, or at the end of the body
+  or the query that writes the variable.** Decided: at the end (the rule, item 2). A goal of the
+  body may then give the value first. A rule that is called gives no values that its caller would
+  drop, and for a list type those values have no end.
+- **A variable that only one side of `|` writes: its `fill` goal at the end of the body, or at the
+  end of that side.** Decided: at the end of the side (the rule, item 2; §1). The side that does
+  not write the variable would get values that it says nothing of.
+- **A `fill` goal and a variable that has a value: the goal goes through the value, or does
+  nothing.** Decided: nothing. A value that a typed variable has is proven, or was tested before
+  the variable got it (the rule, item 1).
+- **The parts with no value, in a value that comes from an untyped rule: a hidden list, or an
+  argument that the program writes.** Decided: an argument, the third column of `narrow`, and
+  `fillEach` is a rule of the library (§3). The program then says where the parts get their
+  values, and `narrow` is passed to a rule as any rule is.
+- **A cut: no goal added, or a `fill` goal in front of it.** Decided: a `fill` goal in front (§3).
+  A cut is there to keep the first answer. Without that goal, the first answer would have a
+  variable with no value.
+- **A new variable at clauses of different types: each clause gives the values of its own type,
+  the translation writes the body once for each type, or the load refuses.** Decided: refused
+  (§4). The program writes a clause for each type, with `narrowAndFill` in front of the goal. So
+  every variable has one type, known at load.
+- **An operation called with a new variable: refused at load, or a rule about the order in which
+  waiting goals run.** Decided: refused (§3). An operation computes its result from the values of
+  its arguments, so its parameter takes no new variable. The goal that gives the variable its type
+  is written before the call, and a typed rule around the call does what the refused clause
+  wanted.
+- **An untyped rule: hidden type parameters, or no knowledge of its columns.** Decided: the second
+  (§2).
+- **Clauses at different types: chosen by a test in front of each body, by a name per type, or by
+  the goal's type.** Decided: by the goal's type (§4). A goal whose type is not fully known cannot
+  spell a name per type.
+- **A value whose type only the run could tell.** Weighed: the fact that held it passes its type
+  on, or its constructor is read. Decided: neither. The call is a load error (§4).
+- **A goal that knows only a wider sort, and a clause at a sort that refines it.** Weighed: the
+  clause is left out with no message, or it tests the value when the program runs. Decided: a load
+  error (§4). One value then gets the same answers at every goal.
+- **An argument whose type is a type parameter of its own clause, at a column of another type: the
+  choice made for each citation of the clause, the choice made when the program runs, by the type
+  that the citation fixed, or refused.** Decided: refused (§4). The typing of a clause then does
+  not depend on the rules that cite it. And no type is worked with when the program runs: a choice
+  made then needs the type that the citation fixed, passed from one goal to the next (item 7 of the
+  rule).
+- **A fact with no declared type: typed by its value, or untyped.** Decided: untyped (§5).
+- **A sort's constructors and its written domain: which decides.** Weighed: the constructors, with
+  no written domain at such a sort. Decided: the written domain, and the load reads it too (§8).
+  So a sort can say that only some of the values its constructors build belong to it.
+- **An operation body that builds a value of a sort with a written domain.** Weighed: the
+  operation writes a test, or the construction tests itself when the operation runs. Decided: a
+  load error for now (§8). The lasting answer is the proof at the construction, proposal 072.
+- **Where a head's types are kept: beside the head, on each variable, in a pair per argument, or in
+  one term.** Decided: one kernel term (§6).
 
-So `SortDomain[E]` holds when every field of every entity of `E` can be filled — per FIELD, not per
-type parameter. (S3a's rows put one condition on each parameter, so a parameter no field uses —
-`SortedSet`'s `O` — was required anyway, a concrete field — `Box`'s `Colour` — never checked, and a
-sort whose field cannot be filled — `Delay`'s arrow — got a row it could not honour.) A member of a
-conditional provision reads its condition (066); at run time the condition is a sub-dictionary of
-the dictionary `fill` was reached through (067 §3).
+**Unchanged.** A provider is never a head argument. A rule body chooses no provider. A sort's and
+an operation's `requires` stay as they are. A typed pattern on a `@[simp]` head stays as it is.
 
-**How `fill` is threaded — a rigid variable.** The rigid is the reason `SortDomain` reaches a clause
-as a dictionary at all (060-implementation §7.3, "Why the instance must be THREADED — the RIGID
-type variable"). The fixture of `wi_5g28a_sort_domain_test` and `wi_shed7_fillable_test`:
+## 10. Not decided
 
-```anthill
-sort Colour
-  entity red
-  entity green
-  entity blue
-end
-sort Wrap[T]
-  entity wrap(v: T)
-  rule el(?x: T) :- true
-end
-operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
-  Wrap[T = X].el.takeN(9).length()
-operation colours() -> Int64 effects {Error} = countAt[X = Colour]()              -- 3
-operation wrapped() -> Int64 effects {Error} = countAt[X = Wrap[T = Colour]]()    -- 3
-```
-
-Inside `countAt`, `X` is RIGID: the body is typed once for every instantiation, so no type in it
-names `X`'s domain. Only `countAt`'s caller knows `X`, and it hands the domain in as the dictionary
-its `requires` slot holds. What the typer compiles and the loader derives, written with the
-dictionaries visible — `?d` and `?self` are a clause's dictionary reads, never head arguments
-(060-implementation §7.3, "THE HEAD-ARGUMENT ALTERNATIVE STAYS REJECTED"):
-
-```
-Wrap.el(?x) :- __domain_guard(?x, T),                                  -- §2's type test, in front
-               apply_domain(?d, ?x, T),                                 -- the fill, through ?d
-               find_dictionary(SortDomain, SortDomain, ?x, out: ?d)     -- el's IMPLICIT PARAMETER
-
-Colour.fill(red)                                                        -- derived: a clause per constructor
-Colour.fill(green)
-Colour.fill(blue)
-Wrap.fill(wrap(v: ?v)) :- find_dictionary(SortDomain, SortDomain, wrap(v: ?v), out: ?self),
-                          apply_domain(__domain_sub(?self, k), ?v)      -- the element: ?self's condition k
-```
-
-`k` is the condition's slot in the dictionary's layout, after `SortDomain`'s own chain
-(060-implementation §7.3, "DELIVERED 2026-09-25").
-
-`colours()`:
-1. The call `countAt[X = Colour]()` knows the instance, so it builds `countAt`'s slot from the
-   provisions: `D_Colour = Dictionary(…, impl: Colour)`. A domain involves no choice — a sort has
-   one — so the type determines it.
-2. In `countAt`'s body the citation `Wrap[T = X].el` can build nothing for the rigid `X`. The typer
-   ROUTES `el`'s read `?d` to `countAt`'s slot, and evaluating the citation hands `D_Colour` in with
-   the relation value.
-3. Opening `el`'s clause binds `?d = D_Colour`. `?x` is unbound, so the guard waits, and
-   `apply_domain` lowers through `D_Colour`'s `impl` to `Colour.fill(?x)`.
-4. An unbound `?x` matches all three heads, in clause order — `red`, `green`, `blue`: GENERATION.
-   Each binding wakes the guard, which checks it. Three rows.
-
-`wrapped()`:
-1. The call builds `D = Dictionary(…, D_Colour, impl: Wrap)`: `Wrap`'s provision is conditional on
-   its element's `SortDomain`, so `Colour`'s dictionary is `D`'s condition.
-2. The same route hands `D` in; opening `el` binds `?d = D`, and `apply_domain` lowers to
-   `Wrap.fill(?x)`, handing `D` on to that clause's read.
-3. An unbound `?x` matches `Wrap.fill(wrap(v: ?v))`, whose read binds `?self = D`. The element's
-   call `apply_domain(__domain_sub(D, k), ?v)` takes `D_Colour` out of `D` and lowers to
-   `Colour.fill(?v)`: `wrap(red)`, `wrap(green)`, `wrap(blue)`.
-
-A BOUND value takes the same path, and the heads make it a CHECK. In `operation hasAt[X](v: X) ->
-Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el(v).takeN(1).length()`, called as
-`hasAt[X = Wrap[T = Colour]](wrap(v: red))`, the same `D` is handed in and `?x` is bound when `el`
-opens: the guard reads `T` off the value and holds; `apply_domain(D, wrap(v: red), T)` lowers to
-`Wrap.fill(wrap(v: red))`, which selects the one clause `Wrap.fill(wrap(v: ?v))`; the element's call
-lowers to `Colour.fill(red)`, which selects the clause `Colour.fill(red)` and no other. No case is
-proposed and refuted, and none is left to try. Called as `hasAt[X = Base](other(7))` under `sort
-Other requires Base`, the handed dictionary is `Base`'s, a derived domain, and `other` is not one of
-`Base`'s constructors, so the call fills `other(7)` at `Other`, at the instance `Base`'s dictionary
-describes.
-
-Through every step `X` stays a name: no step reads `X`'s type to choose a `fill`. The dictionary
-chooses, the clause heads decide check or generate, and the dictionary goes down the value — whole
-to a recursive field (`List`'s `fill(?t)` is `apply_domain(?self, ?t)`), and as a sub-dictionary to
-a field typed by a parameter. Built so (WI-20261115-YR3N7): `colours()` and `wrapped()` answer 3, and
-the bound rows answer 1 — `hasAt[X = Wrap[T = Colour]](wrap(v: red))`, `hasAt[X = Base](other(7))`,
-and `hasAt[X = Wide[W = Colour]](narrow2(q: green))` under `requires Wide[W = Q]`, whose `Q` meets
-the `Colour` dictionary the caller handed (`wi_yr3n7_domain_check_test`). The derived relation is
-the internal `<Sort>.__fill`; `<Sort>.domain`, while it lasts (WT8WG), is a clause of its own that
-hands its dictionary to it — a citation builds its query from its relation's first clause head, and
-takes no constructor there. Every fill call dispatches through `apply_domain`, which costs no depth
-and no fuel, and an unbound value is tried against the heads in clause order (WI-20260911-SXZ3G:
-the index kept no order before).
-
-**Generation is by SIZE; the order is the order inside one size** (WI-20260911-09E6M). `fill`
-recurses, so it can have infinitely many answers, and a depth-first search over its alternatives
-decides what is ever reached. WI-743 bought fairness with two ordering rules, below, and they make
-ONE recursive field per case fair and no more: `node(l: Tree, r: Tree)` descended depth-first in the
-later field, `l` stayed `leaf`, and `node(node(leaf, leaf), leaf)` was never reached — no order of
-clauses makes a product of two infinite streams fair. So the resolver generates in ROUNDS: an
-`apply_domain` outside any round becomes a choice point whose k-th alternative asks the fill with a
-budget of k cases with fields, and admits a branch only where it spent all k; a nullary case, a
-primitive's waiting check, a tuple and a bound part cost nothing, and every fill below the first
-spends the same budget, so the fields of one case, the components of a tuple, the holes of a bound
-value and a clause's adjacent typed columns share one round (a fill that waits, its type unpinned,
-generates after the round, unfairly against it). The stream ends after a round that cut no member short. Nothing of the
-derivation changes — one clause per constructor, the constructor in the head (YR3N7's shape): the
-budget is branch state of the search, read only where a case with fields opens over an unbound
-value, so a bound value is checked as before, in round 0.
-
-The two rules are no longer needed for fairness, and stand as the order of the members of one size:
-1. **Inside a case, the recursive fields first** — `fill(?t)` before `SortDomain[T].fill(?h)`. Tail
-   first, the lists of one length come out `[a, a]`, `[b, a]`, `[c, a]`, `[a, b]`, …; head first,
-   `[a, a]`, `[a, b]`, …. (Before rounds this rule was what kept a free list fair: head first, a free
-   list descended one spine forever.)
-2. **The cases with no recursive field first** — `nil` before `cons`, and `one(c: Bit)` before
-   `more(next: Seq)` when both are of one size. (Before rounds: `combine` is ordered concatenation,
-   067 §2, and an infinite first operand starved the second.)
-
-So `List[T = Letter]` comes out exactly as it did — `[]`, `[a]`, `[b]`, `[c]`, `[a, a]`, `[b, a]`, … —
-since a tail-first depth-first search over a list already came out by length, and a free `Tree` comes
-out 1, 1, 2, 5, 14 trees of 0 … 4 nodes, each once (`wi_09e6m_fair_domain_test`).
-
-**A primitive has no cases.** EVERY TYPE HAS A `SortDomain` (user, 2026-09-25, deciding between
-this paragraph's first wording — "`Int64` provides `Fillable`, not a `SortDomain`" — and the rest
-of this section, which fills a parameter through its `SortDomain` and reads a typed head as
-`SortDomain[T].fill`: together they left `List[T = Int64]` and `?x: String` unfillable). A
-primitive's `SortDomain` is not DERIVED — it has no constructors — and its `fill` is the waiting type
-check: it leaves the variable free with its check waiting, so `List[T = Int64]` fills to skeletons —
-`[]` definitely, then `[?a]`, conditional until something binds `?a`, which is what the type-keyed
-goal answered before. A primitive whose values are finitely many LITERALS — `Bool` — has a derived
-case per literal, `fill(true)` and `fill(false)`, not a hand-written domain (WI-20260911-5TK6B,
-built 2026-11-27: `kb::fill_derive::FINITE_PRIMITIVES` names the finite ones, `Bool` alone). It has
-no `Bool.domain`: the value face is superseded (below), and the loader mints none for it. A hand-written `Fillable` (067 §4's builder) is a `Fillable` and not a
-`SortDomain`, so it is accepted where `Fillable` itself is required.
-
-**The loader applies `combine` when deriving:** a sort's `fill` is emitted as its entities' cases,
-one clause each, in `combine`'s order, so `SortDomain[List.cons]` — a nested entity as a TYPE ARGUMENT, which is new
-(kernel-language §6.3 makes a nested entity a constructor of its sort, not a sort) — is notation for
-the derivation's parts, and nothing at run time needs it.
-
-**Open — both since decided:**
-- ~~`<Sort>.domain`, the value face a citation reads (WI-20260911-WT8WG) — the name it keeps for
-  `SortDomain`'s `fill` at that sort.~~ **DECIDED (user, 2026-11-02): `<Sort>.domain` is
-  SUPERSEDED by `SortDomain[T].fill` and keeps no name as a surface.** It names a SORT, so it
-  reaches only a type written at the citation; an abstract `T` — a caller's rigid `X`, a sort's
-  parameter — has no name to hang it on, and a value cannot stand in for one: a value carries no
-  type, and the one computed from it names only what its constructors name (`[]` is
-  `List[T = ?t]`). So the typed head is the surface, and a domain wanted as a value is a typed
-  rule cited by name (`rule colours(?x: Colour) :- true`, then `colours.takeN(5)`) — which also
-  reaches the domain of a type variable (`rule el(?x: T) :- true` in `sort Wrap[T]`, cited as
-  `Wrap[T = X].el` under `requires SortDomain[T = X]`). A sort that defines its own domain
-  provides `SortDomain`'s `fill` — `S provides SortDomain[T = S]` with one `rule fill(<case>) :-
-  …` per case, its case in the head, the form printed above for the derived case — in place of a
-  `domain(?x)` written in its body.
-  The per-sort relation stays only as the internal target a `SortDomain` dictionary lands on.
-  A hand-written `Fillable` is untouched: it is not a `SortDomain`, and is for fills other than a
-  type's domain (067). Retiring the surface is WI-20260911-WT8WG
-  ([`060-implementation.md`](../design/060-implementation.md) §7.3, "`<Sort>.domain` is
-  superseded").
-- ~~A condition that cannot be resolved yet.~~ **DECIDED (user, 2026-09-25): a value whose type
-  does not name its element is a `List[?]`, and a condition is resolved when `fill` READS it — a
-  read WAITS while its type is unpinned.** `rule elNil(1) :- Wrap.el([])` calls `el(?x: T)` —
-  `el(?x) :- SortDomain[T].fill(?x)` — from a rule body, so no citation hands the requirement in,
-  and `[]` pins `T` as `List[?]`. The requirement `SortDomain[List[?]]` is `List`'s provision; its
-  condition `SortDomain[?]` is resolved only when `fill` reads it. For `[]` it never does —
-  `List`'s `fill` takes its `nil` case: `1`, definitely, where `861b3013` answers undecided
-  (MEASURED). Where an element exists, the read waits until something pins its type — by the
-  delay that makes `Int64`'s check wait on its variable — so the waiting goal carries the tie
-  between the type and the value:
-
-  ```anthill
-  rule same(?a: T, ?b: T) :- true          -- in sort Wrap[T]
-  rule q(?h) :- Wrap.same([?h], [red()])
-  ```
-
-  `?a = [?h]`'s element check waits; `?b` pins the element type to `Colour`; the check resumes,
-  and `q` answers `red`, `green`. Resolving `SortDomain[?]` to the `Fillable` of ANY value instead —
-  this decision's first reading — answers `?h` free and definite, which is wrong: `?b` makes the
-  element a `Colour`. (On `861b3013` `q` answers nothing — S3a's `[red()]` defect — MEASURED.) A
-  value-dependent TYPE, `List[Unknown[?h]]`, is the type-system form of the same tie
-  (WI-20260910-6ARRN), and not a prerequisite. What the resolver owes: `SortDomain[?]` is never
-  resolved by a search among providers — the requirement machinery's wildcard rule
-  (WI-20260830-X9PB4, `sort_goal_with_wildcards`) matches every candidate and would come back
-  ambiguous — and a dictionary holding a condition not yet read is not ground, which
-  `dictionary.rs` and WI-860's unification check assume it is.
-
-## 3. The annotation is an ANCHOR — dictionaries and constraints come up together
-
-The two instances meet: a generated goal both **constrains** and **anchors**.
-
-- Every generated `find_dictionary` needs an anchor that grounds the spec's
-  parameters at run time — a projection source for the carried types. The
-  delivered guard tier admits one anchor: a covered body call (the witness).
-- `?x: T` on the head is the second anchor: its type test reads `?x`'s carried
-  type, so `T` is grounded by projection from the head argument — and any
-  `require[Spec[T]]` in the clause compiles against it.
-
-```anthill
--- T anchored by the head annotation; no witness call needed
-p(?x: T, ?y) :- ?d = require[Eq[T]], f(?x, ?y, ?d)
-```
-
-So for a spec-constrained `T`, the annotation's generated goals bring up **both**
-the constraint (conformance) and the dictionaries (the requirement channel) — one
-declaration, one compilation rule, two reads at run time.
-
-**The anchor rule (loud, not silent):** a `require[X]` with *no* anchor — no covered
-body call and no typed binding of X's parameters — has nothing to project from and
-is **refused at typing** (the guard tier's "cannot be grounded" error, extended),
-never left to delay forever.
-
-## 4. Determinism
-
-Instances are never chosen at run time (058 §3.10). The generated goal **fetches**
-from the load-built tables what the typing pass selected — narrowing is by one-way
-match (only provider variables bind), overlap is refused at typing/load, and a
-runtime tie is a defect, not a semantics. A supplied `?d` and a unique local row must **agree** (WI-860):
-disagreement is a loud error; a supplied dictionary decides only where the local
-row cannot (`Unresolvable`/`Ambiguous`, WI-855 — the 058 §3.3 named-instance case).
-
-## 5. Non-goals
-
-- The dictionary never becomes a head argument (rule arity, indexing, 052 citation).
-- No instance *selection* surface in rule bodies (058 §3.3).
-- No change to sort/operation-level `requires` declarations or 058 §3.4 named slots.
-- The `@[simp]`-tagged equational path (WI-582 match-time bounds) is unchanged.
+1. **A refined type over another sort.** `OddInt` is the odd `Int64`s, with no constructors of its
+   own. This proposal has no rule that makes an `OddInt` an `Int64`: the two are unrelated types.
+   A later proposal (`docs/design/060-rewrite.md` §2.20).
+2. **A written domain and a constructor's `requires`.** A written domain should come to mean a
+   constructor with a proof (proposal 072, not built). Until then a sort with constructors writes
+   its domain by hand, as `Pair` does in §8. How the two become one is settled when 072 is built
+   (`docs/design/060-rewrite.md` §2.22).
+3. **How many programs these rules refuse.** Not counted. The count needs the rules built behind a
+   switch.
+4. **A goal that no clause applies to.** `p(true, ?y)`, over §4's `p`: `true` is a `Bool`, and no
+   clause of `p` applies to it. The goal has no answer, and this proposal adds no refusal at load
+   for it. Whether the load refuses such a goal is not decided here.
+5. **An explicit bridge from untyped code to a typed rule.** A later proposal. One goal stands for
+   the clauses that the program writes by hand in §4, one for each type at which the rule has a
+   clause: `untype(p)(?v, ?y)`, or `bridge(p, ?v, ?y)`, in place of the two clauses of `pAny`
+   (`docs/design/060-rewrite.md` §2.14).
+6. **Where `narrow` is declared.** The namespace of the standard library that declares `narrow`,
+   `narrowAndFill` and `fillEach` is not chosen (`docs/design/060-rewrite.md` §2.34, point 3).
+7. **A variable that no answer holds.** Over `rule anyList(?l: List[Bool]) :- true`, the body of
+   `rule hasList() :- anyList(?m)` is translated to `anyList(?m), SortDomain[List[Bool]].fill(?m)`.
+   One list is enough to say that `hasList()` holds, and the `fill` goal gives every list, so
+   `hasList()` answers `true` once for each, without end. Not decided. The direction: where no goal
+   has the variable together with a variable of the rule head, its `fill` goal gives values until
+   one passes the goals that wait, and then no more. The goal is not left out: it is what makes a
+   waiting test run (`docs/design/060-rewrite.md` §2.48, point 28).
+8. **A rule that an operation reads.** Over `rule colour(?c: Colour) :- true`, `colour.takeN(2)`
+   reads two answers of the rule. Item 2 of the rule says where a clause and a query get a `fill`
+   goal. It does not say where such a reading gets one. Not decided (`docs/design/060-rewrite.md` §2.48,
+   point 17).
+9. **A column at which one clause writes a type and another writes none.** Over `rule u(?x:
+   Colour) :- true` and `rule u(?x) :- palette(?x)`, a new variable in the goal `u(?x)` gets a
+   type from the first clause and none from the second. Not decided: whether the load refuses the
+   goal, as it does where two clauses write different types (§4).
+10. **The type of the third column of `narrow`.** The column holds the list of the parts with no
+    value, each with its `SortDomain`. The type has no name yet. A program writes a variable there,
+    and item 2 of the rule gives a typed variable of a body a `fill` goal, so the `fill` of that
+    type gives no values (`docs/design/060-rewrite.md` §2.48, point 19).

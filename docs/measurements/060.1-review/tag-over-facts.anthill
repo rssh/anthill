@@ -1,0 +1,33 @@
+-- The review of 060.1 after the rewrite of 060 (2026-12-23): 060.1 section 9's own example.
+-- One rule with a type parameter reads a relation whose facts are at two types.
+namespace m
+  import anthill.prelude.{Int64}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+  end
+
+  sort Holder[E]
+    entity holder(h: Wrap[E])
+  end
+
+  import m.Colour.{red}
+  import m.Wrap.{wrap}
+  import m.Holder.{holder}
+
+  fact holder(h: wrap(1))        -- a Holder[Int64]
+  fact holder(h: wrap(red))      -- a Holder[Colour]
+
+  -- 060.1 section 9, item 4: one rule for every type
+  rule tag[T](?x: Wrap[T]) :- holder(h: ?x)
+
+  -- a rule for each type, with the type written
+  rule tagInt(?x: Wrap[Int64]) :- holder(h: ?x)
+  rule tagColour(?x: Wrap[Colour]) :- holder(h: ?x)
+end

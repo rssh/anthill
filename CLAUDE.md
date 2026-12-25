@@ -135,7 +135,7 @@ invariant comment and `wi321_cross_file_mutual_recursion_test`.
 - before commit, when it is not documentation-only: check - if all test passed. Also run the `/code-review` skill (formerly called "simplify"); remind if it was not run.
 - do not add attribution to commit.
 - when running rust test, use script which allows monitoring:  rustland/scripts/test.sh 
-- a proposal (`docs/proposals/`) describes a change to the LANGUAGE — what a program may write and what it means, the examples that show it, the alternatives weighed and what was decided — not its implementation: no function names, passes, data layouts or measurements of the Rust code (those go in the code's comments, the ticket and the commit). Keep one under ~2,000 words, about four pages, so a person can read it in one sitting; a larger change is split into numbered parts (`060.1`).
+- a proposal (`docs/proposals/`) describes a change to the LANGUAGE — what a program may write and what it means, the examples that show it, the alternatives weighed and what was decided — not its implementation: no function names, passes, data layouts or measurements of the Rust code (those go in the code's comments, the ticket and the commit). Its size is proportional to the functionality it supplies: ~2,000 words, about four pages, is a SOFT limit. The limit is there because a proposal grows by text that does not help a reader understand the change — citations of tickets, words that are not needed. Cut that text; do not split a file to meet the number. A larger change may still be written as numbered parts (`060.1`).
 
 # Development principles
  - avoid fallbacks, better know about errors early.

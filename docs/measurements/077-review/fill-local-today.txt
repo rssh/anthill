@@ -1,0 +1,7 @@
+--- hasBool()
+  true
+1 solution(s)
+--- hasList()
+  true
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted

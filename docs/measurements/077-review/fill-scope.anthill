@@ -1,0 +1,28 @@
+-- 2026-12-22: the fill at the end of the scope where a variable is new
+-- (docs/design/060-rewrite.md §2.42, decision 40): a listing written as a goal, a cut, and `not`.
+-- Its answers today are in fill-scope-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  rule colour(?x: Colour) :- true                 -- the body gives ?x no value
+  rule isRed(?x: Colour) :- ?x <=> red
+
+  -- a cut, with the listing written as a goal in front of it
+  rule firstWritten(?c: Colour) :- SortDomain[Colour].fill(?c), !
+  -- a cut, with a goal of a typed rule in front of it
+  rule firstColour(?c: Colour) :- colour(?c), !
+
+  -- `not`: the goal under it waits until ?c has a value
+  rule notRed(?c: Colour) :- not(isRed(?c))
+  rule notRedAfter(?c: Colour) :- colour(?c), not(isRed(?c))
+  rule existsNotRed() :- colour(?c), not(isRed(?c))        -- ?c is new
+  rule existsNotFirst() :- not(isRed(?c)), colour(?c)      -- ?c is first written under `not`
+  rule noRed() :- not(isRed(?c))                           -- ?c is written under `not` only
+end

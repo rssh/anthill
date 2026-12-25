@@ -1,0 +1,48 @@
+--- allSame([red, red])
+  true
+1 solution(s)
+--- allSame([red, green])
+  no solutions
+--- allAny([red, green])
+  true
+1 solution(s)
+--- allAnyW([red, green])
+  true
+1 solution(s)
+--- orEndW()
+  true
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+--- orSideW()
+  true
+1 solution(s)
+--- openList()
+  true
+1 solution(s)
+--- openListW()
+  true
+1 solution(s)
+--- (forall ?x in [red, ?z]: anyColU(?x))
+  ?z = ?_
+1 solution(s)
+--- (forall ?x in [red, ?z]: colour(?x))
+  ?z = red
+  ?z = green
+  ?z = blue
+3 solution(s)
+--- (forall ?x in ?l: anyColU(?x))
+  conditional
+    residual: (forall ?x in ?l: anyColU(?x))
+1 solution(s), 1 conditional (residual goals undischarged)
+--- qOpenAny(?z)
+  ?z = red
+  ?z = green
+  ?z = blue
+3 solution(s)
+--- oneOrTrue()
+  true
+1 solution(s)
+note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+--- twoClausesW()
+  true
+1 solution(s)

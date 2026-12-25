@@ -1,0 +1,10 @@
+--- p(?x)
+  ?x = red
+  ?x = green
+  ?x = blue
+3 solution(s)
+--- q(?v)
+  ?v = red
+  ?v = green
+  ?v = blue
+3 solution(s)

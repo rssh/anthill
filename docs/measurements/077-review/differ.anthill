@@ -1,0 +1,11 @@
+-- The smallest program on which way 1 and way 2 of docs/design/077-review-after-060.md,
+-- section 5, do different things. Its answers today are in differ-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{Int64, String, List}
+
+  rule src3(?r) :- ?r <=> [2, 3]            -- an untyped rule: its column has no type
+  rule src3(?r) :- ?r <=> "junk"
+
+  rule ownT(?r: List[Int64]) :- src3(?r)        -- a typed rule: its value comes from the untyped src3
+  rule two(?r: List[Int64]) :- ?r <=> [2, 3]    -- a typed rule: it makes its value itself
+end

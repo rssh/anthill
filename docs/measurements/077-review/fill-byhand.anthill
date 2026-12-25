@@ -1,0 +1,44 @@
+-- 2026-12-22: the rewrite of docs/design/060-rewrite.md §2.44, WRITTEN BY HAND, so that today's
+-- build runs it: untyped rules, and the goal SortDomain[T].fill(?v) at the end of the body of the
+-- clause that writes ?v. The rules whose name begins with q stand for a query: they end with the
+-- fill of the query's own variable. Answers: fill-byhand-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  rule isRedU(?x) :- ?x <=> red
+  -- the user's rewrite of `rule noRed() :- not(isRed(?c))`
+  rule noRedW() :- not(isRedU(?c)), SortDomain[Colour].fill(?c)
+
+  rule anyListU(?l) :- true
+  rule isOneU(?l) :- ?l <=> [true]
+  rule isNilU(?l) :- ?l <=> nil
+  rule existsOneW() :- anyListU(?m), isOneU(?m), SortDomain[List[Bool]].fill(?m)
+  rule existsNoneW() :- anyListU(?m), isOneU(?m), isNilU(?m), SortDomain[List[Bool]].fill(?m)
+  rule bothU(?l) :- anyListU(?l), isOneU(?l)
+  rule qBoth(?l) :- bothU(?l), SortDomain[List[Bool]].fill(?l)
+  rule qAnyList(?l) :- anyListU(?l), SortDomain[List[Bool]].fill(?l)
+
+  -- A: wrap writes ?e, so wrap ends with the fill of ?e
+  rule wrapW(?l) :- ?l <=> [?e], SortDomain[List[Bool]].fill(?e)
+  rule wrapOneAW(?l) :- wrapW(?l), ?l <=> [[true]]
+  rule qWrapOneA(?l) :- wrapOneAW(?l), SortDomain[List[List[Bool]]].fill(?l)
+  -- B: the goal that gives the value first
+  rule wrapOneBW(?l) :- ?l <=> [[true]], wrapW(?l)
+  rule qWrapOneB(?l) :- wrapOneBW(?l), SortDomain[List[List[Bool]]].fill(?l)
+  -- C: ?e is a variable of the rule head, so the caller writes it and ends with its fill
+  rule wrapCW(?l, ?e) :- ?l <=> [?e]
+  rule wrapOneCW(?l) :- wrapCW(?l, ?e), ?l <=> [[true]], SortDomain[List[Bool]].fill(?e)
+  rule qWrapOneC(?l) :- wrapOneCW(?l), SortDomain[List[List[Bool]]].fill(?l)
+
+  -- C again, with wrapCW's one goal written in place of the goal wrapCW(?l, ?e). Today's build
+  -- gives the unwritten columns of wrapCW a type and a fill of its own (see "stored: wrapCW"),
+  -- which the rewrite of §2.44 does not have.
+  rule inlineC(?l) :- ?l <=> [?e], ?l <=> [[true]], SortDomain[List[Bool]].fill(?e)
+end

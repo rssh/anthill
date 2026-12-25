@@ -4,7 +4,7 @@
 
 ## Tracked by: WI-20261127-V69PS, tagged `proposal-077` (stages S1–S5, S1 first); it depends on WI-20261127-AGR9S (076 Stage A) and WI-20261127-DAPCN (060.1 §9). WI-20260911-WT8WG depends on it.
 
-## Amends: [052](052-rules-as-stream-valued-operations.md) (a `Relation` applied in goal position runs its rule in place — open question 6), [060](060-clause-level-requirements-and-typed-heads.md) §2.3 (how `fill` is threaded), [066](066-provision-member-blocks.md) §3 (a `where` block holds operations only), [067](067-fillable.md) §3 (`fill` found "through a map of the rule member's own"); `docs/kernel-language.md` §5.3 (*A closed sort defines its domain*; WI-742's `domain(?x, T)`, and C666A's admission through that guard — §9) and §8.7.
+## Amends: [052](052-rules-as-stream-valued-operations.md) (a `Relation` applied in goal position runs its rule in place — open question 6), [060](060-clause-level-requirements-and-typed-heads.md) §2.3 of its text before the rewrite of 2026-12-23 ([060-before-the-rewrite.md](../design/060-before-the-rewrite.md); how `fill` is threaded. "060 §2.3" below is that text), [066](066-provision-member-blocks.md) §3 (a `where` block holds operations only), [067](067-fillable.md) §3 (`fill` found "through a map of the rule member's own"); `docs/kernel-language.md` §5.3 (*A closed sort defines its domain*; WI-742's `domain(?x, T)`, and C666A's admission through that guard — §9) and §8.7.
 
 ## Relates to: WI-20260911-WT8WG (retires `<Sort>.domain`; its items 3 and 4 are this proposal), [060.1](060.1-written-rule-requirements.md) (a rule declares its requirements), [065](065-type-value-requirement.md) (`TypeValue`, derived for every sort, never written), WI-20260830-X9PB4 (the wildcard rule), WI-860 (a passed dictionary and a local row must agree), WI-20261115-YR3N7 (the head decides the mode), WI-20260911-09E6M (generation by size), WI-20261116-HWD8A (tuple domains), WI-20260911-5TK6B (`Bool`), WI-20261124-YFD7F (the trusted slot, and S4's check-only column — §9).
 
@@ -107,6 +107,14 @@ end
   k)` hand-codes today.
 - **The cases stay one clause per constructor, the constructor in the head** (YR3N7): a bound value
   selects its one clause, an unbound one matches every head in clause order.
+  *SUPERSEDED IN PART (060's rewrite; user, 2026-12-22): a `fill` goal runs these clauses only for a
+  variable that has no value. For a variable that has a value the goal does nothing, and it does not
+  go into the value. So `fill` tests no value that a variable has: `check` is the one test (§9).
+  Some types have a `fill` that gives no value: an infinite primitive such as `Int64`, a function
+  type, a spec, an abstract sort. Such a `fill` leaves the variable with no value, and it leaves no
+  test waiting. A value that the variable gets later is proven, or is tested before the variable
+  gets it (060 §1). This note holds where §9 and open questions 9 and 10 say that `fill` checks a
+  bound value, that it is the outer-type test, or that it waits.*
 - **The clauses are written in the provision's block, conditional or not** (user, 2026-11-27: "we
   have rule in sort" — a provision is an anonymous sort, and a sort already holds rules; confirmed
   the same day: a provision's rules are not placed in another sort, §2). An unconditional provision
@@ -134,6 +142,12 @@ end
 
   A written provision REPLACES the derivation for its carrier; a second provision of `SortDomain`
   at one carrier is refused at load (§5.1).
+  A written domain may say which of the values that its constructors build belong to the sort: over
+  `entity pair(a: Colour, b: Colour)`, a `fill` whose body ends in `?a != ?b` gives the pairs of two
+  different colours. This should come to mean a constructor with a proof, `entity pair(a: Colour, b:
+  Colour) requires a != b` (proposal 072, not built; user, 2026-12-20). Until 072 is built a sort
+  writes such a domain by hand, and an operation body that builds a value of the sort from a part
+  the load cannot decide is refused at load (060, "A value the program writes").
 
 ## 2. A provision is an anonymous sort, and its rules are that sort's rules
 
@@ -189,12 +203,12 @@ as one (052).
 
 ## 4. A typed column is a requirement
 
-```anthill
-rule p(?x: T) :- body      ≡      rule p(?x) :- body, SortDomain[T = T].fill(?x)
-```
-
-060 §2.3 already writes this equation; it now holds literally. The generated goal is the member
-call, and its dictionary comes from the ordinary requirement machinery:
+**SUPERSEDED (060, "The rule"; user, 2026-12-22): a typed column gives its own clause no `fill`
+goal.** When a program is loaded, the translation adds the goal `SortDomain[T = B].fill(?b)` at the
+end of the body, or the query, that writes a typed variable `?b` which the rule head does not write.
+Where a typed variable of the rule head gets a value that nothing proves, it adds the goals `narrow`
+and `fillEach` (060 §3). Each added goal reads a `SortDomain`, and its dictionary comes from the
+ordinary requirement machinery:
 
 - **a concrete `T`**: built at load from the provisions, so nothing builds a dictionary from a type
   at run time (the staging invariant 060 assumes, which `domain_evidence_of_type` breaks today);
@@ -272,6 +286,11 @@ guard in front of the body (its form: open question 8) and the fill after it, an
 every row gives today — except, if 060.1 §9 is approved, the rows it
 moves on purpose (its *What it costs*: a citation that leaves a type for a value to decide is
 refused at load).
+*SUPERSEDED IN PART (060's rewrite; user, 2026-12-20 and 2026-12-22): the type guard in front of the
+body goes, and so does the fill after it. The caller proves each value that it passes, and a `fill`
+goal stands at the end of the body or the query that writes the variable (060, "The rule"). The
+derived cases, their order and generation by size stay. Which answers change is not counted yet (060
+§10, item 3).*
 
 ## 8. Stages
 
@@ -280,9 +299,9 @@ refused at load).
 | **S1** | MEASURE, nothing built: (a) the cost of `SortDomain` rows for every sort, on the optimized build; (b) which of `dictionary.rs`' and WI-860's checks refuse a dictionary with an open condition (not needed if 060.1 §9 is approved); (c) a census of short-name collisions in `SortOpsTable` between an operation and a would-be rule member; (d) how `TypeValue` reaches a tuple and a function type today (open question 4); (e) the rows the deep `check` in front of a body moves (open question 8) | nothing — decides §5.2's form and §5.3's lazy filing. MEASURED 2026-12-02 (`docs/measurements/077-section8/s1-2026-12-02.txt`): (a) rows for every sort cost ~5% of a load on the release CLI (the stdlib's +19 ms of 371, anthill-todo's +27 ms of 614), not 115 ms; (b) not measured, §5.2 superseded; (c) 9 sorts, all in examples/guardians, have an operation `check`, none in the stdlib; (d) a tuple's instances, `SortDomain`'s and `TypeValue`'s among them, are synthesized at the goal by `tuple_instance`, found by head, no row filed; an arrow has none; (e) the deep check moves no anthill-core row |
 | **S2** | rule members in a provision's `where` block, conditional or not (tree-sitter and fastparse), each a rule of the block's own sort (§2); the member table keyed by spec member; dispatch in the resolver (`apply_domain` generalised); the derivation EMITS provisions with members, read into the old table so no answer moves | a written `provides SortDomain[…] where rule fill(…) … end` loads and answers |
 | **S3** | §5.1 lookup by head, §5.2 open conditions (dropped if 060.1 §9 is approved: its S3–S4 land with this stage instead, so §5.2 is never built), §5.3 rows; typed columns resolve through the requirement machinery (§4) | row 1's witness answers one count on every path; row 2's rule loads and answers |
-| **S3b** | §9: `check` derived beside `fill` from one walk of the constructors, its waiting clause (`nonvar`, §9); the outer-type test's provisions for the types with no constructors; a written `anthill.kernel.domain` becomes `SortDomain[T = T].check`; a citation at a caller's rigid without `requires SortDomain[T = X]` refused at load; a citation from an operation body trusted where the typer has the argument | §9's row 2 (`isT(true)`) answers 1; row 4's `noDict` is refused at load; row 1's junk list refused by a `check`-only column |
+| **S3b** | §9: `check` derived beside `fill` from one walk of the constructors, its waiting clause (`nonvar`, §9); the outer-type test's provisions for the types with no constructors; a written `anthill.kernel.domain` becomes `SortDomain[T = T].check`; a citation at a caller's rigid without `requires SortDomain[T = X]` refused at load; a citation from an operation body trusted where the typer has the argument | §9's row 2 (`isT(true)`) answers 1; row 4's `noDict` is refused at load; row 1's junk list refused by a `check`-only column *(built in step 5; taken back, user, 2026-12-20: a column with no written type has no type, and gets no check. 060, "A column with no written type".)* |
 | **S4** | delete the table (§6); primitives in stdlib source; hand-written domains as provisions, parameterised included | row 4's `Box` written as a provision answers 4 / 2 / 3 |
-| **S5** | kernel-language §5.3 and §8.7 (with §9's `domain` paragraphs and C666A's admission), 060 §2.3, 066 §3, 067 §3 — the text agreed with the user first | — |
+| **S5** | kernel-language §5.3 and §8.7 (with §9's `domain` paragraphs and C666A's admission), 066 §3 — the text agreed with the user first. *(060 §2.3 and 067 §3 stood here: 060 is rewritten and has no such section, and 067 is withdrawn. What kernel-language says of a typed column's test and of its `fill` is written with the build of 060's rewrite.)* | — |
 
 WT8WG's items 1 (`Colour.domain` an ordinary name) and 2 (its citations moved to typed rules) do not
 depend on this and can land first; its items 3 and 4 are S4 and S5.
@@ -357,6 +376,11 @@ List provides SortDomain[T = List[T = T]] :- SortDomain[T = T] where
 end
 ```
 
+- **A type is its check** (user, 2026-12-20). "`v` is a `T`" means that `SortDomain[T].check(v)`
+  holds. It means the same when the program is loaded and when it runs. Where a program writes a
+  value at a typed position, the load runs the check on it. If the check holds, the value is proven.
+  If it fails, the load refuses the program. If it waits on a variable, the value has no proof
+  there, and the program narrows it (060, "The caller proves what it passes").
 - **The cases are `fill`'s, the constructor in the head** (`checkCase`'s), so a bound value selects
   its one clause and none is proposed to it and refuted. The derivation emits `fill`, `check` and
   `checkCase` from one walk of the constructors (§1). `checkCase` is a rule of the block and no
@@ -374,6 +398,12 @@ end
   :- chk(?l), ?l <=> cons(head: 1, tail: ?t)` is conditional on the open tail. An earlier draft of
   this section stated the waiting at §3's dispatch instead, which would have given `check` a
   semantics no rule in a sort has.
+- **`narrow` runs this `check`** (060 §3; user, 2026-12-22). A value that nothing proves is tested
+  by the goal `narrow[T](?v, ?x, ?open)`, which runs the `check` of `T` on the value of `?v`. `?x`
+  gets the value only if the check holds. Where the check waits on a part that has no value,
+  `narrow` also puts that part into the list `?open`, with the `SortDomain` whose `check` waits on
+  it. `fillEach(?open)` runs the `fill` of that `SortDomain` on each such part. `narrow` has no
+  clause written in Anthill: it is given for every type, as `check` and `fill` are.
 - **A primitive's `check` is the kernel's outer-type test**, kept as a builtin — the question
   `domain` answers today, which already waits while its value is unbound — and no longer a name a
   program writes: `Int64`'s block reads `rule check(?x) :- <outer-type test>(?x, Int64)`, as its
@@ -394,7 +424,8 @@ end
 - **A written domain's `check` is derived from its `fill`** (user, 2026-12-10). A written domain
   may list fewer values than its type has, and a typed column then answers only those: over
   `provides SortDomain[T = Colour] where rule fill(red) :- true  rule fill(green) :- true end`,
-  `rule all(?x: Colour) :- true` answers `red` and `green`, and `all(blue)` answers nothing. Each
+  `rule all(?x: Colour) :- true` answers `red` and `green`, and a goal `all(blue)` is refused at
+  load: the load runs the check on `blue`, and it fails. Each
   clause of `fill` gives a clause of `checkCase` with the same head, and its `fill` goals become
   `check` goals; a rule of the block that `fill` reaches gets a twin the same way. So
   `check(blue)` fails and `check(red)` holds: `check` and `fill` agree on every value. A block
@@ -409,7 +440,7 @@ end
 | the whole check of a typed column with no fill | that type's `check`: a function type, a spec, an abstract sort and a tuple each get a `SortDomain` provision whose `check` is the outer-type test and whose `fill` waits (open questions 4 and 9, decided) |
 | a typed query variable `?x: T` | as a typed column |
 | an infinite primitive's `fill` | the same clause, through the provision written in stdlib source (§1); `check` is the same clause |
-| the guard `__domain_guard` in front of a body | the deep `check` at a call that is not trusted, nothing at a trusted one (open question 8, decided); the guard stays at an unbound argument (amended 2026-12-11); the guard and `domain` itself are removed after S3b's step 6e, and the `check` is the one type test (amended 2026-12-14) |
+| the guard `__domain_guard` in front of a body | nothing in the callee: the caller proves each value it passes, and a value that nothing proves is refused at load, where the program narrows it (060, "The caller proves what it passes"; user, 2026-12-20 and 2026-12-21). The `check` runs where a typed variable takes a value that nothing proves, before the variable gets it: at an untyped column of a goal of the body, or at `<=>` with a value that has no proof (060, "The rule", item 1; user, 2026-12-21). Until that is built, open question 8's design is what runs |
 | the residual `domain(?_, Int64)` | the waiting clause's body (`nonvar(?_), checkCase(?_)`, as measured above), or a primitive's outer-type test |
 
 **A goal at a rigid is a requirement.** A rigid `X` has no value at run time; what knows its domain
@@ -430,6 +461,14 @@ column's own requirement (§4); today that requirement is not held to it. Two co
   YFD7F delivered it, so `has[X](v)` runs no check but does need `requires SortDomain[T = X]` —
   the dictionary is also what names `X` to a goal over a parametrized relation (060.1 §8.16).
   "Needs no check" stands; "keeps loading without the requirement" does not.*
+  *SUPERSEDED IN PART (060's rewrite; user, 2026-12-20 to 2026-12-23): every column is trusted now.
+  "Trusted" means that the load has typechecked the value which the citation passes (060 says
+  "proven"). A citation that passes a value which the load has not typechecked is refused at load
+  (060 §3). So no slot marks a column as trusted, and the rule that is called runs nothing for its
+  columns. "Needs no check" stands, and so does "does need `requires SortDomain[T = X]`": each
+  citation passes the `SortDomain` of the type that it fixes (060 §7). The `SortDomain` does not
+  name `X` to a goal over a parametrized relation: a goal at a type parameter of its own clause is
+  refused there (060 §4, the third example; 060.1 §10, row 6).*
 - **A generic operation that fills or checks at `X` is callable only at a type with a `SortDomain`.**
   The requirement on its signature says so where it is called.
 
@@ -442,6 +481,9 @@ from `solveAny[C2]()`, it is `solveAny`'s `requires SortDomain[T = C2]`, or a lo
 **What it gives.** YFD7F's S4 becomes buildable: an inferred concrete column gets `check` and no
 `fill`, so a value from a query is checked where it enters (row 1's junk list refused) and nothing
 generates — the 33 rows the fill moved stay as they are.
+*SUPERSEDED (user, 2026-12-20; 060, "A column with no written type"): a column with no written type
+has no type, and gets no check. A rule that passes such a column to a typed position is refused at
+load.*
 
 ## Open questions
 
@@ -535,6 +577,18 @@ generates — the 33 rows the fill moved stay as they are.
    alone. And 060.1 §8.18, decided: a trusted column still passes its dictionary.
    **DECIDED (user, 2026-11-27): a trusted call runs nothing; a call that is not trusted runs the
    deep `check` in front of its body and the `fill` after it.**
+   **SUPERSEDED IN PART (user, 2026-12-20; 060, "The caller proves what it passes").** No check is
+   run on a value in front of a body. A call that passes a value which nothing proves is refused at
+   load, and the program narrows the value, `narrowAndFill[X](?x, ?y)`. A call that passes a proven
+   value runs nothing, as a trusted call does. A call that passes a new variable runs no `check` and
+   no `fill` in the rule that it calls. The translation adds the `fill` goal at the end of the body,
+   or the query, that writes the variable (060, "The rule", item 2; user, 2026-12-22). A `fill` goal
+   does nothing for a variable that has a value, and it does not go into a value. The `check` runs
+   where a typed variable takes a value that nothing proves, before the variable gets it (user,
+   2026-12-21). The amendment of 2026-12-10 stays in this form: in front of each cut, the
+   translation adds a `fill` goal for each typed variable that a goal written before the cut has
+   (060, "A cut"; user, 2026-12-22). No `check` runs there: the value is proven. What follows
+   describes what is built, until the new rule is.
 
    | the call | what runs for the typed column |
    |---|---|
@@ -600,7 +654,17 @@ generates — the 33 rows the fill moved stay as they are.
    dictionary is dropped.** Two decisions of the same day need a dictionary at every typed
    column: trusted always wraps one (060.1 §8.18 — "trusted with no dictionary is not
    representable"), and it is what names the type to a goal over a parametrized relation (060.1
-   §8.16). An abstract sort and a spec type have a sort, so the provision is derived as any
+   §8.16).
+   *SUPERSEDED IN PART (060's rewrite; user, 2026-12-20 to 2026-12-23): the decision stands, and
+   both of its reasons go. The first: every call is trusted now. The load has typechecked each value
+   that a call passes, and a call that passes another value is refused at load (060 §3). So no call
+   carries a mark, and nothing wraps a dictionary. The second: a goal does not take its type from
+   the `SortDomain` that a citation passed (060 §4; 060.1 §10, row 6). What needs a provision at
+   every type is this: the goals that the translation adds read a `SortDomain`. They are a `fill`
+   goal, for a typed variable that no rule head writes, and `narrow`, for a value that nothing
+   proves (060, "The rule"). With a provision at every type, such a goal has one whatever the type
+   is, and nothing asks, while the program runs, whether a type has a domain (user, 2026-12-19).*
+   An abstract sort and a spec type have a sort, so the provision is derived as any
    sort's; with no constructor to walk, `check` and `fill` are both the outer-type test, which
    waits on an unbound value and generates nothing. A function type has no sort and gets one
    derived provision per shape that occurs, as a tuple does (question 4), its members the

@@ -1,0 +1,21 @@
+--- allRed([red, red])
+  true
+1 solution(s)
+--- allRed([red, green])
+  no solutions
+--- allRed(nil)
+  true
+1 solution(s)
+--- someRed([green, red])
+  true
+1 solution(s)
+--- someRed([green, blue])
+  no solutions
+--- allRed(?l)   (four answers asked)
+  ?l = nil
+  ?l = [red]
+  ?l = [red, red]
+  ?l = [red, red, red]
+4 solution(s) shown — more exist, raise --max-results
+--- forall-leak.anthill: leak([red], ?y)
+error: forall-leak.anthill:11:83: `?x` is the binder of the quantifier at 11:46 and is written here, outside it; a quantifier's binder is a fresh name, used only inside its quantifier — rename the binder or this variable

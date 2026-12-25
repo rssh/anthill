@@ -1,0 +1,29 @@
+--- SortDomain[Colour].fill(?x)
+  ?x = red
+  ?x = green
+  ?x = blue
+3 solution(s)
+--- firstWritten(?c)
+  ?c = red
+1 solution(s)
+--- firstColour(?c)
+  ?c = red
+1 solution(s)
+--- notRed(?c)
+  ?c = green
+  ?c = blue
+2 solution(s)
+--- notRedAfter(?c)
+  ?c = green
+  ?c = blue
+2 solution(s)
+--- existsNotRed()
+  true
+1 solution(s)
+--- existsNotFirst()
+  true
+1 solution(s)
+--- noRed()
+  conditional
+    residual: not(isRed(?_))
+1 solution(s), 1 conditional (residual goals undischarged)

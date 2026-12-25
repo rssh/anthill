@@ -1,0 +1,9 @@
+-- 2026-12-22: docs/design/060-rewrite.md §2.45, point 8. WHAT THE PROGRAMMER WRITES.
+-- own-way2.anthill and own-way1.anthill are the same program as the load would store it,
+-- written by hand. Answers of all three: own-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  rule srcOpen(?r) :- ?r <=> [true, ?]
+  rule ownOpen(?l: List[Bool]) :- srcOpen(?l)
+end

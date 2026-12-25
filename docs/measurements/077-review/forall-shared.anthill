@@ -1,0 +1,53 @@
+-- 2026-12-22: which variables a quantifier and a side of `|` own
+-- (docs/design/060-rewrite.md §2.46). Answers: forall-shared-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  rule eq2(?a: Colour, ?b: Colour) :- ?a <=> ?b
+  rule anyTwo(?a: Colour, ?b: Colour) :- true          -- the body gives no value
+
+  -- ?y is written only inside the quantifier. Is it one variable for all the elements?
+  rule allSame(?l: List[Colour]) :- (forall ?x in ?l: eq2(?x, ?y))
+  rule allAny(?l: List[Colour]) :- (forall ?x in ?l: anyTwo(?x, ?y))
+
+  -- BY HAND, the rewrite of §2.44: no written types, and the fill goal written out.
+  rule anyTwoU(?a, ?b) :- true
+  rule anyListU(?l) :- true
+  rule isOneU(?l) :- ?l <=> [true]
+  -- the fill of ?y after the whole quantifier, at the end of the clause
+  rule allAnyW(?l) :- (forall ?x in ?l: anyTwoU(?x, ?y)), SortDomain[Colour].fill(?y)
+  -- ?m is written only in the left side of `|`. Its fill at the end of the clause:
+  rule orEndW() :- (anyListU(?m), isOneU(?m) | true), SortDomain[List[Bool]].fill(?m)
+  -- ... and at the end of the side that writes it:
+  rule orSideW() :- (anyListU(?m), isOneU(?m), SortDomain[List[Bool]].fill(?m) | true)
+
+  -- The list has an element with no value, ?z. Does the quantifier wait for it?
+  rule isRed(?x: Colour) :- ?x <=> red
+  rule isRedU(?x) :- ?x <=> red
+  rule openList() :- (forall ?x in [red, ?z]: isRed(?x))
+  -- BY HAND: ?z is written only in this body, so the clause ends with its fill
+  rule openListW() :- (forall ?x in [red, ?z]: isRedU(?x)), SortDomain[Colour].fill(?z)
+
+  -- Bodies that give ?x no value, typed and with no written type:
+  rule colour(?x: Colour) :- true
+  rule anyColU(?a) :- true
+  -- BY HAND: ?z stands for the query's variable, so this rule ends with its fill
+  rule qOpenAny(?z) :- (forall ?x in [red, ?z]: anyColU(?x)), SortDomain[Colour].fill(?z)
+
+  -- The typed program for a side of `|` (docs/design/060-rewrite.md §2.46, point 5): ?m is written only
+  -- in the left side. orEndW and orSideW above are its two rewrites by hand.
+  rule anyList(?l: List[Bool]) :- true
+  rule isOne(?l: List[Bool]) :- ?l <=> [true]
+  rule oneOrTrue() :- (anyList(?m), isOne(?m) | true)
+  -- the same program with each side written as a clause of its own, by hand
+  rule sideW() :- anyListU(?m), isOneU(?m), SortDomain[List[Bool]].fill(?m)
+  rule sideW() :- true
+  rule twoClausesW() :- sideW()
+end

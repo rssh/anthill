@@ -1,0 +1,12 @@
+-- 2026-12-22: the variable of a quantifier written outside the quantifier too.
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  rule isRed(?x: Colour) :- ?x <=> red
+  rule leak(?l: List[Colour], ?y: Colour) :- (forall ?x in ?l: isRed(?x)), ?y <=> ?x
+end

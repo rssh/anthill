@@ -1,0 +1,17 @@
+-- 2026-12-22: values that are bound and have a part with no value
+-- (docs/design/060-rewrite.md §2.39, decision 39: the fill does not walk a value).
+-- Its answers today are in fill-nowalk-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool}
+
+  rule anyBools(?l: List[Bool]) :- true          -- the body gives ?l no value
+
+  -- the clause itself writes two new variables inside a typed value
+  rule twoCells(?l: List[Bool]) :- ?l <=> [?, ?]
+
+  -- an untyped rule gives a list with one cell that has no value
+  rule srcOpen(?r) :- ?r <=> [true, ?]
+
+  -- a typed rule head over that untyped rule
+  rule ownOpen(?l: List[Bool]) :- srcOpen(?l)
+end

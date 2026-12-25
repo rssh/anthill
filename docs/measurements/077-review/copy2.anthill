@@ -1,0 +1,22 @@
+-- 2026-12-21: three typed rules that build a list, each a little differently
+-- (docs/design/077-review-after-060.md, finding 1). Measured: the build of 2026-12-21.
+namespace m
+  import anthill.prelude.{List, Int64}
+  import anthill.prelude.List.{cons}
+
+  -- copyT, as in copy.anthill: the inner call first, then the list is built in the head's column
+  rule copyT(?a: List[Int64], ?b: List[Int64]) :- ?a <=> [], ?b <=> []
+  rule copyT(?a: List[Int64], ?b: List[Int64])
+    :- ?a <=> cons(head: ?h, tail: ?t), copyT(?t, ?r), ?b <=> cons(head: ?h, tail: ?r)
+
+  -- copyF: the same two goals in the other order
+  rule copyF(?a: List[Int64], ?b: List[Int64]) :- ?a <=> [], ?b <=> []
+  rule copyF(?a: List[Int64], ?b: List[Int64])
+    :- ?a <=> cons(head: ?h, tail: ?t), ?b <=> cons(head: ?h, tail: ?r), copyF(?t, ?r)
+
+  -- copyV: the inner result goes through a second typed rule, which builds the list
+  rule consT(?h: Int64, ?r: List[Int64], ?b: List[Int64]) :- ?b <=> cons(head: ?h, tail: ?r)
+  rule copyV(?a: List[Int64], ?b: List[Int64]) :- ?a <=> [], ?b <=> []
+  rule copyV(?a: List[Int64], ?b: List[Int64])
+    :- ?a <=> cons(head: ?h, tail: ?t), copyV(?t, ?r), consT(?h, ?r, ?b)
+end

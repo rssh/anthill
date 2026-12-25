@@ -1,0 +1,19 @@
+--- anyBool(?b)
+  ?b = true
+  ?b = false
+2 solution(s)
+--- allBool(?b)
+  ?b = true
+  ?b = false
+2 solution(s)
+--- firstBool(?b)
+  ?b = true
+1 solution(s)
+--- cutThenBool(?b)
+  ?b = true
+  ?b = false
+2 solution(s)
+--- cutOnly(?b)
+  ?b = true
+  ?b = false
+2 solution(s)

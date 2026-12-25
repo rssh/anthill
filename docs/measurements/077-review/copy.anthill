@@ -1,0 +1,21 @@
+-- 2026-12-21: what a typed rule that BUILDS a list costs, beside the same rule with no types
+-- (docs/design/077-review-after-060.md, finding 1). Measured: the build of 2026-12-21.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons}
+
+  -- typed: it takes a list apart and builds the same list
+  rule copyT(?a: List[Int64], ?b: List[Int64]) :- ?a <=> [], ?b <=> []
+  rule copyT(?a: List[Int64], ?b: List[Int64])
+    :- ?a <=> cons(head: ?h, tail: ?t), copyT(?t, ?r), ?b <=> cons(head: ?h, tail: ?r)
+
+  -- the same rule with no types
+  rule copyU(?a, ?b) :- ?a <=> [], ?b <=> []
+  rule copyU(?a, ?b)
+    :- ?a <=> cons(head: ?h, tail: ?t), copyU(?t, ?r), ?b <=> cons(head: ?h, tail: ?r)
+
+  -- typed, and it builds no list: it counts the elements
+  rule lenT(?a: List[Int64], ?n: Int64) :- ?a <=> [], ?n <=> 0
+  rule lenT(?a: List[Int64], ?n: Int64)
+    :- ?a <=> cons(head: ?, tail: ?t), lenT(?t, ?m), ?n <=> ?m + 1
+end

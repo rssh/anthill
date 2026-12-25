@@ -1,0 +1,35 @@
+--- written: colour(?c)
+  ?c = red
+  ?c = green
+  ?c = blue
+3 solution(s)
+--- written: pass(?c)
+  ?c = red
+  ?c = green
+  ?c = blue
+3 solution(s)
+--- written: isRed(?c)
+  ?c = red
+1 solution(s)
+--- written: hasRed()
+  true
+1 solution(s)
+--- translated by hand: qColour(?c)
+  ?c = red
+  ?c = green
+  ?c = blue
+3 solution(s)
+--- translated by hand: qPass(?c)
+  ?c = red
+  ?c = green
+  ?c = blue
+3 solution(s)
+--- translated by hand: qIsRed(?c)
+  ?c = red
+1 solution(s)
+--- translated by hand: hasRedT()
+  true
+1 solution(s)
+--- translated by hand: colourT(?c)
+  ?c = ?_
+1 solution(s)

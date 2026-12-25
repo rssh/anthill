@@ -1,0 +1,19 @@
+-- 2026-12-22: can a search wait without end today? (docs/design/060-rewrite.md §2.41)
+-- Its answers today are in fill-endless-today.txt (run-small.sh).
+namespace m
+  import anthill.prelude.{List, Bool, Int64}
+
+  rule anyList(?l: List[Bool]) :- true          -- the body gives ?l no value
+  rule isOne(?l: List[Bool]) :- ?l <=> [true]
+  rule isNil(?l: List[Bool]) :- ?l <=> nil
+
+  -- No list is [true] and nil, so every list is refused.
+  -- ?m is new: today anyList lists it, before isOne and isNil run.
+  rule existsNone() :- anyList(?m), isOne(?m), isNil(?m)
+
+  -- The same three goals. ?l is typed by bothNone's own rule head: today anyList does not list it.
+  rule bothNone(?l: List[Bool]) :- anyList(?l), isOne(?l), isNil(?l)
+
+  -- A test that needs the whole value: List.length waits until ?l has a value.
+  rule lenIsOne(?l: List[Bool]) :- List.length(?l, ?n), ?n <=> 1
+end
