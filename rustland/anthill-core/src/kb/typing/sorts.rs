@@ -169,13 +169,15 @@ pub(super) fn type_check_sorts_collect(
             span: None,
             context: TypeErrorContext::OperationTypeParams { op_name: op_sym },
             expected: "each `type_params` entry to be a type variable".to_string(),
-            // Says "the `OperationInfo` fact naming X", NOT "operation X" (review). The
-            // report is reachable ONLY for a symbol the loader emitted no fact for:
-            // `build_op_signatures` keeps the FIRST fact per name and the loader emits
-            // one for every real operation, so a hand-written fact naming a real
-            // operation is shadowed and never decoded. Whatever reaches here is
-            // therefore NOT an operation — calling it one names the wrong thing, the
-            // same defect WI-839's review fixed in `TypeArgsOnNonOperation`.
+            // Says "the `OperationInfo` fact naming X", NOT "operation X" (review): the
+            // loader writes every `type_params` entry as a variable, so what reaches here is a
+            // record the loader did not write. A program's own is refused at load since
+            // WI-20261221-0H36M (`refuse_if_head_is_a_loader_record`, user 2026-12-25) — it was
+            // not always shadowed by the loader's, as this said: `build_op_signatures` keeps the
+            // FIRST fact per name, and one written before the declaration was read first
+            // (MEASURED 2026-12-25). So the report is reached by a record a host asserts itself,
+            // and calling its name an operation would name the wrong thing, the same defect
+            // WI-839's review fixed in `TypeArgsOnNonOperation`.
             actual: format!(
                 "the `OperationInfo` fact naming '{}' declares a type parameter that is \
                  not a variable ({rendered}), so it can never be bound at a call, checked \

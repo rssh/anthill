@@ -1278,21 +1278,21 @@ fn provision_member_of_uncached(kb: &KnowledgeBase, op_sym: Symbol) -> Option<Sy
             continue;
         }
         let head = kb.rule_head_value(rid);
-        let (Some(op), Some(provided)) = (
-            crate::kb::op_info::head_field_term(kb, head, "operation"),
-            crate::kb::op_info::head_field_term(kb, head, "provided"),
-        ) else {
-            continue;
+        // Every row is the loader's: a program's `ProvisionMemberInfo` is refused, its fact at
+        // load and its row at the run-time door (`load::loader_record_written_with`,
+        // WI-20261221-0H36M), and the loader writes both fields by name, each a symbol
+        // reference. A host that writes one through `assert_fact`, the loader's own door, is held
+        // to the loader's form. So a row that does not read is a broken invariant — the loader's
+        // or a host's defect — and a panic in every build, where a row skipped would leave an
+        // operation's block membership unread without a word. MEASURED 2026-12-25 before the
+        // refusal: `fact ProvisionMemberInfo(operation: 42, provided: 7)` stopped a debug build
+        // here, and a release build skipped the row, as it skipped one written by position.
+        let field = |name: &str| {
+            crate::kb::op_info::head_field_term(kb, head, name)
+                .and_then(|t| crate::kb::load::sort_ref_functor(kb, t))
         };
-        let (Some(op), Some(provided)) = (
-            crate::kb::load::sort_ref_functor(kb, op),
-            crate::kb::load::sort_ref_functor(kb, provided),
-        ) else {
-            debug_assert!(
-                false,
-                "066: a `ProvisionMemberInfo` row with an unreadable field"
-            );
-            continue;
+        let (Some(op), Some(provided)) = (field("operation"), field("provided")) else {
+            panic!("066: a `ProvisionMemberInfo` row with an unreadable field (WI-20261221-0H36M)")
         };
         if kb.canonical_sort_sym(op) == op_canon {
             return Some(provided);

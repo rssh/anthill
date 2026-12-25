@@ -2324,6 +2324,8 @@ mod wi_0h36m_forwarded_row_of_a_conditioned_pair_test;
 mod wi_0h36m_binding_key_naming_no_operation_test;
 #[path = "include/wi_0h36m_unresolved_type_under_a_splice_test.rs"]
 mod wi_0h36m_unresolved_type_under_a_splice_test;
+#[path = "include/wi_0h36m_loader_record_written_by_a_program_test.rs"]
+mod wi_0h36m_loader_record_written_by_a_program_test;
 #[path = "include/wi_qw0dk_compound_form_in_clause_test.rs"]
 mod wi_qw0dk_compound_form_in_clause_test;
 #[path = "include/wi_zbwmc_provision_narrowing_test.rs"]

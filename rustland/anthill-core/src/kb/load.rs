@@ -2971,14 +2971,19 @@ pub enum LoadError {
     /// `Shows[T = Foo]` where `provides Shows[T = Foo]` stores `SortView(Shows, T: Foo)`, and two
     /// readers of the one row took it for a provision at `W` and at `Foo`; a `SortRequiresInfo` row whose spec was `Other[T = Int64]`, or `42`,
     /// loaded clean and required nothing (MEASURED 2026-12-21). A provision for a type declared
-    /// elsewhere is written in a secondary entry at its address, or as a witness.
+    /// elsewhere is written in a secondary entry at its address, or as a witness. And a clause
+    /// stored as a fact of `OperationInfo` or `ProvisionMemberInfo`, of an operation's
+    /// declaration and of its membership of a provision's `where` block (WI-20261221-0H36M,
+    /// user 2026-12-25): the typer read a program's `OperationInfo` written before the
+    /// declaration as the operation's signature (MEASURED 2026-12-25).
     ClauseOfLoaderRecord {
         /// The refused item's kind — `"fact"` or `"rule"`.
         kind: &'static str,
         /// The relation's qualified name.
         functor: String,
         /// The clause the relation records, which is how the program writes it: `provides
-        /// Spec[…]`, `requires Spec[…]` or `requires <goal>`.
+        /// Spec[…]`, `requires Spec[…]`, `requires <goal>`, `operation …` or `provides Spec[…]
+        /// where … end`.
         written_with: &'static str,
         span: Span,
     },
@@ -16298,21 +16303,80 @@ fn clause_of_type_test_message(kind: &str, functor: &str) -> String {
     )
 }
 
+/// Kernel-language §5.1 — the clause a relation is the loader's record of, which is how a program
+/// writes it, when `functor` is one of the loader's records a program does not write; `None` for
+/// any other relation. The two that record a provision, at every clause; the others only where the
+/// clause is stored as a fact (`stored_as_fact`), as the typer reads their facts alone. ONE list,
+/// read by the loader for a clause (`Loader::refuse_if_head_is_a_loader_record`) and by the
+/// run-time write door for a row (`KnowledgeBase::check_fact_mutation_target`, where a row is a
+/// fact): a row a program asserts while it runs was the second way to write one (/code-review,
+/// 2026-12-25).
+pub(crate) fn loader_record_written_with(
+    kb: &KnowledgeBase,
+    functor: Symbol,
+    stored_as_fact: bool,
+) -> Option<&'static str> {
+    /// The records a program's `fact` may not write, each with the clause that writes it: a
+    /// `requires` clause's two, and (WI-20261221-0H36M, user 2026-12-25) an operation's
+    /// declaration and its membership of a provision's `where` block. The typer reads the
+    /// FIRST `OperationInfo` fact of an operation (`op_info::build_op_signatures`), so a
+    /// program's written before the declaration replaced it — MEASURED 2026-12-25: beside
+    /// `fact OperationInfo(name: chk, return_type: String)`, `operation chk() -> Int64 =
+    /// "not a number"` loaded and answered a `String`, and a fact naming only `chk` left its
+    /// `requires` unchecked; `fact ProvisionMemberInfo(operation: 42, provided: 7)` stopped a
+    /// debug build in `provision_member_of`. A well-formed record that disagrees with the
+    /// declaration is the case no check of the record's form can refuse. Until entity
+    /// conditions say the form a record must have (proposal 072, WI-20261225-273QN), a
+    /// program writes none of these.
+    const CLAUSE_RECORDS: [(&str, &str); 4] = [
+        ("anthill.reflect.SortRequiresInfo", "requires Spec[…]"),
+        ("anthill.reflect.SortGoalInfo", "requires <goal>"),
+        ("anthill.reflect.OperationInfo", "operation …"),
+        (
+            "anthill.reflect.ProvisionMemberInfo",
+            "provides Spec[…] where … end",
+        ),
+    ];
+    if super::typing::ProvisionRelation::of_functor(kb, functor).is_some() {
+        return Some("provides Spec[…]");
+    }
+    CLAUSE_RECORDS
+        .iter()
+        .find(|(record, _)| {
+            stored_as_fact
+                && kb.qualified_name_of(functor) == *record
+                && kb.try_resolve_symbol(record) == Some(functor)
+        })
+        .map(|&(_, clause)| clause)
+}
+
 /// The text of [`LoadError::ClauseOfLoaderRecord`].
-fn clause_of_loader_record_message(kind: &str, functor: &str, written_with: &str) -> String {
+pub(crate) fn clause_of_loader_record_message(
+    kind: &str,
+    functor: &str,
+    written_with: &str,
+) -> String {
     let keyword = written_with.split(' ').next().unwrap_or(written_with);
-    let write = if keyword == "provides" {
-        format!(
+    let write = match keyword {
+        "provides" => format!(
             "Write the provision with `{written_with}` — in the type's own body, in a `namespace \
              <Type> … end` entry at its address for a type declared elsewhere, or in a witness \
              sort of your own"
-        )
+        ),
+        "operation" => {
+            format!("Declare the operation with `{written_with}` in its sort or namespace")
+        }
+        _ => format!("Write the requirement with `{written_with}` in the sort's own body"),
+    };
+    // An operation is declared, the other records' are clauses.
+    let (article, recorded) = if keyword == "operation" {
+        ("an", "declaration")
     } else {
-        format!("Write the requirement with `{written_with}` in the sort's own body")
+        ("a", "clause")
     };
     format!(
-        "a {kind} whose head is `{functor}` is refused: it is the loader's record of a \
-         `{keyword}` clause, which a program does not write. {write} (kernel-language.md §5.1)"
+        "a {kind} whose head is `{functor}` is refused: it is the loader's record of {article} \
+         `{keyword}` {recorded}, which a program does not write. {write} (kernel-language.md §5.1)"
     )
 }
 
@@ -16546,22 +16610,23 @@ fn check_contract_clause_goals(kb: &KnowledgeBase) -> Vec<LoadError> {
     sites.sort_by_key(|(_, site)| (site.source.raw(), site.span.start, site.span.end));
     let mut errors = Vec::new();
     for (op, site) in sites {
-        let Some(info) = crate::kb::op_info::lookup_operation_info(kb, op) else {
-            // NOT a silent skip. This pass runs long after `build_op_signatures`, so a
-            // miss is not "the index is not built yet" — it is an operation the loader
-            // wrote a declaration site for and then recorded no signature under, and
-            // its whole contract silently goes unchecked. MEASURED zero over the 3342-test
-            // corpus (378 operations on a stdlib load, no misses), which is why it is an
-            // assert and not a diagnostic.
-            debug_assert!(
-                false,
-                "contract-clause check: no OperationInfo for `{}`, which the loader \
-                 recorded a declaration site for; its `requires`/`ensures` clauses are \
-                 not name-checked",
+        // A broken invariant, a panic in every build (WI-20261221-0H36M). This pass runs long
+        // after `build_op_signatures`, so a miss is not "the index is not built yet" — it is an
+        // operation the loader wrote a declaration site for and then recorded no signature
+        // under, and its whole contract would go unchecked. MEASURED zero over the 3342-test
+        // corpus (378 operations on a stdlib load, no misses). The one way a program had to a
+        // miss — or to a signature that is not the declaration's — was an `OperationInfo` fact
+        // of its own written before the declaration, which the typer reads first
+        // (`build_op_signatures` keeps the first per operation); that is refused now, at load
+        // and at the run-time door (`loader_record_written_with`), so only the loader writes the
+        // record — and a host through `assert_fact`, the loader's own door, held to its form.
+        let info = crate::kb::op_info::lookup_operation_info(kb, op).unwrap_or_else(|| {
+            panic!(
+                "contract-clause check: no OperationInfo for `{}`, which the loader recorded a \
+                 declaration site for (WI-20261221-0H36M)",
                 kb.qualified_name_of(op),
-            );
-            continue;
-        };
+            )
+        });
         // Dedup PER (OPERATION, CLAUSE KIND), not globally and not per operation. One
         // misspelling is one edit per place it is WRITTEN: two operations sharing it
         // are two edits, and so are an operation's `requires` and its `ensures` — the
@@ -48773,8 +48838,10 @@ impl<'a> Loader<'a> {
     /// one, and the typer read it as `MySpec`'s requirement. The typer reads
     /// their facts alone, and a program's guarded `rule SortRequiresInfo(…, spec: Main) :- …` is
     /// how `anthill run` finds an entry point that holds only where the guard does, which
-    /// `requires` cannot say. Every load is held to it, the library's own included, which writes
-    /// no such clause.
+    /// `requires` cannot say. `OperationInfo` and `ProvisionMemberInfo`, the records of an
+    /// operation's declaration and of the provision whose `where` block it is written in, the
+    /// same way, and for the same reason: the typer reads their facts alone. Every load is held
+    /// to it, the library's own included, which writes no such clause.
     fn refuse_if_head_is_a_loader_record(
         &mut self,
         head: TermId,
@@ -48782,24 +48849,11 @@ impl<'a> Loader<'a> {
         kind: &'static str,
         stored_as_fact: bool,
     ) -> bool {
-        /// The records of a `requires` clause a program's `fact` may not write, each with the
-        /// clause that writes it.
-        const REQUIRES_RECORDS: [(&str, &str); 2] = [
-            ("anthill.reflect.SortRequiresInfo", "requires Spec[…]"),
-            ("anthill.reflect.SortGoalInfo", "requires <goal>"),
-        ];
         let Some(functor) = self.kb.head_functor(head) else {
             return false;
         };
-        let written_with = if super::typing::ProvisionRelation::of_functor(self.kb, functor).is_some() {
-            "provides Spec[…]"
-        } else if let Some(&(_, clause)) = REQUIRES_RECORDS.iter().find(|(record, _)| {
-            stored_as_fact
-                && self.kb.qualified_name_of(functor) == *record
-                && self.kb.try_resolve_symbol(record) == Some(functor)
-        }) {
-            clause
-        } else {
+        let Some(written_with) = loader_record_written_with(self.kb, functor, stored_as_fact)
+        else {
             return false;
         };
         let span = self.parsed.terms.span(parse_head);
