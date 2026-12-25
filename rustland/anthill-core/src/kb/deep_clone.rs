@@ -52,7 +52,8 @@
 //!
 //! The memo caches whose rows hold an `Rc` (`requires_chain_cache` and its eight
 //! siblings, `resolve_cache` and `empty_scope_resolve_cache`, the two rule-goal memos, and the
-//! raw queries' kept typings, `typed_query_cache`: fourteen) START EMPTY in the copy.
+//! raw queries' kept typings, `typed_query_cache`: fourteen) START EMPTY in the copy, and so does
+//! `domain_layout_cache`, whose rows are plain and are computed from two of them.
 //! Each memoizes an answer computed from the declarations, each already has an invalidation
 //! the load calls (`invalidate_requires_chain_cache`, `invalidate_resolve_cache`,
 //! `invalidate_rule_goal_columns`), so "empty" is a
@@ -1398,6 +1399,12 @@ impl KnowledgeBase {
             rule_goal_columns_memo: RefCell::new(HashMap::new()),
             rule_goal_cycle_memo: RefCell::new(HashMap::new()),
             typed_query_cache: RefCell::new(HashMap::new()),
+            // STARTS EMPTY, though its rows are plain: a row is as new as the requirement chains
+            // it was computed from (`fill_derive::DomainLayoutCache`), and those start empty
+            // above. Copied, a row would outlive its chains: a later load into the copy that
+            // gives a sort a requirement would read the kept layout where the computation
+            // reads the new chain, until that load's first forgetting.
+            domain_layout_cache: RefCell::new(Default::default()),
             rule_goal_columns_in_flight: RefCell::new(HashSet::new()),
             equality: plain(&self.equality),
             supplies_nothing: plain(&self.supplies_nothing),

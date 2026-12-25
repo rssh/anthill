@@ -33,11 +33,13 @@ its provisions (`KnowledgeBase::sort_domains`), to find the clauses of its `fill
    and is not used. There is no message (2.4).
 4. **077 §6 lists what goes.** Part of that list is gone already, and part belongs to the build of
    the rewrite of 060 (section 3, section 5).
-5. **The questions are yours** (section 6). Questions 1, 5, 4, 6, 7, 2, 8, 9 and 10 are answered.
+5. **The questions are yours** (section 6). Questions 1, 5, 4, 6, 7, 2, 8, 9, 10 and 11 are
+   answered. By question 11 three tickets are filed, for Stages B, C and D of proposal 076.
    Question 3 is not asked yet.
 6. **Built so far:** steps 2, 3, 5 and 6 (sections 7, 8, 11 and 13). Step 6 moves one thing that a
    program sees, by the answer to question 10: a `fill` that a program writes gives its values in
-   the order of their size, as a `fill` that the compiler makes does (13.3).
+   the order of their size, as a `fill` that the compiler makes does (13.3). After step 6, and not
+   committed with it: a provider's layout is computed once and kept (section 14).
 
 ## 2. Measured today
 
@@ -1221,6 +1223,145 @@ So with way 1 in step 6 a program's `fill` of a sort that holds itself pays what
 `fill` pays today. Where such a sort has one value of each size (a program's own `Nat`), the
 order of its values does not change and only the cost does, until Stage D is built.
 
+### Question 11 (asked 2026-12-25): which tickets are filed for the cost of a `fill` by size?
+
+**What you said** (2026-12-25, after step 6 was reported): "question 10 -- size-based fi;ll is
+inefficient.  We should file ticket to fix it (depends from continueation)", and then "or
+width-based explore search".
+
+**What is measured.** The cost is in steps of the search.
+
+```anthill
+sort Nat
+  entity zero
+  entity succ(n: Nat)
+end
+
+rule nats(?x: Nat) :- true
+```
+
+| answers of `nats(?x)` | steps, by size (today) | steps, the same relation written depth-first |
+|---|---|---|
+| 5 | 90 | 28 |
+| 10 | 305 | 58 |
+| 20 | 1 110 | 118 |
+| 40 | 4 220 | 238 |
+
+(Proposal 076, Stage D, measured 2026-11-27.) For a tree with two branches, step 6 measured the
+first 40 trees at 836 steps, where the order of the rules took 282 (13.3). Since step 6 a `fill`
+that a program writes costs the same as one that the compiler makes.
+
+**Why it costs.** The search runs a `fill` in rounds, one size of value after another. Each round
+starts the `fill` again from its beginning. To give `succ(succ(zero))` it builds `zero` and
+`succ(zero)` again, and drops them. Where a type has one value of each size, that is the square
+of the number of answers.
+
+**The fix is written already: proposal 076, Stage D**, "a fair region: a branch deferred to the
+next level". When a rule needs one more unit of size than the level has, the search puts that
+branch aside, with everything that the branch still has to do, and goes on with it when the next
+level starts. Nothing is built twice. 076: "So `Nat` is linear where rounds are quadratic", and
+"The order is the rounds' order". The branch that is put aside and taken up again is your
+continuation. The search that goes one level after another is your search by width.
+
+**What stands before it.** 076, open question 10: "DECIDED (user, 2026-11-28): after Stage A, and
+after Stages B and C." Its reasons: Stage B keeps a goal that waits inside the level, and Stage C
+gives a cut the place that Stage D's rule for a cut reads.
+
+| stage of 076 | what it is | ticket |
+|---|---|---|
+| A | the continuation is linked, not copied | `WI-20261127-AGR9S`, delivered 2026-11-28 |
+| B | a goal waits in the body it was written in | none |
+| C | choice points by height | none. `WI-20261122-P6G1P` and `WI-20261122-VT9S7` wait for it |
+| D | a branch deferred to the next level: this fix | none |
+
+076 says of its tickets: "Stages B, C and D are filed as their predecessors are delivered". By
+that sentence the ticket of Stage B is due since 2026-11-28, and the ticket of Stage D would
+come last. You ask for it now.
+
+**The ways.**
+
+| way | what is filed | what the list of tickets then shows |
+|---|---|---|
+| 1 | three tickets: Stage B, Stage C and Stage D. C waits for B, D waits for C. `P6G1P` and `VT9S7` wait for C, as 076 says they do once C has a ticket | Stage D is there, and is shown as waiting. One new ticket can be started, Stage B. 259 tickets are open today |
+| 2 | one ticket, Stage D. Its text says that it is built after Stages B and C, which have no tickets | Stage D is there, and is shown as a ticket that can be started, which it is not |
+
+Not a way: to build Stage D before B and C. That is the decision of 2026-11-28, and nothing
+measured since speaks against its reasons.
+
+**The three tickets of way 1, as they would be filed.** Each takes its text from its stage in
+076 §6. 076's status says that Stages B, C and D are "not approved yet", so each ticket starts
+with your approval of its stage.
+
+| ticket | waits for | done when (076's own measures) |
+|---|---|---|
+| 076 Stage B: a goal that waits stays in the body it was written in | nothing: Stage A is delivered, and stage S3b of 077 is built | a goal that waits under a hypothesis is handed to the caller of its body, and is still proved under that hypothesis; the control gives it the caller's hypotheses, and fails |
+| 076 Stage C: choice points by height | Stage B | a recursion whose last goal is the recursive call runs in a bounded number of live scopes and choice points |
+| 076 Stage D: a branch deferred to the next level (the cost of a `fill` by size) | Stage C | the table of `nats(?x)` above is linear, and its control, with the branch dropped where it is put aside, is quadratic again; every answer and its order stay as they are |
+
+**My recommendation: way 1.** The dependencies then say what was decided.
+
+**The question.** Shall I file three tickets, for Stages B, C and D of proposal 076 (way 1), or
+one, for Stage D (way 2)?
+
+**Answered 2026-12-25.** The user: "ok,  so we can do not ticket,  if we have stage in another
+ticket."
+
+Checked the same day: Stage D is in no ticket. It is written in proposal 076. Of the open and
+claimed tickets, one names it, in one line, and that line is not the work: the ticket of 077,
+WI-20261127-V69PS, says "076 Stage D's @[fair] on Fillable.fill needs this ticket's S2". Proposal
+076 says when the ticket of a stage is filed, in its header: "Stages B, C and D are filed as
+their predecessors are delivered".
+
+Nothing is filed: the condition of the answer does not hold as it is written.
+
+**Then, the same day.** The user: "Or file all three tickets,  also possible.  What is better?"
+
+**My answer: all three.**
+
+| | no ticket | three tickets |
+|---|---|---|
+| where the cost of a `fill` by size is recorded as work to do | in the text of proposal 076, and in one line of the ticket of 077, which is closed when 077 is done | in a ticket of its own, for Stage D |
+| `WI-20261122-P6G1P` and `WI-20261122-VT9S7`, which are built at Stage C | wait for the ticket of Stage A only, which is delivered: the list shows them as tickets that can be started | wait for the ticket of Stage C, as 076 says they do once it has one |
+| tickets that the list shows as ready to start | as today | one more, Stage B; two fewer, the two above |
+| the line of 076, "Stages B, C and D are filed as their predecessors are delivered" | stands, and by it the ticket of Stage B is due since 2026-11-28 | is replaced by the names of the three tickets |
+
+Stages B, C and D are not approved to build (076's status: "the other stages are not approved
+yet"). Each ticket says so, and starts with the user's approval of its stage.
+
+What "yes" to three tickets does, each a change of the ticket list or of a header line of 076
+and nothing else:
+
+1. Three tickets are filed, Open, tagged `proposal-076`, with the text of the table above
+   ("The three tickets of way 1"): Stage B waits for nothing, Stage C waits for Stage B, Stage D
+   waits for Stage C. The ticket of Stage D holds the two messages of the user that open this
+   question, and the measurements of this section.
+2. `WI-20261122-P6G1P` and `WI-20261122-VT9S7` wait for the ticket of Stage C, where they wait for
+   `WI-20261127-AGR9S`.
+3. The "Tracked by" line of proposal 076 names the three tickets, where it says that they are
+   filed as their predecessors are delivered.
+
+Nothing is filed before the answer, and nothing while a test run of the whole workspace is going.
+
+**Answered 2026-12-25.** The question asked: "Shall I file the three tickets, for Stage B, Stage C
+and Stage D of proposal 076, make WI-20261122-P6G1P and WI-20261122-VT9S7 wait for the Stage C
+ticket, and name the three tickets in the "Tracked by" line of proposal 076?" The user: "yes".
+
+**Done the same day**, after the test runs had ended.
+
+| stage of 076 | ticket | waits for |
+|---|---|---|
+| B: a goal that waits stays in the body it was written in | `WI-20261225-ZDG12` | nothing |
+| C: choice points by height | `WI-20261225-QB9P5` | `WI-20261225-ZDG12` |
+| D: a branch deferred to the next level | `WI-20261225-H2K2R` | `WI-20261225-QB9P5` |
+
+- Each ticket is Open, is tagged `proposal-076`, and says in its first paragraph that its stage is
+  not approved to build.
+- `WI-20261122-P6G1P` and `WI-20261122-VT9S7` wait for `WI-20261225-QB9P5`. Their dependency on the
+  ticket of Stage A, which is delivered, stays beside it: one line changed in each ticket.
+- The "Tracked by" line of proposal 076 names the three tickets.
+- The list of tickets: 262 are open, where 259 were. The tool lists 267 as ready to start, where
+  it listed 268: Stage B is new in that list, and `P6G1P` and `VT9S7` left it.
+
 ### Question 3 (not asked yet): two notes in the text of 077
 
 - 077 §1 and the last item of 077 §6, both quoted in question 1: a note that says how the library
@@ -2138,6 +2279,17 @@ a rule that the compiler makes. So for this one kind of field the compiler write
 program may not write. `anyMBox(?b)` answers as before. Whether a program may write the goal is
 not decided: it is a question for the user, not asked yet.
 
+Where the refusal comes from (read in the code 2026-12-25, nothing run): the check compares the
+effects of the function with the effects that the relation's column holds as it is DECLARED
+(`typing/rule_dispatch.rs`, `refuse_handed_functions`). The column of `fill` is declared at the
+type parameter of `SortDomain`, which holds no effect, so the goal is refused whatever type the
+goal writes. To read the column with the goal's type written in would admit this goal. As a rule
+for every relation with a type parameter it would not hold: a clause of such a relation is
+typechecked without knowing that its column is a function, so the spec's reason, "it can apply
+none", is not given for it. The question also meets the rewrite of 060, whose translation adds
+`SortDomain[B].fill(?b)` for a typed variable: with a function type that performs an effect for
+`B`, that is this goal. It is written as a question with its whole program before it is asked.
+
 **Finding 3. A program loaded with no standard library.** `SortDomain` is not declared there, so
 the compiler cannot write a goal of it. A sort with a field has no domain there now. Before the
 step it had rules that no goal reached. `no-standard-library.anthill` answers the same on both
@@ -2766,7 +2918,9 @@ would have to forget it.
 Decided after the step was reported (the user, 2026-12-25): "about time - we can have cache, but
 it should be cache, not parrallel source of truth". So the repair is a cache: the layout is still
 computed from the provision, nothing else writes it, and it is forgotten wherever what it is
-computed from changes. It is built after this stage is committed.
+computed from changes. It is built after this stage is committed: section 14. Section 14.3 also
+corrects the figure of this section: "1 to 2 microseconds a test" was measured between builds
+with debug assertions, and in a release build it is about 0.7.
 
 ### 13.7 The checks on the step as it stands
 
@@ -2806,3 +2960,139 @@ Each is shown before it is applied.
   the check that a domain's rules and the typer agree on a provider's layout (13.2), and the
   typer's own form of a call through a condition of a `where` block (12.3). The paragraph "The
   per-sort table" and point 3 under it describe the table as it was.
+
+## 14. After step 6: a provider's layout is computed once, and kept
+
+Built on 2026-12-25, after the stage was committed. It repairs the one goal that step 6 made
+slower (13.6). The user, 2026-12-25: "about time - we can have cache, but it should be cache, not
+parrallel source of truth".
+
+### 14.1 What is built
+
+Where a provider of `SortDomain` holds the providers of its sort's parameters is computed from the
+sort's declaration and its provision, as step 6 left it (`fill_derive::domain_layout`). That
+function now keeps its answer for a sort. Asked again for the same sort, it gives the kept
+answer.
+
+It is a cache, and not a second record of the layout:
+
+- one function writes it, with its own answer, and nothing else writes it;
+- it can be emptied at any moment, and no answer of a program changes;
+- in a build with debug assertions, each use of a kept answer computes the layout again and
+  compares the two. The test suites run such a build. So each kept answer that some test uses is
+  compared with the computation, and a difference stops that test.
+
+The table that step 6 deleted held the same three fields. It was written by the pass that makes
+a sort's domain. The typer decides where a provider holds what, apart from that pass, and a
+check compared the two after the load.
+
+A kept answer is forgotten when something that it was computed from changes:
+
+| a layout is computed from | where the kept answers are forgotten |
+|---|---|
+| the requirements of the sort, and the requirements of `SortDomain` | where the load forgets its kept requirement chains (`invalidate_requires_chain_cache`). The layout reads the requirements through those chains, so a kept layout is as new as the chains it was computed from |
+| the conditions of a `SortDomain` provision that the program writes | the same place. Every pass that writes or changes a provision is followed by it |
+| the type parameters of the sort, and which declaration the sort's name stands for | nowhere by a call. Three counts of the name table are kept beside the answers: how often a name moved to another declaration, how many type parameters are registered, and how many of them have their variable. An answer is used only where the three counts are what they were when it was kept |
+| who answers the sort's domain: rules, the search, or a provision that the program writes | nowhere, and none is needed. A sort with no domain is not kept. A sort that has a domain keeps its kind: the two places that record a domain refuse to record one of another kind beside it |
+
+Two older caches of the typer already keep what they read off a layout, for the same time:
+whether a provision that the compiler makes has a condition, and the chain of such a provision
+(`provision_layout_key_cache`, `provider_dict_chain_cache`). They are forgotten in the same
+place.
+
+### 14.2 The tests, and what each back-out fails
+
+Five tests: four in `wi_v69ps_s4_layout_cache_test`, and one unit test of the cache in
+`kb/fill_derive.rs`.
+
+| test | what it does |
+|---|---|
+| T1 | 50 facts hold a function value each, and one rule tests each against `(Int64) -> Int64`. The 50 tests read a layout 150 times. The first search computes 2 layouts, counted, and a second search computes none |
+| T2 | a search keeps the layout of `Pair`, which has one type parameter. A later load declares `Pair` again with a second type parameter. The layout read after it has both parameters, and the search answers what it answers in a KB where nothing was kept |
+| T3 | a search keeps the layout of `Mark`, which has no requirement. A later load declares `Mark` again with a requirement, `requires WeakOrd[Colour]`, and no type parameter. The layout read after it has the conditions one place further on |
+| T4 | a copy of the KB starts with nothing kept: asked for `Pair`'s layout, the copy computes it, and the original, asked again, does not |
+| U1 | a kept answer is read under the three counts of the name table that it was kept at, and under no others: one count is moved at a time |
+
+T2 and T3 use a later load that declares an earlier load's sort again. No error is reported for
+it today (13.4, finding 9: named, and not built). It is the one way known to change the layout of
+a sort after a search has read it.
+
+Each back-out is a temporary change of the code, in one optimized build with debug assertions,
+over the five tests and the 541 tests of the domains (the 524 and the 17 of `wi_4zrtg`): 546.
+The script and what it printed: `docs/measurements/077-s4/cache/backouts.py`, `backouts.txt`.
+
+| the change | fails |
+|---|---|
+| none: the control | none; 546 passed |
+| [K] a kept answer is never read | T1: each search computes 150 layouts. T4: its control, where the original computes its layout again |
+| [F] the kept answers are not forgotten with the requirement chains | T3: the comparison with the computation stops it |
+| [S] the three counts are not compared | U1 |
+| [F] and [S]: nothing is ever forgotten | T2, T3 and U1 |
+| [P] a copy of the KB takes the kept answers | T4: the copy computes none |
+| [C] a kept answer is not compared with the computation | none, and none should: nothing is stale |
+| [F] and [C] | T3, by its own assertion: the conditions are read at the old place |
+| [F], [S] and [C] | T2, T3 and U1; T2 and T3 by their own assertions |
+
+Under every back-out the 541 tests of the domains pass. Inside one load, and in the searches after
+it, no layout changes once it has been computed. The forgetting is needed where a later load
+changes a sort of an earlier one, which T2 and T3 do.
+
+T2 passes under [F] alone and under [S] alone, by design: the later load registers a type
+parameter, which moves a count, and it forgets the requirement chains too. Either one empties
+the cache. U1 is the test of the counts by themselves. No program is known that needs them: a
+load forgets the requirement chains after it has read the declarations, and under [S] alone no
+test reads a stale answer. The counts are there for a reader of a layout that runs earlier in a
+load than that. No such reader is known, and none is ruled out.
+
+**Found by the review (`/code-review high`), and repaired.** As first built, a copy of the KB
+took the kept answers with it. The kept requirement chains start empty in a copy, so there a
+kept layout could be older than the chains that a computation reads. The tests copy the loaded
+standard library for each test, so nearly every test ran on such a copy. Repaired: the cache
+starts empty in a copy too. T4 and the back-out [P] are its test. No program is known that gave
+a wrong answer: the difference needs a reader of a layout in a later load before that load
+forgets its chains.
+
+### 14.3 Time
+
+Two release builds of the command line, with no debug assertions: the tree as committed
+(a3ace12fd), where a layout is computed at each ask, and this tree. The files:
+`docs/measurements/077-s4/cache/run-time.txt`, `function-values-gen.py`, `layouts.anthill`.
+
+| what is measured | without the cache | with the cache |
+|---|---|---|
+| one layout, asked 2 000 000 times in a loop, for seven sorts, three runs | 0.13 to 0.44 µs | 0.01 to 0.03 µs |
+| a search with one test of a function value against `(Int64) -> Int64` for each of 20 000 answers, three samples | 193.9, 199.6, 202.9 ms | 198.3, 198.0, 176.1 ms |
+| a search with ten such tests for each of 20 000 answers, two samples | 1413.3, 1399.9 ms | 1258.2, 1265.1 ms |
+
+One test reads three layouts. With one test an answer the time of the whole command cannot tell
+the two builds apart: two samples of one build differ by more. With ten tests an answer the
+search is 11.0 % and 9.6 % shorter with the cache: 0.78 and 0.67 microseconds less a test.
+
+**A correction of 13.6.** It says that step 6 made such a test slower by 1 to 2 microseconds.
+That was measured between two builds with debug assertions, which is the build that the tests
+run. In a release build, which is what a user runs, one test computed three layouts for about
+0.7 microseconds, and that is what the cache takes away.
+
+In a build with debug assertions the cache saves no time, by design: each use of a kept answer
+computes the layout again, to compare.
+
+### 14.4 The checks on the cache as it stands
+
+All on this tree, after the repair of the review's finding. MEASURED 2026-12-25.
+
+| check | result |
+|---|---|
+| `scripts/test.sh`, every crate | 13 892 passed, 0 failed, 26 ignored, 36 binaries. Before the cache: 13 887. The five more are the five tests of 14.2 |
+| `scripts/families.sh` | ok: seven families, 8 465 programs, no verdict moved |
+| the 546 tests of the back-outs, loaded in one call (`ANTHILL_TEST_FRESH_LOAD=1`) | 546 passed |
+| the same, loaded in two steps (`ANTHILL_TEST_TWO_STEP_LOAD=1`) | 546 passed |
+| the back-outs of 14.2 | each change fails the tests that 14.2 names for it, and no other |
+| the 48 probe programs of step 6, which no test holds (`docs/measurements/077-s4/step6/probes/`: the 46 of section 13, and the two of `twice.rs.txt`, 13.4) | all 48 pass; the 193 lines that they print are those that they printed at step 6 |
+| every test file under `tests/include/` is registered once; no temporary test file is left | yes |
+| `/code-review high` on the change | one finding, repaired (14.2) |
+
+Not run for this change: the Scala port, which the change does not touch (`sbt testFull` passed
+820 on the tree that the cache was built on).
+
+In the build that these tests run, every use of a kept layout computes the layout again and
+compares the two. So each of the 13 892 tests that reads a kept layout also checked it.

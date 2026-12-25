@@ -3440,6 +3440,12 @@ pub struct KnowledgeBase {
     pub(crate) typed_query_cache: RefCell<
         HashMap<Vec<typed_query::GoalKey>, Result<typed_query::TypedQuery, typed_query::QueryRefused>>,
     >,
+    /// 077 S4, after step 6 — the layouts of `SortDomain` providers that
+    /// `fill_derive::domain_layout` computed, kept: a cache of that function and no second
+    /// record ([`fill_derive::DomainLayoutCache`] says what a layout is computed from and where
+    /// each is answered for). Forgotten with the requirement chains
+    /// ([`Self::invalidate_requires_chain_cache`]), and empty in a copy of the KB, as they are.
+    pub(crate) domain_layout_cache: RefCell<fill_derive::DomainLayoutCache>,
     // The relations whose goal columns are being read right now, ON THE STACK: every insert
     // is paired with a remove on the way out, and a goal on one of them reads nothing. Not a
     // memo, so not dropped with the two above — a clause stored while a relation is being
@@ -3951,6 +3957,7 @@ impl KnowledgeBase {
             rule_goal_columns_memo: RefCell::new(HashMap::new()),
             rule_goal_cycle_memo: RefCell::new(HashMap::new()),
             typed_query_cache: RefCell::new(HashMap::new()),
+            domain_layout_cache: RefCell::new(fill_derive::DomainLayoutCache::default()),
             rule_goal_columns_in_flight: RefCell::new(std::collections::HashSet::new()),
             equality: EqualityIndex::default(),
             supplies_nothing: MembersThatSupplyNothing::default(),
@@ -4004,6 +4011,9 @@ impl KnowledgeBase {
         self.op_frame_names_cache.borrow_mut().clear();
         self.member_slots_at_spec_op_cache.borrow_mut().clear();
         self.dictionary_ops_cache.borrow_mut().clear();
+        // 077 S4 — where a `SortDomain` provider holds its conditions is read off these chains
+        // (`fill_derive::domain_layout`), so the layouts go where the chains go.
+        self.domain_layout_cache.borrow_mut().forget();
     }
 
     /// Drop the memoized spec-op SLD dispatch results. Called when a
@@ -4027,6 +4037,23 @@ impl KnowledgeBase {
     /// WI-20260926-QPC89 — how many empty-scope resolutions are memoized. Test inspector.
     pub fn empty_scope_resolve_cache_len(&self) -> usize {
         self.empty_scope_resolve_cache.borrow().len()
+    }
+
+    /// 077 S4 — how many `SortDomain` provider layouts this thread has computed to keep
+    /// ([`Self::domain_layout_cache`]), in every KB it has used. Test inspector: a test reads it
+    /// before and after a search, for a layout that was NOT computed again.
+    pub fn domain_layouts_computed_by_this_thread() -> usize {
+        fill_derive::domain_layouts_computed_by_this_thread()
+    }
+
+    /// 077 S4 — the layout of a `SortDomain` provider of `sort` (`fill_derive::DomainLayout`):
+    /// where it holds its first condition, and the type parameters of `sort` whose `SortDomain`
+    /// provider the conditions are, in the order held. `None` where `sort` has no domain. Read
+    /// as the search reads it, through [`Self::domain_layout_cache`]. Test inspector.
+    pub fn sort_domain_provider_layout(&mut self, sort: Symbol) -> Option<(usize, Vec<Symbol>)> {
+        let layout = fill_derive::domain_layout(self, sort)?;
+        let conditions = layout.conditions.iter().map(|&j| layout.params[j].decl).collect();
+        Some((layout.sub_offset, conditions))
     }
 
     /// WI-20261013-WF14Z — drop what [`Self::rule_goal_columns_memo`] and

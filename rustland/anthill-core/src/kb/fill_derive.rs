@@ -122,7 +122,7 @@ pub(crate) const DOMAIN_SUB: &str = "anthill.kernel.__domain_sub";
 /// One of a sort's `sort T = ?` type parameters, as its domain reads it — collected by the
 /// loader in declaration order (`collect_domain_job`), in ONE walk with the field types, so
 /// `var` is the very variable `entity cons(head: T, …)`'s field type carries.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DomainParam {
     /// The binding key a written `List[T = …]` uses: the parameter's short name, interned.
     pub(crate) key: Symbol,
@@ -176,8 +176,9 @@ impl DomainMember {
 /// 077 S4 step 6 — THE LAYOUT OF ONE SORT'S `SortDomain` PROVIDER, READ WHERE IT IS ASKED
 /// ([`domain_layout`]) off the sort's declaration and its provision — the one the program writes,
 /// or the one the load makes for a sort that writes none. Until that step a copy of it was kept
-/// by sort in a table of domains, written when the domain was derived.
-#[derive(Clone, Debug)]
+/// by sort in a table of domains, written when the domain was derived. What is kept since is a
+/// cache of this computation and nothing else (`KnowledgeBase::domain_layout_cache`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DomainLayout {
     /// The sort's declared type parameters in declaration order ([`declared_params`]).
     pub(crate) params: Vec<DomainParam>,
@@ -256,7 +257,147 @@ pub(crate) fn declared_params(kb: &mut KnowledgeBase, sort: Symbol) -> Vec<Domai
 /// typed column took the load down, index 0 of an empty list (MEASURED 2026-12-25, at 0b3f8a076
 /// too: `sort Keyed requires O: WeakOrd[Colour] entity keyed(v: Colour) end`, `rule
 /// anyKeyed(?k: Keyed) :- true`).
+///
+/// COMPUTED ONCE AND KEPT, until something it is computed from changes ([`DomainLayoutCache`],
+/// whose doc says what those are and why a kept layout is the computed one). What is kept is
+/// this function's own answer for `sort` and nothing writes it but this function, so a kept
+/// layout that differed from the computation would be a forgetting that is owed and missing: IN
+/// A BUILD WITH DEBUG ASSERTIONS EVERY USE OF A KEPT LAYOUT COMPUTES IT AGAIN AND COMPARES, and
+/// the suites run such a build.
 pub(crate) fn domain_layout(kb: &mut KnowledgeBase, sort: Symbol) -> Option<DomainLayout> {
+    // Read in a statement of its own: the computation below takes the KB whole.
+    let kept = kb.domain_layout_cache.borrow_mut().kept(NamesRead::of(kb), sort);
+    if let Some(kept) = kept {
+        debug_assert_eq!(
+            Some(&kept),
+            compute_domain_layout(kb, sort).as_ref(),
+            "the layout kept for `{}`'s `SortDomain` provider is not the one its declaration and \
+             its provision give now: something that the layout is computed from changed, and \
+             the kept layouts were not forgotten there (`DomainLayoutCache`'s doc lists what a \
+             layout is computed from, and where each is answered for)",
+            kb.qualified_name_of(sort),
+        );
+        return Some(kept);
+    }
+    let layout = compute_domain_layout(kb, sort)?;
+    DOMAIN_LAYOUTS_COMPUTED.with(|n| n.set(n.get() + 1));
+    // The names as they read now: the computation may intern a parameter's short name
+    // ([`declared_params`]), which moves none of the three counts.
+    kb.domain_layout_cache.borrow_mut().keep(NamesRead::of(kb), sort, layout.clone());
+    Some(layout)
+}
+
+/// What a layout reads of the NAME TABLE, as three counts that move when it could read
+/// otherwise: whose domain `sort` names, by its canonical image, and which type parameters it
+/// has, those it registered whose variable is published ([`declared_params`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NamesRead {
+    /// `SymbolTable::canonical_moves`.
+    canonical_moves: u64,
+    /// `SymbolTable::type_param_registrations`.
+    registered: usize,
+    /// How many type parameters have their variable published
+    /// (`KnowledgeBase::record_type_param_var`).
+    published: usize,
+}
+
+impl NamesRead {
+    fn of(kb: &KnowledgeBase) -> Self {
+        NamesRead {
+            canonical_moves: kb.symbols.canonical_moves(),
+            registered: kb.symbols.type_param_registrations(),
+            published: kb.type_param_canonical_var.len(),
+        }
+    }
+}
+
+/// 077 S4, after step 6 (the user, 2026-12-25: "we can have cache, but it should be cache, not
+/// parrallel source of truth") — THE LAYOUTS [`domain_layout`] COMPUTED, kept by the sort as it
+/// was asked.
+///
+/// A CACHE, AND NOT A SECOND RECORD OF THE LAYOUT. [`domain_layout`] fills it, with its own
+/// answer; nothing else writes a row; it can be emptied at any moment and no answer moves. The
+/// table of domains that step 6 deleted held the same three fields, but was written by the pass
+/// that derived a domain, apart from the typer that lays a provider out, and a check compared
+/// the two afterwards. Here the comparison is with the computation itself, at every use of a
+/// row, in a build with debug assertions.
+///
+/// WHY IT IS KEPT: a test of a value against a function type reads the layout of each sort in
+/// that type while the search runs (`resolve`'s `provider_type`), three for `(Int64) -> Int64`.
+/// In a release build one computation is 0.13 to 0.44 µs and one read of a kept layout 0.01 to
+/// 0.03; a search that is mostly such tests is 10 % shorter (MEASURED 2026-12-25,
+/// `docs/design/077-s4-plan.md` 14.3).
+///
+/// WHAT A LAYOUT IS COMPUTED FROM, and where each is answered for:
+///
+///  * THE NAME TABLE — [`NamesRead`]. The rows are kept under the counts they were computed
+///    at, and are forgotten where a row is asked under other counts ([`Self::kept`]); no
+///    writer of the name table owes anything.
+///  * THE REQUIREMENT CHAINS — `sort`'s sort-level `requires` with its named slots, and
+///    `SortDomain`'s own (`typing::sort_domain_sub_offset`, `sort_domain_binder_slots`). They
+///    are read through `provider_dict_chain_cache` and `requires_chain_cache`, and the rows
+///    here are forgotten where those are, and nowhere else are those forgotten
+///    (`KnowledgeBase::invalidate_requires_chain_cache`): a row is as new as the chains it was
+///    computed from. A copy of the KB starts with no chain kept, so it starts with no row kept
+///    (`KnowledgeBase::deep_clone`). Two caches of the typer already keep what they read off a
+///    layout for the same time (`provision_layout_key_cache`, `provider_dict_chain_cache`).
+///  * THE CONDITIONS OF A PROVISION THE PROGRAM WRITES — the clause recorded first
+///    (`load::written_domain_conditions`), which a load pass can widen
+///    (`KnowledgeBase::condition_provides_clauses`); its caller is followed by that same
+///    invalidation, as every producer of a provision is.
+///  * WHO ANSWERS THE DOMAIN, as far as a layout tells them apart: rules or the search with
+///    the conditions of a provision the load makes, a sort checked only at load, a provision
+///    the program writes. A sort with no domain is NOT KEPT, and a sort that has one keeps its
+///    kind: the two writers refuse the other kind beside it
+///    (`KnowledgeBase::record_made_domain`, `record_written_domain`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DomainLayoutCache {
+    names: NamesRead,
+    rows: HashMap<Symbol, DomainLayout>,
+}
+
+impl DomainLayoutCache {
+    /// The row kept for `sort`, where the name table reads as it did for the rows that are
+    /// kept; where it does not, they are forgotten and the next computation starts them again.
+    fn kept(&mut self, names: NamesRead, sort: Symbol) -> Option<DomainLayout> {
+        self.read_under(names);
+        self.rows.get(&sort).cloned()
+    }
+
+    fn keep(&mut self, names: NamesRead, sort: Symbol, layout: DomainLayout) {
+        self.read_under(names);
+        self.rows.insert(sort, layout);
+    }
+
+    fn read_under(&mut self, names: NamesRead) {
+        if self.names != names {
+            self.rows.clear();
+            self.names = names;
+        }
+    }
+
+    /// Forget every row: the requirement chains they were computed from are forgotten
+    /// (`KnowledgeBase::invalidate_requires_chain_cache`, the one caller).
+    pub(crate) fn forget(&mut self) {
+        self.rows.clear();
+    }
+}
+
+thread_local! {
+    /// How many layouts this thread computed to keep ([`domain_layout`]'s miss): not the
+    /// comparison a build with debug assertions makes at each use of a kept one.
+    static DOMAIN_LAYOUTS_COMPUTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many `SortDomain` provider layouts this thread has computed and kept so far
+/// ([`domain_layout`]) — for a test that a layout was NOT computed again
+/// (`wi_v69ps_s4_layout_cache_test`).
+pub(crate) fn domain_layouts_computed_by_this_thread() -> usize {
+    DOMAIN_LAYOUTS_COMPUTED.with(|n| n.get())
+}
+
+/// [`domain_layout`]'s computation, off the sort's declaration and its provision as they stand.
+fn compute_domain_layout(kb: &mut KnowledgeBase, sort: Symbol) -> Option<DomainLayout> {
     use crate::kb::{DomainAnswer, SearchAnswer};
     let answer = kb.domain_answer(sort)?;
     let params = declared_params(kb, sort);
@@ -1680,6 +1821,40 @@ pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
         let domain = kb.rule_domain(first);
         let span = kb.rule_head_span(first);
         emit_check_wait(kb, &wait, syms.reads.as_ref(), rules, domain, span, through_the_provider);
+    }
+}
+
+#[cfg(test)]
+mod layout_cache_tests {
+    use super::{DomainLayout, DomainLayoutCache, NamesRead};
+    use crate::intern::Symbol;
+
+    /// THE NAME TABLE'S HALF OF THE CACHE ([`DomainLayoutCache`]): a row is read under the
+    /// counts it was kept at and under no others, one count at a time.
+    ///
+    /// Fails when `DomainLayoutCache::read_under` compares nothing (back-out [S] of
+    /// `wi_v69ps_s4_layout_cache_test`): each of the three reads under other counts gets the row.
+    /// No program is known to reach this through a load: with the counts not compared, every
+    /// other test of the back-outs passes, because a load forgets the rows with the requirement
+    /// chains. A read of a layout between a load's first change of the name table and its first
+    /// forgetting is not known, and is not ruled out; the counts are for it. So it is driven here.
+    #[test]
+    fn a_row_is_read_only_under_the_names_it_was_kept_at() {
+        let sort = Symbol::from_raw(7);
+        let layout = DomainLayout { params: Vec::new(), conditions: Vec::new(), sub_offset: 3 };
+        let at = NamesRead { canonical_moves: 4, registered: 20, published: 19 };
+        let moved = [
+            NamesRead { canonical_moves: 5, ..at },
+            NamesRead { registered: 21, ..at },
+            NamesRead { published: 20, ..at },
+        ];
+        for other in moved {
+            let mut cache = DomainLayoutCache::default();
+            cache.keep(at, sort, layout.clone());
+            assert_eq!(cache.kept(at, sort), Some(layout.clone()), "THE CONTROL: kept, and read at the same counts");
+            assert_eq!(cache.kept(other, sort), None, "read under {other:?}, kept at {at:?}");
+            assert_eq!(cache.kept(at, sort), None, "and forgotten there: not found again at the old counts");
+        }
     }
 }
 

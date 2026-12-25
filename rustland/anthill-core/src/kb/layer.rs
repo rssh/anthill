@@ -311,6 +311,7 @@ kb_scoped_fields!(
     rule_goal_columns_memo,
     rule_goal_cycle_memo,
     typed_query_cache,
+    domain_layout_cache,
 );
 
 impl KbScopedSnapshot {
@@ -633,6 +634,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         rule_goal_columns_memo: _,
         rule_goal_cycle_memo: _,
         typed_query_cache: _,
+        domain_layout_cache: _,
 
         // ── NEITHER: in-flight stack state, in NO list ─────────
         //

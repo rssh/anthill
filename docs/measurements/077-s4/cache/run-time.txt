@@ -1,0 +1,85 @@
+# Proposal 077 stage S4, the cache of provider layouts (docs/design/077-s4-plan.md, section 14.3):
+# THE TIME WITHOUT THE CACHE AND WITH IT. MEASURED 2026-12-25.
+#
+# Two RELEASE builds of the CLI (`cargo build --release -p anthill-cli`: no debug assertions, so
+# the comparison of a kept layout with its computation is not in them):
+#   without the cache   the tree of commit a3ace12fd, where a layout is computed at each ask
+#   with the cache      this tree
+# Each was built from a copy of its sources under rustland/target/077-s4-cache/. The build with
+# the cache is of this tree before the repair of the review's finding, which changes one thing:
+# a copy of the KB starts with no layout kept. The command line makes no copy of a KB.
+#
+# READING.
+# - A. One computation of a layout is 0.13 to 0.44 microseconds (0.13 to 0.25 in the second and
+#   third runs); one read of a kept layout is 0.01 to 0.03.
+# - B. One test of a function value against `(Int64) -> Int64` reads three layouts. With one test
+#   an answer the time of the whole command cannot tell the two builds apart: the search for
+#   20000 answers is 193.9, 199.6, 202.9 ms without the cache and 198.3, 198.0, 176.1 ms with it,
+#   and the third sample shows how far two runs of one build differ.
+# - C. With ten tests an answer (200000 tests) the search is 1413.3 -> 1258.2 ms (-11.0 %) and
+#   1399.9 -> 1265.1 ms (-9.6 %): 0.78 and 0.67 microseconds less a test.
+# - Section 13.6 of the plan says "1 to 2 microseconds a test" for what step 6 added. That was
+#   measured between two builds WITH debug assertions. In a release build it is what C shows.
+#
+## A. One computation and one kept read, each 2000000 times in a loop, three runs.
+#  The loop is not in the tree: it was added to the copy of the sources for this measurement
+#  (a method that calls the computation and then `fill_derive::domain_layout` in a loop, printed
+#  by the CLI). The program: layouts.anthill. The machine was idle (nothing waiting to run, 100 %
+#  idle before and after); the first three lines of the first run are its highest.
+BENCH anthill.prelude.Int64: computed 405.3 ns, kept 16.5 ns
+BENCH anthill.prelude.Function: computed 444.0 ns, kept 34.8 ns
+BENCH anthill.prelude.List: computed 276.3 ns, kept 21.9 ns
+BENCH anthill.prelude.Option: computed 194.4 ns, kept 18.5 ns
+BENCH bl.Colour: computed 138.8 ns, kept 11.2 ns
+BENCH bl.Pair: computed 219.5 ns, kept 22.7 ns
+BENCH bl.Keyed: computed 250.5 ns, kept 12.7 ns
+
+BENCH anthill.prelude.Int64: computed 211.9 ns, kept 9.0 ns
+BENCH anthill.prelude.Function: computed 234.0 ns, kept 17.9 ns
+BENCH anthill.prelude.List: computed 197.8 ns, kept 18.5 ns
+BENCH anthill.prelude.Option: computed 194.0 ns, kept 18.4 ns
+BENCH bl.Colour: computed 139.3 ns, kept 8.8 ns
+BENCH bl.Pair: computed 217.2 ns, kept 18.7 ns
+BENCH bl.Keyed: computed 245.7 ns, kept 13.0 ns
+
+BENCH anthill.prelude.Int64: computed 228.3 ns, kept 9.9 ns
+BENCH anthill.prelude.Function: computed 246.2 ns, kept 18.7 ns
+BENCH anthill.prelude.List: computed 201.7 ns, kept 18.8 ns
+BENCH anthill.prelude.Option: computed 196.8 ns, kept 19.0 ns
+BENCH bl.Colour: computed 133.2 ns, kept 10.0 ns
+BENCH bl.Pair: computed 216.0 ns, kept 22.1 ns
+BENCH bl.Keyed: computed 245.5 ns, kept 13.3 ns
+
+## B. One test an answer: ../step6/run-time-function-values-gen.py 20000, three samples of 21 runs.
+#  `run-time.py` names its columns "before the step" and "with the step": here they are
+#  "without the cache" and "with the cache".
+s6t.checkF(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          862.4    886.8    915.4      850.8    885.7    899.8     -11.6
+  20000 answer(s), 20001 lines printed   1056.3   1094.8   1130.8     1049.1   1079.5   1111.2      -7.2
+  the search for the other answers                        193.9                        198.3      +4.4  (+2.3 %)
+
+s6t.checkF(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          860.1    884.4   1340.8      862.6    887.0   1118.1      +2.5
+  20000 answer(s), 20001 lines printed   1059.7   1088.3   1130.9     1060.7   1079.4   1104.2      +0.9
+  the search for the other answers                        199.6                        198.0      -1.6  (-0.8 %)
+
+s6t.checkF(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          852.0    895.0   1315.4      863.7    897.1   1340.7     +11.7
+  20000 answer(s), 20001 lines printed   1054.8   1143.1   1615.5     1039.8   1101.6   1345.6     -15.1
+  the search for the other answers                        202.9                        176.1     -26.7  (-13.2 %)
+
+## C. Ten tests an answer: function-values-gen.py 20000 10, two samples of 15 runs.
+s6t.checkF(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          864.9    873.3    877.2      856.0    873.0    875.1      -8.9
+  20000 answer(s), 20001 lines printed   2278.1   2314.4   2337.7     2114.1   2160.9   2172.6    -164.0
+  the search for the other answers                       1413.3                       1258.2    -155.1  (-11.0 %)
+
+s6t.checkF(?t)
+                                                before the step                with the step   difference of the least
+  1 answer(s), 2 lines printed          838.0    860.5    883.4      849.3    871.4    903.7     +11.3
+  20000 answer(s), 20001 lines printed   2237.9   2291.8   2334.6     2114.5   2143.6   2177.4    -123.4
+  the search for the other answers                       1399.9                       1265.1    -134.7  (-9.6 %)

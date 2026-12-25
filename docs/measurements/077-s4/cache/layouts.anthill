@@ -1,0 +1,19 @@
+namespace bl
+  import anthill.prelude.{Int64, WeakOrd}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Pair
+    sort A = ?
+    sort B = ?
+    entity pair(a: A, b: B)
+  end
+
+  sort Keyed
+    requires O: WeakOrd[Colour]
+    entity keyed(v: Colour)
+  end
+end

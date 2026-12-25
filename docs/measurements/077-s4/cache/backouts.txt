@@ -1,0 +1,36 @@
+# Proposal 077 stage S4, the cache of provider layouts (docs/design/077-s4-plan.md, section 14):
+# THE BACK-OUTS, as backouts.py printed them. MEASURED 2026-12-25, after the repair of the
+# review's finding (a copy of the KB starts with no layout kept).
+#
+# Each axis is a temporary mutation of the source, in one optimized build with debug assertions:
+#   K   `fill_derive::domain_layout` never reads a kept layout
+#   F   `KnowledgeBase::invalidate_requires_chain_cache` does not forget the kept layouts
+#   S   `DomainLayoutCache::read_under` compares nothing: a layout is read under any counts of
+#       the name table
+#   P   `KnowledgeBase::deep_clone` copies the kept layouts
+#   C   no use of a kept layout is compared with its computation
+# The tests: the unit test of the cache (`kb::fill_derive::layout_cache_tests`), the four tests of
+# `wi_v69ps_s4_layout_cache_test`, the 524 tests of the domains and the 17 of `wi_4zrtg`: 546.
+#
+[control] exit 0, built: True, 546 passed, 0 failed
+[K] exit 101, built: True, 544 passed, 2 failed
+    FAILED wi_v69ps_s4_layout_cache_test::a_copy_of_the_kb_starts_with_no_layout_kept
+    FAILED wi_v69ps_s4_layout_cache_test::fifty_tests_of_a_function_value_compute_a_layout_once
+[F] exit 101, built: True, 545 passed, 1 failed
+    FAILED wi_v69ps_s4_layout_cache_test::a_later_load_that_adds_a_requirement_finds_no_layout_kept
+[S] exit 101, built: True, 545 passed, 1 failed
+    FAILED kb::fill_derive::layout_cache_tests::a_row_is_read_only_under_the_names_it_was_kept_at
+[F+S] exit 101, built: True, 543 passed, 3 failed
+    FAILED kb::fill_derive::layout_cache_tests::a_row_is_read_only_under_the_names_it_was_kept_at
+    FAILED wi_v69ps_s4_layout_cache_test::a_later_load_that_adds_a_requirement_finds_no_layout_kept
+    FAILED wi_v69ps_s4_layout_cache_test::a_later_load_that_changes_a_layout_finds_none_kept
+[P] exit 101, built: True, 545 passed, 1 failed
+    FAILED wi_v69ps_s4_layout_cache_test::a_copy_of_the_kb_starts_with_no_layout_kept
+[C] exit 0, built: True, 546 passed, 0 failed
+[F+C] exit 101, built: True, 545 passed, 1 failed
+    FAILED wi_v69ps_s4_layout_cache_test::a_later_load_that_adds_a_requirement_finds_no_layout_kept
+[F+S+C] exit 101, built: True, 543 passed, 3 failed
+    FAILED kb::fill_derive::layout_cache_tests::a_row_is_read_only_under_the_names_it_was_kept_at
+    FAILED wi_v69ps_s4_layout_cache_test::a_later_load_that_adds_a_requirement_finds_no_layout_kept
+    FAILED wi_v69ps_s4_layout_cache_test::a_later_load_that_changes_a_layout_finds_none_kept
+the source is as it was
