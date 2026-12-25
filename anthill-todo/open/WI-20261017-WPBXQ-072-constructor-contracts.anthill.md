@@ -9,6 +9,8 @@
 
 - acceptance: cargo-test, scaland-sbt-test
 
+- depends_on: WI-20261225-273QN-072-a-fact-of-an-entity-write
+
 - tags: proposal-037
 
 ## Description
