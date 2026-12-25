@@ -1,0 +1,9 @@
+namespace s5p1
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{is_int64}
+
+  rule b(?x: Bool) :- true
+  rule n(?x: Int64) :- true
+  rule bs(?l: List[Bool]) :- ?l <=> [?p, ?q]
+  rule isI(?x) :- is_int64(?x)
+end

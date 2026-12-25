@@ -1,0 +1,29 @@
+# what run.sh printed, 2026-12-25, with the release build of f03836356 (rustland/target/077-s4-cache/anthill-cache)
+check primitive-domains
+    loads
+primitive-domains: b(?x)
+      ?x = true
+      ?x = false
+    2 solution(s)
+primitive-domains: n(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+primitive-domains: n(3)
+      true
+    1 solution(s)
+primitive-domains: bs(?l)
+      ?l = [true, true]
+      ?l = [false, true]
+      ?l = [true, false]
+      ?l = [false, false]
+    4 solution(s)
+primitive-domains: isI(3)
+      true
+    1 solution(s)
+primitive-domains: isI("a")
+      no solutions
+primitive-domains: isI(?x)
+      ?x = ?_
+        residual: is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)

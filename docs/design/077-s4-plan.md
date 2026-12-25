@@ -18,6 +18,79 @@ its provisions (`KnowledgeBase::sort_domains`), to find the clauses of its `fill
 `check`. No program sees it. *An infinite primitive type*: `Int64`, `BigInt`, `Float`, `String`.
 `Bool` is the fifth primitive type, and it has two values.
 
+## RESUME (written 2026-12-25, at a session shutdown that the user asked for)
+
+For a session that has none of the conversation. The user, 2026-12-25: "can we prepare to session
+shutdowm?"
+
+**Where the ticket `WI-20261127-V69PS` stands.**
+
+| what | state |
+|---|---|
+| stage S4, steps 2, 3, 5 and 6 | built, committed and pushed (c17f30fe6; sections 7, 8, 11, 13) |
+| the cache of provider layouts | built, committed and pushed (f03836356; section 14) |
+| the two fixes of step 6d that are typing at load (section 15) | IN PROGRESS, and not on `main`. Both are written and build, and 40 programs are measured before and after. NO TEST IS WRITTEN, and no test suite, load recipe, family run, review or gate was run. The work is kept as a patch against 3e52a097f with its own RESUME: `docs/measurements/077-s4/step6d-typing/wip-step6d.patch`, `RESUME.md`, `answers-after.txt`. With the patch two programs that loaded, and could give no answer, are refused at load, as a column written at the reduced type refuses them today; they and the cases left as they are (section 6 of that RESUME) are for the user |
+| stage S5, the text (section 16) | started: eleven pieces are listed; piece 1 is written and ASKED, with no answer yet; pieces 2 to 11 are not written |
+
+**What the user has said about the open work** (word for word, 2026-12-25).
+
+- On the two fixes: "ok,  commit and push fixes.  What's next?" So they are committed and pushed
+  when they are finished: built, their tests written with the back-outs measured, `/code-review
+  high` run, the gate (`rustland/scripts/test.sh`), `scripts/families.sh` and the two other load
+  recipes run. The commit message is one long paragraph, with no attribution line.
+- On the idea of `l.sortDomain` (question 14): "lets write to ticket then discuss before
+  implementation", and "We need to have proposal. for this (060.2 ?),  write this in ticket". It
+  is on the ticket WI-20261225-C0GK0. Nothing of it is built.
+
+**Asked, and not answered.**
+
+1. Section 16.1: "Shall the four places of kernel-language §5.3 read as the new text?" (piece 1 of
+   stage S5). Nothing is applied to `docs/kernel-language.md`.
+2. Question 14, at its end: whether a typed rule over a type that provides `Additive` (`rule
+   sum[A](?a: A, ?b: A, ?c: A) :- Additive[A], …`, which works today) is the case that the user
+   means by "we need sort by Additive be used in typed rules".
+
+**Open, for the proposal that WI-20261225-C0GK0 starts with, and not to be decided by a build.**
+Whether a sort like `Additive` has a `SortDomain`. Proposal 077, open question 9, decided
+2026-11-27, says that every type has one. The step list of this ticket says "A spec gets none",
+and the build gives it none. kernel-language §5.3 says "Other sorts with no constructors have no
+domain yet." The user, 2026-12-25: "Actually,  I'm not sure - are types like additive need to
+have SortDomain ?" The three texts are under question 14, "A sort like `Additive`".
+
+**What comes next, in order** (told to the user 2026-12-25).
+
+1. Finish the two fixes; commit and push.
+2. Stage S5, piece by piece: each piece is shown as now (word for word), new, why, and is applied
+   only after the user's answer. Short sentences, one idea in each.
+3. Then this ticket is done. Before that, the findings that are measured and not decided (11.5
+   and 13.4) are shown to the user once, for a decision on each.
+4. WI-20261221-KRBX3, the build of the rewrite of 060: its stage S1 measures and builds nothing.
+   It waits on this ticket and on WI-20261105-MP9C8, which is open.
+5. The proposal for WI-20261225-C0GK0, discussed with the user before anything is built.
+
+**What to read first.** This section. Section 15 and
+`docs/measurements/077-s4/step6d-typing/RESUME.md`. Section 16. Questions 13 and 14 in section 6.
+The notes of 2026-12-21 and 2026-12-23 on the ticket WI-20261127-V69PS. `CLAUDE.md` and
+`rustland/CLAUDE.md`.
+
+**The files.**
+
+| what | where |
+|---|---|
+| the patch of the two fixes and how to continue | `docs/measurements/077-s4/step6d-typing/` (`wip-step6d.patch`, `RESUME.md`; the programs, `run.sh`, `answers-before.txt`) |
+| the tree in which the patch was made | the git worktree `.claude/worktrees/agent-ad9ce2a04e41c81b9`, branch `worktree-agent-ad9ce2a04e41c81b9`, if it is still there. The patch is the kept copy; the worktree may be removed |
+| the programs that the new text of the spec cites | `docs/measurements/077-s4/s5-text/` |
+| the programs of questions 12, 13 and 14 | `docs/measurements/077-s4/effect-goal/`, `bare-field/` |
+| the release build used for "the build of today" in questions 13 and 14 and in section 16 | `rustland/target/077-s4-cache/anthill-cache`: the code of f03836356. It is OLDER than `main`, which has two commits of 2026-12-25 from the remote (98651b626, cc57dc977). Build a new one before a new measurement |
+
+**First steps.**
+
+1. `git status --short` and `git log -3`. `git status --short -- rustland stdlib` must print
+   nothing before the patch is applied: no product code is changed on `main`, and no temporary
+   switch is in it.
+2. Read `docs/measurements/077-s4/step6d-typing/RESUME.md`, and continue the fixes from it.
+3. Ask the user the question of 16.1 again, with its text, and go on with the pieces of stage S5.
+
 ## 1. The result in short
 
 1. **What the row S4 promises a program already holds.** The row S4 of the table in 077 §8 says:
@@ -1908,6 +1981,55 @@ in it: the user's points 2 and 3 under question 13.
 
 Not looked at: a field of an entity that is written at a sort of the third kind.
 
+**The user, then, 2026-12-25:** "But you just said me, that in 077 written that any sort will have
+SortDomain" and "and now you saying that Additive will have no SortDomain". The user is right:
+the two do not agree, and the answer above did not say so plainly.
+
+| where | what it says of a sort like `Additive` |
+|---|---|
+| proposal 077, open question 9, decided by the user 2026-11-27 | "A function type, a spec, an abstract sort: a `SortDomain` provision each": it gets one, as every type does |
+| the step list of this ticket, step 6d, as split on 2026-12-11 (docs/design/077-s3b-check-member.md) | "A spec gets none: a value typed at one is refused at load." |
+| the build of today | it has none |
+| the answer above | "needs no `SortDomain`": an opinion of mine, given to the user's doubt |
+
+The decided text is 077's, and its sentence was not changed when the step list was split. The
+build does not follow it for a sort with a dictionary. The answer above, and the message that
+gave it to the user, called 077's sentence "out of date"; that was the wrong word, since no
+decision of the user replaced the sentence. Which of the two holds is open by the user's doubt of
+the same day, and is for the proposal that the ticket WI-20261225-C0GK0 starts with:
+
+- 077 stays as decided: every sort has a `SortDomain`, a sort with a dictionary too. Then the
+  proposal says what `check` and `fill` do at a type whose value is a provider.
+- 077 changes: a sort with a dictionary has none, by the spec's line between the kinds of sort.
+
+Nothing is built either way, and no text of 077 is changed.
+
+**The user, then:** "Problem that we need sort by Additive be used in typed rules." Read as: a
+typed rule over a type that provides `Additive`. That is another place than a column written at
+`Additive` itself, and it works on the build of today (measured 2026-12-25,
+`docs/measurements/077-s4/bare-field/typed-rule-over-a-type-that-provides-additive.anthill`):
+
+```anthill
+namespace q14s
+  import anthill.prelude.{Int64, Float, Additive}
+
+  rule sum[A](?a: A, ?b: A, ?c: A) :- Additive[A], Additive.add(?a, ?b, ?c)
+
+  rule viaInt(?c) :- sum(1, 2, ?c)
+  rule viaFloat(?c) :- sum(1.5, 2.0, ?c)
+end
+```
+
+`viaInt(?c)` answers 3, and `viaFloat(?c)` answers 3.5.
+
+| the rule head writes | the value in the column | the `SortDomain` that the column needs | today |
+|---|---|---|---|
+| `?a: A`, with `Additive[A]` in the body | an `A`: `1`, `1.5` | `SortDomain[A]`: `Int64`'s, `Float`'s, which each goal passes | loads and answers |
+| `?x: Additive[Int64]` | the provider of `Additive[Int64]` | `SortDomain[Additive[Int64]]` | the rule is refused at load |
+
+The doubt is about the second row alone. Asked: whether the first row is the case that the user
+means.
+
 ### Question 3 (not asked yet): two notes in the text of 077
 
 - 077 §1 and the last item of 077 §6, both quoted in question 1: a note that says how the library
@@ -3773,6 +3895,8 @@ compares the two. So each of the 13 892 tests that reads a kept layout also chec
 
 ## 15. The two fixes of step 6d that are typing at load: measured, not built
 
+*(2026-12-25, later: both fixes are written, as a patch that is not on `main`, with no test yet. Their state, what moved in each program, the cases found beside them and the first steps are in `docs/measurements/077-s4/step6d-typing/RESUME.md`. This section is what was measured BEFORE them.)*
+
 The note of 2026-12-21 on this ticket leaves two fixes of stage S3b's step 6d here (11.5, "The
 user's two questions"). Both are decided: the user, 2026-12-12 (`docs/design/077-s3b-check-member.md`,
 the step list, 6d). Neither is built. Measured 2026-12-25 on the build of today (the debug build
@@ -3812,3 +3936,123 @@ written types of a rule head (`load::expand_rule_head_bound_type_params`,
 `expand_unwritten_type_params_named`). It gives a type variable to every parameter that is not
 written, and it does so inside `F = Option` too. The typer reduces a type constructor at the
 result of a call (`typing::reduce_type_ctor`), and not at a written column.
+
+## 16. Stage S5, the text: each piece, shown before it is applied
+
+Started 2026-12-25, while the two fixes of section 15 are being built. Nothing of this section is
+written into `docs/kernel-language.md` or into a proposal before the user approves the piece.
+
+**What S5 is** (the ticket's notes of 2026-12-21 and 2026-12-23, and the row S5 of 077 §8):
+`docs/kernel-language.md` §5.3 and §8.7, and proposal 066 §3. One part waits: what
+kernel-language says of a typed column's test and of its `fill` is written with the last stage
+of `WI-20261221-KRBX3`. So a sentence of that kind is changed here only in the words that stage
+S4 made untrue.
+
+**The pieces.** They come from what each step left for the text (7.7, 8.9, 11.10, 13.8) and from
+question 3.
+
+| piece | where | what stage S4 made untrue | state |
+|---|---|---|---|
+| 1 | kernel-language §5.3, four places | the five primitive types write their domains in the library | shown 2026-12-25 (16.1) |
+| 2 | kernel-language §5.3: how the compiler makes a sort's `fill` and `check` | one `fill` rule for each constructor, as a program would write it, and `check` copied from it | not written yet |
+| 3 | kernel-language §5.4: the sentence that question 9 corrects | a `SortDomain` goal at a type with a type parameter of the sort inside | not written yet |
+| 4 | kernel-language §8.7, the `where` block | a `SortDomain` block whose rule calls a typed rule of its sort needs the condition | not written yet |
+| 5 | kernel-language §8.3, the order in which clauses are tried | it holds of the `fill` of any sort, one that a program writes too | not written yet |
+| 6 | kernel-language §5.3: what counts for the size of a value | a rule of a `fill` whose head is a constructor with fields | not written yet |
+| 7 | proposal 077 §1 and two places of §9 | the `fill` of `Int64` is written over `is_int64` | not written yet |
+| 8 | proposal 077 §6, "What goes" | the table of domains is deleted; two things of the list stay | not written yet |
+| 9 | proposal 077 §1, the last item of §6, the row S4 of §8 (question 3) | two notes | not written yet |
+| 10 | proposal 066 §3 | to be read | not written yet |
+| 11 | what the two fixes of section 15 change | to be seen when they are built | not written yet |
+
+### 16.1 Piece 1: the primitive types write their domains in the library
+
+**Now**, kernel-language §5.3, four places, word for word.
+
+(a) In the listing of the provisions that the compiler makes:
+
+```
+Bool provides SortDomain[T = Bool]                                -- derived
+  rule fill(true)
+  rule fill(false)
+```
+
+(b) The paragraph after that listing:
+
+> A primitive whose values are finitely many LITERALS — `Bool` alone — is derived
+> the same shape, a clause per literal, the literal in the head
+> (WI-20260911-5TK6B): `rule b(?x: Bool) :- true` answers `true`, then `false`, and a
+> `List[T = Bool]` spine with free cells fills them. Every other primitive
+> (`Int64`, `BigInt`, `Float`, `String`) is infinite, and its `fill` is the
+> conformance check, waiting while its value is unbound.
+
+(c) Under "`SortDomain` has a second rule member, `check`":
+
+> `Bool`'s cases are its two literals.
+> An infinite primitive's `check` is the conformance check its `fill` is.
+
+(d) Under "A program does not write the kernel's type test":
+
+> The kernel builds them: a typed column's guard, a query's typed variable's, and the `fill` of an infinite primitive.
+
+**New.**
+
+(a) The three lines of `Bool` leave that listing. `Letter` and `List` stay.
+
+(b) The paragraph reads:
+
+> **A primitive type writes its domain in the library** (proposal 077 §1).
+> The domain of a primitive type is not built in.
+> A primitive type whose declaration writes no `SortDomain` has none.
+>
+> `Bool` has two values, and its declaration gives them:
+>
+> ```
+> provides SortDomain[Bool] where
+>   rule fill(true) :- true
+>   rule fill(false) :- true
+> end
+> ```
+>
+> `rule b(?x: Bool) :- true` answers `true`, then `false`.
+> `rule bs(?l: List[Bool]) :- ?l <=> [?p, ?q]` answers the four lists of two booleans.
+>
+> `Int64`, `BigInt`, `Float` and `String` have values without end.
+> The `fill` of each gives no value.
+> It waits until its variable has a value, and then tests that value.
+> `Int64`'s declaration writes:
+>
+> ```
+> provides SortDomain[Int64] where
+>   rule fill(?x) :- is_int64(?x)
+>   rule check(?x) :- is_int64(?x)
+> end
+> ```
+>
+> `is_int64(?x)` holds if `?x` is an `Int64` literal, such as `3`.
+> It holds of no other value.
+> If `?x` has no value, it waits.
+> `anthill.reflect` declares it, beside `is_bigint`, `is_float` and `is_string`.
+> Over `rule n(?x: Int64) :- true`, `n(3)` holds.
+> `n(?x)` answers once: `?x` has no value, and the answer is conditional.
+
+(c) The two sentences read:
+
+> `Bool`'s `check` is made from the two rules of its `fill`.
+> The `check` of `Int64`, `BigInt`, `Float` and `String` is the rule that its declaration writes.
+
+(d) The sentence reads:
+
+> The kernel builds them: a typed column's guard, and a query's typed variable's.
+
+**Why.** Stage S4, steps 2 and 3 (questions 1, 4 and 6): the code of the compiler that made these
+five domains is removed, and the library writes them (sections 7 and 8). The kernel's test still
+guards a typed column; that part of sentence (d) is not changed here, and goes with the rewrite
+of 060.
+
+**Measured 2026-12-25** (`docs/measurements/077-s4/s5-text/`, `primitive-domains.anthill` and
+`answers.txt`): `b(?x)` answers `true`, then `false`; `bs(?l)` answers four lists; `n(3)` holds;
+`n(?x)` answers once, conditional; `isI(3)` holds, `isI("a")` has no answer, and `isI(?x)` answers
+once, conditional, over `rule isI(?x) :- is_int64(?x)`.
+
+**The question.** Shall the four places of kernel-language §5.3 read as the new text?

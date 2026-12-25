@@ -1,0 +1,86 @@
+check column-at-a-type-constructor
+    loads
+column-at-a-type-constructor: viaC(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-the-reduced-type
+    loads
+column-at-the-reduced-type: viaT(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-value-not-known-at-load
+    loads
+column-at-a-type-constructor-value-not-known-at-load: viaC(?n)
+      ?n = 1
+    1 solution(s)
+column-at-a-type-constructor-value-not-known-at-load: viaT(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-without
+    loads
+column-at-a-type-constructor-without: viaW(?n)
+      ?n = 1
+    1 solution(s)
+column-at-a-type-constructor-without: viaX(?n)
+      ?n = 1
+    1 solution(s)
+check operation-parameter-at-a-type-constructor
+    error: operation-parameter-at-a-type-constructor.anthill:6:28: type mismatch in getX.r (op-arg): expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)
+    error: operation-parameter-at-a-type-constructor.anthill:4:72: type mismatch in anthill.prelude.Concat.x: expected operation declared on the receiver's sort, got no such member (dot dispatch)
+operation-parameter-at-a-type-constructor: viaOp(?n)
+    error: operation-parameter-at-a-type-constructor.anthill:6:28: type mismatch in getX.r (op-arg): expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)
+    error: operation-parameter-at-a-type-constructor.anthill:4:72: type mismatch in anthill.prelude.Concat.x: expected operation declared on the receiver's sort, got no such member (dot dispatch)
+check column-at-a-higher-kinded-parameter
+    loads
+column-at-a-higher-kinded-parameter: viaO(?n)
+      ?n = 1
+    1 solution(s)
+check goal-at-a-higher-kinded-parameter
+    loads
+goal-at-a-higher-kinded-parameter: chkOt(?n)
+      ?n = 1
+    1 solution(s)
+check operation-parameter-at-a-higher-kinded-parameter
+    loads
+operation-parameter-at-a-higher-kinded-parameter: viaOp(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-generates
+    loads
+column-at-a-type-constructor-generates: colC(?r)
+      ?r = (x: true, y: true)
+      ?r = (x: true, y: false)
+      ?r = (x: false, y: true)
+      ?r = (x: false, y: false)
+    4 solution(s)
+column-at-a-type-constructor-generates: colT(?r)
+      ?r = (x: true, y: true)
+      ?r = (x: true, y: false)
+      ?r = (x: false, y: true)
+      ?r = (x: false, y: false)
+    4 solution(s)
+check column-at-a-type-constructor-nested
+    loads
+column-at-a-type-constructor-nested: viaL(?n)
+      ?n = 1
+    1 solution(s)
+column-at-a-type-constructor-nested: viaM(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-over-a-type-parameter
+    loads
+column-at-a-type-constructor-over-a-type-parameter: viaG(?n)
+      no solutions
+check query-variable-at-a-type-constructor
+    loads
+query-variable-at-a-type-constructor: recs(?n, ?r: anthill.prelude.Concat[A = (x: Int64), B = (y: Int64)])
+      ?r = (x: 1, y: 2), ?n = 1
+    1 solution(s)
+query-variable-at-a-type-constructor: recs(?n, ?r: (x: Int64, y: Int64))
+      ?r = (x: 1, y: 2), ?n = 1
+    1 solution(s)
+check field-at-a-type-constructor
+    loads
+field-at-a-type-constructor: viaF(?n)
+      ?n = 1
+    1 solution(s)

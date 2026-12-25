@@ -36,6 +36,11 @@ q field-value-built-with-no-element q13e 'emptyOnes(?n)'
 # `SortDomain` goal at it.
 c column-at-a-sort-with-a-dictionary
 c goal-at-a-sort-with-a-dictionary
+# A typed rule over a type variable that requires `Additive`: the column is at the type, not at
+# `Additive`.
+c typed-rule-over-a-type-that-provides-additive
+q typed-rule-over-a-type-that-provides-additive q14s 'viaInt(?c)'
+q typed-rule-over-a-type-that-provides-additive q14s 'viaFloat(?c)'
 # A `SortDomain` goal written at each kind of type that has no domain: the refusal names the kind.
 if [ -z "${ANTHILL_PROBE_BARE_FIELD:-}" ]; then
   c no-domain-a-bare-field

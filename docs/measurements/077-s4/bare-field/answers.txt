@@ -80,6 +80,14 @@ check column-at-a-sort-with-a-dictionary
     error: column-at-a-sort-with-a-dictionary.anthill:4:13: a rule variable is typed `anthill.prelude.Additive`, a spec over its parameter `T`: a value whose sort provides it is the `T` of a `anthill.prelude.Additive`, not a `anthill.prelude.Additive`, so nothing matches. Write `anthill.prelude.Additive.T` to require `anthill.prelude.Additive` of the matched value's sort, or introduce a type variable and bound it — `r[A](?x: A, …) :- anthill.prelude.Additive[A]`
 check goal-at-a-sort-with-a-dictionary
     error: goal-at-a-sort-with-a-dictionary.anthill:5:19: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Additive[T = Int64]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Additive[T = anthill.prelude.Int64]]` (`anthill.prelude.Additive` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+check typed-rule-over-a-type-that-provides-additive
+    loads
+typed-rule-over-a-type-that-provides-additive: viaInt(?c)
+      ?c = 3
+    1 solution(s)
+typed-rule-over-a-type-that-provides-additive: viaFloat(?c)
+      ?c = 3.5
+    1 solution(s)
 check no-domain-a-bare-field
     error: no-domain-a-bare-field.anthill:9:21: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bag]`, got no provider answers `anthill.reflect.SortDomain[T = nd6.Bag]` (`nd6.Bag` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: field `l` of constructor `nd6.Bag.bag` names a parameterised sort with no type arguments, which has no element domain to fill)
 check no-domain-a-spec

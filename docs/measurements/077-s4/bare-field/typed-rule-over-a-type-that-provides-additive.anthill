@@ -1,0 +1,8 @@
+namespace q14s
+  import anthill.prelude.{Int64, Float, Additive}
+
+  rule sum[A](?a: A, ?b: A, ?c: A) :- Additive[A], Additive.add(?a, ?b, ?c)
+
+  rule viaInt(?c) :- sum(1, 2, ?c)
+  rule viaFloat(?c) :- sum(1.5, 2.0, ?c)
+end
