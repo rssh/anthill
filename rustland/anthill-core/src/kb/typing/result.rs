@@ -458,6 +458,17 @@ pub(super) fn entity_type_on_builders(kb: &mut KnowledgeBase, v: &Value) -> Resu
 /// `put(s: Sp, x: (a: some[T = T], b: List))` behind a provision with one binding that is no
 /// term (`E = {Error}`), the operation need not read it — panicked the loader on a member that
 /// fits (MEASURED: review 9).
+///
+/// A head that names NO DECLARATION is a name the loader resolved to nothing and reported
+/// where it was written ("unresolved name"), and its application is rebuilt as written, as
+/// [`entity_type_on_builders`] rebuilds the bare name: the load is refused already, and the
+/// typer reads on to its own verdicts about the type as written. Refused, σ's splice into it
+/// stopped the load before it could report: `idb[A](x: A) -> Foo[T = Bogus[T = A], N = 3]`
+/// called with a `Foo[T = Int64, N = 3]` — a debug assertion in [`rewrite_occ_deep`]
+/// (WI-20261221-0H36M) — and `idb[A](x: A, f: (y: Bogus[T = A]) -> Int64)` called so, a
+/// panic in every build in [`value_to_type_child`] (MEASURED 2026-12-25, the debug CLI). A
+/// head declared as something else — an operation, a const — is refused where the type writes
+/// a bracket on it, and the bracket is not kept.
 pub(super) fn sort_application_value(
     kb: &mut KnowledgeBase,
     base: Symbol,
@@ -468,7 +479,8 @@ pub(super) fn sort_application_value(
     let variant = kb
         .sort_of_constructor(base)
         .is_some_and(|sort| kb.has_kind(sort, crate::intern::SymbolKind::Sort));
-    if !variant && !kb.has_kind(base, crate::intern::SymbolKind::Sort) {
+    let unresolved = kb.kinds(base).is_empty();
+    if !variant && !unresolved && !kb.has_kind(base, crate::intern::SymbolKind::Sort) {
         return Err(format!(
             "a type under `{}`, which is not a sort, with no form to rebuild it into",
             kb.qualified_name_of(base),
@@ -1234,21 +1246,28 @@ fn rewrite_occ_deep(
                 // Int64, N = 3]]` with `A` bound to an occurrence-carried type kept `A` a
                 // wildcard (MEASURED: a wrong `L` loaded clean). Placed by
                 // [`spliced_type_child`].
+                //
+                // Every spliced type has a child form: the splice gives a term, an occurrence, a
+                // variable, or an application rebuilt around one, which the builders take
+                // ([`entity_type_on_builders`]) — its head a sort, a sort's constructor, an effect
+                // constructor, or a name the loader reported unresolved
+                // ([`sort_application_value`]). One with none — a spec view holding a value, a
+                // spec being read and never placed in a type — is a typer bug, refused in every
+                // build. WI-20261221-0H36M: it was a debug assertion, and a release build kept the
+                // term walk's answer, the binding dropped: the wrong accept the splice was written
+                // against. MEASURED 2026-12-25: never met over anthill-core's suite under
+                // `ANTHILL_TEST_NODE_CARRIER=1`, which puts every type written in a declaration on
+                // the occurrence this walks (12 697 passed; the 29 that fail there fail at a fact's
+                // call bracket, `load.rs`, not here), nor in the gate, debug assertions on; the
+                // one program found to meet it named an unresolved type, now rebuilt as written.
                 if let Some(spliced) = splice_non_term_bindings(kb, subst, walked, w) {
-                    match spliced_type_child(kb, &spliced) {
-                        Ok(c) => {
-                            *changed = true;
-                            return c;
-                        }
-                        // A spliced type this carrier has no child form for. Loud in a
-                        // debug build; a release keeps the term walk's answer, which is no
-                        // worse than before the splice existed.
-                        Err(why) => debug_assert!(
-                            false,
-                            "rewrite_occ_deep: no occurrence child for the spliced \
-                             type ({why}) {spliced:?}"
-                        ),
-                    }
+                    *changed = true;
+                    return spliced_type_child(kb, &spliced).unwrap_or_else(|why| {
+                        panic!(
+                            "rewrite_occ_deep: the spliced type has no occurrence child ({why}): \
+                             {spliced:?} (WI-20261221-0H36M)"
+                        )
+                    });
                 }
                 if walked != *t {
                     *changed = true;

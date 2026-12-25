@@ -927,22 +927,41 @@ pub(super) fn bound_member_requirements_of_row(
         if chain.is_empty() && kind == BoundMemberKind::SortMember {
             continue;
         }
-        // A key naming no operation of the spec is refused where the provision's coverage
-        // is checked, and binds nothing here.
-        let Some(spec_op) = kb.try_resolve_symbol(&format!("{spec_qn}.{op}")) else {
+        // A key naming no operation of the spec binds nothing here: one naming no name of
+        // it, or a name it declares as something else, a `const` or a relation. Such a key is
+        // refused where a provision's binding names are checked (`check_provision_binding_names`,
+        // §8.7), which asks the question asked here ([`operation_is_declared`]) and runs below
+        // the typer in the same load, so the typer reads the provision first. An operation of a
+        // spec the spec provides is bound at the row the forwarding derives at its floor.
+        //
+        // WI-20261221-0H36M: this asked only whether the name resolved, and met a `const` or a
+        // relation as an operation with no record — a debug build's stop on a program the load
+        // refuses. MEASURED 2026-12-24: `const c: Int64` in a spec and `c = LeafDesc.cc` in a
+        // provision of it, through a third sort's member with a requirement, stopped a debug
+        // build here; with the stop off, as in a release build, the load was refused naming `c`.
+        // A relation (`rule rel(?x) :- …`) the same.
+        let Some(spec_op) = kb
+            .try_resolve_symbol(&format!("{spec_qn}.{op}"))
+            .filter(|&s| crate::kb::op_info::operation_is_declared(kb, s))
+        else {
             continue;
         };
+        // A declared operation has a record, and so does every operation a member can be here.
+        // The ones with none are the bootstrap's builtins at namespace level (`anthill.kernel.and`,
+        // …), whose owner is no sort with a requirement and no spec, so the two tests above pass
+        // them by. MEASURED 2026-12-24 over the standard library as loaded: sixteen operations
+        // have no record, every one owned by a namespace, with no dictionary entry and owing no
+        // instance.
         let (Some(spec_info), Some(member_info)) = (
             crate::kb::op_info::lookup_operation_info(kb, spec_op),
             crate::kb::op_info::lookup_operation_info(kb, member),
         ) else {
-            debug_assert!(
-                false,
-                "a provision of `{spec_qn}` binds `{op}` to `{}`, and one of the two has no \
-                 operation record",
+            panic!(
+                "a provision of `{spec_qn}` binds its operation `{op}` to the operation `{}`, and \
+                 one of the two has no operation record: a declared operation has one, and so does \
+                 every operation a sort with a requirement or a spec owns (WI-20261221-0H36M)",
                 kb.qualified_name_of(member),
             );
-            continue;
         };
         let owner_params: Vec<Symbol> = kb.type_param_syms_of(owner).to_vec();
         let mut at_member: Vec<(Symbol, Value)> = Vec::new();

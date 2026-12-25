@@ -750,13 +750,23 @@ pub(super) fn bind_and_label_pattern(
                 Some(closed) => closed.clone(),
                 None => closed_where_named(kb, ty, Some(*name), bound, pattern.span, pattern.owner),
             };
-            env.bind_var(*name, ty);
             // A binder over a stable path is an alias of it, so a projection off the binder
             // is the one off the path (`case hold(s)` over `h` makes `s.E` `h.s.E`); over
-            // anything else it is its own receiver.
+            // anything else it is its own receiver. A reading through it is a reading of the
+            // path at the binder's type, which a `let` that writes its variable's type makes
+            // another than the path's own (`let t: Hold3 = k` over `k: hold3`): the body's
+            // record is told, so it reads the one value at both (WI-20261221-0H36M).
             match scrutinee_path {
-                Some(path) => env.bind_receiver_alias(*name, path.to_vec()),
-                None => env.clear_receiver_alias(*name),
+                Some(path) => {
+                    let canonical = env.canonicalize_receiver_path(path.to_vec());
+                    env.path_openings().aliased_at(canonical, &ty);
+                    env.bind_var(*name, ty);
+                    env.bind_receiver_alias(*name, path.to_vec());
+                }
+                None => {
+                    env.bind_var(*name, ty);
+                    env.clear_receiver_alias(*name);
+                }
             }
             // Proposal 050.1: what the binder holds — the field path it reads, or the
             // regions of the value taken apart — so a write through it is charged where
@@ -1796,7 +1806,7 @@ pub(super) fn read_list_in_order(
             let mut reading = env.clone();
             for sibling in written {
                 let ty = done.get(&sibling.name).map_or(&sibling.ty, |closed| &closed.ty);
-                reading.bind_var(sibling.name, ty.clone());
+                reading.bind_var_for_a_reading(sibling.name, ty.clone());
                 reading.clear_receiver_alias(sibling.name);
             }
             let ctx = TypeErrorContext::BinderAnnotation { binder: w.name };
@@ -1875,11 +1885,11 @@ fn read_minted_siblings_as_written(
             .get(&r.head)
             .expect("a sibling whose closing minted a rigid has been read");
         let env = as_written.get_or_insert_with(|| reading.clone());
-        env.bind_var(r.head, sibling.read.clone());
+        env.bind_var_for_a_reading(r.head, sibling.read.clone());
         let projection = build_projection_from_segs(kb, &[r.head], r.member, r.at);
         let read = read_written_annotation(kb, env, &projection, ctx, w.annotation);
         // Only this member's reading sees the sibling as written.
-        env.bind_var(r.head, sibling.ty.clone());
+        env.bind_var_for_a_reading(r.head, sibling.ty.clone());
         off_written.insert((r.head, r.member), read?);
     }
     Ok(off_written)

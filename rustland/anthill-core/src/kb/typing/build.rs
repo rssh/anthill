@@ -1162,10 +1162,26 @@ pub(super) fn build_type(
                 _ => BinderOf::Value,
             };
             let bound_ty = match (annotation, value_ty) {
-                (Some(ann), Some(vty)) => Some(
-                    unroll_annotation_with_inferred(kb, &ann, &vty, occ.span, occ.owner)
-                        .unwrap_or(ann),
-                ),
+                (Some(ann), Some(vty)) => {
+                    let written =
+                        unroll_annotation_with_inferred(kb, &ann, &vty, occ.span, occ.owner)
+                            .unwrap_or(ann);
+                    // WI-20261221-0H36M (user, 2026-12-24) — AN ANNOTATED `let` OF A STABLE
+                    // PATH STILL NAMES THE PATH'S VALUE (§8.1): a slot its annotation writes
+                    // `?` is what the value holds there, the path's own unknown, and not one the
+                    // name closes to an unknown of its own — so `let s: Strm[T = List[T = ?]] =
+                    // h.s` makes `s.t` `h.s.t`. Closed at the name instead, the alias is read at
+                    // a type of its own whose field holds an unknown of the name's, and
+                    // `same_list(s.t, h.s.t)` is refused (MEASURED 2026-12-24, this part backed
+                    // out; before the record read each type on its own, the debug CLI panicked).
+                    // A value that is no path is its own, and its annotation's `?` is closed at
+                    // the name as before.
+                    Some(if stable_receiver_path(kb, &value_node).is_some() {
+                        open_slots_said_by(kb, &written, &vty).unwrap_or(written)
+                    } else {
+                        written
+                    })
+                }
                 // Proposal 069 §2 — an unannotated `let` finalizes the value's inferred type:
                 // a slot a construction left free takes its sort's default here
                 // ([`fill_inferred_defaults`]).

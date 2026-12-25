@@ -1883,6 +1883,32 @@ fn clauses_at_row(kb: &KnowledgeBase, row: &DecodedProvision) -> Vec<Vec<Provisi
         .collect()
 }
 
+/// A view `carrier`'s conditions of `spec` are filed at that none of `rows`' rows of the pair
+/// carries — the broken invariant [`forwarded_rows_to_derive`] refuses — or `None`.
+fn condition_at_no_row(
+    kb: &KnowledgeBase,
+    rows: &[DecodedProvision],
+    carrier: Symbol,
+    spec: Symbol,
+) -> Option<Value> {
+    condition_rids_by_carrier(kb, carrier)
+        .into_iter()
+        .find_map(|rid| {
+            let (owner, base, _) = decoded_condition_row(kb, rid)?;
+            if kb.canonical_sort_sym(owner) != carrier || kb.canonical_sort_sym(base) != spec {
+                return None;
+            }
+            let provided =
+                crate::kb::op_info::head_field_value(kb, kb.rule_head_value(rid), "provided")?;
+            let at_a_row = rows.iter().any(|r| {
+                r.carrier == carrier
+                    && r.base == spec
+                    && crate::kb::term_view::views_structurally_equal(kb, &provided, &r.spec_view)
+            });
+            (!at_a_row).then_some(provided)
+        })
+}
+
 /// The (carrier, provided-spec) pairs whose provision carries a `:- goals` tail, from ONE
 /// sweep of the condition facts. A conditional forwarder forwards nothing, and a conditional
 /// carrier row forwards under its own clauses — see [`derive_forwarded_provisions`].
@@ -2436,20 +2462,41 @@ pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> ForwardedRows {
                 continue;
             }
             let clauses = clauses_at_row(kb, r);
-            // A conditioned provider's row with no clause at its view holds outright only where
-            // the provider wrote an unconditioned clause (another application of the spec).
-            // Without one, the row's conditions were filed under a view this did not match, and
-            // forwarding it would claim the floor unconditionally: not derived, and loud in a
-            // build with debug assertions.
-            if clauses.is_empty() && !kb.provides_unconditioned_clause(r.carrier, r.base) {
-                debug_assert!(
-                    false,
-                    "WI-20261121-TV0PA: `{}`'s provision of `{}` is conditioned and no clause \
-                     is filed at its view",
-                    kb.qualified_name_of(r.carrier),
-                    kb.qualified_name_of(r.base),
-                );
-                continue;
+            // A row with no clause at its view holds outright, though another row of the
+            // provider's provision of the spec is conditioned: an application it wrote
+            // unconditioned, or one derived from such a row (`W provides Hash[T = C]` beside `W
+            // provides Eq[T = Box[T = A]] :- …` gives `W` an `Eq[T = C]` no clause conditions,
+            // and that forwards to `PartialEq[T = C]`). Every writer files a row's conditions at
+            // the view the row carries — the loader both from one value, a forwarded row's at the
+            // view its assert returned ([`assert_forwarded_conditions`]) — so a condition at a
+            // view no row has is a broken invariant, which would make some row's conditions read
+            // as none ([`condition_at_no_row`]). Asked only where a row has no clause at its view,
+            // a pair with a written unconditioned clause included, which the old stop (below)
+            // never asked: MEASURED 2026-12-24, asked at EVERY conditioned pair at each round of the
+            // derivation over anthill-core's suite (12 722 tests, opt-level 2), no load broke it.
+            //
+            // WI-20261221-0H36M: this read "conditioned" off the (provider, spec) PAIR, and took a
+            // row of a conditioned pair with no clause at its view, and no written unconditioned
+            // clause beside it — a forwarded row records none — for one whose conditions were
+            // filed elsewhere: a debug build's stop on a program that loads, and a release build
+            // did not forward the row. MEASURED 2026-12-24 on the `Hash` program above: the stop;
+            // with it off, as in a release build, `W` still had `PartialEq[T = C]`, which `Hash`'s
+            // own forwarding to `PartialEq` gives it, and lost the route through `Eq` the row is
+            // reached by, which the member a derived row supplies is read through
+            // (`call_class.rs`, `derived_provision_routes_of`). A forwarder has a composed row of
+            // its own, so a target a forwarded row reaches is reached through the forwarder as
+            // well.
+            if clauses.is_empty() {
+                if let Some(view) = condition_at_no_row(kb, &rows, r.carrier, r.base) {
+                    panic!(
+                        "`{}`'s provision of `{}` has a condition filed at `{}`, a view none of its \
+                         rows carries: every writer files a row's conditions at the row's own view \
+                         (WI-20261121-TV0PA, WI-20261221-0H36M)",
+                        kb.qualified_name_of(r.carrier),
+                        kb.qualified_name_of(r.base),
+                        type_display_name_value(kb, &view),
+                    );
+                }
             }
             clauses
         } else {

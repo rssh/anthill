@@ -542,6 +542,8 @@ mod wi_sry02_declared_closed_type_test;
 mod wi_scpw9_set_map_spec_values_test;
 #[path = "include/wi_zy2bq_map_equality_test.rs"]
 mod wi_zy2bq_map_equality_test;
+#[path = "include/wi_zy2bq_fact_bracket_on_an_occurrence_test.rs"]
+mod wi_zy2bq_fact_bracket_on_an_occurrence_test;
 #[path = "include/wi_qcj0b_set_providers_test.rs"]
 mod wi_qcj0b_set_providers_test;
 #[path = "include/wi_c77f3_sorted_set_provides_set_test.rs"]
@@ -2313,6 +2315,15 @@ mod provision_record_written_by_hand_test;
 mod wi_0h36m_malformed_default_mark_test;
 #[path = "include/wi_0h36m_annotation_read_as_written_test.rs"]
 mod wi_0h36m_annotation_read_as_written_test;
+
+#[path = "include/wi_0h36m_annotated_alias_of_a_path_test.rs"]
+mod wi_0h36m_annotated_alias_of_a_path_test;
+#[path = "include/wi_0h36m_forwarded_row_of_a_conditioned_pair_test.rs"]
+mod wi_0h36m_forwarded_row_of_a_conditioned_pair_test;
+#[path = "include/wi_0h36m_binding_key_naming_no_operation_test.rs"]
+mod wi_0h36m_binding_key_naming_no_operation_test;
+#[path = "include/wi_0h36m_unresolved_type_under_a_splice_test.rs"]
+mod wi_0h36m_unresolved_type_under_a_splice_test;
 #[path = "include/wi_qw0dk_compound_form_in_clause_test.rs"]
 mod wi_qw0dk_compound_form_in_clause_test;
 #[path = "include/wi_zbwmc_provision_narrowing_test.rs"]

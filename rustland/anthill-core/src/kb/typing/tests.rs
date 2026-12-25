@@ -8849,3 +8849,316 @@ end
         let _ = pattern_annotation_value(&mut kb, &ann);
     }
 }
+
+mod wi_0h36m_holder_read_at_two_types_tests {
+    //! WI-20261221-0H36M: the body's record of a path's openings (`PathOpenings`) read one
+    //! holder at two types. Two types the path is named at — the value's own and the one a `let`
+    //! that writes its variable's type binds it at; the program rows are
+    //! `wi_0h36m_annotated_alias_of_a_path_test`'s — are one value read twice, and admitted; two
+    //! that are not both is a re-key that gave the path another value, a broken invariant, and a
+    //! panic in every build, related types included. No program reaches that since
+    //! `wrapped_arg_params` (HQH9K's part 11), so it is driven here.
+    //!
+    //! ── WHICH ROWS FAIL WHEN THE CHECK IS BACKED OUT (measured 2026-12-24) ──────
+    //!
+    //! With the second type admitted whatever the path is named at (`slot`'s check off), the
+    //! three `should_panic` rows FAIL, none panicking; the control passes, by design. (Against
+    //! `elaborate.rs` as at HEAD this module does not compile: `PathOpenings::aliased_at` is
+    //! new.)
+    use super::super::{open_existentials, PathOpenings, Recorded, ValuePath};
+    use crate::eval::value::Value;
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::KnowledgeBase;
+    use crate::span::{SourceId, SourceSpan};
+    use std::collections::{HashMap, HashSet};
+
+    fn sort(kb: &mut KnowledgeBase, name: &str) -> Value {
+        let s = kb.try_resolve_symbol(name).expect("a stdlib sort");
+        Value::term(kb.make_sort_ref(s))
+    }
+
+    /// Read the field `f` off the holder `h`, at `holder`, kept in `openings`.
+    fn read(kb: &mut KnowledgeBase, openings: &PathOpenings, holder: &Value) {
+        let segs = [kb.intern("h"), kb.intern("f")];
+        let path = ValuePath::of(&segs).expect("a field's path");
+        let field = sort(kb, "anthill.prelude.Int64");
+        let _ = open_existentials(
+            kb,
+            HashMap::new(),
+            &field,
+            &HashSet::new(),
+            &[],
+            Some(path),
+            Some(Recorded {
+                openings,
+                path,
+                holder,
+            }),
+            SourceSpan::new(SourceId::from_raw(0), 0, 0),
+            None,
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "which are not both types the path is named at: a re-key gave a path another value"
+    )]
+    fn a_holder_read_at_an_unrelated_type_is_a_broken_invariant() {
+        let mut kb = load_stdlib(None);
+        let openings = PathOpenings::default();
+        let first = sort(&mut kb, "anthill.prelude.Int64");
+        let other = sort(&mut kb, "anthill.prelude.String");
+        read(&mut kb, &openings, &first);
+        read(&mut kb, &openings, &other);
+    }
+
+    /// … and at a type its first conforms to, where no name of the path is bound at it: a sort
+    /// beside its entity is a re-key too, unless a `let` names the path at it.
+    #[test]
+    #[should_panic(
+        expected = "which are not both types the path is named at: a re-key gave a path another value"
+    )]
+    fn a_holder_read_at_a_related_type_no_name_is_bound_at_is_a_broken_invariant() {
+        let mut kb = load_stdlib(None);
+        let openings = PathOpenings::default();
+        let entity_ty = sort(&mut kb, "anthill.prelude.Option.none");
+        let sort_ty = sort(&mut kb, "anthill.prelude.Option");
+        read(&mut kb, &openings, &entity_ty);
+        read(&mut kb, &openings, &sort_ty);
+    }
+
+    /// … and where the path is named at ONE of them only — an unannotated `let t = k` names `k`
+    /// at its own type, which admits no other (review: the first check took a named first
+    /// opening for leave to read the holder at anything).
+    #[test]
+    #[should_panic(
+        expected = "which are not both types the path is named at: a re-key gave a path another value"
+    )]
+    fn a_holder_named_at_its_own_type_only_is_read_at_no_other() {
+        let mut kb = load_stdlib(None);
+        let h = kb.intern("h");
+        let openings = PathOpenings::default();
+        let entity_ty = sort(&mut kb, "anthill.prelude.Option.none");
+        let sort_ty = sort(&mut kb, "anthill.prelude.Option");
+        openings.aliased_at(vec![h], &entity_ty);
+        read(&mut kb, &openings, &entity_ty);
+        read(&mut kb, &openings, &sort_ty);
+    }
+
+    /// THE CONTROL: the same two types, the path named at both — the value's own type and the
+    /// one a `let` writes — in either order.
+    #[test]
+    fn a_holder_read_at_two_types_the_path_is_named_at_is_admitted() {
+        let mut kb = load_stdlib(None);
+        let h = kb.intern("h");
+        let sort_ty = sort(&mut kb, "anthill.prelude.Option");
+        let entity_ty = sort(&mut kb, "anthill.prelude.Option.none");
+        for (first, second) in [(&sort_ty, &entity_ty), (&entity_ty, &sort_ty)] {
+            let openings = PathOpenings::default();
+            openings.aliased_at(vec![h], &entity_ty);
+            openings.aliased_at(vec![h], &sort_ty);
+            read(&mut kb, &openings, first);
+            read(&mut kb, &openings, second);
+        }
+    }
+}
+
+/// WI-20261221-0H36M, the second part — the invariant `forwarded_rows_to_derive` refuses
+/// where a row of a conditioned provision has no clause at its view: no condition of the
+/// provision is filed at a view none of its rows carries. Every writer files a row's conditions
+/// at the row's own view, so only a KB made by hand breaks it: here a condition of `W`'s `Eq` is
+/// filed at `V`'s view, `Eq[T = D]`, which no row of `W` carries. The row it would
+/// misread is `W`'s `Eq[T = C]`, derived from `Hash[T = C]` beside the conditioned `Eq[T =
+/// Box[T = Int64]]` (the program rows, `wi_0h36m_forwarded_row_of_a_conditioned_pair_test`).
+///
+/// Backed out (MEASURED 2026-12-24): with `provides_index.rs` as at HEAD both rows FAIL at the
+/// stop the pair-level reading made, the KB as loaded included; with that stop taken out, as in a
+/// release build, both FAIL — no panic, and `W`'s `PartialEq[T = C]` reached through `Hash`
+/// alone; with the invariant not checked, the `should_panic` row FAILS and the other passes.
+mod wi_0h36m_condition_at_no_row_tests {
+    use super::super::provides_index::{
+        condition_rids_by_carrier, decoded_condition_row, forwarded_rows_to_derive, provides_rows,
+        ConditionFactWriter,
+    };
+    use super::super::type_display_name_value;
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::KnowledgeBase;
+
+    const PROGRAM: &str = "namespace wi_0h36m_norow
+  import anthill.prelude.{Int64, Bool, Eq, Hash}
+  sort C
+    entity c(v: Int64)
+  end
+  sort Box
+    sort T = ?
+    entity box(v: T)
+  end
+  sort W
+    provides Eq[T = Box[T = Int64], eq = W.eb] :- Eq[T = Int64]
+    operation eb(x: Box[T = Int64], y: Box[T = Int64]) -> Bool = true
+    provides Hash[T = C, hash = W.hc, eq = W.ec]
+    operation hc(x: C) -> Int64 = 1
+    operation ec(x: C, y: C) -> Bool = true
+  end
+  sort D
+    entity d(v: Bool)
+  end
+  sort V
+    provides Eq[T = D, eq = V.ev]
+    operation ev(x: D, y: D) -> Bool = true
+  end
+end
+";
+
+    /// The KB, `W`'s condition of `Eq` filed again at `V`'s view of `Eq` when `orphan`.
+    fn kb(orphan: bool) -> KnowledgeBase {
+        let mut kb = load_stdlib(Some(PROGRAM));
+        let w = kb.resolve_symbol("wi_0h36m_norow.W");
+        let v = kb.resolve_symbol("wi_0h36m_norow.V");
+        let eq = kb.canonical_sort_sym(kb.resolve_symbol("anthill.prelude.Eq"));
+        let condition = condition_rids_by_carrier(&kb, w)
+            .into_iter()
+            .filter_map(|rid| decoded_condition_row(&kb, rid))
+            .find(|(_, base, _)| kb.canonical_sort_sym(*base) == eq)
+            .map(|(_, _, condition)| condition)
+            .expect("`W`'s `Eq` is conditioned");
+        if orphan {
+            let view = provides_rows(&kb)
+                .find(|r| {
+                    kb.canonical_sort_sym(r.provider) == kb.canonical_sort_sym(v)
+                        && kb.canonical_sort_sym(r.spec_base) == eq
+                })
+                .map(|r| r.spec_view)
+                .expect("`V` provides `Eq`");
+            ConditionFactWriter::resolve(&mut kb).assert_derived(&mut kb, w, view, &condition, 99);
+        }
+        kb
+    }
+
+    #[test]
+    #[should_panic(expected = "a view none of its rows carries")]
+    fn a_condition_at_a_view_no_row_carries_is_a_broken_invariant() {
+        forwarded_rows_to_derive(&kb(true));
+    }
+
+    /// The KB as loaded: `W`'s `Eq[T = C]` has no clause at its view and no condition is filed
+    /// anywhere but at `Eq[T = Box[T = Int64]]`, so the row is forwarded — and `W`'s
+    /// `PartialEq[T = C]`, which `Hash`'s own forwarding to `PartialEq` gives it as well, is
+    /// recorded as reached through `Eq` too, beside `Hash`. Nothing is left to derive.
+    #[test]
+    fn the_kb_as_loaded_forwards_the_row_and_derives_without_a_stop() {
+        let kb = kb(false);
+        let w = kb.canonical_sort_sym(kb.resolve_symbol("wi_0h36m_norow.W"));
+        let partial_eq = kb.canonical_sort_sym(kb.resolve_symbol("anthill.prelude.PartialEq"));
+        let at_c: Vec<(String, Vec<String>)> = provides_rows(&kb)
+            .filter(|r| {
+                kb.canonical_sort_sym(r.provider) == w
+                    && kb.canonical_sort_sym(r.spec_base) == partial_eq
+            })
+            .map(|r| {
+                let routes = kb.derived_provision_routes_of(r.rid);
+                let routes = routes
+                    .iter()
+                    .map(|s| kb.qualified_name_of(*s).to_string())
+                    .collect();
+                (type_display_name_value(&kb, &r.spec_view), routes)
+            })
+            .filter(|(view, _)| view.contains("[T = C,"))
+            .collect();
+        assert!(
+            matches!(at_c.as_slice(), [(_, routes)]
+                if routes.iter().any(|r| r == "anthill.prelude.Eq")
+                    && routes.iter().any(|r| r == "anthill.prelude.Hash")),
+            "`W`'s one `PartialEq[T = C]`, reached through `Hash` and `Eq`: {at_c:?}"
+        );
+        assert!(forwarded_rows_to_derive(&kb).pending.is_empty());
+    }
+}
+
+/// WI-20261221-0H36M, second part — a type σ splices an occurrence-carried binding into, under
+/// a type occurrence, is placed as a child of it, or the walk panics in every build
+/// (`result.rs` `rewrite_occ_deep`): its child form is the builders' (`entity_type_on_builders`),
+/// and a spliced type none of them takes is a typer bug. It was a debug assertion, and a release
+/// build kept the term walk's answer, the binding dropped. No program is known to reach it now:
+/// the one found to, a type naming an unresolved name, is rebuilt as written
+/// (`sort_application_value`; `wi_0h36m_unresolved_type_under_a_splice_test`). So the broken
+/// state is built by hand here: `empty_row`, the closed empty row, applied to a binding — a form
+/// no builder takes.
+///
+/// Back-out (MEASURED 2026-12-25): with the check off, as a release build was at HEAD, the
+/// `should_panic` row fails — the walk answers, the term walk's `empty_row[T = ?a]` kept; as at
+/// HEAD it fails too, at the old assertion's message. THE CONTROL, a sort's application, is
+/// spliced either way.
+mod wi_0h36m_spliced_type_child_tests {
+    use super::super::result::walk_type_deep_value_g;
+    use super::super::type_display_name_value;
+    use crate::eval::value::Value;
+    use crate::kb::effect_ctor::EffectCtor;
+    use crate::kb::node_occurrence::{empty_span, NodeOccurrence, TypeChild, TypeNode};
+    use crate::kb::subst::Substitution;
+    use crate::kb::term::{Term, Var};
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::KnowledgeBase;
+    use smallvec::smallvec;
+
+    /// `Option[T = <head>[T = ?a]]` on the occurrence carrier, its child interned, and σ binding
+    /// `?a` to the type occurrence `Option[T = Int64]`; the walk's answer, rendered.
+    fn walk_with_head(kb: &mut KnowledgeBase, head: &str) -> String {
+        let option = kb
+            .try_resolve_symbol("anthill.prelude.Option")
+            .expect("Option");
+        let int64 = kb
+            .try_resolve_symbol("anthill.prelude.Int64")
+            .expect("Int64");
+        let head = kb.try_resolve_symbol(head).expect("the head");
+        let t = kb.symbols.intern("T");
+        let a_name = kb.symbols.intern("a");
+        let a = kb.fresh_var(a_name);
+        let a_term = kb.alloc(Term::Var(Var::Global(a)));
+        let inner = kb.alloc(Term::Fn {
+            functor: head,
+            pos_args: smallvec![],
+            named_args: smallvec![(t, a_term)],
+        });
+        let option_ref = kb.make_sort_ref(option);
+        let int64_ref = kb.make_sort_ref(int64);
+        let outer = NodeOccurrence::new_type(
+            TypeNode::Parameterized {
+                base: TypeChild::Interned(option_ref),
+                bindings: vec![(t, TypeChild::Interned(inner))],
+            },
+            empty_span(),
+            None,
+        );
+        let bound = NodeOccurrence::new_type(
+            TypeNode::Parameterized {
+                base: TypeChild::Interned(option_ref),
+                bindings: vec![(t, TypeChild::Interned(int64_ref))],
+            },
+            empty_span(),
+            None,
+        );
+        let mut subst = Substitution::new();
+        subst.bind_value(kb, a, Value::Node(bound));
+        let walked = walk_type_deep_value_g(kb, &subst, &Value::Node(outer), true);
+        type_display_name_value(kb, &walked)
+    }
+
+    #[test]
+    #[should_panic(expected = "the spliced type has no occurrence child")]
+    fn a_spliced_type_no_builder_takes_is_a_broken_invariant() {
+        let mut kb = load_stdlib(None);
+        walk_with_head(&mut kb, EffectCtor::EmptyRow.qualified_name());
+    }
+
+    /// CONTROL — a sort's application takes the binding: passes either way.
+    #[test]
+    fn a_spliced_sort_application_is_placed() {
+        let mut kb = load_stdlib(None);
+        let got = walk_with_head(&mut kb, "anthill.prelude.Option");
+        assert!(
+            got.contains("Option[T = Option[T = Option[T = Int64]]]"),
+            "{got}"
+        );
+    }
+}

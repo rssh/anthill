@@ -119,6 +119,12 @@
 //! value. With part 11 backed out it fires (above); with every part present no program of the
 //! suites reaches it (the full workspace).
 //!
+//! SINCE WI-20261221-0H36M (2026-12-24) it is a panic in every build, and a holder is read at a
+//! second type only where a name of the path is bound at it — a `let` that writes its variable's
+//! type (`wi_0h36m_annotated_alias_of_a_path_test`). By that rule (not measured again here) both
+//! back-outs above still fire it: part 11's pair, `Option[T = Hold3]` and `Hold3`, and part 19's,
+//! `cat` and `Animal`, no name of the path being bound at either.
+//!
 //! CONTROLS, passing under every part by design: [`a_nested_slot_stays_apart_where_the_value_does`],
 //! [`a_holders_shared_variable_is_its_own`], [`two_calls_read_two_unknowns`] and
 //! [`a_field_path_projection_agrees_with_itself`] — the same verdict before the ticket and after,
