@@ -23,14 +23,20 @@ its provisions (`KnowledgeBase::sort_domains`), to find the clauses of its `fill
 For a session that has none of the conversation. The user, 2026-12-25: "can we prepare to session
 shutdowm?"
 
+*(The same day, after the restart; the user: "restored, can continue". The machine was restarted
+at 18:21. The tree was clean at 6ed351865 and the kept patch applied. The scratch folder under
+`/tmp` was empty. The work on the two fixes was started again in the background, from the patch,
+in a new worktree: its tests, the back-outs, the load recipes, the families and the gate. The
+question of 16.1 was asked again.)*
+
 **Where the ticket `WI-20261127-V69PS` stands.**
 
 | what | state |
 |---|---|
 | stage S4, steps 2, 3, 5 and 6 | built, committed and pushed (c17f30fe6; sections 7, 8, 11, 13) |
 | the cache of provider layouts | built, committed and pushed (f03836356; section 14) |
-| the two fixes of step 6d that are typing at load (section 15) | IN PROGRESS, and not on `main`. Both are written and build, and 40 programs are measured before and after. NO TEST IS WRITTEN, and no test suite, load recipe, family run, review or gate was run. The work is kept as a patch against 3e52a097f with its own RESUME: `docs/measurements/077-s4/step6d-typing/wip-step6d.patch`, `RESUME.md`, `answers-after.txt`. With the patch two programs that loaded, and could give no answer, are refused at load, as a column written at the reduced type refuses them today; they and the cases left as they are (section 6 of that RESUME) are for the user |
-| stage S5, the text (section 16) | started: eleven pieces are listed; piece 1 is written and ASKED, with no answer yet; pieces 2 to 11 are not written |
+| the two fixes of step 6d that are typing at load (section 15) | BUILT, reviewed, gated and committed the same day, after the restart (15.1). Five cases that they do not decide are for the user, and not asked yet (15.2) |
+| stage S5, the text (section 16) | started: eleven pieces are listed. Pieces 1 and 2 are approved and applied to `docs/kernel-language.md`. Piece 3 is ASKED, in a second wording, with no answer yet. Pieces 4 to 11 are not written |
 
 **What the user has said about the open work** (word for word, 2026-12-25).
 
@@ -45,10 +51,15 @@ shutdowm?"
 **Asked, and not answered.**
 
 1. Section 16.1: "Shall the four places of kernel-language §5.3 read as the new text?" (piece 1 of
-   stage S5). Nothing is applied to `docs/kernel-language.md`.
+   stage S5). *Answered after the restart: "yes"; applied.*
 2. Question 14, at its end: whether a typed rule over a type that provides `Additive` (`rule
    sum[A](?a: A, ?b: A, ?c: A) :- Additive[A], …`, which works today) is the case that the user
    means by "we need sort by Additive be used in typed rules".
+3. Section 16.3, piece 3 of stage S5, in its second wording: "Are these seven sentences clear
+   now?" (asked 2026-12-25, after the restart).
+
+**Not asked yet.** The five cases that the two fixes of step 6d do not decide (15.2), one at a
+time.
 
 **Open, for the proposal that WI-20261225-C0GK0 starts with, and not to be decided by a build.**
 Whether a sort like `Additive` has a `SortDomain`. Proposal 077, open question 9, decided
@@ -59,7 +70,7 @@ have SortDomain ?" The three texts are under question 14, "A sort like `Additive
 
 **What comes next, in order** (told to the user 2026-12-25).
 
-1. Finish the two fixes; commit and push.
+1. Finish the two fixes; commit and push. *(Done after the restart: 15.1.)*
 2. Stage S5, piece by piece: each piece is shown as now (word for word), new, why, and is applied
    only after the user's answer. Short sentences, one idea in each.
 3. Then this ticket is done. Before that, the findings that are measured and not decided (11.5
@@ -77,8 +88,8 @@ The notes of 2026-12-21 and 2026-12-23 on the ticket WI-20261127-V69PS. `CLAUDE.
 
 | what | where |
 |---|---|
-| the patch of the two fixes and how to continue | `docs/measurements/077-s4/step6d-typing/` (`wip-step6d.patch`, `RESUME.md`; the programs, `run.sh`, `answers-before.txt`) |
-| the tree in which the patch was made | the git worktree `.claude/worktrees/agent-ad9ce2a04e41c81b9`, branch `worktree-agent-ad9ce2a04e41c81b9`, if it is still there. The patch is the kept copy; the worktree may be removed |
+| the record of the two fixes | `docs/measurements/077-s4/step6d-typing/`: `RESUME.md` (the state at the shutdown, with a note of what was finished after it), the programs, `run.sh`, `answers-before.txt`, `answers-after.txt`, `backouts.py`, `backouts.txt`. The patch that was kept at the shutdown is removed: the change is committed |
+| the two trees in which the fixes were made | the git worktrees `.claude/worktrees/agent-ad9ce2a04e41c81b9` (5.8 GB) and `.claude/worktrees/agent-a2f94008cb1476b03` (29 GB), if they are still there. Nothing in them is needed; both may be removed |
 | the programs that the new text of the spec cites | `docs/measurements/077-s4/s5-text/` |
 | the programs of questions 12, 13 and 14 | `docs/measurements/077-s4/effect-goal/`, `bare-field/` |
 | the release build used for "the build of today" in questions 13 and 14 and in section 16 | `rustland/target/077-s4-cache/anthill-cache`: the code of f03836356. It is OLDER than `main`, which has two commits of 2026-12-25 from the remote (98651b626, cc57dc977). Build a new one before a new measurement |
@@ -88,8 +99,9 @@ The notes of 2026-12-21 and 2026-12-23 on the ticket WI-20261127-V69PS. `CLAUDE.
 1. `git status --short` and `git log -3`. `git status --short -- rustland stdlib` must print
    nothing before the patch is applied: no product code is changed on `main`, and no temporary
    switch is in it.
-2. Read `docs/measurements/077-s4/step6d-typing/RESUME.md`, and continue the fixes from it.
-3. Ask the user the question of 16.1 again, with its text, and go on with the pieces of stage S5.
+2. *(Done after the restart: the fixes are finished and committed, and 16.1 is answered.)* Go on
+   with the pieces of stage S5, from the question of 16.3, and ask the cases of 15.2 one at a
+   time.
 
 ## 1. The result in short
 
@@ -3937,6 +3949,145 @@ written types of a rule head (`load::expand_rule_head_bound_type_params`,
 written, and it does so inside `F = Option` too. The typer reduces a type constructor at the
 result of a call (`typing::reduce_type_ctor`), and not at a written column.
 
+### 15.1 As built (2026-12-25)
+
+Built in a second worktree by a background session of the same day, from the patch kept at the
+shutdown; put on `main`, reviewed and repaired there. The record of the build is
+`docs/measurements/077-s4/step6d-typing/RESUME.md` (what was decided and ruled out, and 27 more
+programs with what two builds print).
+
+**What is built.**
+
+| fix | what a program sees | where |
+|---|---|---|
+| 1 | A rule head's column, and a query's typed variable, written with a type constructor (`Concat`, `Without`, and the others of that family) is read as the type it reduces to. It holds also where the constructor is written inside another type (`List[Concat[…]]`), through an alias, and for constructors nested in each other | `typing::written_bound_reduced` (`kb/typing/type_ctor.rs`), called by the sweep over the rule heads (`load::expand_rule_head_bound_type_params`) and for a query's typed variable (`typing::typed_query_variable_goals`) |
+| 2 | A constructor written bare at a higher-kinded parameter stays bare: `HK[F = Option]` is a whole type. It holds by name and by position, beside a second parameter, inside another type, and for a query's typed variable | `load::constructor_written_bare_at`, read by `load::expand_unwritten_type_params_named` |
+
+**What moved**, of the 13 programs of the folder (`answers-before.txt`, `answers-after.txt`):
+
+| program | before | with the fixes |
+|---|---|---|
+| `column-at-a-type-constructor` | refused at load: "expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)" | loads; `viaC` answers 1 |
+| `column-at-a-type-constructor-value-not-known-at-load` | `viaC`: no answer | `viaC` answers 1 |
+| `column-at-a-type-constructor-without` | `viaW`: no answer | `viaW` answers 1 |
+| `column-at-a-type-constructor-generates` | `colC(?r)`: one answer, `?r` has no value, not decided | the four values, as `colT(?r)` |
+| `column-at-a-type-constructor-nested` | `viaL`: no answer | `viaL` answers 1 |
+| `query-variable-at-a-type-constructor` | the query written with `Concat`: no answer | `?r = (x: 1, y: 2), ?n = 1` |
+| `column-at-a-higher-kinded-parameter` | refused at load: "left open at this goal: it is `HK[F = Option[T = ?T]]`" | loads; `viaO` answers 1 |
+
+The other six do not move. One more place moves with fix 2, found while it was finished: a
+query's typed variable at a higher-kinded parameter, `ho(?n, ?x: HK[F = Option])`, was refused
+("leaves a type parameter unwritten") and now answers `otag(n: 1)` (section 6a of the RESUME).
+
+**The review** (`/code-review high`, on `main`, 2026-12-25): one finding, repaired. The passes of
+the reduction stopped where a pass left the kinds of constructor that it found, though the pass
+had reduced something. Over `Without[T = Concat[A = Without[T = (a: Int64, b: Int64), Drop = (b:
+Int64)], B = (c: Int64)], Drop = (c: Int64)]` the first pass reduces the inner `Without` alone, so
+the column kept a constructor and took no value (measured with the build before the repair:
+`three-constructors-in-turn.anthill` in the folder, `via` has no solutions and the control
+answers 1). A later load would then have reduced the stored type further, after the goals of the
+rule were made, which the load refuses. Now the last pass is the one that reduces nothing. The
+same stop is in the code that reduces a call's result type (`kb/typing/apply.rs`), where it is a
+stated approximation; it is not changed.
+
+**The tests**: `rustland/anthill-core/tests/include/wi_v69ps_s4_step6d_typing_test.rs`, 19 rows,
+each saying which back-out fails it.
+
+**The back-outs**, measured on the final code over 1155 tests, the 19 rows and 1136 others
+(`backouts.py` and what it printed, `backouts.txt`, in the folder). Each is a temporary change of
+one file; the source is put back after each, and its hashes are compared.
+
+| back-out | what it changes | rows that fail |
+|---|---|---|
+| control | nothing | 0 of 1155 |
+| [S] | the sweep over the rule heads keeps every type as it is written | 9 |
+| [Q] | a query's typed variable keeps its type as it is written | 1 |
+| [H] | a constructor written bare at a higher-kinded parameter is expanded, as before | 7 |
+| [P] | the passes of the reduction stop where a pass leaves the kinds of constructor that it found, as before the review | 1 |
+
+Each fails the rows named for it and no other test of the selection. Two rows pass under every
+back-out, by design: the control at the reduced type, and an application written at a
+higher-kinded parameter.
+
+**The checks on the tree that is committed** (2026-12-25, on `main`):
+
+| check | result |
+|---|---|
+| the selection under the two other load recipes (`ANTHILL_TEST_FRESH_LOAD=1`, `ANTHILL_TEST_TWO_STEP_LOAD=1`) | 1155 passed, 0 failed under each |
+| `scripts/families.sh` | ok: seven families, 8 465 programs, no verdict moved |
+| every include file registered once | yes |
+| the gate, `scripts/test.sh` | 13 918 passed, 0 failed, 26 ignored; 36 result lines; the recipe observed is the shared base |
+
+Before the review's repair, the background session's gate on 6ed351865 with its patch: 13 917
+passed, 0 failed, 26 ignored (18 rows then).
+
+**Not done, and not measured.** The limit of 16 passes of the reduction is a load error, and no
+test reaches it: no program is known that does. No time was measured: the sweep now reads each
+typed rule head once more at each load. scaland is not touched.
+
+### 15.2 Left for the user: what the two fixes do not decide
+
+Each case has its program, with what the build before the fixes and the build with them print, in
+the appendix of `docs/measurements/077-s4/step6d-typing/RESUME.md`. No test row holds any of
+them. Not asked yet; they are asked one at a time.
+
+**Case 1: a constructor written at a field or at an operation's parameter, given to such a
+column.** Two programs load today and are refused with the fixes. In both, a type written with
+`Concat` at a place that the fixes do not reach meets a column written with the same `Concat`.
+Before the fixes both sides were the same type as written; the load was clean, and no value
+could reach the column, so the rule answered nothing. With the fixes the column is the reduced
+type and the other side is not.
+
+```anthill
+namespace cfc
+  import anthill.prelude.{Int64, Concat}
+
+  sort Holder
+    entity holder(r: Concat[A = (x: Int64), B = (y: Int64)])
+  end
+
+  rule colC(?r: Concat[A = (x: Int64), B = (y: Int64)]) :- true
+
+  fact held(1, holder((x: 1, y: 2)))
+  rule viaH(?n) :- held(?n, holder(?r)), colC(?r)
+end
+```
+
+| | the load | `viaH(?n)` |
+|---|---|---|
+| before the fixes | loads | no solutions |
+| with the fixes | refuses `colC(?r)`: "type mismatch in colC._1 (rule-column): expected (x: Int64, y: Int64), got Concat[A = (x: Int64), B = (y: Int64)]" | |
+
+The second program gives an operation's parameter `r: Concat[A = (x: Int64), B = (y: Int64)]` to
+the column (`c-op-param-to-column`): it loaded, and is refused with "argument binding column `r`
+has an incompatible type". A column written at the reduced type, `(x: Int64, y: Int64)`, refuses
+both programs on the build before the fixes too, with the same messages.
+
+What is behind both: a field's type and an operation's parameter's type written with a
+constructor are not reduced. A field takes a value of the reduced type, and a pattern reads the
+field's type as it is written; an operation's parameter refuses a value of the reduced type
+(`field-at-a-type-constructor`, `operation-parameter-at-a-type-constructor` in the folder).
+
+**Case 2: a type that the reducer refuses.** `Concat[A = (x: Int64), B = (x: Int64)]` (one field
+name on both sides), `Concat[A = Int64, B = (y: Int64)]` (an operand that is no record type),
+`Concat[A = (x: Int64)]` (an operand not written), `(p: Concat[…])` (a constructor inside a
+tuple's field). At a rule head's column each loads and answers nothing, before the fixes and with
+them. At a call's result type the same types are refused at load.
+
+**Case 3: a constructor over a type parameter of the rule**, `rule colG[A](?r: Concat[A = A, B =
+(y: Int64)])`: it loads and answers nothing, before and with the fixes.
+
+**Case 4: a typed variable of a constraint written with a constructor** is refused at load,
+before and with the fixes: "expected Concat[…], got (x: Int64, y: Int64)". The same constraint
+written at the reduced type loads.
+
+**Case 5: a `SortDomain` goal written at a constructor**, `SortDomain[Concat[A = (x: Int64), B =
+(y: Int64)]].check(?x)`, is refused at load, before and with the fixes: "`anthill.prelude.Concat`
+has no domain" (`docs/measurements/077-s4/bare-field/no-domain-a-type-constructor.anthill`,
+measured again 2026-12-25 with the build that has the fixes). So a column written with the
+constructor is the reduced type, and a goal written with it is not.
+
+
 ## 16. Stage S5, the text: each piece, shown before it is applied
 
 Started 2026-12-25, while the two fixes of section 15 are being built. Nothing of this section is
@@ -3953,9 +4104,9 @@ question 3.
 
 | piece | where | what stage S4 made untrue | state |
 |---|---|---|---|
-| 1 | kernel-language §5.3, four places | the five primitive types write their domains in the library | shown 2026-12-25 (16.1) |
-| 2 | kernel-language §5.3: how the compiler makes a sort's `fill` and `check` | one `fill` rule for each constructor, as a program would write it, and `check` copied from it | not written yet |
-| 3 | kernel-language §5.4: the sentence that question 9 corrects | a `SortDomain` goal at a type with a type parameter of the sort inside | not written yet |
+| 1 | kernel-language §5.3, four places | the five primitive types write their domains in the library | approved and applied 2026-12-25 (16.1) |
+| 2 | kernel-language §5.3: how the compiler makes a sort's `fill` | one `fill` rule for each constructor, as a program would write it. The listing of `check` is not changed: what it says holds | approved and applied 2026-12-25 (16.2) |
+| 3 | kernel-language §5.4: the sentence that question 9 corrects | a `SortDomain` goal at a type with a type parameter of the sort inside | shown 2026-12-25 (16.3) |
 | 4 | kernel-language §8.7, the `where` block | a `SortDomain` block whose rule calls a typed rule of its sort needs the condition | not written yet |
 | 5 | kernel-language §8.3, the order in which clauses are tried | it holds of the `fill` of any sort, one that a program writes too | not written yet |
 | 6 | kernel-language §5.3: what counts for the size of a value | a rule of a `fill` whose head is a constructor with fields | not written yet |
@@ -4056,3 +4207,158 @@ of 060.
 once, conditional, over `rule isI(?x) :- is_int64(?x)`.
 
 **The question.** Shall the four places of kernel-language §5.3 read as the new text?
+
+**Answered 2026-12-25.** The user: "yes" (to the question above, asked again after the restart
+with the old and the new text in the message). Applied the same day: the four places of
+`docs/kernel-language.md` read as the new text.
+
+### 16.2 Piece 2: what the compiler adds for a sort is a block that a program could write
+
+**Now**, kernel-language §5.3, word for word:
+
+> The derived relation is the constructor list read EXISTENTIALLY — ONE CLAUSE PER
+> CONSTRUCTOR, the constructor in the clause's head and each field's own domain filled
+> in its body — where the induction principle reads the same list universally. It is
+> the sort's `SortDomain` provision (proposal 060 §2.3, 067):
+>
+> ```
+> Letter provides SortDomain[T = Letter]                            -- derived
+>   rule fill(a)
+>   rule fill(b)
+>   rule fill(c)
+> List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]    -- derived
+>   rule fill(nil)
+>   rule fill(cons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T].fill(?h)
+> ```
+
+**New:**
+
+> **The compiler adds the domain of a sort that writes none** (proposal 077 §1).
+> It adds a block that a program could write in the sort's declaration.
+> The block has one `fill` rule for each constructor.
+> The rule head is the constructor.
+> The body has one goal for each field: `SortDomain[F].fill(?v)`, where `F` is the field's type.
+> If a field's type names a type parameter `E` of the sort, the provision has the condition `SortDomain[E]`.
+> For `Letter` and `List` the compiler adds:
+>
+> ```
+> provides SortDomain[Letter] where
+>   rule fill(a) :- true
+>   rule fill(b) :- true
+>   rule fill(c) :- true
+> end
+>
+> provides SortDomain[List[T]] :- SortDomain[T] where
+>   rule fill(nil) :- true
+>   rule fill(cons(?h, ?t)) :- SortDomain[List[T]].fill(?t), SortDomain[T].fill(?h)
+> end
+> ```
+>
+> A program that writes such a block in its own sort gets the same values, in the same order.
+
+**Why.** Stage S4, step 5 (questions 8 and 9): for a sort that writes no `SortDomain`, the compiler
+makes what a program could write, one `fill` rule for each constructor with one goal for each
+field (11.1). The old listing is in a notation that no program writes, and it cites a section of
+proposal 060 that the rewrite removed and proposal 067, which is withdrawn. The words on the
+induction principle are left out: the paragraph before this one says that the rules and the
+induction principle come from the same constructors.
+
+**Not changed in this piece.** The listing of `check` further down (`rule check(?x) :-
+nonvar(?x), checkCase(?x)`, with its cases) keeps its notation. What it says holds on today's
+build. How a typed column uses `check` is rewritten with the build of the rewrite of 060.
+
+**Measured 2026-12-25** (`docs/measurements/077-s4/s5-text/made-and-written.anthill`,
+`answers.txt`). `Made` writes no `SortDomain`; `Written` has the same constructors and writes the
+block. A typed column at each gives the same six first values in the same order (`mleaf`,
+`mnode(l: mleaf, x: a)`, … against `wleaf`, `wnode(l: wleaf, x: a)`, …). So do `MBox[Letter]` and
+`WBox[Letter]`, a sort with a type parameter, whose block has the condition `SortDomain[E]`.
+`List[Letter]` gives `nil`, `[a]`, `[b]`, `[c]`, `[a, a]`, `[b, a]`. The `check` of each of the two
+sorts holds of its own value, waits on a part with no value, and has no answer for a value of the
+other sort.
+
+**The question.** Shall this paragraph of kernel-language §5.3, with its listing, read as the new
+text?
+
+**Answered 2026-12-25.** The user: "ok". Applied the same day.
+
+### 16.3 Piece 3: a `SortDomain` goal at a type that names a type variable
+
+**Now**, kernel-language §5.4, three sentences inside a long paragraph, word for word:
+
+> A spec's rule member is the exception (proposal 077), at a type with no variable. Its bracket names the provider whose clauses answer. `SortDomain[T = Colour].fill(?x)` answers `Colour`'s values, and `SortDomain[T = Colour].check(?x)` checks one (§5.3).
+
+**New**, in their place (one sentence a line here; in the file they follow each other in that
+paragraph):
+
+> A spec's rule member is the exception (proposal 077).
+> Its bracket names a type, and the provider of that type answers.
+> `SortDomain[Colour].fill(?x)` gives `?x` each value of `Colour`, and `SortDomain[Colour].check(?x)` tests one (§5.3).
+> The type may name a type variable that is known in the clause.
+> A type variable is known in a clause if the clause can ask for its `SortDomain`.
+> A condition of a provision makes a type parameter known in the provision's `where` block (§8.7).
+> A requirement that a rule writes makes its type variable known in that rule.
+> Under `provides SortDomain[WOuter[E]] :- SortDomain[E] where`, the goal `SortDomain[MPair[E]].fill(?i)` gives `?i` each value of `MPair[E]`.
+> A goal at a type with a type variable that is not known is refused at load.
+> The second way is not built yet: the load refuses `rule pairsOf[E](?i) :- SortDomain[E], SortDomain[MPair[E]].fill(?i)`.
+
+**Why.** Stage S4, step 5, and question 9. The rule agreed with the user, 2026-12-24 ("yes" to "Do
+we agree on this rule, so that I build step 5 with it?"): "A `SortDomain` goal may be written at
+any type whose type variables are all known." The words *known* and *not known* are the ones
+agreed the same day: a type variable is known in a clause when the clause can request its
+`SortDomain`. The old text allows such a goal only "at a type with no variable". The text proposed
+under question 9 on 2026-12-24 is replaced by this one, which uses the agreed words. The last
+sentence says what is decided and not built, as a limit of the build and not as a rule.
+
+**Measured 2026-12-25** (`docs/measurements/077-s4/s5-text/`, `answers.txt`):
+
+| program | the load | the answers |
+|---|---|---|
+| `goal-with-a-known-variable.anthill`: the block of `WOuter[E]` with the condition `SortDomain[E]` | loads | a typed column at `WOuter[Bool]` gives four values; `SortDomain[Colour].fill(?x)` gives `red`, `green`; `SortDomain[Colour].check(red)` holds |
+| `goal-with-an-unknown-variable.anthill`: the same block with the condition left out | refuses the goal: "the bracket's type holds the type parameter `E`, and such a goal is read in a provision's `where` block, through a `SortDomain` condition" | |
+| `goal-in-a-rule-with-a-written-requirement.anthill`: `rule pairsOf[E](?i) :- SortDomain[E], SortDomain[MPair[E]].fill(?i)` | refuses the goal: "the bracket's type holds `?E`, which is no type parameter, so no `SortDomain` is passed for it" | |
+| `goal-at-the-variable-in-a-rule-with-a-written-requirement.anthill`: `rule valuesOf[E](?x) :- SortDomain[E], SortDomain[E].fill(?x)` | refuses the goal | |
+
+**The question.** Shall these three sentences of kernel-language §5.4 read as the new text?
+
+**The user, 2026-12-25, on the first two sentences of that text:** "I can't understand word: A
+spec's rule member is the exception (proposal 077).    What specs ?  PAny ?   What exception,
+compared to wqaht ?  what is nornal flow ?", and "Its bracket names a type, and the provider of
+that type answers.  __ WHAT MEAN "bracket names a type" ?!!!"
+
+The two sentences lean on the sentences before them in the spec, which the question did not
+show, and they use the spec's word "bracket" for the square brackets of a goal. The answers:
+
+- *The usual case.* A sort's name with a type in square brackets, written before a relation of
+  that sort: `Wrap[Colour].el(?x)`, over `sort Wrap[T] rule el(?x: T) :- true end`. The relation
+  has its clauses in the sort, and they run with `T` as `Colour`. Measured
+  (`bracket-before-a-relation.anthill`): `viaWrap(?x)` answers `red`, `green`.
+- *What is refused* (the spec's sentence just before): the same spelling before a relation that
+  has no clause of its own. "nothing passes it on".
+- *The exception.* A rule that a spec declares, of any spec, the library's or a program's own. The
+  spec writes no clause for it. A sort that provides the spec writes the clauses, in the `where`
+  block of its provision. The goal `Pickable[Colour].pick(?x)` runs the clauses of the provision
+  of `Pickable` at `Colour`. Measured (`bracket-before-a-rule-of-a-spec.anthill`): over
+  `sort Pickable[T] rule pick(?x) end` and, in `Colour`, `provides Pickable[Colour] where rule
+  pick(red) :- true end`, `viaPick(?x)` answers `red`.
+- *"The bracket names a type"*: the type written in the square brackets. In
+  `SortDomain[Colour].fill(?x)` it is `Colour`.
+
+**New, second wording** (it replaces the "New" above; the "Now" and the "Why" stand):
+
+> A goal at a rule that a spec declares is not refused, though the spec writes no clause for it (proposal 077).
+> A spec may declare a rule and write no clause: `sort Pickable[T] rule pick(?x) end`.
+> A sort that provides the spec writes the clauses, in the `where` block of its provision (§8.7).
+> The goal writes a type in square brackets after the spec's name: `Pickable[Colour].pick(?x)`.
+> The clauses that run are those of the provision of `Pickable` at that type.
+> With `provides Pickable[Colour] where rule pick(red) :- true end` in `Colour`, the goal answers `red`.
+> `SortDomain` is such a spec: `SortDomain[Colour].fill(?x)` gives `?x` each value of `Colour`, and `SortDomain[Colour].check(?x)` tests one (§5.3).
+> In a `SortDomain` goal the type may name a type variable that is known in the clause.
+> A type variable is known in a clause if the clause can ask for its `SortDomain`.
+> A condition of a provision makes a type parameter known in the provision's `where` block (§8.7).
+> A requirement that a rule writes makes its type variable known in that rule.
+> Under `provides SortDomain[WOuter[E]] :- SortDomain[E] where`, the goal `SortDomain[MPair[E]].fill(?i)` gives `?i` each value of `MPair[E]`.
+> A `SortDomain` goal at a type with a type variable that is not known is refused at load.
+> The second way is not built yet: the load refuses `rule pairsOf[E](?i) :- SortDomain[E], SortDomain[MPair[E]].fill(?i)`.
+
+**The question, again.** Shall the three sentences of kernel-language §5.4 read as this second
+wording?

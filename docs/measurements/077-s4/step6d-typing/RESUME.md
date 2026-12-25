@@ -4,6 +4,34 @@ Work in progress, stopped 2026-12-25 when the session closed. Plan: `docs/design
 section 15. This file holds what a later session needs. It states only what was measured; what
 is reasoning and was not measured is marked "not measured".
 
+> **FINISHED LATER THE SAME DAY, 2026-12-25, by a second session.** This file is the record of
+> the state at the shutdown: its sections 1, 2, 7 and 8 describe that state, and not the present
+> one. Since then:
+>
+> - The tests are written: `rustland/anthill-core/tests/include/wi_v69ps_s4_step6d_typing_test.rs`,
+>   18 rows, each naming the back-out that fails it. One of them makes a later load over a rule
+>   whose bound an earlier load reduced: the later load is clean and changes nothing, which
+>   section 4 had as "not measured".
+> - The three back-outs are measured: `backouts.py`, and what it printed in `backouts.txt`. Each
+>   fails the rows named for it and no other test of the selection (1154 tests).
+> - The reduction's own fault ("no fixpoint in 16 passes") is no longer swallowed:
+>   `written_bound_reduced` returns `Result`, and a rule head's sweep and a query each raise it. A
+>   bound that the reducer refuses still stands as written (decision 3 of section 4).
+> - The doc comment of `expand_rule_head_bound_type_params` says that it also reduces.
+> - One more place moves with fix 2: a query's typed variable at a higher-kinded parameter
+>   (section 6a). The expansion that fix 2 changes is the one such a variable goes through.
+> - `answers-after.txt` is what the final build prints too: `run.sh` was run again and gave the
+>   same 86 lines.
+> - The cases of section 6 are as they were: not decided, and held by no test row.
+> - On `main`, the review of the same day found one fault, and it is repaired: the passes of the
+>   reduction stopped where a pass left the kinds of constructor that it found, so three
+>   constructors nested in turn (`Without[T = Concat[A = Without[…], …], …]`) kept one. Now the
+>   last pass is the one that reduces nothing. A 19th row holds it, and
+>   `three-constructors-in-turn.anthill` in this folder is the program, with what the build
+>   before the repair answered.
+> - `wip-step6d.patch` is no longer in this folder: the change is in the commit that has this
+>   note. The patch as it stood at the shutdown is in the history, at 6ed351865.
+
 ## 1. Where things are
 
 - **Base commit:** 3e52a097f (`main` when the work stopped).
@@ -172,6 +200,23 @@ a sort with a second parameter (`hk-two-params`): each was refused and loads wit
 The controls stay refused: a value of the other tag (`hk-control`, `hk-nested-control`; the
 message now names `HK[F = Option]` where it named `HK[F = Option[T = ?T]]`) and a value of some
 type (`hk-some-type`).
+
+## 6a. A query's typed variable at a higher-kinded parameter (found by the second session)
+
+Fix 2 changes `expand_unwritten_type_params_named`, which has two callers: the sweep over rule
+heads, and `typed_query_variable_goals`. So a query's typed variable moves too. Measured
+2026-12-25, over `sort HK[F[T]] end`, `OptTag requires HK[F = Option]`, `ListTag requires HK[F =
+List]`, `fact ho(1, otag(n: 1))`, `fact hs(1, otag(n: 1))` and `fact hs(2, ltag2(n: 2))`:
+
+| the query | the build of 32d7d2e03 (no fix) | with the patch |
+|---|---|---|
+| `pq.ho(?n, ?x: pq.HK[F = anthill.prelude.Option])` | refused: "the query's typed variable `?x: HK[F = Option]` leaves a type parameter unwritten: its domain is a requirement at an open type, and a query has no caller to pass it; write the type in full" | `?x = otag(n: 1), ?n = 1` |
+| `pq.hs(?n, ?x: pq.HK[F = anthill.prelude.Option])` | the same refusal | refused: "type mismatch in hs._2 (rule-column): expected HK[F = Option], got a value of some type: …" |
+| `pq.ho(?n, ?x: pq.HK[F = anthill.prelude.List])` | the same refusal, naming `HK[F = List]` | refused: "type mismatch in ho._2 (rule-column): expected OptTag, got HK[F = List]" |
+
+The first row is held by the test
+`a_querys_typed_variable_at_a_higher_kinded_parameter_keeps_its_constructor`, which fails with
+fix 2 backed out.
 
 ## 7. Not done
 

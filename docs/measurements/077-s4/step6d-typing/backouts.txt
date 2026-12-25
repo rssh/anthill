@@ -1,0 +1,28 @@
+# What backouts.py printed, 2026-12-25, on `main` with the two fixes, the repair of the review and their tests
+# (the tree that is committed with this file). It replaces the output of the same day that had 18 rows and no axis [P].
+# The selection: rustland/scripts/test.sh -p anthill-core --test wi_tests -- <the filters of backouts.py>, with ANTHILL_TEST_OPT=2.
+# 1155 tests: the 19 rows of wi_v69ps_s4_step6d_typing_test and 1136 others.
+[control] exit 0, built: True, 1155 passed, 0 failed
+[S] exit 101, built: True, 1146 passed, 9 failed
+    FAILED wi_v69ps_s4_step6d_typing_test::a_column_written_with_a_constructor_gives_the_values_of_the_reduced_type
+    FAILED wi_v69ps_s4_step6d_typing_test::a_column_written_with_a_constructor_takes_a_value_the_load_knows
+    FAILED wi_v69ps_s4_step6d_typing_test::a_column_written_with_a_constructor_tests_a_value_the_load_does_not_know
+    FAILED wi_v69ps_s4_step6d_typing_test::a_column_written_with_without_is_the_type_with_the_field_dropped
+    FAILED wi_v69ps_s4_step6d_typing_test::a_constructor_written_inside_another_type_reduces_where_it_stands
+    FAILED wi_v69ps_s4_step6d_typing_test::a_later_load_finds_the_bound_reduced_and_leaves_it
+    FAILED wi_v69ps_s4_step6d_typing_test::a_value_of_another_type_is_refused_at_load_naming_the_reduced_type
+    FAILED wi_v69ps_s4_step6d_typing_test::an_alias_in_the_bound_is_the_type_it_stands_for
+    FAILED wi_v69ps_s4_step6d_typing_test::three_constructors_nested_in_turn_reduce_to_the_end
+[Q] exit 101, built: True, 1154 passed, 1 failed
+    FAILED wi_v69ps_s4_step6d_typing_test::a_querys_typed_variable_written_with_a_constructor_is_the_reduced_type
+[H] exit 101, built: True, 1148 passed, 7 failed
+    FAILED wi_v69ps_s4_step6d_typing_test::a_column_at_a_higher_kinded_parameter_takes_a_value_whose_sort_requires_it
+    FAILED wi_v69ps_s4_step6d_typing_test::a_constructor_written_by_position_stays_bare_too
+    FAILED wi_v69ps_s4_step6d_typing_test::a_higher_kinded_parameter_inside_another_type_keeps_its_constructor
+    FAILED wi_v69ps_s4_step6d_typing_test::a_querys_typed_variable_at_a_higher_kinded_parameter_keeps_its_constructor
+    FAILED wi_v69ps_s4_step6d_typing_test::a_value_of_some_type_at_a_higher_kinded_parameter_is_refused_at_load
+    FAILED wi_v69ps_s4_step6d_typing_test::a_value_whose_sort_requires_another_constructor_is_refused_naming_the_type_written
+    FAILED wi_v69ps_s4_step6d_typing_test::beside_a_second_parameter_the_constructor_stays_bare
+[P] exit 101, built: True, 1154 passed, 1 failed
+    FAILED wi_v69ps_s4_step6d_typing_test::three_constructors_nested_in_turn_reduce_to_the_end
+the source is as it was

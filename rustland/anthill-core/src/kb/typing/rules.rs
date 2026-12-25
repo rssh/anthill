@@ -1732,6 +1732,15 @@ pub(crate) fn typed_query_variable_goals(
             .to_string());
     };
     let bound = dealias_type(kb, bound);
+    // 077 S4, step 6d of S3b — a type written with a type constructor is the type it reduces to
+    // ([`written_bound_reduced`]), here as at a rule head's column: the goals below are built
+    // from it, and the query's typing reads it off them ([`typed_query_variable_of`]).
+    let owner = kb.global_scope().owner();
+    let bound = match written_bound_reduced(kb, bound, owner, span) {
+        Ok(reduced) => reduced.unwrap_or(bound),
+        // The reduction's own fault, which no query causes: the query is refused with it.
+        Err(fault) => return Err(fault.to_load_error(kb).to_string()),
+    };
     // A spec over its parameter is no value's type (WI-20261006-8DXVK), nor is a sort with a
     // dictionary and no parameter (074 stage 3): a rule's variable typed at one is refused at
     // load (`provision::check_rule_sort_uses`), and a query's is refused here, for the same

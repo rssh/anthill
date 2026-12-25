@@ -1,0 +1,14 @@
+-- Three constructors nested in turn: found by the review of 2026-12-25.
+-- With the build that stopped the passes where a pass left the kinds of constructor that it
+-- found (the two fixes before the review): `pr4.via(?n)` has no solutions, and `pr4.viaT(?n)`
+-- answers 1. With the stop repaired the two answer the same; the test row
+-- `three_constructors_nested_in_turn_reduce_to_the_end` holds it.
+namespace pr4
+  import anthill.prelude.{Int64, Concat, Without}
+  rule col(?r: Without[T = Concat[A = Without[T = (a: Int64, b: Int64), Drop = (b: Int64)], B = (c: Int64)], Drop = (c: Int64)]) :- true
+  rule colT(?r: (a: Int64)) :- true
+  fact recs(1, (a: 1))
+  fact recs(2, 7)
+  rule via(?n) :- recs(?n, ?r), col(?r)
+  rule viaT(?n) :- recs(?n, ?r), colT(?r)
+end

@@ -626,6 +626,170 @@ pub(super) fn reduce_type_ctor(
     Ok(reduce_type_ctor_under(kb, ty, ctx, site, cfg, ctor_sym)?.unwrap_or_else(|| ty.clone()))
 }
 
+/// 077 S4, step 6d of S3b (WI-20261127-V69PS; the user, 2026-12-12, on a column whose type is
+/// written with a type constructor: it "is read as the type it reduces to") — THE TYPE A CLAUSE'S
+/// COLUMN OR A QUERY'S VARIABLE IS WRITTEN AT, AS THE TYPE IT REDUCES TO: `bound`'s term with
+/// every constructor of the family reduced ([`written_type_reduced`]), or `None` where `bound`
+/// stands as it is written.
+///
+/// A signature's return type is reduced where a call reads it, at the call's operands. A type
+/// written where nothing is called had no such place: it stayed the constructor's application,
+/// which is no value's type. MEASURED 2026-12-25 at 32d7d2e03, over `rule colC(?r: Concat[A =
+/// (x: Int64), B = (y: Int64)]) :- true`: a goal whose argument the load knows to be an `(x:
+/// Int64, y: Int64)` was refused, "expected Concat[A = (x: Int64), B = (y: Int64)], got (x:
+/// Int64, y: Int64)", and one whose argument it does not know answered nothing, where the same
+/// column written `(x: Int64, y: Int64)` answered; a query's `?r: Concat[…]` answered nothing.
+///
+/// ONE PLACE FOR BOTH (`load::expand_rule_head_bound_type_params`, [`typed_query_variable_goals`]),
+/// each of which writes what this answers where every reader of the type reads it — the clause's
+/// stored bound, the bound the query's goals are built from — so the typing at load and the
+/// goals that run read one type.
+///
+/// AN ALIAS IN IT IS THE TYPE IT STANDS FOR ([`dealias_type`]), as a bound's is to every reader
+/// of it: `Concat[A = RowA, B = (y: Int64)]` under `sort RowA = (x: Int64)` reduces, and so
+/// does `?r: XY` under `sort XY = Concat[…]`. A bound that does not reduce keeps the alias it
+/// was written with.
+///
+/// `owner` is the clause's domain, or the global scope's owner for a query: the scope the type
+/// is written in, which `FieldOf` reads for an `internal` field ([`CtorReduceSite::scope`]).
+/// `sp` is where it is written.
+///
+/// `Err` IS THE REDUCTION'S OWN FAULT AND NOTHING ELSE ([`WrittenTypeNotReduced::NoFixpoint`]):
+/// no program's mistake, so each caller says it aloud as a refusal of the load or of the query,
+/// as a call's return type does (`apply.rs`). A bound that the reducer refuses is `Ok(None)`.
+pub(crate) fn written_bound_reduced(
+    kb: &mut KnowledgeBase,
+    bound: TermId,
+    owner: Symbol,
+    sp: crate::span::SourceSpan,
+) -> Result<Option<TermId>, TypeError> {
+    let dealiased = dealias_type(kb, bound);
+    let ctx = TypeErrorContext::rule(owner, RuleField::Head);
+    let scope = kb.symbols.scope_id(owner);
+    match written_type_reduced(kb, &Value::term(dealiased), &ctx, sp, scope) {
+        Ok(reduced) => Ok(reduced.map(|ty| {
+            crate::kb::node_occurrence::value_to_term(kb, &ty)
+                .expect("a type reduced from a bound's term is a type, which has a term")
+        })),
+        // A BOUND THE REDUCER REFUSES STANDS AS IT IS WRITTEN, as it stood before this step:
+        // the clause loads, and no value is of its column's type. MEASURED 2026-12-25, each
+        // loading and answering nothing at 3e52a097f and with this step: `Concat[A = (x:
+        // Int64), B = (x: Int64)]` (one field name on both sides), `Concat[A = Int64, B = (y:
+        // Int64)]` (an operand that is no schema), `Concat[A = (x: Int64)]` (an operand not
+        // written), `(p: Concat[…])` (written in a tuple's field, where the reducer's walk
+        // does not enter). This step adds no refusal at load; whether such a bound is refused
+        // where it is written is a decision not made, and this arm is where the refusal would
+        // be raised.
+        Err(WrittenTypeNotReduced::Refused) => Ok(None),
+        // The reduction ran out of passes: a fault of a [`TypeCtor`], which no program causes
+        // and no program can repair. It is not a bound that stands as written — the passes
+        // left a type nobody wrote — so it is the caller's error to raise.
+        Err(WrittenTypeNotReduced::NoFixpoint(fault)) => Err(fault),
+    }
+}
+
+/// Why [`written_type_reduced`] gives no type: told apart because the first is a property of the
+/// type a program wrote, which today stands as written, and the second a fault of the reduction
+/// itself, which is said aloud.
+enum WrittenTypeNotReduced {
+    /// [`reduce_type_ctor`] refuses the type: operands that are known and do not reduce, or a
+    /// constructor written where its walk does not enter. Its error is not kept: nothing reads
+    /// it while such a bound stands as written ([`written_bound_reduced`]).
+    Refused,
+    /// The passes reached no fixpoint ([`written_type_reduced`]'s backstop).
+    NoFixpoint(TypeError),
+}
+
+/// A WRITTEN TYPE AS THE TYPE IT REDUCES TO: every constructor of the family ([`TYPE_CTORS`])
+/// that `ty` writes, reduced where its operands are known, to the fixpoint a call's return type
+/// is reduced to (`apply.rs`, WI-20260818-YQB1Y: `Concat[A = Without[…], …]` and its dual each
+/// take two passes, in whichever order the family lists them).
+///
+/// THREE ANSWERS:
+///   * `Ok(Some(reduced))` — a constructor reduced. What is left under it is a constructor
+///     whose operand is not known, if any.
+///   * `Ok(None)` — `ty` writes none, or none it writes reduced: each waits on an operand that
+///     is not known ([`operand_not_yet_known`]: a type variable, a projection), and `ty`
+///     stands as it is written.
+///   * `Err(Refused)` — [`reduce_type_ctor`]'s refusals: operands that are known and do not
+///     reduce (a field name on both sides of a `Concat`, an operand that is no schema), or a
+///     constructor written where the walk does not enter (a tuple's field, an arrow, an effect
+///     row).
+///   * `Err(NoFixpoint)` — the backstop below: the passes ran out.
+///
+/// `sp` is the place the type is written at, which a type built here carries; `scope` the
+/// scope it is written in ([`CtorReduceSite::scope`]).
+fn written_type_reduced(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+    ctx: &TypeErrorContext,
+    sp: crate::span::SourceSpan,
+    scope: ScopeId,
+) -> Result<Option<Value>, WrittenTypeNotReduced> {
+    // The call's backstop (`apply.rs`): a pass that reduces nothing is the last, so only a
+    // reduction that goes on reducing runs out of passes — a fault of a [`TypeCtor`], said
+    // aloud.
+    const MAX_PASSES: usize = 16;
+    let mut flags = return_reducible_ctors(kb, ty);
+    if !flags.iter().any(|f| *f) {
+        return Ok(None);
+    }
+    let family = resolved_ctor_family(kb);
+    let site = CtorReduceSite {
+        sp,
+        span: Some(sp.span),
+        scope,
+    };
+    let mut reduced: Option<Value> = None;
+    let mut passes = 0;
+    while flags.iter().any(|f| *f) {
+        passes += 1;
+        if passes > MAX_PASSES {
+            return Err(WrittenTypeNotReduced::NoFixpoint(projection_type_error(
+                ctx,
+                Some(sp.span),
+                &format!(
+                    "internal: type-constructor reduction did not reach a fixpoint in \
+                     {MAX_PASSES} passes over `{}` — a `TypeCtor` that neither reduces its \
+                     operands nor leaves the type unchanged. Please report it.",
+                    type_display_name_value(kb, reduced.as_ref().unwrap_or(ty))
+                ),
+            )));
+        }
+        // A kind is flagged by its resolved sort ([`return_reducible_ctors`]), so a flagged
+        // kind has one.
+        let mut progressed = false;
+        for ((cfg, wrote), ctor_sym) in TYPE_CTORS.iter().zip(flags.iter()).zip(family.iter()) {
+            let (true, Some(ctor_sym)) = (*wrote, *ctor_sym) else {
+                continue;
+            };
+            let at = reduced.as_ref().unwrap_or(ty).clone();
+            let under = reduce_type_ctor_under(kb, &at, ctx, &site, cfg, ctor_sym)
+                .map_err(|_refusal| WrittenTypeNotReduced::Refused)?;
+            if let Some(next) = under {
+                reduced = Some(next);
+                progressed = true;
+            }
+        }
+        // THE LAST PASS IS THE ONE THAT REDUCED NOTHING: each constructor left waits on an
+        // operand that is not known, and the next pass would do what this one did. NOT "the
+        // kinds present are the ones it found", which is the call's stop (`apply.rs`) and an
+        // approximation there: a pass can reduce one application of a kind and leave another.
+        // MEASURED 2026-12-25 with that stop, over `Without[T = Concat[A = Without[T = (a:
+        // Int64, b: Int64), Drop = (b: Int64)], B = (c: Int64)], Drop = (c: Int64)]`: the
+        // first pass reduces the inner `Without`, both kinds are still written, the passes
+        // stopped, and the column kept `Without[T = Concat[…], …]` and took no value — and a
+        // later load's pass over the same rule would have reduced it further, changing a bound
+        // after its goals were made. Every reduction removes a constructor and none writes
+        // one, so the passes end.
+        if !progressed {
+            break;
+        }
+        flags = return_reducible_ctors(kb, reduced.as_ref().unwrap_or(ty));
+    }
+    Ok(reduced)
+}
+
 /// [`reduce_type_ctor`]'s walk: the type with `ctor_sym` reduced under it, or `None` where
 /// nothing under `ty` changed — and the caller then keeps `ty` as it read it.
 fn reduce_type_ctor_under(

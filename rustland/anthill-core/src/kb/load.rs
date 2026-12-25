@@ -21963,6 +21963,17 @@ pub(crate) fn written_domain_conditions(
 /// itself and is not touched either. Both are the corpus before this ticket, which is what
 /// keeps this pass a no-op for it.
 ///
+/// IT ALSO REDUCES (077 S4, step 6d of S3b; WI-20261127-V69PS). A bound written with a type
+/// constructor (`Concat`, `Without`, …) is stored as the type it reduces to
+/// (`typing::written_bound_reduced`), after the expansion and after the projections are read,
+/// by the same re-close and under the same guard below — so the typer at load and the goals
+/// generated from the bound read ONE type. A rule whose bounds write no constructor is not
+/// touched by it, which keeps the pass a no-op for the corpus that writes none. A bound the
+/// reducer refuses, and a constructor whose operand is not known at load (a type parameter of
+/// the rule), stand as they are written. A bound an earlier load reduced holds no constructor,
+/// and one that did not reduce then does not reduce now, so a later load's pass over the same
+/// rule changes nothing.
+///
 /// THE FRAME MOVES WITH THE BOUND. A variable minted here must be opened fresh per firing
 /// like every other clause variable, or two callers of one rule share it and the first
 /// one's binding refutes the second (measured — see
@@ -22016,6 +22027,29 @@ fn expand_rule_head_bound_type_params(kb: &mut KnowledgeBase) -> Vec<LoadError> 
                 if replaced != as_term {
                     *bound = Value::term(replaced);
                 }
+            }
+        }
+        // 077 S4, step 6d of S3b — a bound written with a type constructor (`Concat`, `Without`,
+        // …) is the type it reduces to (`typing::written_bound_reduced`). AFTER the two steps
+        // above, which give a constructor its operands: an unwritten parameter in one is the
+        // variable it was just given, and a projection in one is what it was just read as
+        // (`?r: Concat[A = t.T, B = (y: Int64)]`) — and a projection OF such a column (`r.A`)
+        // read the type as it is written, as it did before this step.
+        let owner = kb.rule_domain(rid);
+        let sp = kb.rule_head_span(rid).unwrap_or_else(node_occurrence::empty_span);
+        for (_, bound) in &mut expanded {
+            let as_term = node_occurrence::value_to_term(kb, bound)
+                .expect("a rule head's bound is a type, which has a term");
+            match super::typing::written_bound_reduced(kb, as_term, owner, sp) {
+                Ok(Some(reduced)) => {
+                    *bound = Value::term(reduced);
+                    changed = true;
+                }
+                // The bound stands as it is written: it writes no constructor, or none of its
+                // constructors has operands that reduce.
+                Ok(None) => {}
+                // The reduction's own fault, which no program causes: the load says so.
+                Err(fault) => errors.push(fault.to_load_error(kb)),
             }
         }
         if !changed {
@@ -22241,6 +22275,28 @@ fn declared_type_param_names(kb: &KnowledgeBase, functor: Symbol) -> Vec<String>
         .collect()
 }
 
+/// 077 S4, step 6d of S3b (WI-20261127-V69PS; the user, 2026-12-12: "Add to step 6d") — is
+/// `written`, at the parameter `key` of the sort `functor` applies, a TYPE CONSTRUCTOR WRITTEN
+/// BARE AT A HIGHER-KINDED PARAMETER (`Option` at `F` of `sort HK[F[T]]`)?
+///
+/// Such a slot holds the constructor unapplied (`typing::slot_is_higher_kinded`): `HK[F =
+/// Option]` is a whole type, and `Option` there is no `Option[T = …]` with its `T` left out. The
+/// loader's own conversion reads the slot so (`hk_slot`), and so do the typer's two walks of a
+/// declared type (`typing::sort_alias`: `open_argument_slots`, `open_placeholders`). The
+/// expansion below did not: it read the bare `Option` as a type with its parameter unwritten and
+/// wrote `HK[F = Option[T = ?T]]`, a type no value has and whose variable no goal gives —
+/// MEASURED 2026-12-25 at 32d7d2e03: over `rule colO(?x: HK[F = Option]) :- true` the goal
+/// `colO(otag(n: 1))`, `OptTag requires HK[F = Option]`, was refused at load, "the type of
+/// `colO`'s column `_1` is left open at this goal: it is `HK[F = Option[T = ?T]]`, and nothing
+/// fixes its `Option.T`", where the goal `SortDomain[HK[F = Option]].check(otag(n: 1))` and an
+/// operation's parameter at the same type took the value.
+///
+/// A BARE REFERENCE ALONE: an application written there (`F = Option[T = Int64]`) is no
+/// constructor, and is expanded as any written argument is, for the kind check to judge.
+fn constructor_written_bare_at(kb: &KnowledgeBase, functor: Symbol, key: Symbol, written: TermId) -> bool {
+    matches!(kb.get_term(written), Term::Ref(_)) && super::typing::slot_is_higher_kinded(kb, functor, key)
+}
+
 /// [`expand_unwritten_type_params`], each variable it mints named by `naming`.
 fn expand_unwritten_type_params_named(kb: &mut KnowledgeBase, t: TermId, naming: SlotNaming<'_>) -> TermId {
     match kb.get_term(t).clone() {
@@ -22292,6 +22348,8 @@ fn expand_unwritten_type_params_named(kb: &mut KnowledgeBase, t: TermId, naming:
                     // 060.1 §9 item 3 — a `?` written at a sort's parameter is the slot left
                     // open, and takes the variable an unwritten one would.
                     naming.mint(kb, k)
+                } else if constructor_written_bare_at(kb, functor, k, c) {
+                    c
                 } else {
                     let at = naming.at(kb, k);
                     expand_unwritten_type_params_named(kb, c, at)
