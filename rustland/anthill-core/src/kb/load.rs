@@ -38969,17 +38969,27 @@ impl<'a> Loader<'a> {
         // nothing, or one positional entry too many, is kept as written, after them, for
         // the typer to refuse.
         let bracket = canonical_bracket(self.kb, functor, bracket);
-        if bracket.iter().any(|(_, v)| !matches!(v, Value::Term { .. })) {
-            self.errors.push(LoadError::InvalidTypeArgument {
-                detail: format!(
-                    "the bracket of `{}` in a fact binds a type a stored term cannot hold",
-                    self.kb.qualified_name_of(functor),
-                ),
-                span: Some(self.parsed.terms.span(parse_id)),
-            });
-            return None;
-        }
-        node_occurrence::stored_bracket_slot(self.kb, &bracket)
+        // An entry is stored as its type's TERM, whichever carrier the loader built it on
+        // (`stored_bracket_slot` lowers each through `value_to_term`): a type alias written
+        // there rides an occurrence (`TypeNode::Aliased`), and is stored as the type it stands
+        // for, as a term has no place for the written name — `Map.empty[K = Key, V = Int64]()`
+        // under `sort Key = String` is the term `Map.empty[K = String, V = Int64]()` is.
+        // MEASURED 2026-12-25 (the debug CLI): with the entries asked to be `Value::Term`s
+        // here, that fact was refused "binds a type a stored term cannot hold", and under
+        // `ANTHILL_TEST_NODE_CARRIER=1` every bracketed call in a fact was (29 rows of
+        // wi_scpw9, wi_zy2bq and wi839). A type has a term form (`value_to_term`'s contract):
+        // a value a bracket's type holds is written as a literal, a name, a tuple or a
+        // variable, each of which lowers — MEASURED 2026-12-25, each reached the typer's own
+        // bracket check — and the grammar admits no lambda, `if` or call there. So the slot's
+        // one `None`, an entry with no term form, is a defect of the reader that built the
+        // entry: a panic in every build.
+        let slot = node_occurrence::stored_bracket_slot(self.kb, &bracket);
+        Some(slot.unwrap_or_else(|| {
+            panic!(
+                "the bracket of `{}` in a fact binds a type with no term form: {bracket:?}",
+                self.kb.qualified_name_of(functor),
+            )
+        }))
     }
 
     /// WI-342: build the vestigial term-side `type_args` handle — a cons-list of
