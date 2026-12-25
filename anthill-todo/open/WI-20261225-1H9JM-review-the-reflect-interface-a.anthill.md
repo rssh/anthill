@@ -54,3 +54,9 @@ TIED: WI-20261221-0H36M's site `kb/simp_rewrite.rs:2000` (`try_expand_macro`'s a
 
 ACCEPTANCE: the design agreed with the user and written; the follow-up tickets filed with the user. Documentation only; the suite is unchanged.
 
+## Changes
+
+### 2026-12-25T07:16:46Z — feedback — user
+
+2026-12-25, with the user: the TIED site kb/simp_rewrite.rs:2000 is now its own ticket, WI-20261225-FAX95 (Open, a bug), depending on this one; when the macro-implementation tickets are filed it gets an edge to them too.
+

@@ -21,3 +21,9 @@ PER SITE, decided and said at the site: (a) an internal invariant no program rea
 
 ACCEPTANCE (cargo-test via rustland/scripts/test.sh): no `debug_assert!(false, …)` followed by a fallback remains in anthill-core's `src/`; each site is (a), (b) or (c) with its reason at its site; a site moved to (b) has its test; scripts/test.sh and scripts/families.sh green.
 
+## Changes
+
+### 2026-12-25T07:16:42Z — feedback — user
+
+2026-12-25, with the user: the site kb/simp_rewrite.rs:2000 (try_expand_macro, a macro result that is no node) is moved to its own ticket, WI-20261225-FAX95, which depends on the macro interface (WI-20261225-1H9JM). It is outside this ticket's acceptance; the other step-2 sites stay here.
+
