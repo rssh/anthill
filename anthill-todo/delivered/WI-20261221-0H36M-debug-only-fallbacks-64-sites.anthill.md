@@ -3,9 +3,9 @@
 - id: WI-20261221-0H36M-debug-only-fallbacks-64-sites
 - created: 2026-12-21T11:47:16Z
 
-- status: Claimed
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-12-21T18:57:23Z
+- status_at: 2026-12-25T12:28:01Z
 
 - acceptance: cargo-test
 
@@ -26,4 +26,8 @@ ACCEPTANCE (cargo-test via rustland/scripts/test.sh): no `debug_assert!(false, �
 ### 2026-12-25T07:16:42Z — feedback — user
 
 2026-12-25, with the user: the site kb/simp_rewrite.rs:2000 (try_expand_macro, a macro result that is no node) is moved to its own ticket, WI-20261225-FAX95, which depends on the macro interface (WI-20261225-1H9JM). It is outside this ticket's acceptance; the other step-2 sites stay here.
+
+### 2026-12-25T12:27:58Z — feedback — user
+
+DELIVERED 2026-12-25 with the user ("yes"). The count: 51 real sites, not 64 — the rest of the `debug_assert!\(\s*false` matches the description counted were comments recording what a site once did, or neighbours written another way (folded in where they had the same pattern). Step 1 (f631ee808): 39 of the 51, plus 5 neighbours. Step 2, eleven batches: e43b893ee, ebb416267, 4a620affb, 974c9dbe3, ab7d4b8b6, 846899bda, aadc98f1e, 45f25cadb, a8c2f9b70, 6439b389e (the node-carrier fact bracket, found here and fixed inline), 98651b626 (OperationInfo / ProvisionMemberInfo refused at load and at the run-time door). Moved out with the user: kb/simp_rewrite.rs:2000 (a macro result that is no node) to WI-20261225-FAX95, depending on the reflect interface review WI-20261225-1H9JM. ACCEPTANCE as measured on 98651b626: no `debug_assert!(false, …)` followed by a fallback remains in anthill-core's src/ but the moved site; each site is (a), (b) or (c) with its reason at the site; a site moved to (b) has its test; scripts/test.sh 13 899 / 0 / 26 (36 binaries) and scripts/families.sh green. Filed along the way, with the user: QW0DK (PreOpened), FVYY9, PZAYF, DAVAZ, AQJ2X, 1H9JM, FAX95, 4AJ2B, 273QN.
 
