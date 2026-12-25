@@ -1,0 +1,16 @@
+namespace s5p3r
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  rule pairsOf[E](?i) :- SortDomain[E], SortDomain[MPair[E]].fill(?i)
+  rule viaPairs(?i) :- pairsOf[Bool](?i)
+end

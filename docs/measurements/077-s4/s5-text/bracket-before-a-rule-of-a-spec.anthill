@@ -1,0 +1,16 @@
+namespace s5y
+  sort Pickable[T]
+    rule pick(?x)
+  end
+
+  sort Colour
+    entity red
+    entity green
+
+    provides Pickable[Colour] where
+      rule pick(red) :- true
+    end
+  end
+
+  rule viaPick(?x) :- Pickable[Colour].pick(?x)
+end

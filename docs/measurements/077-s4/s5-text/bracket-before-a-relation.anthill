@@ -1,0 +1,14 @@
+namespace s5x
+  import anthill.prelude.{Int64}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+
+  rule viaWrap(?x) :- Wrap[Colour].el(?x)
+end

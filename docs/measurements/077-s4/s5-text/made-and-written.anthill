@@ -1,0 +1,45 @@
+namespace s5p2
+  import anthill.prelude.{List}
+  import anthill.reflect.{SortDomain}
+
+  sort Letter
+    entity a
+    entity b
+    entity c
+  end
+
+  sort Made
+    entity mleaf
+    entity mnode(l: Made, x: Letter)
+  end
+
+  sort Written
+    entity wleaf
+    entity wnode(l: Written, x: Letter)
+
+    provides SortDomain[Written] where
+      rule fill(wleaf) :- true
+      rule fill(wnode(?l, ?x)) :- SortDomain[Written].fill(?l), SortDomain[Letter].fill(?x)
+    end
+  end
+
+  sort MBox[E]
+    entity mbox(v: E, t: Letter)
+  end
+
+  sort WBox[E]
+    entity wbox(v: E, t: Letter)
+
+    provides SortDomain[WBox[E]] :- SortDomain[E] where
+      rule fill(wbox(?v, ?t)) :- SortDomain[E].fill(?v), SortDomain[Letter].fill(?t)
+    end
+  end
+
+  rule made(?x: Made) :- true
+  rule written(?x: Written) :- true
+  rule mb(?x: MBox[Letter]) :- true
+  rule wb(?x: WBox[Letter]) :- true
+  rule ls(?l: List[Letter]) :- true
+  rule chkM(?x) :- SortDomain[Made].check(?x)
+  rule chkW(?x) :- SortDomain[Written].check(?x)
+end

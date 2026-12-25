@@ -3299,30 +3299,63 @@ rule colouring(wa: Colour, nt: Colour, sa: Colour) :- wa != nt, wa != sa, nt != 
 enumerates, with no generator written down: `sort Colour { entity red, entity
 green, entity blue }` is the generator.
 
-The derived relation is the constructor list read EXISTENTIALLY — ONE CLAUSE PER
-CONSTRUCTOR, the constructor in the clause's head and each field's own domain filled
-in its body — where the induction principle reads the same list universally. It is
-the sort's `SortDomain` provision (proposal 060 §2.3, 067):
+**The compiler adds the domain of a sort that writes none** (proposal 077 §1).
+It adds a block that a program could write in the sort's declaration.
+The block has one `fill` rule for each constructor.
+The rule head is the constructor.
+The body has one goal for each field: `SortDomain[F].fill(?v)`, where `F` is the field's type.
+If a field's type names a type parameter `E` of the sort, the provision has the condition `SortDomain[E]`.
+For `Letter` and `List` the compiler adds:
 
 ```
-Letter provides SortDomain[T = Letter]                            -- derived
-  rule fill(a)
-  rule fill(b)
-  rule fill(c)
-List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]    -- derived
-  rule fill(nil)
-  rule fill(cons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T].fill(?h)
-Bool provides SortDomain[T = Bool]                                -- derived
-  rule fill(true)
-  rule fill(false)
+provides SortDomain[Letter] where
+  rule fill(a) :- true
+  rule fill(b) :- true
+  rule fill(c) :- true
+end
+
+provides SortDomain[List[T]] :- SortDomain[T] where
+  rule fill(nil) :- true
+  rule fill(cons(?h, ?t)) :- SortDomain[List[T]].fill(?t), SortDomain[T].fill(?h)
+end
 ```
 
-A primitive whose values are finitely many LITERALS — `Bool` alone — is derived
-the same shape, a clause per literal, the literal in the head
-(WI-20260911-5TK6B): `rule b(?x: Bool) :- true` answers `true`, then `false`, and a
-`List[T = Bool]` spine with free cells fills them. Every other primitive
-(`Int64`, `BigInt`, `Float`, `String`) is infinite, and its `fill` is the
-conformance check, waiting while its value is unbound.
+A program that writes such a block in its own sort gets the same values, in the same order.
+
+**A primitive type writes its domain in the library** (proposal 077 §1).
+The domain of a primitive type is not built in.
+A primitive type whose declaration writes no `SortDomain` has none.
+
+`Bool` has two values, and its declaration gives them:
+
+```
+provides SortDomain[Bool] where
+  rule fill(true) :- true
+  rule fill(false) :- true
+end
+```
+
+`rule b(?x: Bool) :- true` answers `true`, then `false`.
+`rule bs(?l: List[Bool]) :- ?l <=> [?p, ?q]` answers the four lists of two booleans.
+
+`Int64`, `BigInt`, `Float` and `String` have values without end.
+The `fill` of each gives no value.
+It waits until its variable has a value, and then tests that value.
+`Int64`'s declaration writes:
+
+```
+provides SortDomain[Int64] where
+  rule fill(?x) :- is_int64(?x)
+  rule check(?x) :- is_int64(?x)
+end
+```
+
+`is_int64(?x)` holds if `?x` is an `Int64` literal, such as `3`.
+It holds of no other value.
+If `?x` has no value, it waits.
+`anthill.reflect` declares it, beside `is_bigint`, `is_float` and `is_string`.
+Over `rule n(?x: Int64) :- true`, `n(3)` holds.
+`n(?x)` answers once: `?x` has no value, and the answer is conditional.
 
 A sort with no constructors and no operations is checked only at load.
 The sort may have type parameters (`sort Marker[T] end`), or none (`sort Base end`).
@@ -3392,8 +3425,8 @@ At `List[T = Bool]`, `check([true, false])` holds.
 `check([?a, true])` checks `true` and waits on `?a`.
 `check(?l)` waits whole.
 If nothing binds `?l`, its answer is conditional.
-`Bool`'s cases are its two literals.
-An infinite primitive's `check` is the conformance check its `fill` is.
+`Bool`'s `check` is made from the two rules of its `fill`.
+The `check` of `Int64`, `BigInt`, `Float` and `String` is the rule that its declaration writes.
 The `check` of a sort with no constructors and no operations holds of any value.
 A tuple's `check` is its components' `check`.
 
@@ -3465,7 +3498,7 @@ At any other type with no variable the column has no test: an inferred `Bool`, `
 
 **A program does not write the kernel's type test** (proposal 077 §9).
 The kernel's tests are `anthill.kernel.domain(?x, T)` and `anthill.kernel.__domain_guard(?x, T)`.
-The kernel builds them: a typed column's guard, a query's typed variable's, and the `fill` of an infinite primitive.
+The kernel builds them: a typed column's guard, and a query's typed variable's.
 A program writes `SortDomain[T = X].check(?x)` instead.
 A goal of a kernel test in a rule body, a constraint or a query is refused where it is typed.
 If a `check` loads in its place, the refusal names it.

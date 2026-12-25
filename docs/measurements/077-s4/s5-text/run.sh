@@ -13,3 +13,28 @@ q primitive-domains s5p1 'bs(?l)' 6
 q primitive-domains s5p1 'isI(3)'
 q primitive-domains s5p1 'isI("a")'
 q primitive-domains s5p1 'isI(?x)'
+c made-and-written
+q made-and-written s5p2 'made(?x)' 6
+q made-and-written s5p2 'written(?x)' 6
+q made-and-written s5p2 'mb(?x)' 4
+q made-and-written s5p2 'wb(?x)' 4
+q made-and-written s5p2 'ls(?l)' 6
+q made-and-written s5p2 'chkM(mnode(l: mleaf, x: b))'
+q made-and-written s5p2 'chkW(wnode(l: wleaf, x: b))'
+q made-and-written s5p2 'chkM(mnode(l: ?y, x: b))'
+q made-and-written s5p2 'chkW(wnode(l: ?y, x: b))'
+q made-and-written s5p2 'chkM(wleaf)'
+q made-and-written s5p2 'chkW(mleaf)'
+c goal-with-a-known-variable
+q goal-with-a-known-variable s5p3 'outer(?x)' 6
+q goal-with-a-known-variable s5p3 'colours(?x)'
+q goal-with-a-known-variable s5p3 'isColour(red)'
+c goal-with-an-unknown-variable
+c goal-in-a-rule-with-a-written-requirement
+q goal-in-a-rule-with-a-written-requirement s5p3r 'viaPairs(?i)' 6
+c goal-at-the-variable-in-a-rule-with-a-written-requirement
+q goal-at-the-variable-in-a-rule-with-a-written-requirement s5p3v 'viaValues(?x)'
+c bracket-before-a-relation
+q bracket-before-a-relation s5x 'viaWrap(?x)'
+c bracket-before-a-rule-of-a-spec
+q bracket-before-a-rule-of-a-spec s5y 'viaPick(?x)'
