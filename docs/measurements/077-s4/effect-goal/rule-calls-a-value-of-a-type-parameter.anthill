@@ -1,0 +1,5 @@
+namespace eg11
+  import anthill.prelude.{String}
+
+  rule callE[E](?x: E, ?r) :- ?r <=> ?x()
+end

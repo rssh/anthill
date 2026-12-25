@@ -1,0 +1,7 @@
+namespace tf1o
+  import anthill.prelude.{Int64, Concat}
+
+  operation getX(r: Concat[A = (x: Int64), B = (y: Int64)]) -> Int64 = r.x
+
+  rule viaOp(?n) :- ?n <=> getX((x: 1, y: 2))
+end

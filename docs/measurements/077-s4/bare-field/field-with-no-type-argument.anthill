@@ -1,0 +1,15 @@
+namespace q13
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule anyBag(?b: Bag) :- true
+
+  fact cand(1, bag([true]))
+  fact cand(2, bag([3]))
+  fact cand(3, 7)
+  rule isBag(?n) :- cand(?n, ?v), anyBag(?v)
+end

@@ -1,0 +1,7 @@
+namespace eg14
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
+  rule callVia(?f: () -> String @ {Clock}, ?r) :- applyThunk(?f, ?r)
+end

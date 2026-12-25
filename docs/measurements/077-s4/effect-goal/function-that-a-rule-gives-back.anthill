@@ -1,0 +1,9 @@
+namespace eg18
+  import anthill.prelude.{Int64, String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule mixed(1, ?v) :- ?v <=> (lambda () -> now())
+  rule mixed(2, ?v) :- ?v <=> 7
+  rule isClock(?f: () -> String @ {Clock}) :- true
+  rule clockOnes(?n) :- mixed(?n, ?v), isClock(?v)
+end

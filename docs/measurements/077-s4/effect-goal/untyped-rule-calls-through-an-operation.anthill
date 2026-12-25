@@ -1,0 +1,9 @@
+namespace eg16
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
+  rule applies(?f, ?r) :- applyThunk(?f, ?r)
+  rule givePure(?f) :- ?f <=> (lambda () -> "a")
+  rule usePureVia(?r) :- givePure(?f), applies(?f, ?r)
+end

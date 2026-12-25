@@ -1,0 +1,10 @@
+namespace eg17
+  import anthill.prelude.{Int64, String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule mixed(1, ?v) :- ?v <=> (lambda () -> now())
+  rule mixed(2, ?v) :- ?v <=> 7
+  rule mixed(3, ?v) :- ?v <=> (lambda () -> "a")
+  rule isPure(?f: () -> String) :- true
+  rule pureOnes(?n) :- mixed(?n, ?v), isPure(?v)
+end

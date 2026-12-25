@@ -1,0 +1,6 @@
+namespace nd2
+  import anthill.prelude.{Int64, String, Map}
+  import anthill.reflect.{SortDomain}
+
+  rule isOne(?x) :- SortDomain[Map[String, Int64]].check(?x)
+end

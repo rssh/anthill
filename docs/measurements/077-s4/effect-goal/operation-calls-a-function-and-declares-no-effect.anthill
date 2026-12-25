@@ -1,0 +1,6 @@
+namespace eg20
+  import anthill.prelude.{String}
+
+  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
+  operation callsIt[Rho](f: () -> String @ {Rho}) -> String = applyThunk(f)
+end

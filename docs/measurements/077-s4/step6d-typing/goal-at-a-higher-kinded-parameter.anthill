@@ -1,0 +1,17 @@
+namespace tf2g
+  import anthill.prelude.{Int64, Option, List}
+  import anthill.reflect.{SortDomain}
+
+  sort HK[F[T]]
+  end
+  sort OptTag
+    entity otag(n: Int64)
+    requires HK[F = Option]
+  end
+  sort ListTag
+    entity ltag2(n: Int64)
+    requires HK[F = List]
+  end
+
+  rule chkOt(?n) :- SortDomain[HK[F = Option]].check(otag(n: 1)), ?n <=> 1
+end

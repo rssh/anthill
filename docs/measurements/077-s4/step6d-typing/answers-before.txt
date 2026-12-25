@@ -1,0 +1,82 @@
+# 077 stage S4, the two fixes of step 6d that are typing at load (docs/design/077-s4-plan.md, section 15):
+# what the build of 2026-12-25 answers, BEFORE the fixes. MEASURED 2026-12-25 (run.sh) with the debug build of
+# the command line, the tree of commit 32d7d2e03 (no product code changed since).
+# A line "residual: …" is a goal that the search did not run: the answer is not decided.
+check column-at-a-type-constructor
+    error: column-at-a-type-constructor.anthill:8:39: type mismatch in colC._1 (rule-column): expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)
+column-at-a-type-constructor: viaC(?n)
+    error: column-at-a-type-constructor.anthill:8:39: type mismatch in colC._1 (rule-column): expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)
+check column-at-the-reduced-type
+    loads
+column-at-the-reduced-type: viaT(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-value-not-known-at-load
+    loads
+column-at-a-type-constructor-value-not-known-at-load: viaC(?n)
+      no solutions
+column-at-a-type-constructor-value-not-known-at-load: viaT(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-without
+    loads
+column-at-a-type-constructor-without: viaW(?n)
+      no solutions
+column-at-a-type-constructor-without: viaX(?n)
+      ?n = 1
+    1 solution(s)
+check operation-parameter-at-a-type-constructor
+    error: operation-parameter-at-a-type-constructor.anthill:6:28: type mismatch in getX.r (op-arg): expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)
+    error: operation-parameter-at-a-type-constructor.anthill:4:72: type mismatch in anthill.prelude.Concat.x: expected operation declared on the receiver's sort, got no such member (dot dispatch)
+operation-parameter-at-a-type-constructor: viaOp(?n)
+    error: operation-parameter-at-a-type-constructor.anthill:6:28: type mismatch in getX.r (op-arg): expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)
+    error: operation-parameter-at-a-type-constructor.anthill:4:72: type mismatch in anthill.prelude.Concat.x: expected operation declared on the receiver's sort, got no such member (dot dispatch)
+check column-at-a-higher-kinded-parameter
+    error: column-at-a-higher-kinded-parameter.anthill:16:20: the type of `colO`'s column `_1` is left open at this goal: it is `HK[F = Option[T = ?T]]`, and nothing fixes its `Option.T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `colO`'s head
+column-at-a-higher-kinded-parameter: viaO(?n)
+    error: column-at-a-higher-kinded-parameter.anthill:16:20: the type of `colO`'s column `_1` is left open at this goal: it is `HK[F = Option[T = ?T]]`, and nothing fixes its `Option.T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `colO`'s head
+check goal-at-a-higher-kinded-parameter
+    loads
+goal-at-a-higher-kinded-parameter: chkOt(?n)
+      ?n = 1
+    1 solution(s)
+check operation-parameter-at-a-higher-kinded-parameter
+    loads
+operation-parameter-at-a-higher-kinded-parameter: viaOp(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-generates
+    loads
+column-at-a-type-constructor-generates: colC(?r)
+      ?r = ?_
+        residual: domain(?_, Concat[A = (x: Bool), B = (y: Bool)])
+    1 solution(s), 1 conditional (residual goals undischarged)
+column-at-a-type-constructor-generates: colT(?r)
+      ?r = (x: true, y: true)
+      ?r = (x: true, y: false)
+      ?r = (x: false, y: true)
+      ?r = (x: false, y: false)
+    4 solution(s)
+check column-at-a-type-constructor-nested
+    loads
+column-at-a-type-constructor-nested: viaL(?n)
+      no solutions
+column-at-a-type-constructor-nested: viaM(?n)
+      ?n = 1
+    1 solution(s)
+check column-at-a-type-constructor-over-a-type-parameter
+    loads
+column-at-a-type-constructor-over-a-type-parameter: viaG(?n)
+      no solutions
+check query-variable-at-a-type-constructor
+    loads
+query-variable-at-a-type-constructor: recs(?n, ?r: anthill.prelude.Concat[A = (x: Int64), B = (y: Int64)])
+      no solutions
+query-variable-at-a-type-constructor: recs(?n, ?r: (x: Int64, y: Int64))
+      ?r = (x: 1, y: 2), ?n = 1
+    1 solution(s)
+check field-at-a-type-constructor
+    loads
+field-at-a-type-constructor: viaF(?n)
+      ?n = 1
+    1 solution(s)

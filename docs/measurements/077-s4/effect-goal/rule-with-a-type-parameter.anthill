@@ -1,0 +1,8 @@
+namespace eg6
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule keep[A](?x: A) :- true
+  rule giveF(?f) :- ?f <=> (lambda () -> now())
+  rule useKeep(?n) :- giveF(?f), keep(?f), ?n <=> 1
+end

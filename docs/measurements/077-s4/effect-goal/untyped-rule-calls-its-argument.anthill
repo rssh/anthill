@@ -1,0 +1,8 @@
+namespace eg10
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule callAny(?f, ?r) :- ?r <=> ?f()
+  rule givePure(?f) :- ?f <=> (lambda () -> "a")
+  rule usePure(?r) :- givePure(?f), callAny(?f, ?r)
+end

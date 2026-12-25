@@ -1,0 +1,9 @@
+namespace tf1p
+  import anthill.prelude.{Int64, Concat}
+
+  rule colG[A](?r: Concat[A = A, B = (y: Int64)]) :- true
+
+  fact recs(1, (x: 1, y: 2))
+  fact recs(2, 7)
+  rule viaG(?n) :- recs(?n, ?r), colG[A = (x: Int64)](?r)
+end

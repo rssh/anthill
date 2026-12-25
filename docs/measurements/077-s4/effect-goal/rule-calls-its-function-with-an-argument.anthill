@@ -1,0 +1,10 @@
+namespace eg21
+  import anthill.prelude.{Int64, String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule callOne(?f, ?r) :- ?r <=> ?f(1)
+  rule giveId(?f) :- ?f <=> (lambda (x: Int64) -> x)
+  rule useId(?r) :- giveId(?f), callOne(?f, ?r)
+
+  rule callTyped(?f: (Int64) -> String @ {Clock}, ?r) :- ?r <=> ?f(1)
+end

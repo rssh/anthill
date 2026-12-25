@@ -1,0 +1,11 @@
+namespace tf1m
+  import anthill.prelude.{Int64, Concat}
+
+  rule colC(?r: Concat[A = (x: Int64), B = (y: Int64)]) :- true
+  rule colT(?r: (x: Int64, y: Int64)) :- true
+
+  fact recs(1, (x: 1, y: 2))
+  fact recs(2, 7)
+  rule viaC(?n) :- recs(?n, ?r), colC(?r)
+  rule viaT(?n) :- recs(?n, ?r), colT(?r)
+end

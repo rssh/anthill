@@ -1,0 +1,6 @@
+namespace nd3
+  import anthill.prelude.{Int64, Concat}
+  import anthill.reflect.{SortDomain}
+
+  rule isOne(?x) :- SortDomain[Concat[A = (x: Int64), B = (y: Int64)]].check(?x)
+end

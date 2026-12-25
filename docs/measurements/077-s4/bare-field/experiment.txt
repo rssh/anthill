@@ -1,0 +1,56 @@
+# The same programs with ONE refusal of the compiler taken out. AN EXPERIMENT, MEASURED 2026-12-25
+# and built nowhere: in kb/fill_derive.rs, where the compiler makes the rules of a sort's domain, a
+# field whose type names a sort with no type argument (`load::bare_parameterised_sort_in`) no longer
+# gives its sort no domain; the field is kept, and its goal is made as for any field. The edit was
+# put behind a temporary switch, built as an unoptimized command line, run, and taken out again.
+# The six `no-domain-*` programs of answers.txt are not part of it.
+check field-with-no-type-argument
+    loads
+field-with-no-type-argument: anyBag(?b)
+      ?b = bag(l: nil)
+      ?b = bag(l: [?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+      ?b = bag(l: [?_, ?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+      ?b = bag(l: [?_, ?_, ?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+    4 solution(s) shown, 3 conditional (residual goals undischarged) — more exist, raise --max-results
+field-with-no-type-argument: isBag(?n)
+      ?n = 1
+      ?n = 2
+    2 solution(s)
+check goal-with-no-type-argument
+    loads
+goal-with-no-type-argument: byHand(?b)
+      ?b = bag(l: nil)
+      ?b = bag(l: [?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+      ?b = bag(l: [?_, ?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+      ?b = bag(l: [?_, ?_, ?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+    4 solution(s) shown, 3 conditional (residual goals undischarged) — more exist, raise --max-results
+goal-with-no-type-argument: holdsList(?n)
+      ?n = 1
+      ?n = 2
+    2 solution(s)
+check field-with-the-type-argument
+    loads
+field-with-the-type-argument: anyBag(?b)
+      ?b = bag(l: nil)
+      ?b = bag(l: [true])
+      ?b = bag(l: [false])
+      ?b = bag(l: [true, true])
+    4 solution(s) shown — more exist, raise --max-results
+check field-with-one-of-two-type-arguments
+    loads
+field-with-one-of-two-type-arguments: anyOne(?h)
+      ?h = one(d: duo(first: true, second: ?_))
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+      ?h = one(d: duo(first: false, second: ?_))
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+field-with-one-of-two-type-arguments: anyNone(?h)
+      ?h = none(d: duo(first: ?_, second: ?_))
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), Dictionary(impl: Unwritten), impl: Duo), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)

@@ -1,0 +1,10 @@
+namespace q13t
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Bag
+    entity bag(l: List[Bool])
+  end
+
+  rule anyBag(?b: Bag) :- true
+end

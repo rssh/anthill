@@ -1,0 +1,5 @@
+namespace eg12
+  import anthill.prelude.{String}
+
+  operation callE[E](x: E) -> String = x()
+end

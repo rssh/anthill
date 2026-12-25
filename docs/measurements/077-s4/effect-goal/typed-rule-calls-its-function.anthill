@@ -1,0 +1,6 @@
+namespace eg9
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule callIt(?f: () -> String @ {Clock}, ?r) :- ?r <=> ?f()
+end

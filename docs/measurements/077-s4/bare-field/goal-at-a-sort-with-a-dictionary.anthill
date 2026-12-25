@@ -1,0 +1,6 @@
+namespace q13b
+  import anthill.prelude.{Int64, Additive}
+  import anthill.reflect.{SortDomain}
+
+  rule chk(?x) :- SortDomain[Additive[Int64]].check(?x)
+end

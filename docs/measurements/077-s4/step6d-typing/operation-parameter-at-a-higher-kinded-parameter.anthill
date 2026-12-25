@@ -1,0 +1,14 @@
+namespace tf2o
+  import anthill.prelude.{Int64, Option, List}
+
+  sort HK[F[T]]
+  end
+  sort OptTag
+    entity otag(n: Int64)
+    requires HK[F = Option]
+  end
+
+  operation numOf(x: HK[F = Option]) -> Int64 = 1
+
+  rule viaOp(?n) :- ?n <=> numOf(otag(n: 1))
+end

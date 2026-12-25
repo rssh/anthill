@@ -1,0 +1,10 @@
+namespace nd5
+  import anthill.prelude.{Int64, String, Map}
+  import anthill.reflect.{SortDomain}
+
+  sort Shelf
+    entity shelf(m: Map[String, Int64])
+  end
+
+  rule isOne(?x) :- SortDomain[Shelf].check(?x)
+end

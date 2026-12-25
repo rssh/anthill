@@ -1,0 +1,94 @@
+# 077 stage S4, finding 1 of 11.5 (docs/design/077-s4-plan.md): what the build of 2026-12-25 answers.
+# MEASURED 2026-12-25 (run.sh) with a release build of the command line, the tree of commit f03836356
+# before the repair of its review's finding (which changes only what a copy of a KB starts with).
+# A line "residual: …" is a goal that the search did not run: the answer is not decided.
+check field-with-no-type-argument
+    loads
+field-with-no-type-argument: anyBag(?b)
+      ?b = ?_
+        residual: domain(?_, Bag)
+    1 solution(s), 1 conditional (residual goals undischarged)
+field-with-no-type-argument: isBag(?n)
+      ?n = 1
+      ?n = 2
+    2 solution(s)
+check goal-with-no-type-argument
+    loads
+goal-with-no-type-argument: byHand(?b)
+      ?b = bag(l: nil)
+      ?b = bag(l: [?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+      ?b = bag(l: [?_, ?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+      ?b = bag(l: [?_, ?_, ?_])
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+    4 solution(s) shown, 3 conditional (residual goals undischarged) — more exist, raise --max-results
+goal-with-no-type-argument: holdsList(?n)
+      ?n = 1
+      ?n = 2
+    2 solution(s)
+check field-with-the-type-argument
+    loads
+field-with-the-type-argument: anyBag(?b)
+      ?b = bag(l: nil)
+      ?b = bag(l: [true])
+      ?b = bag(l: [false])
+      ?b = bag(l: [true, true])
+    4 solution(s) shown — more exist, raise --max-results
+check field-with-one-of-two-type-arguments
+    loads
+field-with-one-of-two-type-arguments: anyOne(?h)
+      ?h = one(d: duo(first: true, second: ?_))
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+      ?h = one(d: duo(first: false, second: ?_))
+        residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Bool), Dictionary(impl: Unwritten), impl: Duo), 1), ?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+field-with-one-of-two-type-arguments: anyNone(?h)
+      ?h = ?_
+        residual: domain(?_, NoneWritten)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check rule-head-with-no-type-argument
+    loads
+rule-head-with-no-type-argument: anyL(?l)
+    error: --pattern: 1:6: the type of `anyL`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `anyL`'s head
+rule-head-with-no-type-argument: anyL([1, 2])
+      true
+    1 solution(s)
+rule-head-with-no-type-argument: viaKnown(?n)
+      ?n = 1
+    1 solution(s)
+rule-head-with-no-type-argument: src(?n, ?v: anthill.prelude.List)
+    error: --pattern: the query's typed variable `?v: List` leaves a type parameter unwritten: its domain is a requirement at an open type, and a query has no caller to pass it; write the type in full
+rule-head-with-no-type-argument: src(?n, ?v: anthill.prelude.List[anthill.prelude.Int64])
+      ?v = [1, 2], ?n = 1
+    1 solution(s)
+check rule-head-with-no-type-argument-value-not-known
+    error: rule-head-with-no-type-argument-value-not-known.anthill:8:39: the type of `anyL`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `anyL`'s head
+rule-head-with-no-type-argument-value-not-known: viaUnknown(?n)
+    error: rule-head-with-no-type-argument-value-not-known.anthill:8:39: the type of `anyL`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `anyL`'s head
+check field-value-passed-to-a-rule-head
+    error: field-value-passed-to-a-rule-head.anthill:12:41: the type of `anyL`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `anyL`'s head
+field-value-passed-to-a-rule-head: viaBag(?n)
+    error: field-value-passed-to-a-rule-head.anthill:12:41: the type of `anyL`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `anyL`'s head
+check field-value-built-with-no-element
+    loads
+field-value-built-with-no-element: emptyOnes(?n)
+      ?n = 3
+      ?n = 4
+    2 solution(s)
+check column-at-a-sort-with-a-dictionary
+    error: column-at-a-sort-with-a-dictionary.anthill:4:13: a rule variable is typed `anthill.prelude.Additive`, a spec over its parameter `T`: a value whose sort provides it is the `T` of a `anthill.prelude.Additive`, not a `anthill.prelude.Additive`, so nothing matches. Write `anthill.prelude.Additive.T` to require `anthill.prelude.Additive` of the matched value's sort, or introduce a type variable and bound it — `r[A](?x: A, …) :- anthill.prelude.Additive[A]`
+check goal-at-a-sort-with-a-dictionary
+    error: goal-at-a-sort-with-a-dictionary.anthill:5:19: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Additive[T = Int64]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Additive[T = anthill.prelude.Int64]]` (`anthill.prelude.Additive` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+check no-domain-a-bare-field
+    error: no-domain-a-bare-field.anthill:9:21: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Bag]`, got no provider answers `anthill.reflect.SortDomain[T = nd6.Bag]` (`nd6.Bag` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: field `l` of constructor `nd6.Bag.bag` names a parameterised sort with no type arguments, which has no element domain to fill)
+check no-domain-a-spec
+    error: no-domain-a-spec.anthill:5:21: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = PartialEq[T = Int64]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.PartialEq[T = anthill.prelude.Int64]]` (`anthill.prelude.PartialEq` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+check no-domain-a-map
+    error: no-domain-a-map.anthill:5:21: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Map[K = String, V = Int64]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Map[K = anthill.prelude.String, V = anthill.prelude.Int64]]` (`anthill.prelude.Map` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+check no-domain-a-type-constructor
+    error: no-domain-a-type-constructor.anthill:5:21: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Concat[A = (x: Int64), B = (y: Int64)]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Concat[A = (x: Int64), B = (y: Int64)]]` (`anthill.prelude.Concat` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it is a type constructor: a type written with it reduces to another type, whose values are the ones it holds, and the whole-type test reads no reduction)
+check no-domain-a-sort-that-declares-a-rule
+    error: no-domain-a-sort-that-declares-a-rule.anthill:9:21: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Pickable]`, got no provider answers `anthill.reflect.SortDomain[T = nd4.Pickable]` (`nd4.Pickable` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+check no-domain-a-field-of-one
+    error: no-domain-a-field-of-one.anthill:9:21: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Shelf]`, got no provider answers `anthill.reflect.SortDomain[T = nd5.Shelf]` (`nd5.Shelf` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: field `m` of constructor `nd5.Shelf.shelf` has a type with no `SortDomain`, so the field cannot be filled)

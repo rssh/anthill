@@ -1,0 +1,9 @@
+namespace eg15
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
+  rule applies(?f, ?r) :- applyThunk(?f, ?r)
+  rule giveF(?f) :- ?f <=> (lambda () -> now())
+  rule useApplies(?r) :- giveF(?f), applies(?f, ?r)
+end

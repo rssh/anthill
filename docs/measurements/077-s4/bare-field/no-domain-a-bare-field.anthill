@@ -1,0 +1,10 @@
+namespace nd6
+  import anthill.prelude.{List}
+  import anthill.reflect.{SortDomain}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule isOne(?x) :- SortDomain[Bag].check(?x)
+end

@@ -35,11 +35,29 @@ its provisions (`KnowledgeBase::sort_domains`), to find the clauses of its `fill
    the rewrite of 060 (section 3, section 5).
 5. **The questions are yours** (section 6). Questions 1, 5, 4, 6, 7, 2, 8, 9, 10 and 11 are
    answered. By question 11 three tickets are filed, for Stages B, C and D of proposal 076.
+   Question 12, a `SortDomain` goal at a function type that performs an effect, is answered by
+   the user with a rule of their own: a rule body is refused where it calls a function that
+   performs an effect, and not where it gives one to another rule. It is built with the rewrite
+   of 060 (the user: "yes, agree"); a note on WI-20261221-KRBX3 holds it.
+   Finding 1 of 11.5, a field written with no type argument: the sort has no `SortDomain`
+   today; with one refusal taken out of the compiler it has one (an experiment). It is not built
+   in this stage. By the note of 2026-12-21 on this ticket, not every type has a `SortDomain`
+   at the end of it: `Set`, `Stream`, `Map` and the types of step 6d get theirs when a program
+   needs one. Two fixes of step 6d that are typing at load are still owed by this ticket (11.5).
+   By question 13 a ticket is filed for the rest of `SortDomain`, which no ticket held:
+   WI-20261225-C0GK0 (the user: "ok, than file the ticket"). The user then, on its design: it
+   "will need soemthing like proposal 077.1"; the three points, word for word, and what the build
+   does today for each, are under question 13. Question 14: the user's idea of `l.sortDomain`,
+   read as a value that keeps the `SortDomain` of a type argument that is not written. It is on
+   the ticket with the user's words: it needs a proposal of its own ("060.2 ?") and is discussed
+   before anything is built; and the user is not sure that a sort like `Additive` needs a
+   `SortDomain` at all. The two fixes of step 6d are measured, and not built: section 15.
    Question 3 is not asked yet.
 6. **Built so far:** steps 2, 3, 5 and 6 (sections 7, 8, 11 and 13). Step 6 moves one thing that a
    program sees, by the answer to question 10: a `fill` that a program writes gives its values in
    the order of their size, as a `fill` that the compiler makes does (13.3). After step 6, and not
-   committed with it: a provider's layout is computed once and kept (section 14).
+   committed with it: a provider's layout is computed once and kept (section 14; committed
+   2026-12-25, f03836356).
 
 ## 2. Measured today
 
@@ -285,8 +303,19 @@ are deleted. No answer moves.
 because it does not check what this paragraph says (13.2). With question 10, the order of the
 values of a `fill` that a program writes moves (13.3). `__domain_sub` stays (12.3).
 
-**Stage S5, the text**, is written once, with the last stage of `WI-20261221-KRBX3` (the ticket's
-notes of 2026-12-21 and 2026-12-23).
+**Stage S5, the text**, is this ticket's last stage: `docs/kernel-language.md` §5.3 and §8.7, and
+proposal 066 §3, each piece agreed with the user first. One part of it waits: what
+kernel-language says of a typed column's test and of its `fill` is written once, with the last
+stage of `WI-20261221-KRBX3`. The ticket's note of 2026-12-21: "Stage S5, the text, does in part:
+what it says of the check in front of a body is written once, in that ticket's last stage." Its
+note of 2026-12-23: "So S5 is docs/kernel-language.md §5.3 and §8.7, and 066 §3. What
+kernel-language says of a typed column's test and of its `fill` is written in the last stage of
+WI-20261221-KRBX3". The row S5 of 077 §8 says the same (approved by the user 2026-12-23).
+
+*(Corrected 2026-12-25. Until then this sentence read: "is written once, with the last stage of
+`WI-20261221-KRBX3`". That left "in part" out, and the commit message of c17f30fe6 repeats it:
+"Left: stage S5, the text of kernel-language.md and of proposal 077, written once with the last
+stage of WI-20261221-KRBX3".)*
 
 ## 5. What S4 leaves to the build of the rewrite of 060
 
@@ -1362,6 +1391,523 @@ ticket, and name the three tickets in the "Tracked by" line of proposal 076?" Th
 - The list of tickets: 262 are open, where 259 were. The tool lists 267 as ready to start, where
   it listed 268: Stage B is new in that list, and `P6G1P` and `VT9S7` left it.
 
+### Question 12 (asked 2026-12-25, answered the same day with a rule of the user's): may a program write a `SortDomain` goal at a function type that performs an effect?
+
+It is finding 2 of 11.5. The programs and what the build answers:
+`docs/measurements/077-s4/effect-goal/` (`run.sh`, `answers.txt`), measured 2026-12-25.
+
+**The program** (`program-writes-the-goal.anthill`):
+
+```anthill
+namespace s5e2
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+  import anthill.reflect.{SortDomain}
+
+  sort MBox
+    entity mbox(f: () -> String @ {Clock})
+  end
+
+  rule anyMBox(?b: MBox) :- true
+  rule byHand(mbox(?f)) :- SortDomain[() -> String @ {Clock}].fill(?f)
+end
+```
+
+**What the build of today answers.**
+
+| program | answer |
+|---|---|
+| the program above | The load refuses `byHand`: "expected a function that performs no effect, got a function handed to `anthill.reflect.SortDomain.fill`, which performs `Clock`, and a rule body performs no effect" |
+| the same file with the rule `byHand` left out (`compiler-writes-the-goal.anthill`) | It loads. `anyMBox(?b)` gives one answer, `mbox(f: ?_)`: the function is not decided |
+
+For `MBox` the compiler generates the rule
+`rule fill(mbox(?f)) :- SortDomain[() -> String @ {Clock}].fill(?f)`. Its body is the body of
+`byHand`. So the compiler writes a goal that a program may not write. Step 5 was built on the
+opposite: for a sort that writes no `SortDomain`, the compiler makes what a program could write
+(question 8).
+
+**The rule that refuses it** (kernel-language §5.3; decided with the user 2026-10-23, as
+`docs/design/068-implementation.md` records): "A function a rule hands over is held to its own
+row, since what receives it applies it where nothing says whose it is: handed to a relation, and
+to an operation whose row parameter it does not fix, a function whose row holds an effect other
+than `Error` is refused." It has one exception: "a relation whose column already holds such a
+function is not handed it, since it can apply none".
+
+The build compares the function with the column of `fill` as `SortDomain` declares it. That
+column is the type parameter `T`, which names no effect. So the goal is refused, whatever type
+the goal writes for `T`.
+
+**What receives the function here.** The goal writes the type itself:
+`SortDomain[() -> String @ {Clock}]`. The rules that answer it are the rules of that type's
+domain.
+
+- For a function type, no rule answers. 077 (open questions 4 and 9, decided): its `check` tests
+  the type of the value, and its `fill` waits. Neither calls the function.
+- For a sort that holds such a function in a field, the rules are the compiler's, or the rules of
+  a `where` block. Three blocks over `sort Box[E]`, each with a `fill` rule that tries to call
+  the element of the box, with `Box[() -> String @ {Clock}]` as the type of a field:
+
+| the `fill` rule of the block | answer of the build of today |
+|---|---|
+| passes the element to a rule that calls it (`block-applies-its-element.anthill`) | refused at load: "expected E, got () -> String" |
+| passes it to a rule that gives its argument back, and then to a rule that calls it (`block-passes-its-element-on.anthill`) | refused at load, with the same message |
+| calls it, `?r <=> ?x()` (`block-calls-its-element.anthill`) | It loads. The search does not run the call: `run(?n)` answers `?n = 1`, not decided, with the call left as a condition of the answer. No effect is performed |
+
+**Why it is asked now.** The translation of proposal 060 adds the goal `SortDomain[B].fill(?b)`
+for a typed variable. Where `B` is a function type that performs an effect, the translated
+clause holds the goal of `byHand`: a clause that the load refuses when a program writes it.
+`narrow` at such a type is refused for the same reason (read from the rule, not run: `narrow` is
+not built).
+
+**The ways.**
+
+| way | the rule | `byHand` | what else moves |
+|---|---|---|---|
+| 1 | Where a goal writes the type of a column, the column is read at that type. The column of `SortDomain[() -> String @ {Clock}].fill(?f)` then already holds such a function, and the function is not handed over | loads | A program's own rule with a type parameter: over `rule keep[A](?x: A) :- true`, the goal `keep[() -> String @ {Clock}](?f)` loads. Today it is refused, written with the type and without it (`rule-with-a-type-parameter-written.anthill`, `rule-with-a-type-parameter.anthill`) |
+| 2 | As today: the column is read as it is declared | refused | Nothing. The compiler's rules stay the one place that writes such a goal, and the translation of 060 has a clause that cannot be written by hand |
+
+A third way, which I do not recommend: way 1 for the goals of `SortDomain` alone. It names one
+spec in a rule about effects, and it leaves `narrow` refused.
+
+**What way 1 rests on, and what is not checked.** The spec's reason for its exception is "it can
+apply none". For a column that is a type parameter, the reason holds if no clause can call a
+value whose type is a type parameter. The three blocks above are the evidence: two are refused at
+load, and in the third the call is not run. That every way to such a call is closed is not
+checked. It is checked where way 1 is built, with a test and its back-out for each way found.
+(The third block is no evidence: see the correction under the answer.)
+
+**My recommendation: way 1**, built with the rewrite of 060 (WI-20261221-KRBX3), where the
+translation first writes these goals.
+
+**The question.** May a program write a `SortDomain` goal at a function type that performs an
+effect, with the column read at the type that the goal writes (way 1), or does the goal stay
+refused (way 2)?
+
+**Answered 2026-12-25, with a third rule.** The user:
+
+> 1  - the spec says that a rule which receives a function may call it, and a rule body performs no effect.     But durint typing we can *know exactly*  is function is called and if effect triggered.   Typing for rules work in the same way as operations (see 068).   So,  instead *maybe called*,  we can check this during typing and refuse is f is *actually called"
+
+**The rule, in my words.** A rule body is refused where it calls a function that performs an
+effect. A goal that gives a function to another rule, or builds a value with it, calls nothing:
+it is not refused for what the function performs. Its argument is compared with the type of the
+column, as every argument is.
+
+By it the program of this question loads: nothing calls `?f`. Ways 1 and 2 are withdrawn. Way 1
+also has a hole that this rule does not have. Over
+`rule appliesR[Rho](?f: () -> String @ {Rho}, ?r) :- applyThunk(?f, ?r)`, a goal that gives
+`appliesR` a function that performs `Clock` reads the column at `{Clock}`, so way 1 lets it
+load; and `appliesR` calls the function. (Read from the rule of way 1, not run: way 1 is not
+built. `appliesR` itself loads today, group C below.)
+
+**What the build of today does, by this rule.** Measured 2026-12-25; the groups are those of
+`docs/measurements/077-s4/effect-goal/answers.txt`, and each program is one file there. All use
+`operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()`.
+
+Built already:
+
+| group | program | answer of the build of today |
+|---|---|---|
+| C | `rule callVia(?f: () -> String @ {Clock}, ?r) :- applyThunk(?f, ?r)`: the rule body calls, through an operation, a function that performs `Clock` | refused at the call: "expected a call that performs no effect, got the call `eg14.applyThunk`, which performs `Clock`, and a rule body performs no effect" |
+| E | a function that performs `Clock`, given to `rule isPure(?f: () -> String) :- true` | refused by the comparison of the argument with the column: "expected () -> String @ {}, got () -> String @ {Clock}". (It is refused a second time, as a function that is handed over.) |
+| E | the same function reaching `isPure` through a rule with an untyped column | The value is tested when the program runs, and the test compares what the function performs: `pureOnes(?n)` answers 3 alone, the function that performs no effect |
+
+Refused today, and loading by the rule, because nothing calls the function:
+
+| group | program |
+|---|---|
+| A | `SortDomain[() -> String @ {Clock}].fill(?f)`, the program of this question |
+| B | the function given to `rule same(?x, ?y) :- ?y <=> ?x` |
+| B | `mixed(?n, ?v), isClock(?v)`, where the function is what `mixed` gives back: the load refuses it as "handed to `eg18.mixed`" |
+| B | the function given to `rule keep[A](?x: A) :- true`, with the type written at the goal and without it |
+
+Loading today, and refused by the rule. These are the two places where the load does not know
+today what a rule body calls:
+
+| group | program | answer of the build of today |
+|---|---|---|
+| C | A call whose effect the clause does not know. In `rule applies(?f, ?r) :- applyThunk(?f, ?r)` the variable `?f` has no type. In `rule appliesR[Rho](?f: () -> String @ {Rho}, ?r) :- applyThunk(?f, ?r)` the effect is a type parameter | Both load. The spec says so: "A row the clause leaves open names no effect". An operation that makes the same call and declares no effect is refused: "expected declared: [], got undeclared effect: ?Rho". Given a function that performs no effect, `applies` calls it: `usePureVia(?r)` answers "a" |
+| D | A call written `?f()` or `?f(1)` in a rule body | It is not typechecked as a call. It loads at a function type that performs `Clock`, and at a type parameter, where an operation body is refused ("expected known operation or arrow-typed variable"). The search does not run it, for a function that performs no effect too: `usePure(?r)` and `useId(?r)` are not decided |
+
+The rule of today about a function that is handed over is there for the first of the two.
+`applies` loads, so the load refuses whoever gives it a function with an effect.
+
+**A correction of this question's own text.** Under "What way 1 rests on" the third block was
+given as evidence: its call, `?r <=> ?x()`, "is not run". It is no evidence. The search runs no
+call written so, with an effect or without one (group D).
+
+**What the rule changes in the text of the spec.** Shown here and applied nowhere: the text is
+stage S5's, and it is shown to the user before it is applied.
+
+Now, word for word (kernel-language §5.3; "[…]" is where examples are left out):
+
+> A row the clause leaves open names no effect: `applyThunk(?f, ?r)` over `applyThunk[Rho](f: () -> String @ {Rho})` loads. A function a rule hands over is held to its own row, since what receives it applies it where nothing says whose it is: handed to a relation, and to an operation whose row parameter it does not fix, a function whose row holds an effect other than `Error` is refused. Over `rule applies(?f, ?r) :- applyThunk(?f, ?r)`, the clause `applies(lambda () -> now(), ?r)` is refused, […] and a relation whose column already holds such a function is not handed it, since it can apply none: `giveF(?f), applies(?f, ?r)` is refused at `applies` alone.
+
+New:
+
+> A call whose effects the clause does not know is refused, as it is in an operation body. Over `applyThunk[Rho](f: () -> String @ {Rho})`, the clause `rule applies(?f, ?r) :- applyThunk(?f, ?r)` is refused: nothing in it says what `?f` performs. The clause `rule applies(?f: () -> String, ?r) :- applyThunk(?f, ?r)` loads: its function performs no effect. A goal that gives a function to a rule calls nothing. It is not refused for what the function performs. Its argument is compared with the type of the column, as every argument is: `applies(lambda () -> now(), ?r)` is refused, because the column of `applies` is a function that performs no effect.
+
+The sentence about an operation whose row parameter the function does not fix stays as it is
+(`useVia(?c, lambda (x) -> Cell.set(x, 9), ?u)`): an operation body is held to the same.
+
+Why: the load typechecks every clause, so it knows each place where a function is called. It
+needs no rule for the places where one may be called.
+
+**Where it is built: two ways.**
+
+| | with the rewrite of 060 (WI-20261221-KRBX3) | now, as the next step of this ticket |
+|---|---|---|
+| the clause `applies`, where `?f` has no type | The rewrite refuses it by its own rule: an untyped variable is given to a parameter of an operation, which is a typed position (decision 9 of `docs/design/060-rewrite.md` §2.1). Nothing more is built for it | It needs a refusal of its own now. Every clause of the library, the examples and the tests that makes such a call gets a typed rule head. They are not counted |
+| the program of this question | stays refused until then | loads now |
+| who needs the goal | the translation of 060, which is built there | no program of today writes it by hand |
+
+My recommendation: with the rewrite. A note on WI-20261221-KRBX3 then holds it (the user's
+"yes" is asked for the note):
+
+> NOTE (2026-12-25, from stage S4 of WI-20261127-V69PS; Question 12 of docs/design/077-s4-plan.md). A function with an effect in a rule body, the user's rule: a rule body is refused where it CALLS a function that performs an effect, and not where it gives one to another rule ("durint typing we can *know exactly*  is function is called and if effect triggered", "refuse is f is *actually called"). To build with this ticket. (1) The refusal of a function that is handed to a relation is removed. (2) A call in a rule body whose effect the clause does not know is refused, as in an operation body: an effect that is a type parameter of the rule, and a function variable with no type; the rewrite refuses the second by its own rule, an untyped variable at a parameter of an operation. (3) A call written `?f(…)` in a rule body is typechecked as a call: today it loads at any type, and the search does not run it; whether it then runs, as 068 §1 says of an application, is settled there. (4) kernel-language §5.3: the sentences from "A row the clause leaves open names no effect" to "is refused at `applies` alone" are replaced by the text of Question 12, shown to the user first. MEASURES: the 22 programs of docs/measurements/077-s4/effect-goal/ (answers.txt has what the build of 2026-12-25 answers): groups A and B load; of group C, `applies` and `appliesR` are refused; group D is refused or runs. The goal `SortDomain[B].fill(?b)` that the translation writes at a function type with an effect then loads when a program writes it.
+
+**The question (asked 2026-12-25).** Is the user's rule built with the rewrite of 060, with the
+note above on WI-20261221-KRBX3, or now, as the next step of this ticket?
+
+As it was asked: "Shall I add that note to the ticket WI-20261221-KRBX3, so that your rule is
+built with the rewrite of 060, or do you want it built now, as the next step of this ticket?",
+with the first recommended. **Answered 2026-12-25.** The user: "yes, agree". Read as the first:
+the rule is built with the rewrite of 060.
+
+Done the same day: the note is on WI-20261221-KRBX3, word for word as above. Nothing of the rule
+is built in stage S4: the program of this question stays refused until the rewrite, and finding
+2 of 11.5 is closed by this answer. The paragraph of kernel-language §5.3 is not changed; its new
+text goes to the user with the text of stage S5.
+
+### Question 13 (asked and answered 2026-12-25): a ticket for the rest of `SortDomain`?
+
+**Where it comes from.** The user, 2026-12-25, after "Are we will have SortDomain-s for all
+types at the end of the ticket?" was answered "no" (11.5, finding 1): "are we have ticket for
+the rest of sort-domain ?"
+
+**The answer: no.** Searched 2026-12-25 in the open, pre-opened and claimed tickets:
+
+- One ticket has the tag `proposal-077`: WI-20261127-V69PS, this one.
+- The rest is written in two places, and neither is a ticket of its own. The note of 2026-12-21
+  on WI-20261127-V69PS says what is not built in it: "the rest of step 6c (`Set`, `Stream`,
+  `Map` checked through the value's provider) and the domains of step 6d", and "They are built
+  when a program needs one." Stage S1 of WI-20261221-KRBX3 has one item for it, (h): it counts
+  "the types at which a value would be narrowed, to see whether `Set`, `Stream` or `Map` are
+  among them", and "the plan is revised with the user on the counts".
+- No ticket holds: the domains of step 6d; the sort with a field written with no type argument
+  (finding 1 of 11.5); the goal `__has_domain` and the call that passes the type itself
+  (section 9).
+
+When WI-20261127-V69PS is delivered, its note is the note of a delivered ticket. What it leaves
+then needs an open ticket.
+
+**The ticket, as it would be filed** (Open, tag `proposal-077`, waiting for WI-20261127-V69PS;
+acceptance by the tests of rustland and scaland). Its first line is its title:
+
+> 077, the rest of `SortDomain`: the types that have none when WI-20261127-V69PS ends
+> NOT APPROVED TO BUILD YET. By the note of 2026-12-21 on WI-20261127-V69PS these domains "are built when a program needs one". The ticket starts with the user's approval: when a program needs one of them, or when stage S1 of WI-20261221-KRBX3 counts a type among them at which a value would be narrowed (its item (h)).
+> WHAT IS LEFT. Proposal 077, open question 9 (decided 2026-11-27): every type has a `SortDomain` provision. WI-20261127-V69PS built it for a sort with constructors, the primitive types, a function type, an effect, and a sort with no constructors that is checked only at load (stage S3b, steps 6a, 6b and 6c.1). It did not build what follows.
+> (1) THE REST OF STEP 6c: an interface type (`Set`, `Stream`, `Map`). Decided with the user 2026-12-05: its `check` is deep and its `fill` waits. `check` at `Set[X]` holds for a value whose sort provides `Set`; the value is checked by that sort's own domain at the type the provision maps `Set[X]` to (`HashSet[X]`), built from the passed `SortDomain[X]`, so the elements are checked too; `fill` on a variable with no value gives nothing. With it a value that the host makes (a map, a stream, a cell) is read at its sort and at the types that its contents show.
+> (2) THE DOMAINS OF STEP 6d: an opaque sort, a constructor written as a type, a projection. A spec gets none: a value typed at one is refused at load (the step list of docs/design/077-s3b-check-member.md).
+> (3) A SORT WITH A FIELD WRITTEN WITH NO TYPE ARGUMENT, `entity bag(l: List)` (found 2026-12-25 in stage S4: finding 1 of 11.5 of docs/design/077-s4-plan.md). The compiler makes no domain for it, for a reason of a design that is gone (WI-743). With that one refusal taken out (`bare_parameterised_sort_in` in kb/fill_derive.rs) the sort has a domain and answers as the goal `SortDomain[List].fill(?l)` written by hand: an experiment, measured 2026-12-25 and built nowhere (docs/measurements/077-s4/bare-field/experiment.txt). Two tests use this sort as their type with no domain and move with it (wi_dapcn_s33_column_domain_test: a_concrete_type_with_no_domain_passes_the_type_itself, an_operations_ground_part_with_no_domain_passes_the_type_itself).
+> (4) WHAT GOES WHEN NO TYPE IS LEFT WITHOUT ONE (the user, 2026-12-19: "We should not have runtime check for existence of SortDomain"): the goal `__has_domain`, which asks while the program runs whether a type has a domain, and the call by name that passes the type itself where a `SortDomain` goes (section 9 of the plan; both read from the code). The kernel's test of a value is not here: its removal is stage S4 of WI-20261221-KRBX3.
+> TODAY, MEASURED 2026-12-25 (docs/measurements/077-s4/bare-field/answers.txt). A `SortDomain` goal written at such a type is refused at load, and the refusal names the kind: `PartialEq[Int64]`, `Map[String, Int64]` and `sort Pickable rule pick(?x) end` as "a sort with no constructors has no domain when it declares a rule"; `Concat[A = (x: Int64), B = (y: Int64)]` as "a type constructor"; a sort with a field of one of them; and `Bag`. A typed column at such a type loads with no message, keeps the kernel's test of the value, and gives no value (measured for `Bag`).
+> NOT IN THIS TICKET: the two fixes of step 6d that are typing at load. A column whose type is written with a type constructor (`Concat`, `Without`) is read as the type it reduces to, and a column at a type with a higher-kinded parameter keeps the constructor written there bare. They stay in WI-20261127-V69PS.
+> DONE WHEN. For each kind that is built: a typed column and a `SortDomain` goal at it answer by its domain; the programs of docs/measurements/077-s4/bare-field/ that are refused today load and answer; each test says which back-out fails it. For (4): no goal `__has_domain` is made, and no call passes a type where a `SortDomain` goes; the tests that hold those two are moved or removed. The gate (rustland/scripts/test.sh), scripts/families.sh, and scaland `sbt testFull`.
+
+**The question.** Shall I file this ticket?
+
+**Two questions of the user before the answer, 2026-12-25.**
+
+"About what 077 itself ?" Proposal 077 is about three things. A spec may declare a rule, and a
+provision implements it, in its `where` block. A sort's domain is then an ordinary provision of
+`SortDomain`: what the compiler makes for a sort is what a program could write, the primitive
+types write theirs in the library, and the table of domains is deleted. And the test of a
+value's type moves into `SortDomain`, as its second rule, `check` (its §9). "Every type has a
+provision" is the decided answer to its open question 9.
+
+"I can't understand - proposal 077 saya that SortDomain will be for all types or not?" Yes. Its
+text, open question 9: "A function type, a spec, an abstract sort: a `SortDomain` provision
+each", and "DECIDED (user, 2026-11-27): a provision each"; restated with the rewrite of 060:
+"With a provision at every type, such a goal has one whatever the type is, and nothing asks,
+while the program runs, whether a type has a domain." The "no" of 11.5 answered another
+question, what this ticket builds. The proposal says how the language should be: every type has
+one. The ticket does not build all of them: by its note of 2026-12-21, `Set`, `Stream`, `Map`
+and the types of step 6d "are built when a program needs one". So when this ticket ends, the
+build is behind the proposal for those types.
+
+**Asked then, with two ways:** a ticket of its own for the rest (the draft above), or the rest
+goes back into this ticket, so that it ends with a `SortDomain` for every type. "Which of the two
+do you want?" **Answered 2026-12-25.** The user: "ok, than file the ticket".
+
+**Done the same day.** WI-20261225-C0GK0 is filed with the text above, word for word: Open, tag
+`proposal-077`, waiting for WI-20261127-V69PS, acceptance by the tests of rustland and scaland.
+263 tickets are open, where 262 were; the list of tickets ready to start has 267, as before (the
+new one waits). `list --tag proposal-077` shows two tickets. Not changed, and not asked: the
+"Tracked by" line of proposal 077, which names WI-20261127-V69PS alone.
+
+**The user's thoughts on the design of the rest, 2026-12-25, after the ticket was filed.** Word for
+word:
+
+> Approach, whcih I should think -
+>
+> 1. we have up approximatin (any sort-domain) which check always true and fill do nothing.   We can use it for cases,  where type-variable is not set and type for T is not threaded.  But exists a subtlre question - when we do a load error, when we have no SortDomain for some T, and where - substitute AnySortDomain.   In such way we should handle l: List.   But note,  that List[T] should thread T,  but List - subsitute AnyDomain and this is contradict principle of the same inferred and written part. Need think. Need new ideas for this.
+> 2. For interface types, we should think about custom - maybe if we have abstract type, that having its dictionary maybe be sufficient for check.   But maybe the subdomain dictionary of subtypes should live in the each abstract type dictionary.  Btw, are relations are in dictionaries.
+> 3. Fill for interface types -- maybe if we have default provider for interface type,  than we can use it fill.
+>
+> Overall,  this means that SortDomain extending is hightly untrivial and will need soemthing like proposal 077.1
+
+So the rest of `SortDomain` needs a proposal of its own before it is built. What follows is what
+the spec and the build of today say for each point. It is context for that proposal, and decides
+nothing.
+
+*Point 1, the approximation.* The build has it today, for one kind of place. Where a type argument
+is not written, the build does one of four things, by where the type is written (measured
+2026-12-25, `docs/measurements/077-s4/bare-field/answers.txt`; the programs of the first two rows
+are `rule-head-with-no-type-argument.anthill` and
+`rule-head-with-no-type-argument-value-not-known.anthill`):
+
+| where the type is written | what the build does with the argument that is not written |
+|---|---|
+| a rule head, `rule anyL(?l: List) :- true` | it is a type variable of the clause. The goal `anyL([1, 2])` gives it and holds. A goal that does not give it is refused at load, `anyL(?l)` and `src(?n, ?v), anyL(?v)` over untyped facts: "the type of `anyL`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T`" |
+| a typed variable of a query, `src(?n, ?v: List)` | refused: "the query's typed variable `?v: List` leaves a type parameter unwritten: its domain is a requirement at an open type, and a query has no caller to pass it; write the type in full" |
+| a `SortDomain` goal that the program writes, `SortDomain[List].check(?l)`, and a field with one of two arguments written, `d: Duo[A = Bool]` | the approximation: `check` holds whatever the elements are; `fill` gives the shape of the value and no value for the part that is not written, and the answer says that it is not decided there |
+| a field with no argument written, `l: List` | the sort gets no `SortDomain` at all (finding 1 of 11.5; with one refusal taken out it does as the row above) |
+
+The spec has one sentence for the third row (kernel-language §5.3): "A condition at a type nothing
+fixes holds for a bound value, at some type, and binds nothing". One difference from the user's
+words: the build's `fill` leaves a goal waiting, so the answer is marked as not decided; "fill do
+nothing" would leave the variable with no value and nothing waiting.
+
+The table shows the contradiction that the user names: `List` in a rule head is a type that every
+goal gives, and `List` in a field or in a `SortDomain` goal is the approximation.
+
+Two ideas for the question "where a load error, and where the approximation" (mine; read from the
+rules, nothing run; for the proposal to weigh):
+
+- *By the place.* An argument that is not written is a type that the caller gives wherever there
+  is a caller: a rule head, a parameter of an operation. There an argument that no goal fixes is a
+  load error, as today. It is the approximation only where no caller exists: a field of a sort
+  that has no type parameter for it, the type written at `narrow` or at a `SortDomain` goal, a
+  typed variable of a query or of a body. The place is known from the text. The cost: the one
+  spelling `List` is read in two ways.
+- *Written.* The approximation is the `SortDomain` of a type of the library, the type of every
+  value, and the program writes that type: `l: List[Any]`. An argument that is neither written nor
+  fixed by a goal is then a load error in every place, and `List` has one reading. The cost: the
+  language needs the rule that a `List[Int64]` is accepted where a `List[Any]` is expected. Types
+  are compared by unification today. Read from the code, not run: a rule head may write `Term`,
+  "which every value converts to", and such a column says nothing of its value.
+
+*Point 2, interface types.* The spec (kernel-language, "A value typed at an abstract sort"): "A
+value typed at an abstract sort is an instance of it: of a sort with values of its own, the value
+with its dictionary". So a value that is typechecked at `Set[Int64]` has its provider with it, and
+under the rewrite of 060 such a value is not tested. A test is left for one case: an untyped value
+that comes to a variable of the type (decision 38). That value has no provider with it, so the
+test has to find the value's sort and that sort's provision of `Set`. The user's second sentence,
+that the `SortDomain` of the providing sort lives in the provider of the abstract type, can be
+written with what the language has: the interface requires the `SortDomain` of its carrier, and a
+provider holds the providers that its requirements reach (the same paragraph: "A dictionary holds
+operations — a provider's, with the dictionaries its chain reaches — and no types"). Not tried.
+
+*"Btw, are relations are in dictionaries."* Yes. The spec (§5.3): "A rule is an operation, one
+that returns a `Relation`. Its members run through its provider's dictionary." Since step 5 of
+this stage a goal at `fill` or `check` finds its clauses that way, as a goal at a rule of any
+other spec does (section 11).
+
+*Point 3, `fill` at an interface type.* The language has a default provider: `default provides
+Spec[…]`, and "A spec has at most one default provider for a given carrier" (kernel-language,
+"Instance coherence"). That default chooses among the providers of one carrier. It does not say
+which sort's values a `fill` at `Set[Int64]` gives. So the idea needs a new mark, or a new reading
+of that one. The decision of 2026-12-05 stands until then: `fill` at an interface type gives
+nothing.
+
+**Asked then:** "Shall I add a note to the ticket WI-20261225-C0GK0 that it starts with a proposal
+077.1, with your three points word for word?" **Answered 2026-12-25.** The user: "yes". Done: the
+note is on the ticket (`2026-12-25T12:22:34Z`). It says that the ticket starts with proposal
+077.1, quotes the three points and the sentence that names the proposal, and points here for the
+context. It holds none of the ideas of this section.
+
+**The user on the two ideas, 2026-12-25:** "I can't understand point 2.   l: List,  is typed
+variant" and "for untyped values we don't need SortDomain at all". Read as: about the second
+idea, "Written". **That idea is withdrawn.** It gave the elements of `l: List` a type "of every
+value", which is the same as no type, and so it mixed two cases that the user keeps apart:
+
+- An untyped value has no type. It needs no `SortDomain` at all.
+- `l: List` is typed. The elements of the list have one type: `bag([true, 3])` is refused at
+  load, "expected Bool, got Int64", while `bag([true])` and `bag([3])` both load (measured
+  2026-12-25, `docs/measurements/077-s4/bare-field/`). Which type it is, is not written, and
+  nothing gives it where a `Bag` is used. That is the user's "type-variable is not set", and the
+  approximation is for this case alone.
+
+The same holds for the sentence on interface types above, "a test is left for one case: an
+untyped value": the `SortDomain` that is read there is the one of the type `Set[Int64]`, by
+`narrow`, when an untyped value is tested against that type. A value that stays untyped needs
+none.
+
+What is open in point 1 is the user's own question: where a type variable that is not set is a
+load error, and where it gets the approximation. The first idea, "by the place", is one answer.
+
+### Question 14 (asked 2026-12-25; on the ticket, to be discussed before it is built): the `SortDomain` of a type argument that is not written, kept in the value
+
+**Where it comes from.** The user, 2026-12-25, on point 1 of the thoughts under question 13:
+"Maybe we should have something like l.sortDomain,  than this will close point 1 (it will become
+not needed)."
+
+**What the language has for a rule head.** The spec (kernel-language §5.3, "A bound's variables
+are the rule's parameters too"): "A slot the bound does not write is named by its column: `?x:
+List` is `?x: List[T = x.T]`." And ("Each variable of a typed column's bound is a domain
+parameter"): "The clause takes one `SortDomain` dictionary per variable", "Each citation passes
+the dictionary." So over `rule anyL(?l: List) :- true` every goal passes the `SortDomain` of
+`l.T`: the goal `anyL([1, 2])` passes `Int64`'s. An argument that is not written is threaded
+there, as a written one is.
+
+**The reading of the idea (mine): the same rule for a field.** The program
+(`docs/measurements/077-s4/bare-field/field-value-passed-to-a-rule-head.anthill`), whole:
+
+```anthill
+namespace q13p
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule anyL(?l: List) :- true
+
+  fact cand(1, bag([true]))
+  fact cand(2, bag([3]))
+  rule viaBag(?n) :- cand(?n, bag(?l)), anyL(?l)
+end
+```
+
+What the compiler adds, and what happens when the program runs:
+
+1. The field `l: List` leaves the argument of `List` unwritten. It gets the name that a rule
+   head's column gets: `l.T`.
+2. A rule head's `l.T` is fixed by each goal. A field's `l.T` is fixed by each construction: at
+   `bag([true])` the load knows that it is `Bool`, and at `bag([3])` that it is `Int64`. (That
+   knowledge is why `bag([true, 3])` is refused: "expected Bool, got Int64".)
+3. So the construction passes the `SortDomain` of `l.T`, as a goal does. A value lives longer
+   than its construction, so the value keeps what was passed: the compiler adds a second, hidden
+   field to a `bag` value for it. `bag([true])` holds `Bool`'s, `bag([3])` holds `Int64`'s.
+4. Where the value is used, the `SortDomain` is read from it. The pattern `bag(?l)` gives `?l`
+   and the `SortDomain` of its elements. The goal `anyL(?l)` has to pass the `SortDomain` of
+   `anyL`'s `l.T`, and passes that one. `l.sortDomain` is a spelling for it: the `SortDomain` of
+   the list, built from the one that the value keeps.
+5. `SortDomain[Bag].check(?b)` tests that `?b` is `bag(?l)`, and tests `?l` with the kept
+   `SortDomain`: every element at that one type.
+
+Who passes which `SortDomain`: the construction to the value, and the value to the goal. Nested:
+over `entity shelf(bags: List[Bag])` nothing is added to `shelf`, since each `bag` keeps its own;
+over `entity grid(m: List[List])` the argument is `m.T.T`, one for the whole value, and `grid`
+keeps one.
+
+**What it closes.** On the build of today `viaBag` is refused at load: "the type of `anyL`'s
+column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T`" (measured
+2026-12-25, `answers.txt` of that folder). With the idea it loads and answers 1 and 2. `List` and
+`List[T]` are then both threaded, which is the user's principle of the same inferred and written
+part, and no approximation is needed for a value that exists.
+
+**What it does not reach.**
+
+1. `fill` for a variable that has no value: over `rule anyBag(?b: Bag) :- true`, the goal
+   `anyBag(?b)`. No construction built the value, so nothing was passed. `fill` would have to
+   choose the type of the elements. Either the approximation stays for this one case (the
+   elements get no value, which is what the build does today with one refusal taken out, 11.5),
+   or `fill` at such a sort gives nothing, as decided for an interface type on 2026-12-05.
+2. A bag built with no element. `fact cand(3, bag(nil))` and `fact cand(4, bag([]))` load today
+   (measured, `field-value-built-with-no-element.anthill`), and the load knows no element type
+   there. What the value keeps then is open.
+
+**A cost.** The program declares `bag` with one field, `l`. To keep the `SortDomain` in the value,
+the compiler adds a second, hidden field. So what is stored for `bag([true])` has two fields: the
+list, and the `SortDomain` of `Bool`. Two things follow for that hidden field:
+
+- *Matching.* The program writes the patterns `bag(?l)` and `bag(nil)`, with one field. The stored
+  value has two. A match has to skip the hidden field, or the pattern matches nothing.
+- *Comparing.* Two values `bag([3])`, built in two places of the program, are equal for the
+  program. They stay equal only if a comparison reads `l` alone. If it read the hidden field too,
+  a list of `3` kept at `Int64` and the same list kept at a refined type would be two values.
+
+So every part of the build that matches or compares values has to know that `bag` has a field
+that the program did not write.
+
+(This paragraph first read: "A `bag` value has one more place than the program writes. It must
+not take part when two values are compared or matched". The user, 2026-12-25: "I can't understand
+phrase". "Place" was my word for a field, and the sentence gave no example.)
+
+**Against the decisions.** Nothing compares two types when the program runs (decision 51 of
+`docs/design/060-rewrite.md`): what the value keeps is a provider, which a `check` or a `fill`
+runs, and no goal compares it with another. No goal asks whether a `SortDomain` exists (the user,
+2026-12-19): the hidden field always holds one, but for case 2 above.
+
+**Another reading, which closes nothing new:** `l.sortDomain` is computed at load from the type of
+`l`. In `viaBag` the load does not know the type of the elements, which is why the goal is
+refused today.
+
+**The question.** Is the reading above the one that the user means: a value built at a field with
+a type argument that is not written keeps the `SortDomain` of that argument, and a goal that
+needs it reads it from the value?
+
+**The user's messages after the question, 2026-12-25, in order.**
+
+1. "I can't understand phrase: 'a bag value gets one place more than the program writes, and that place must not take part when two values are compared or matched.'" The paragraph "A cost" is rewritten above.
+2. "is l.T give us hidden field with type T ?" Answered: no. `l.T` is a name for the type argument that is not
+   written; the load uses the name, and no value holds a type when the program runs. The hidden
+   field holds the `SortDomain` of `l.T`; its type is `SortDomain[l.T]`.
+
+   | | what `l.T` names | what is hidden | who passes it |
+   |---|---|---|---|
+   | a rule head, `rule anyL(?l: List)` (the spec) | the type of the elements of `l` | an argument of the clause, which holds the `SortDomain` of `l.T` | each goal |
+   | a field, `entity bag(l: List)` (the idea) | the same | a field of the value, which holds the `SortDomain` of `l.T` | each construction |
+
+3. "If each type become carry SortDomain .. ok,  lets write to ticket then discuss before implementation", and then
+   "We need to have proposal. for this (060.2 ?),  write this in ticket". Done: a note on
+   WI-20261225-C0GK0 (`2026-12-25T12:40:45Z`) with these messages word for word, the reading
+   above (marked as not confirmed in its details), the program, the two cases that it does not
+   reach and the cost. On the number: no proposal file is numbered 060.2; in the records of the
+   rewrite of 060 "060.2" is the working name of a second file that was not written (its text is
+   in 060 since 2026-12-23). The same ticket's earlier note has the user's "soemthing like
+   proposal 077.1" for the rest of `SortDomain`. Whether the idea and the rest are one proposal or
+   two is not decided.
+4. "Actually,  I'm not sure - are types like additive need to have SortDomain ?  Not sure,  so we need distinguish sorts, which keep SortDomain from those who not." What the spec, the record of this
+   ticket and the build of today say is next.
+
+**A sort like `Additive`.** The spec tells such a sort apart already (kernel-language §8.2):
+"Which of three a sort is, is read off its declaration alone — its secondary entries included —
+and never off who provides it".
+
+| the sort, in the spec's words | its values | examples |
+|---|---|---|
+| a "data sort": it has constructors | "its own, built by its constructors" | `Bag`, `List` |
+| an abstract sort (no constructors) with "values of its own" | it is declared opaque; or an operation of it returns or receives one; or nothing in its chain declares an operation, and "its values are its providers'" | `Handle`, `Set`, `Stream`, `KVStore` |
+| an abstract "sort with a dictionary" | "it has no values of its own"; a value typed at it is "the dictionary", its provider | `Additive`, `Convert`, `Ord`, `Default` |
+
+For the third kind there is no value to test and none to generate: a value typed at
+`Additive[Int64]` is the provider itself, with the operations `add`, `sub` and `zero`.
+
+The record of this ticket found the same (docs/design/077-s3b-check-member.md, under "The
+workspace under A", and its step list at 6d): "A spec gets no domain: a value typed at one is
+refused at load (074 stage 3)", "So the plan's "a spec … gets a provision" has nothing to give one
+to", and "A spec gets none: a value typed at one is refused at load." Proposal 077, open question
+9, still reads "A function type, a spec, an abstract sort: a `SortDomain` provision each" (decided
+2026-11-27, before that was found). Its refinement of 2026-12-05 is about `Set`, a sort of the
+second kind.
+
+Today, measured 2026-12-25 (`docs/measurements/077-s4/bare-field/`, `answers.txt`):
+
+| the program writes | the load |
+|---|---|
+| `rule colA(?x: Additive[Int64]) :- true` (`column-at-a-sort-with-a-dictionary.anthill`) | refuses the rule: "a rule variable is typed `anthill.prelude.Additive`, a spec over its parameter `T`: a value whose sort provides it is the `T` of a `anthill.prelude.Additive`, not a `anthill.prelude.Additive`, so nothing matches." |
+| `rule chk(?x) :- SortDomain[Additive[Int64]].check(?x)` (`goal-at-a-sort-with-a-dictionary.anthill`) | refuses the goal: "`anthill.prelude.Additive` has no domain, so no provider answers `anthill.reflect.SortDomain` at it" |
+
+**My answer (not decided by the user).** A sort of the third kind needs no `SortDomain`. The line
+that the user asks for is the spec's line between the second kind and the third: it is read from
+the sort's declaration alone, so the load can draw it for every sort. What stays for the proposal
+is the second kind (`Set`, `Stream`, `Handle`), where a value exists and its type is not written
+in it: the user's points 2 and 3 under question 13.
+
+Not looked at: a field of an entity that is written at a sort of the third kind.
+
 ### Question 3 (not asked yet): two notes in the text of 077
 
 - 077 §1 and the last item of 077 §6, both quoted in question 1: a note that says how the library
@@ -2259,6 +2805,130 @@ now, and a test holds their answers. One difference is left, and is not decided:
 a type (`entity bad(l: List)`) still gives its sort no domain ("names a parameterised sort with
 no type arguments", from WI-743), so the compiler writes no such goal.
 
+**The difference that is left, looked at 2026-12-25.** The files are in
+`docs/measurements/077-s4/bare-field/` (`run.sh`; `answers.txt` is the build of today).
+`field-with-no-type-argument.anthill`, whole:
+
+```anthill
+namespace q13
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule anyBag(?b: Bag) :- true
+
+  fact cand(1, bag([true]))
+  fact cand(2, bag([3]))
+  fact cand(3, 7)
+  rule isBag(?n) :- cand(?n, ?v), anyBag(?v)
+end
+```
+
+| | the build of today | the experiment (below) |
+|---|---|---|
+| the load | loads, with no message | the same |
+| `anyBag(?b)` | one answer: `?b` has no value, and the answer is not decided | `bag(l: nil)`, then `bag(l: [?_])`, `bag(l: [?_, ?_])`, …, each not decided in its elements |
+| `isBag(?n)` | 1 and 2: a `bag` of a list passes, 7 does not | the same |
+| the goal `SortDomain[List].fill(?l)` written by a program, `rule byHand(bag(?l)) :- SortDomain[List].fill(?l)` (`goal-with-no-type-argument.anthill`) | `bag(l: nil)`, then `bag(l: [?_])`, …, each not decided in its elements | the same |
+| `entity one(d: Duo[A = Bool])` over `sort Duo[A, B]`: one of two written | `one(d: duo(first: true, second: ?_))` and the same with `false`, each not decided in `second` | the same |
+| `entity none(d: Duo)`: none written | one answer, no value, not decided | `none(d: duo(first: ?_, second: ?_))`, not decided in both |
+
+So `Bag` has no `SortDomain` today. The compiler makes none for a sort with a field written with
+no type argument. The reason it gives is from a design that is gone: WI-743 kept one relation for
+every type, and a type with a part not written made a goal there give types in place of values.
+
+**It needs no question about the language.** (Corrected the same day, under "The user's two
+questions" below: the record of 2026-12-21 says when a type gets its provision.) Proposal 077,
+open question 9, decided 2026-11-27
+and restated with the rewrite of 060: every type has a `SortDomain` provision. "What needs a
+provision at every type is this: the goals that the translation adds read a `SortDomain`", and
+"nothing asks, while the program runs, whether a type has a domain". So `Bag` gets one. Its
+field goal is the goal that a program may write since step 5, `SortDomain[List].fill(?l)`.
+
+**The experiment** (`experiment.txt`; measured 2026-12-25, built nowhere). With that one refusal
+taken out of the compiler, `Bag` has a domain, and it answers as the goal written by hand does:
+the third column of the table. The edit was behind a temporary switch in an unoptimized build of
+the command line, and is taken out again: the source is as committed.
+
+**Why it is not built in stage S4.** `Bag` is one of several kinds of type that have no
+`SortDomain` today, and two tests of stage S3 use this very sort as their type with no domain
+(`wi_dapcn_s33_column_domain_test`: `a_concrete_type_with_no_domain_passes_the_type_itself` and
+`an_operations_ground_part_with_no_domain_passes_the_type_itself`). What those two tests hold, a
+call that passes the type itself, is removed by the same decision (the user, 2026-12-19: "We
+should not have runtime check for existence of SortDomain"). To give `Bag` a domain now would
+mean to move the two tests to another type with no domain, for a path that is to be deleted.
+
+The kinds, each measured 2026-12-25 with a `SortDomain` goal written at it, which the load
+refuses with the kind as its reason (`no-domain-*.anthill`, in `answers.txt`):
+
+| kind, as the refusal names it | measured at |
+|---|---|
+| a field that "names a parameterised sort with no type arguments" | `Bag`, over `entity bag(l: List)` |
+| "a sort with no constructors has no domain when it declares a rule" | `PartialEq[Int64]`; `Map[String, Int64]`; `Pickable`, over `sort Pickable rule pick(?x) end` |
+| "a sort with no constructors has no domain when it is a type constructor" | `Concat[A = (x: Int64), B = (y: Int64)]` |
+| a field that "has a type with no `SortDomain`" | `Shelf`, over `entity shelf(m: Map[String, Int64])` |
+
+Two more kinds are read from the code and not measured
+(`fill_derive::why_no_domain_with_no_constructors`): a spec that declares no rule, and a sort
+with no constructors whose own operations make its values.
+
+A goal written at such a type is refused at load, as above. A typed column at it loads with no
+message, keeps the kernel's test of the value, and gives no value (measured for `Bag`: the table
+above). Section 9 names two things that go with it, read from the code: a call by name at such a
+type passes the type itself, and the goal `__has_domain` asks while the program runs whether a
+type has a domain. (This paragraph said "No ticket names the work". That was wrong: the record
+of this ticket names it, see below.)
+
+**A note for the ticket of the rewrite, drafted 2026-12-25 and WITHDRAWN the same day.** It was
+asked for, not answered, and is not on the ticket. Its text, kept as it was asked:
+
+> NOTE (2026-12-25, from stage S4 of WI-20261127-V69PS; finding 1 of 11.5 of docs/design/077-s4-plan.md). Types that have no `SortDomain` today. Proposal 077, open question 9 (decided 2026-11-27, restated with the rewrite): every type has a provision, because the goals that the translation adds read one, and nothing asks while the program runs whether a type has a domain (the user, 2026-12-19). Today these have none, each measured with a `SortDomain` goal written at it, which the load refuses naming the kind (docs/measurements/077-s4/bare-field/, `no-domain-*.anthill`): (a) a sort with a field written with no type argument, `entity bag(l: List)`; (b) a sort with no constructors that declares a rule (`PartialEq[Int64]`, `Map[String, Int64]`, `sort Pickable rule pick(?x) end`); (c) a type constructor (`Concat`); (d) a sort with a field of one of these; and, read from the code and not measured (`fill_derive::why_no_domain_with_no_constructors`), a spec that declares no rule and a sort with no constructors whose own operations make its values. A typed column at one of them loads with no message, keeps the kernel's test of the value and gives no value (measured for `Bag`). Two more things go with them, read from the code (section 9 of the plan): a call by name at such a type passes the type itself, and the goal `__has_domain` asks while the program runs whether a type has a domain. FOR THIS TICKET: each kind gets its provision before the stage that adds the translation's goals. Question 9 says what the provision of a sort with no constructors is: a test of the value's type, which waits for a value and gives none; a type constructor is not named there. When every type has a provision, three things of today's build are not needed, and are deleted: the kernel's test of a value at a typed column, the call that passes the type itself, and the goal `__has_domain`. Kind (a) is the smallest: with the one refusal taken out of the compiler (`bare_parameterised_sort_in` in `fill_derive`) the sort has a domain and answers as the goal `SortDomain[List].fill(?l)` written by hand (an experiment, measured 2026-12-25: docs/measurements/077-s4/bare-field/experiment.txt); two tests use this sort as their type with no domain (`wi_dapcn_s33_column_domain_test`: `a_concrete_type_with_no_domain_passes_the_type_itself`, `an_operations_ground_part_with_no_domain_passes_the_type_itself`) and move with it.
+
+**The user's two questions, 2026-12-25, and a correction of this section.**
+
+"One moment -- but if all types will have SortDomain than check will be not needed?" Yes.
+Nothing then has to ask whether a type has a `SortDomain`. Three things of today's build are for
+a type that has none: the goal that asks, while the program runs, whether a type has a domain
+(`__has_domain`); the call that passes the type itself where a `SortDomain` goes; and the
+kernel's test of a value, which a typed column at such a type keeps. The `check` rule of a
+`SortDomain` is another thing, and stays: `narrow` calls it to test a value that nothing proves
+(060, "The rule").
+
+"Are we will have SortDomain-s for all types at the end of the ticket?" No. The record of this
+ticket says so already, and I had not read it again before I wrote this section. The note of
+2026-12-21 on WI-20261127-V69PS, written with the user after the rewrite of 060
+(`docs/design/077-review-after-060.md`, 7.1):
+
+> NOT BUILT IN THIS TICKET: the rest of step 6c (`Set`, `Stream`, `Map` checked through the value's provider) and the domains of step 6d. Under the rewrite a type needs a `check` that runs only where an untyped value comes to a variable of that type (060-rewrite.md, decision 38). They are built when a program needs one.
+
+> STEP 6e GOES: a column with no written type has no type (decision 8). STEP 6f, the removal of the kernel's type test, is stage S4 of WI-20261221-KRBX3.
+
+> THE TWO FIXES OF STEP 6d THAT ARE TYPING AT LOAD STAY HERE: a column whose type is written with a type constructor (`Concat`, `Without`) is read as the type it reduces to, and a column at a type with a higher-kinded parameter keeps the constructor written there bare.
+
+At the end of this ticket, by that record:
+
+| | at the end of this ticket |
+|---|---|
+| `Set`, `Stream`, `Map` (the rest of step 6c) | no `SortDomain`; "built when a program needs one" |
+| an opaque sort, a constructor written as a type, a projection (step 6d) | the same |
+| a spec | none (the step list of `docs/design/077-s3b-check-member.md`, 6d: "A spec gets none: a value typed at one is refused at load"; whether that refusal is built is not measured today) |
+| a sort with a field written with no type argument (finding 1) | not in the record; none today |
+| the kernel's test of a value, the call that passes the type itself, the goal `__has_domain` | still in the build; the kernel's test is removed in stage S4 of WI-20261221-KRBX3 |
+
+What was wrong in this section, once:
+
+| now | new | why |
+|---|---|---|
+| "No ticket names the work." | The note of 2026-12-21 on this ticket names it: the rest of step 6c and the domains of step 6d, "built when a program needs one"; step 6f in WI-20261221-KRBX3 | I searched the tickets' text for my own words, and not the record of stage S3b |
+| the draft note: "each kind gets its provision before the stage that adds the translation's goals" | withdrawn | It says the opposite of "They are built when a program needs one" |
+| "It needs no question about the language … So `Bag` gets one." | `Bag`'s kind is not in the record. By the record's rule for the other kinds, it is built when a program needs one. The experiment stands as measured: one refusal taken out | Question 9 says that every type has a provision; the record of 2026-12-21 says when the ones not built get theirs |
+
+**Owed by this ticket, and not in this plan until now:** the two fixes of step 6d that are typing
+at load (the third quotation above). Not measured today.
+
 **Finding 2. A field that holds a function with an effect.** `function-with-effect.anthill`:
 
 ```anthill
@@ -2283,12 +2953,16 @@ Where the refusal comes from (read in the code 2026-12-25, nothing run): the che
 effects of the function with the effects that the relation's column holds as it is DECLARED
 (`typing/rule_dispatch.rs`, `refuse_handed_functions`). The column of `fill` is declared at the
 type parameter of `SortDomain`, which holds no effect, so the goal is refused whatever type the
-goal writes. To read the column with the goal's type written in would admit this goal. As a rule
-for every relation with a type parameter it would not hold: a clause of such a relation is
-typechecked without knowing that its column is a function, so the spec's reason, "it can apply
-none", is not given for it. The question also meets the rewrite of 060, whose translation adds
-`SortDomain[B].fill(?b)` for a typed variable: with a function type that performs an effect for
-`B`, that is this goal. It is written as a question with its whole program before it is asked.
+goal writes. To read the column with the goal's type written in would admit this goal. The
+question also meets the rewrite of 060, whose translation adds `SortDomain[B].fill(?b)` for a
+typed variable: with a function type that performs an effect for `B`, that is this goal. It is
+Question 12 (section 6).
+
+A correction, the same day. This note first said that such a reading "would not hold" for a
+relation with a type parameter, because its clauses are typechecked without knowing that the
+column is a function. That was an inference, and the programs run for Question 12 do not bear it
+out: a clause that passes such a value on to a rule that calls it is refused at load, and a
+clause that calls it is not run.
 
 **Finding 3. A program loaded with no standard library.** `SortDomain` is not declared there, so
 the compiler cannot write a goal of it. A sort with a field has no domain there now. Before the
@@ -3096,3 +3770,45 @@ Not run for this change: the Scala port, which the change does not touch (`sbt t
 
 In the build that these tests run, every use of a kept layout computes the layout again and
 compares the two. So each of the 13 892 tests that reads a kept layout also checked it.
+
+## 15. The two fixes of step 6d that are typing at load: measured, not built
+
+The note of 2026-12-21 on this ticket leaves two fixes of stage S3b's step 6d here (11.5, "The
+user's two questions"). Both are decided: the user, 2026-12-12 (`docs/design/077-s3b-check-member.md`,
+the step list, 6d). Neither is built. Measured 2026-12-25 on the build of today (the debug build
+of the command line; no product code is changed since commit 32d7d2e03). The programs, the script
+and what it printed: `docs/measurements/077-s4/step6d-typing/` (`run.sh`, `answers-before.txt`).
+
+**Fix 1: a column whose type is written with a type constructor is read as the type that it
+reduces to.** Over `rule colC(?r: Concat[A = (x: Int64), B = (y: Int64)]) :- true` and
+`rule colT(?r: (x: Int64, y: Int64)) :- true`:
+
+| program | `colC`, today | `colT`, the type that `Concat` reduces to |
+|---|---|---|
+| a goal whose argument is known at load to be `(x: Int64, y: Int64)` | refused at load: "expected Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)" | answers |
+| a goal whose argument is not known at load (`recs(1, (x: 1, y: 2))` beside `recs(2, 7)`) | loads; no answer | answers 1 |
+| the same with `Without[T = (x: Int64, y: Int64), Drop = (y: Int64)]` and `(x: Int64)` | loads; no answer | answers 1 |
+| a goal with a variable that has no value, at `Bool` fields | one answer, no value, not decided | the four values |
+| the constructor inside a list, `List[Concat[…]]` | loads; no answer | answers 1 |
+
+Beside the fix, measured and not decided: a parameter of an operation written with `Concat` is
+not reduced either (a call with a value of the reduced type is refused, and the body cannot read
+a field of the parameter); a field of an entity written with `Concat` takes a value of the
+reduced type; a typed variable of a query written with `Concat` gives no answer; with a type
+parameter of the rule inside the constructor (`Concat[A = A, B = (y: Int64)]`) the goal loads and
+gives no answer.
+
+**Fix 2: a column at a type with a higher-kinded parameter keeps the constructor that is written
+there.** Over `sort HK[F[T]] end` and `sort OptTag entity otag(n: Int64) requires HK[F = Option] end`:
+
+| program | today |
+|---|---|
+| `rule colO(?x: HK[F = Option]) :- true`, with the goal `colO(otag(n: 1))` | refused at load: "the type of `colO`'s column `_1` is left open at this goal: it is `HK[F = Option[T = ?T]]`" |
+| the goal `SortDomain[HK[F = Option]].check(otag(n: 1))` | loads, and holds |
+| `operation numOf(x: HK[F = Option]) -> Int64 = 1`, called with `otag(n: 1)` | loads, and answers 1 |
+
+Where each is read (from the code, nothing changed): the pass of the loader that completes the
+written types of a rule head (`load::expand_rule_head_bound_type_params`,
+`expand_unwritten_type_params_named`). It gives a type variable to every parameter that is not
+written, and it does so inside `F = Option` too. The typer reduces a type constructor at the
+result of a call (`typing::reduce_type_ctor`), and not at a written column.

@@ -1,0 +1,19 @@
+namespace q13d
+  import anthill.prelude.{Bool, Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Duo[A, B]
+    entity duo(first: A, second: B)
+  end
+
+  sort OneWritten
+    entity one(d: Duo[A = Bool])
+  end
+
+  sort NoneWritten
+    entity none(d: Duo)
+  end
+
+  rule anyOne(?h: OneWritten) :- true
+  rule anyNone(?h: NoneWritten) :- true
+end

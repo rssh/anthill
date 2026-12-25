@@ -1,0 +1,9 @@
+namespace q13u
+  import anthill.prelude.{Int64, List}
+
+  rule anyL(?l: List) :- true
+
+  fact src(1, [1, 2])
+  fact src(2, 7)
+  rule viaUnknown(?n) :- src(?n, ?v), anyL(?v)
+end

@@ -1,0 +1,8 @@
+namespace tf1t
+  import anthill.prelude.{Int64, Concat}
+
+  rule colT(?r: (x: Int64, y: Int64)) :- true
+
+  fact recs(1, (x: 1, y: 2))
+  rule viaT(?n) :- recs(?n, ?r), colT(?r)
+end

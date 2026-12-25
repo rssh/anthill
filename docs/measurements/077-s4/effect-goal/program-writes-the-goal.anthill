@@ -1,0 +1,12 @@
+namespace s5e2
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+  import anthill.reflect.{SortDomain}
+
+  sort MBox
+    entity mbox(f: () -> String @ {Clock})
+  end
+
+  rule anyMBox(?b: MBox) :- true
+  rule byHand(mbox(?f)) :- SortDomain[() -> String @ {Clock}].fill(?f)
+end

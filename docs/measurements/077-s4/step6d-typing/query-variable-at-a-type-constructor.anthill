@@ -1,0 +1,6 @@
+namespace tf1q
+  import anthill.prelude.{Int64, Concat}
+
+  fact recs(1, (x: 1, y: 2))
+  fact recs(2, 7)
+end

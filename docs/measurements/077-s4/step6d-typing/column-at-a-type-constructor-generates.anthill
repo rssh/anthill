@@ -1,0 +1,6 @@
+namespace tf1g
+  import anthill.prelude.{Bool, Concat}
+
+  rule colC(?r: Concat[A = (x: Bool), B = (y: Bool)]) :- true
+  rule colT(?r: (x: Bool, y: Bool)) :- true
+end

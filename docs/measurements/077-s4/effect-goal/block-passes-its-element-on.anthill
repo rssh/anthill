@@ -1,0 +1,24 @@
+namespace eg4
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+  import anthill.reflect.{SortDomain}
+
+  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
+  rule applies(?f, ?r) :- applyThunk(?f, ?r)
+  rule same(?x, ?y) :- ?y <=> ?x
+
+  sort Box[E]
+    entity box(x: E)
+    provides SortDomain[Box[E]] :- SortDomain[E] where
+      rule fill(box(?x)) :- SortDomain[E].fill(?x), same(?x, ?y), applies(?y, ?r)
+    end
+  end
+
+  sort Holder
+    entity holder(b: Box[() -> String @ {Clock}])
+  end
+
+  rule anyHolder(?h: Holder) :- true
+  rule giveH(?h) :- ?h <=> holder(box(lambda () -> now()))
+  rule run(?n) :- giveH(?h), anyHolder(?h), ?n <=> 1
+end

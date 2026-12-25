@@ -1,0 +1,13 @@
+namespace q13e
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.prelude.List.{nil}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  fact cand(1, bag([true]))
+  fact cand(3, bag(nil))
+  fact cand(4, bag([]))
+  rule emptyOnes(?n) :- cand(?n, bag(nil))
+end

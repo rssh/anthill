@@ -1,0 +1,10 @@
+namespace nd4
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Pickable
+    rule pick(?x)
+  end
+
+  rule isOne(?x) :- SortDomain[Pickable].check(?x)
+end

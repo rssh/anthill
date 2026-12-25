@@ -1,0 +1,15 @@
+namespace q13g
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule byHand(bag(?l)) :- SortDomain[List].fill(?l)
+
+  fact cand(1, bag([true]))
+  fact cand(2, bag([3]))
+  fact cand(3, 7)
+  rule holdsList(?n) :- cand(?n, bag(?l)), SortDomain[List].check(?l)
+end

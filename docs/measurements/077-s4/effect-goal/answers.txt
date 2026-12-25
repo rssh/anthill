@@ -1,0 +1,85 @@
+# 077 stage S4, Question 12 (docs/design/077-s4-plan.md): what the build of 2026-12-25 answers.
+# MEASURED 2026-12-25 (run.sh) with a release build of the command line: the tree of commit
+# f03836356 before the repair of its review's finding, which changes only what a copy of a KB
+# starts with (the command line makes no copy).
+# A line "residual: …" is a goal that the search did not run: the answer is not decided.
+
+## A. The question: the goal written by the compiler, and by a program
+check compiler-writes-the-goal
+    loads
+compiler-writes-the-goal: anyMBox(?b)
+      ?b = mbox(f: ?_)
+        residual: apply_domain(Dictionary(Dictionary(impl: NamedTuple, labels: ()), Dictionary(impl: String), Dictionary(Dictionary(impl: Clock), impl: EffectsRows), impl: Function), ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check program-writes-the-goal
+    error: program-writes-the-goal.anthill:11:68: type mismatch in byHand.body (rule): expected a function that performs no effect, got a function handed to `anthill.reflect.SortDomain.fill`, which performs `Clock`, and a rule body performs no effect
+
+## B. A function that is given to a rule, and that no rule calls
+check handed-and-not-called
+    error: handed-and-not-called.anthill:7:39: type mismatch in useSame.body (rule): expected a function that performs no effect, got a function handed to `eg8.same`, which performs `Clock`, and a rule body performs no effect
+    error: handed-and-not-called.anthill:7:43: type mismatch in useSame.body (rule): expected a function that performs no effect, got a function handed to `eg8.same`, which performs `Clock`, and a rule body performs no effect
+check function-that-a-rule-gives-back
+    error: function-that-a-rule-gives-back.anthill:8:35: type mismatch in clockOnes.body (rule): expected a function that performs no effect, got a function handed to `eg18.mixed`, which performs `Clock`, and a rule body performs no effect
+check rule-with-a-type-parameter
+    error: rule-with-a-type-parameter.anthill:7:39: type mismatch in useKeep.body (rule): expected a function that performs no effect, got a function handed to `eg6.keep`, which performs `Clock`, and a rule body performs no effect
+check rule-with-a-type-parameter-written
+    error: rule-with-a-type-parameter-written.anthill:7:63: type mismatch in useKeep.body (rule): expected a function that performs no effect, got a function handed to `eg7.keep`, which performs `Clock`, and a rule body performs no effect
+
+## C. A rule body that calls a function
+check typed-rule-calls-its-function-through-an-operation
+    error: typed-rule-calls-its-function-through-an-operation.anthill:6:51: type mismatch in callVia.body (rule): expected a call that performs no effect, got the call `eg14.applyThunk`, which performs `Clock`, and a rule body performs no effect
+check untyped-rule-calls-through-an-operation
+    loads
+untyped-rule-calls-through-an-operation: usePureVia(?r)
+      ?r = "a"
+    1 solution(s)
+check untyped-rule-calls-through-an-operation-with-an-effect
+    error: untyped-rule-calls-through-an-operation-with-an-effect.anthill:8:45: type mismatch in useApplies.body (rule): expected a function that performs no effect, got a function handed to `eg15.applies`, which performs `Clock`, and a rule body performs no effect
+check rule-with-an-effect-parameter-calls-its-function
+    loads
+check operation-calls-a-function-and-declares-no-effect
+    error: operation-calls-a-function-and-declares-no-effect.anthill:5:63: type mismatch in eg20.callsIt.effects (op-effects): expected declared: [], got undeclared effect: ?Rho
+
+## D. A call written ?f(...) in a rule body
+check typed-rule-calls-its-function
+    loads
+check untyped-rule-calls-its-argument
+    loads
+untyped-rule-calls-its-argument: usePure(?r)
+      ?r = ?_
+        residual: unify(?_, ho_apply((()) => "a", args: ?_, type_args: ?_))
+    1 solution(s), 1 conditional (residual goals undischarged)
+check untyped-rule-calls-its-argument-with-an-effect
+    error: untyped-rule-calls-its-argument-with-an-effect.anthill:7:45: type mismatch in useCallAny.body (rule): expected a function that performs no effect, got a function handed to `eg10b.callAny`, which performs `Clock`, and a rule body performs no effect
+check rule-calls-its-function-with-an-argument
+    loads
+rule-calls-its-function-with-an-argument: useId(?r)
+      ?r = ?_
+        residual: unify(?_, ho_apply((x: Int64) => x, 1, type_args: ?_))
+    1 solution(s), 1 conditional (residual goals undischarged)
+check rule-calls-a-value-of-a-type-parameter
+    loads
+check operation-calls-a-value-of-a-type-parameter
+    error: operation-calls-a-value-of-a-type-parameter.anthill:4:40: type mismatch in x.apply: expected known operation or arrow-typed variable, got unknown functor
+
+## E. A function at a typed column
+check function-with-an-effect-at-a-column-without-one
+    error: function-with-an-effect-at-a-column-without-one.anthill:7:41: type mismatch in usePure.body (rule): expected a function that performs no effect, got a function handed to `eg13.isPure`, which performs `Clock`, and a rule body performs no effect
+    error: function-with-an-effect-at-a-column-without-one.anthill:7:41: type mismatch in isPure._1 (rule-column): expected () -> String @ {}, got () -> String @ {Clock}
+check function-from-an-untyped-place
+    loads
+function-from-an-untyped-place: pureOnes(?n)
+      ?n = 3
+    1 solution(s)
+
+## F. A domain block that tries to call its element
+check block-applies-its-element
+    error: block-applies-its-element.anthill:12:61: type mismatch in Box.E (sort-parameter): expected E, got () -> String
+check block-passes-its-element-on
+    error: block-passes-its-element-on.anthill:13:75: type mismatch in Box.E (sort-parameter): expected E, got () -> String
+check block-calls-its-element
+    loads
+block-calls-its-element: run(?n)
+      ?n = 1
+        residual: unify(?_, ho_apply((()) => now, args: ?_, type_args: ?_)), unify(?_, ho_apply((()) => now, args: ?_, type_args: ?_))
+    1 solution(s), 1 conditional (residual goals undischarged)

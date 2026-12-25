@@ -1,0 +1,11 @@
+namespace tf1w
+  import anthill.prelude.{Int64, Without}
+
+  rule colW(?r: Without[T = (x: Int64, y: Int64), Drop = (y: Int64)]) :- true
+  rule colX(?r: (x: Int64)) :- true
+
+  fact recs(1, (x: 1))
+  fact recs(2, 7)
+  rule viaW(?n) :- recs(?n, ?r), colW(?r)
+  rule viaX(?n) :- recs(?n, ?r), colX(?r)
+end

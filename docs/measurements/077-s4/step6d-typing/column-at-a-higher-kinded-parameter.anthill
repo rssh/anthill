@@ -1,0 +1,17 @@
+namespace tf2
+  import anthill.prelude.{Int64, Option, List}
+
+  sort HK[F[T]]
+  end
+  sort OptTag
+    entity otag(n: Int64)
+    requires HK[F = Option]
+  end
+  sort ListTag
+    entity ltag2(n: Int64)
+    requires HK[F = List]
+  end
+
+  rule colO(?x: HK[F = Option]) :- true
+  rule viaO(?n) :- colO(otag(n: 1)), ?n <=> 1
+end

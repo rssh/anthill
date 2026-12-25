@@ -1,0 +1,6 @@
+namespace nd1
+  import anthill.prelude.{Int64, PartialEq}
+  import anthill.reflect.{SortDomain}
+
+  rule isOne(?x) :- SortDomain[PartialEq[Int64]].check(?x)
+end

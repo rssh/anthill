@@ -1,0 +1,8 @@
+namespace eg10b
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule callAny(?f, ?r) :- ?r <=> ?f()
+  rule giveF(?f) :- ?f <=> (lambda () -> now())
+  rule useCallAny(?r) :- giveF(?f), callAny(?f, ?r)
+end

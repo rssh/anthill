@@ -1,0 +1,8 @@
+namespace eg8
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule same(?x, ?y) :- ?y <=> ?x
+  rule giveF(?f) :- ?f <=> (lambda () -> now())
+  rule useSame(?n) :- giveF(?f), same(?f, ?g), ?n <=> 1
+end

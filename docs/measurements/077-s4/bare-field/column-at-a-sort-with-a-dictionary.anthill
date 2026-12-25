@@ -1,0 +1,5 @@
+namespace q13a
+  import anthill.prelude.{Int64, Additive}
+
+  rule colA(?x: Additive[Int64]) :- true
+end

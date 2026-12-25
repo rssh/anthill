@@ -1,0 +1,11 @@
+namespace tf1n
+  import anthill.prelude.{Int64, Concat, List}
+
+  rule colL(?l: List[Concat[A = (x: Int64), B = (y: Int64)]]) :- true
+  rule colM(?l: List[(x: Int64, y: Int64)]) :- true
+
+  fact lists(1, [(x: 1, y: 2)])
+  fact lists(2, [7])
+  rule viaL(?n) :- lists(?n, ?l), colL(?l)
+  rule viaM(?n) :- lists(?n, ?l), colM(?l)
+end

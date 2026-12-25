@@ -1,0 +1,8 @@
+namespace eg13
+  import anthill.prelude.{String}
+  import anthill.prelude.Time.{now, Clock}
+
+  rule isPure(?f: () -> String) :- true
+  rule giveF(?f) :- ?f <=> (lambda () -> now())
+  rule usePure(?n) :- giveF(?f), isPure(?f), ?n <=> 1
+end
