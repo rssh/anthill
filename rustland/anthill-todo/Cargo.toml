@@ -2,6 +2,7 @@
 name = "anthill-todo"
 version = "0.1.1"
 edition = "2021"
+license.workspace = true
 description = "Anthill TODO: structured work management CLI"
 
 [[bin]]

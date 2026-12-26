@@ -2,6 +2,7 @@
 name = "anthill-smt-gen"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
 description = "Emit SMT-LIB 2.6 from anthill specifications (KB-driven, Z3 / CVC5 target)."
 autotests = false
 

@@ -2,6 +2,7 @@
 name = "anthill-version"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
 description = "Shared build-time version stamp (semver + git SHA + build date) for Anthill workspace CLIs"
 
 [build-dependencies]

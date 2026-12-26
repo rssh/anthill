@@ -1,5 +1,7 @@
 val scala3Version = "3.8.4"
 
+ThisBuild / licenses := List(License.Apache2)
+
 lazy val root = project
   .in(file("."))
   .aggregate(core, anthillScalaGen, anthillSmtGen)

@@ -26,3 +26,9 @@ examples/guardians/README.md
 
 ACCEPTANCE. Each point is corrected against the files. For 6, the author of the C++ version is named by whoever knows.
 
+## Changes
+
+### 2026-12-26T19:23:19Z — feedback — claude
+
+Point 6 is done for mavic_base.{cpp,hpp}, with the license commit: the user wrote the C++ class (2026-12-26); the files' headers, NOTICE and the README now name the Webots controllers it is based on. The other points are open, the world file's origin among them.
+

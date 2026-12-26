@@ -55,7 +55,8 @@ evaluator (proposal 026 follow-up).
   the per-binding `fact Implementation(...)` carrier mappings.
 - `cpp/` — hand-authored C++ that's not modelled in anthill:
   - `mavic_base.{cpp,hpp}` — Mavic2Pro inner stabilisation loop,
-    copied verbatim from the Cyberbotics reference. Uses raw
+    a C++ class based on the Mavic controllers that ship with
+    Webots (Cyberbotics Ltd., Apache 2.0; see `NOTICE`). Uses raw
     `webots::*` headers; no anthill awareness.
   - `LeaderController_main.cpp` / `FollowerController_main.cpp` —
     thin shims that subclass `MavicBase`, marshal between

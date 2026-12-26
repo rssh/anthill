@@ -48,6 +48,10 @@ Proofs also need the [Z3](https://github.com/Z3Prover/z3) solver on your `PATH`.
 | [docs/proposals](docs/proposals) | language proposals |
 | [anthill-todo](anthill-todo) | the project's work items, kept in Anthill itself |
 
+## License
+
+[Apache License 2.0](LICENSE). See also [NOTICE](NOTICE).
+
 ## Contact
 
 We are looking for industrial partners and research collaborators. See
