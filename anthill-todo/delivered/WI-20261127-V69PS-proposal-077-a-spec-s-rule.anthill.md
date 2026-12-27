@@ -3,9 +3,9 @@
 - id: WI-20261127-V69PS-proposal-077-a-spec-s-rule
 - created: 2026-11-27T22:40:56Z
 
-- status: Claimed
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-12-02T20:37:08Z
+- status_at: 2026-12-27T05:25:57Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -115,4 +115,8 @@ STAGE S4, THE DOMAINS OF THE PRIMITIVE TYPES. 077 §1 writes `Int64`'s `fill` as
 ### 2026-12-25T13:36:03Z — feedback — claude
 
 RESUME (2026-12-25, at a session shutdown that the user asked for: "can we prepare to session shutdowm?"). Where this ticket stands, what is asked and not answered, what to read first and the first steps are at the top of docs/design/077-s4-plan.md, section "RESUME". In short. DONE, committed and pushed: stage S4 (steps 2, 3, 5 and 6) and the cache of provider layouts. IN PROGRESS, not on main: the two fixes of step 6d that are typing at load (a column written with `Concat` or `Without`; a column at `HK[F = Option]`). Both are written and build; no test is written, and nothing of the suites, the review or the gate was run. They are kept as docs/measurements/077-s4/step6d-typing/wip-step6d.patch, against 3e52a097f, with RESUME.md beside it. The user: "ok,  commit and push fixes.  What's next?" -- so they are committed and pushed once finished, reviewed and gated. STARTED: stage S5, the text (section 16 of the plan): eleven pieces listed, piece 1 asked and not answered, nothing applied to docs/kernel-language.md. By this ticket's notes of 2026-12-21 and 2026-12-23 only one part of S5 waits for the last stage of WI-20261221-KRBX3: what kernel-language says of a typed column's test and of its `fill`. OPEN, for the proposal that WI-20261225-C0GK0 starts with: whether a sort like `Additive` has a `SortDomain` (proposal 077, open question 9, says that every type has one; this ticket's step list says "A spec gets none"; the build gives it none). The ticket stays claimed: the session stops, not the stage.
+
+### 2026-12-27T05:25:48Z — feedback — claude
+
+DELIVERED 2026-12-27. What this ticket built is on `main` (the merge a96ab8f46, pushed). STAGES S1 TO S3b: closed 2026-12-21 (the note of 2026-12-22 above). STAGE S4: steps 2, 3, 5 and 6 (c17f30fe6); the cache of provider layouts (f03836356); the two fixes of step 6d that are typing at load (1c8fe322f). STAGE S5, THE TEXT: c9d6c59c0 and 08d39d79a: docs/kernel-language.md §5.3, §5.4 and §8.3, proposal 077 §1, §6 and §9, proposal 066 §3. Each of its eleven pieces was shown to the user and approved. FOUND BY THE TEXT AND BUILT (f287f661a): one repair, a requirement written on the sort is the condition of the sort's own `SortDomain`; and three refusals at load of programs that loaded with no message and gave a wrong answer or no value. ACCEPTANCE, measured 2026-12-27 on the code of a96ab8f46. cargo-test: `scripts/test.sh`, 13 953 passed, 0 failed, 26 ignored. scaland-sbt-test: `sbt testFull`, 872 tests, 0 failed, 2 skipped. Also `scripts/families.sh`, ok; and the two other load recipes over the tests named `wi_v69ps`, 295 passed and 0 failed under each. NOT BUILT HERE, each with the ticket that has it. The types that have no `SortDomain` when this ticket ends (`Set`, `Stream`, `Map`; a spec; a sort with a field written with no type argument): WI-20261225-C0GK0, which starts with a proposal. What kernel-language says of a typed column's test and of its `fill`, the removal of the kernel's type test, and a `SortDomain` goal at a type with the rule's type parameter inside, in a rule outside a `where` block: WI-20261221-KRBX3. A type written with a type constructor outside a rule head and a query's typed variable: WI-20261017-8QY61. The old spelling of a domain, `rule domain(?x)`: WI-20260911-WT8WG. RECORDED AND NOT ASKED: cases 4, 5 and 6 of section 17 of docs/design/077-s4-plan.md. scaland is not touched by stages S4 and S5; its suite passes. THE RECORD: docs/design/077-s4-plan.md.
 

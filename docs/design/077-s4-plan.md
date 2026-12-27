@@ -20,6 +20,10 @@ its provisions (`KnowledgeBase::sort_domains`), to find the clauses of its `fill
 
 ## RESUME (written 2026-12-25, at a session shutdown that the user asked for)
 
+**The ticket `WI-20261127-V69PS` is delivered, 2026-12-27 (17.4).** Everything below that speaks
+of open work of this ticket is done. What follows the ticket is items 4 and 5 of "What comes
+next", and the two things under "Asked, and not answered" and "Open, for the proposal".
+
 For a session that has none of the conversation. The user, 2026-12-25: "can we prepare to session
 shutdowm?"
 
@@ -81,9 +85,8 @@ have SortDomain ?" The three texts are under question 14, "A sort like `Additive
 3. Then this ticket is done. Before that, the findings that are measured and not decided (11.5
    and 13.4) are shown to the user once, for a decision on each. *(Done 2026-12-26: section 17.
    Committed 2026-12-27: the repair of 16.4, the three refusals of 17.1 and the text of stage
-   S5. What is left for the delivery: the merge of the remote `main`, which has six new commits
-   (the merged tree is measured, 17.3), the push, and the record of the delivery on the
-   ticket.)*
+   S5. Merged with the remote's six commits and pushed 2026-12-27 (a96ab8f46; the merged tree is
+   measured, 17.3). The ticket is delivered, 2026-12-27 (17.4).)*
 4. WI-20261221-KRBX3, the build of the rewrite of 060: its stage S1 measures and builds nothing.
    It waits on this ticket and on WI-20261105-MP9C8, which is open.
 5. The proposal for WI-20261225-C0GK0, discussed with the user before anything is built.
@@ -5016,8 +5019,11 @@ stage S5 and the notes on the tickets. `/code-review high` was run on each part 
 review: the three product files of the repair are as they were after the first review's
 finding was met; the loader differs from what the second review read in one doc comment;
 `kb/resolve.rs` has a comment only; the headers of the two test files got the measured
-back-outs. What is left for the delivery: the merge of the remote `main` (17.3), the push, and
-the record of the delivery on the ticket.
+back-outs.
+
+**Merged and pushed 2026-12-27.** Asked: "Shall I merge the six new commits of the remote `main`
+into the local `main`, and push `main` to `origin`?" The user: "yes". The merge is a96ab8f46,
+and the remote has it (17.3). The ticket is delivered the same day (17.4).
 
 ### 17.3 The remote `main` has moved (2026-12-27)
 
@@ -5040,4 +5046,28 @@ main tree, as a fresh checkout has none).
 
 The code that was merged and measured is the code of this working tree: the two trees differ in
 the plan and in three ticket notes only (compared as trees, 2026-12-27). The remote had not
-moved again when the runs ended. The merge itself is not made: it comes before the push.
+moved again when the runs ended.
+
+**The merge is made and pushed, 2026-12-27: a96ab8f46.** The remote had not moved. Compared as
+trees, the code of the merge is the code of the checkout that the table measures. The two differ
+in this plan and in three ticket notes (17.2), which were added after the checkout was made; the
+three tickets load with their notes (`anthill-todo show`, each), and no test reads the
+repository's own tickets. So nothing was run again on the merge.
+
+### 17.4 The ticket is delivered: 2026-12-27
+
+Asked, with the note shown word for word in this section: "Shall I add this note to the ticket
+WI-20261127-V69PS, mark the ticket as delivered, and commit and push that record to origin
+main?" The user: "yes".
+
+Done the same day. The note is the last one on the ticket: what was built, with the commits of
+each stage; the acceptance as measured on the code of the merge a96ab8f46 (`scripts/test.sh`,
+13 953 passed, 0 failed; `sbt testFull`, 872 tests, 0 failed); and what is not built here, each
+with the ticket that has it. The ticket's status is `Delivered`, and its file is in
+`anthill-todo/delivered/`. The tool's check of the store passes (`anthill-todo fsck`: "layout
+ok").
+
+Of the five tickets that waited on this one, three are ready to start now: `WI-20260911-WT8WG`,
+`WI-20261205-SQ17T` and `WI-20261225-C0GK0`. `WI-20261221-KRBX3` still waits on
+`WI-20261105-MP9C8`, and `WI-20261127-DAPCN` waits on `WI-20261221-KRBX3`. The tool lists 278
+tickets ready to start, where it listed 276 before the delivery.
