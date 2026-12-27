@@ -1275,6 +1275,14 @@ impl FlowEnv {
 pub struct Env {
     pub types: Rc<TypingEnv>,
     pub flow: FlowEnv,
+    /// WI-20261020-JV9J6 — for a construction, a tuple or a literal that holds a function value:
+    /// the type of its slot at the instance the construction round it is expected at. IT TYPES
+    /// THE FUNCTION VALUES WRITTEN IN THE NODE AND DECIDES NOTHING ELSE. A visit's `expected`
+    /// takes part in the node's check — a ground one declares a literal's element type — and a
+    /// parameter a construction instantiates is its arguments' to say, never the expectation's
+    /// (kernel-language §4.6), so the instance does not travel as one. Taken by the visit it is
+    /// handed to (`visit_type`): every child starts without one.
+    pub(super) typed_at: Option<Value>,
 }
 
 impl Env {
@@ -1292,7 +1300,15 @@ impl Env {
         Env {
             types: Rc::new(types.clone()),
             flow: flow.with_memory(types.memory_scope()),
+            typed_at: None,
         }
+    }
+
+    /// This env for a visit of a node whose function values are typed at `at`
+    /// ([`Self::typed_at`]).
+    pub(super) fn typing_function_values_at(mut self, at: Option<Value>) -> Self {
+        self.typed_at = at;
+        self
     }
 
     /// Re-wrap with an extended type context (entering a let / lambda / match
@@ -1301,6 +1317,7 @@ impl Env {
         Env {
             types: Rc::new(types),
             flow: self.flow.clone(),
+            typed_at: self.typed_at.clone(),
         }
     }
 
@@ -1325,6 +1342,7 @@ impl Env {
         Env {
             types: Rc::clone(&self.types),
             flow,
+            typed_at: self.typed_at.clone(),
         }
     }
 }

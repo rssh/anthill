@@ -1771,8 +1771,9 @@ impl InstanceWalk<'_> {
             entity: ctor,
             field,
         };
-        for (i, a) in pos_args.iter().enumerate() {
-            let (slot, site) = match fields.get(i) {
+        let pos_fields = positional_param_indices(kb, &fields, pos_args.len(), named_args);
+        for (a, taken) in pos_args.iter().zip(pos_fields) {
+            let (slot, site) = match taken.and_then(|f| fields.get(f)) {
                 Some((f, t)) => (Some(at(kb, t)), at_field(*f)),
                 None => (None, site.clone()),
             };

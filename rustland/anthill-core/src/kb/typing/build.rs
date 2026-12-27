@@ -1366,6 +1366,7 @@ pub(super) fn build_type(
                 Env {
                     types: Rc::new(ext_env),
                     flow: body_flow,
+                    typed_at: None,
                 },
                 body_expected,
                 fuel,
@@ -1679,6 +1680,7 @@ pub(super) fn build_type(
                 branch_envs.push(Env {
                     types: Rc::new(branch_env),
                     flow: arm_flow,
+                    typed_at: None,
                 });
             }
             // A guard that doesn't type-check fails the whole match (the

@@ -2910,3 +2910,5 @@ mod wi_zjndg_dictionary_ops_labels_test;
 mod wi_zjndg_body_typed_again_test;
 #[path = "include/wi_zjndg_default_body_own_instance_test.rs"]
 mod wi_zjndg_default_body_own_instance_test;
+#[path = "include/wi_jv9j6_function_value_in_a_construction_test.rs"]
+mod wi_jv9j6_function_value_in_a_construction_test;
