@@ -1,3 +1,11 @@
+// The inner stabilisation loop of the DJI Mavic 2 PRO model in Webots.
+//
+// Based on the controllers that ship with Webots, mavic2pro.c and mavic2pro_patrol.py
+// (projects/robots/dji/mavic/controllers), Copyright 1996-2024 Cyberbotics Ltd.,
+// licensed under the Apache License, Version 2.0. The gains and the motor formulas are
+// theirs. Changed by Ruslan Shevchenko: rewritten as a C++ class whose subclasses supply
+// the yaw, pitch and roll inputs and the target altitude.
+
 #pragma once
 
 #include <webots/GPS.hpp>

@@ -3,9 +3,9 @@
 - id: WI-20261020-JV9J6-a-lambda-in-a-construction
 - created: 2026-10-20T14:17:05Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-10-20T14:17:05Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-27T00:25:03Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -39,4 +39,22 @@ MECHANISM: a call pushes its parameter type into a construction argument only th
 FIX DIRECTION: count a lambda (`arg_is_function_value_literal`'s shapes) among the arguments whose field hint the parameter type unlocks, and count an instance the declared field leaves open (`A` in `(x: A) -> Type`, `T` in `some`'s field) as something unlocked. The gate's doc keeps a census of what newly receives a hint; measure it before and after, stdlib call sites included.
 
 ACCEPTANCE: the four refused programs load and answer — `Cell[V = Int64]` for `go`, the positional and the `Option` shapes, `7` for `runK` — each a row driving the call; the bracket, result, annotation and operation-name shapes unchanged; families green; full gate green.
+
+## Changes
+
+### 2026-12-27T00:24:56Z — feedback — claude
+
+DONE 2026-12-27. The four programs of this ticket already answered on 49795dfeb: WI-20261105-89J6K taught the gate a lambda and did not close this. They are rows now. What was still wrong, and is fixed:
+
+1. The same function value further in: a construction in a construction, a tuple's component, a literal's element, a `cons` spine. `tyOf` answered `?`, an ordinary requirement was refused as unconstrained, and an operation name loaded and died at the call.
+2. In a clause, at this ticket's own depth too: refused.
+3. A construction that mixes positional and named arguments was typed at the field of the argument's own index and built at the field it fills (kernel-language §6.3). Over `entity plain(a: Int64, b: String)`, `plain("x", a: 1)` was refused, and `plain(2, a: 1)` LOADED with a number in `b`.
+
+HOW. The instance travels beside a visit's expectation (`Env::typed_at`) and only a lambda or an operation name reads it, so no check sees a new expectation. Two earlier cuts pushed it as the expectation, which declared a literal's element type: pure functions loaded at `[E = {Modify[q]}]`. The first was found by the suite, the second by /code-review.
+
+CENSUS: no stdlib site newly receives a hint and none loses one.
+
+MEASURED against the tree before the change, over 318 programs: 88 that were refused, died or answered a wrong type answer; one that answered is refused, `plain(2, a: 1)`. Gate 13 925 / 0 / 26; families 8 465 programs, no verdict moved; scaland 820 / 0. Back-outs are in the header of wi_jv9j6_function_value_in_a_construction_test.
+
+NOT DONE, as before: a construction under an `if` or a `match` in an argument; `[lambda (x) -> tyOf(x), tyOf]` in an operation body, refused for want of a join; a variant two constructions down (`box(box(red(v: 1)))`), refused.
 

@@ -1757,6 +1757,14 @@ pub(super) fn check_constructor_iter(
         }
     }
 
+    // WHICH FIELD EACH POSITIONAL ARGUMENT TAKES: the next one no name took, in declaration
+    // order (kernel-language §6.3, "Mixing positional and named arguments"), through the one
+    // owner a call reads ([`positional_param_indices`]). The loops below read the field at the
+    // argument's own INDEX, so over `entity plain(a: Int64, b: String)` a mixed construction was
+    // checked at one field and built at another (MEASURED, WI-20261020-JV9J6): `plain("x", a: 1)`
+    // was refused at `a`, and `plain(2, a: 1)` LOADED, its `b: String` holding `2`.
+    let pos_fields = positional_param_indices(kb, &field_types, pos_results.len(), named_args);
+
     let mut subst = Substitution::new();
     let mut effects = Vec::new();
 
@@ -1808,7 +1816,11 @@ pub(super) fn check_constructor_iter(
                 .iter()
                 .position(|(s, _)| s == field_sym)
                 .map(|idx| &named_results[idx]);
-            for r in named.into_iter().chain(pos_results.get(i)).flatten() {
+            let positional = pos_fields
+                .iter()
+                .position(|slot| *slot == Some(i))
+                .map(|idx| &pos_results[idx]);
+            for r in named.into_iter().chain(positional).flatten() {
                 let arg_ty = field_arg_type(kb, declared_type, r);
                 supplied.push((*field_sym, declared_type.clone(), arg_ty));
             }
@@ -1843,7 +1855,7 @@ pub(super) fn check_constructor_iter(
     }
 
     for (i, r_opt) in pos_results.iter().enumerate() {
-        if let Some((field_sym, declared_type)) = field_types.get(i) {
+        if let Some((field_sym, declared_type)) = pos_fields[i].and_then(|f| field_types.get(f)) {
             if let Ok(r) = r_opt {
                 let arg_ty = field_arg_type(kb, declared_type, r);
                 // See the named loop.
@@ -1911,7 +1923,7 @@ pub(super) fn check_constructor_iter(
         }
     }
     for (i, r_opt) in pos_results.iter().enumerate() {
-        if let Some((field_sym, declared_type)) = field_types.get(i) {
+        if let Some((field_sym, declared_type)) = pos_fields[i].and_then(|f| field_types.get(f)) {
             if let Ok(r) = r_opt {
                 if clause_slot_admits(kb, env, r, declared_type) {
                     continue;

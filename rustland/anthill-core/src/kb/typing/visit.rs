@@ -50,7 +50,10 @@ pub(super) fn visit_type(
     };
     // The children of a compound expression are written as an operation body is, in a
     // rule body too.
-    let env = env.under(&occ);
+    let mut env = env.under(&occ);
+    // What types the function values written in this node ([`Env::typed_at`]): this visit's
+    // alone, and no child's until it is handed on.
+    let typed_at = env.typed_at.take();
     match expr {
         // A rule's own term keeps a list, a set and a tuple as the node a clause is
         // matched on; an operation body writes each as a constructor. Where the text is
@@ -63,13 +66,14 @@ pub(super) fn visit_type(
         // written as an operation body is, so its constructor is desugared to the
         // construction of the provider its element type selects, evaluated whole.
         Expr::SetLit(_) if literal_is_a_set_value(kb, expected.as_ref()) => {
-            let env = env.as_operation_body_text();
+            let env = env.as_operation_body_text().typing_function_values_at(typed_at);
             let constructor = literal_as_constructor(kb, &occ);
             visit_type(kb, constructor, env, expected, fuel, pos, solving, work, results);
         }
         Expr::ListLit(_) | Expr::SetLit(_) | Expr::TupleLit { .. }
             if env.written_as_an_operation_body() =>
         {
+            let env = env.typing_function_values_at(typed_at);
             let constructor = literal_as_constructor(kb, &occ);
             visit_type(kb, constructor, env, expected, fuel, pos, solving, work, results);
         }
@@ -1036,6 +1040,10 @@ pub(super) fn visit_type(
                         }
                     }
                 }
+                // What each argument's visit takes for the function values in it, where this is
+                // a construction ([`function_value_field_hints`]).
+                let mut pos_at: Vec<Option<Value>> = vec![None; pos_args.len()];
+                let mut named_at: Vec<Option<Value>> = vec![None; named_args.len()];
                 // A field that holds a pair a goal was built with is the pair's place
                 // (WI-20261129-AAGB8).
                 if kb.is_entity_constructor(functor) {
@@ -1066,6 +1074,18 @@ pub(super) fn visit_type(
                         }
                     }
                 }
+                if kb.is_entity_constructor(functor) {
+                    let instance = if typed_at.is_some() { &typed_at } else { &expected };
+                    (pos_at, named_at) = function_value_field_hints(
+                        kb,
+                        functor,
+                        pos_args,
+                        named_args,
+                        instance,
+                        &mut pos_hints,
+                        &mut named_hints,
+                    );
+                }
                 work.push(TypeWorkOp::Build(TypeBuildFrame::Apply {
                     occ: occ_clone,
                     fn_sym: functor,
@@ -1078,11 +1098,15 @@ pub(super) fn visit_type(
                     pos,
                     openings: openings.clone(),
                 }));
-                for ((_, arg), hint) in named_args.iter().zip(named_hints.iter()).rev() {
-                    push_visit(work, Rc::clone(arg), env.clone(), hint.clone(), fuel);
+                for (((_, arg), hint), at) in
+                    named_args.iter().zip(named_hints).zip(named_at).rev()
+                {
+                    let env = env.clone().typing_function_values_at(at);
+                    push_visit(work, Rc::clone(arg), env, hint, fuel);
                 }
-                for (arg, hint) in pos_args.iter().zip(pos_hints.iter()).rev() {
-                    push_visit(work, Rc::clone(arg), env.clone(), hint.clone(), fuel);
+                for ((arg, hint), at) in pos_args.iter().zip(pos_hints).zip(pos_at).rev() {
+                    let env = env.clone().typing_function_values_at(at);
+                    push_visit(work, Rc::clone(arg), env, hint, fuel);
                 }
             } else {
                 // WI-793: STAGED. A callback param projects a sibling (`f: (…, x: xs.T) -> …`)
@@ -1304,7 +1328,14 @@ pub(super) fn visit_type(
             // receiver, without the expectation — for a literal argument's slot, as a call's
             // bracket and receiver fix its own ([`seq_field_expected_from_ctor`]).
             let fixed_instance = site.map(|s| s.fixed);
-            let pos_hints: Vec<Option<Value>> = pos_args
+            // THE FIELD A POSITIONAL ARGUMENT TAKES is the next one no name took, as the check
+            // reads it ([`check_constructor_iter`]): `ff(lambda (q) -> q, n: "s")` hinted the
+            // lambda with the field at its slot, `n` (WI-20261020-JV9J6).
+            let pos_fields = field_types
+                .as_ref()
+                .map(|fs| positional_param_indices(kb, fs, pos_args.len(), named_args))
+                .unwrap_or_default();
+            let mut pos_hints: Vec<Option<Value>> = pos_args
                 .iter()
                 .enumerate()
                 .map(|(i, arg)| {
@@ -1313,7 +1344,11 @@ pub(super) fn visit_type(
                     if let Some(h) = &seq_element_expected {
                         return Some(h.clone());
                     }
-                    let field = field_types.as_ref().and_then(|fs| fs.get(i)).cloned();
+                    let field = field_types
+                        .as_ref()
+                        .zip(pos_fields.get(i).copied().flatten())
+                        .and_then(|(fs, slot)| fs.get(slot))
+                        .cloned();
                     if let Some(h) = field
                         .as_ref()
                         .and_then(|(fs, _)| spine_field_expected(kb, name, *fs, &expected))
@@ -1371,7 +1406,7 @@ pub(super) fn visit_type(
                         })
                 })
                 .collect();
-            let named_hints: Vec<Option<Value>> = named_args
+            let mut named_hints: Vec<Option<Value>> = named_args
                 .iter()
                 .map(|(fname, arg)| {
                     if let Some(h) = spine_field_expected(kb, name, *fname, &expected) {
@@ -1421,6 +1456,45 @@ pub(super) fn visit_type(
                         })
                 })
                 .collect();
+            // THE FUNCTION VALUES FURTHER IN are typed at the instance this node is expected at,
+            // or stands at in one ([`Env::typed_at`]), beside the hints above and into none of
+            // them but a function value's own ([`function_value_typed_at`]).
+            let instance = match &typed_at {
+                None => instance.clone(),
+                Some(_) => constructor_instance_for_hint(kb, &env, &occ, name, &typed_at)
+                    .map(|s| s.expected)
+                    .or_else(|| typed_at.clone()),
+            };
+            let slot_at = |kb: &mut KnowledgeBase, field: Option<Symbol>, label: &str| {
+                if let Some(kind) = SeqLiteral::of_constructor(kb, name) {
+                    declared_element_type(kb, kind, typed_at.as_ref())
+                } else if self_is_tuple_lit {
+                    tuple_component_type(kb, instance.as_ref()?, label)
+                } else {
+                    ctor_field_expected(kb, name, field?, &instance)
+                }
+            };
+            let mut pos_at: Vec<Option<Value>> = vec![None; pos_args.len()];
+            let mut named_at: Vec<Option<Value>> = vec![None; named_args.len()];
+            if instance.is_some() {
+                for (i, arg) in pos_args.iter().enumerate() {
+                    if arg_holds_function_value(kb, arg) {
+                        let field = field_types
+                            .as_ref()
+                            .zip(pos_fields.get(i).copied().flatten())
+                            .and_then(|(fs, slot)| Some(fs.get(slot)?.0));
+                        let slot = slot_at(kb, field, &crate::intern::positional_label(i));
+                        pos_at[i] = function_value_typed_at(kb, arg, slot, &mut pos_hints[i]);
+                    }
+                }
+                for (i, (label, arg)) in named_args.iter().enumerate() {
+                    if arg_holds_function_value(kb, arg) {
+                        let written = kb.local_name_of(*label).to_string();
+                        let slot = slot_at(kb, Some(*label), &written);
+                        named_at[i] = function_value_typed_at(kb, arg, slot, &mut named_hints[i]);
+                    }
+                }
+            }
             work.push(TypeWorkOp::Build(TypeBuildFrame::Constructor {
                 occ: Rc::clone(&occ),
                 ctor_sym: name,
@@ -1431,11 +1505,13 @@ pub(super) fn visit_type(
                 expected,
                 fuel,
             }));
-            for ((_, arg), hint) in named_args.iter().zip(named_hints.iter()).rev() {
-                push_visit(work, Rc::clone(arg), env.clone(), hint.clone(), fuel);
+            for (((_, arg), hint), at) in named_args.iter().zip(named_hints).zip(named_at).rev() {
+                let env = env.clone().typing_function_values_at(at);
+                push_visit(work, Rc::clone(arg), env, hint, fuel);
             }
-            for (arg, hint) in pos_args.iter().zip(pos_hints.iter()).rev() {
-                push_visit(work, Rc::clone(arg), env.clone(), hint.clone(), fuel);
+            for ((arg, hint), at) in pos_args.iter().zip(pos_hints).zip(pos_at).rev() {
+                let env = env.clone().typing_function_values_at(at);
+                push_visit(work, Rc::clone(arg), env, hint, fuel);
             }
         }
 

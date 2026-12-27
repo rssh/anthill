@@ -1537,6 +1537,13 @@ pub(super) fn arg_holds_function_value(kb: &KnowledgeBase, arg: &Rc<NodeOccurren
             ..
         } => es.iter().any(|e| arg_holds_function_value(kb, e)),
         NodeKind::Expr {
+            expr: Expr::TupleLit { positional, named },
+            ..
+        } => positional
+            .iter()
+            .chain(named.iter().map(|(_, a)| a))
+            .any(|a| arg_holds_function_value(kb, a)),
+        NodeKind::Expr {
             expr:
                 Expr::Constructor {
                     pos_args,
@@ -1840,6 +1847,9 @@ pub(super) fn ctor_arg_unlocks_a_field_hint(
     arg: &Rc<NodeOccurrence>,
     pt: &Value,
 ) -> bool {
+    if instance_types_a_function_value_in(kb, arg, pt) {
+        return true;
+    }
     let NodeKind::Expr {
         expr:
             Expr::Constructor {
@@ -1951,6 +1961,253 @@ pub(super) fn ctor_arg_unlocks_a_field_hint(
         }
     }
     false
+}
+
+/// What a construction or a tuple literal is written with, in the forms an operation body and
+/// a rule body write one: its constructor, `None` for a tuple literal, which declares no
+/// fields, and its arguments.
+#[allow(clippy::type_complexity)]
+fn construction_parts<'a>(
+    kb: &KnowledgeBase,
+    arg: &'a Rc<NodeOccurrence>,
+) -> Option<(Option<Symbol>, &'a [Rc<NodeOccurrence>], &'a [(Symbol, Rc<NodeOccurrence>)])> {
+    match arg.as_expr()? {
+        Expr::TupleLit { positional, named } => Some((None, positional, named)),
+        Expr::Constructor { name, pos_args, named_args, .. } => {
+            Some(((!arg_is_tuple_literal(kb, arg)).then_some(*name), pos_args, named_args))
+        }
+        Expr::Apply { functor, pos_args, named_args, .. }
+            if kb.entity_field_types(*functor).is_some() =>
+        {
+            Some((Some(*functor), pos_args, named_args))
+        }
+        _ => None,
+    }
+}
+
+/// The type of the component `label` of the tuple type `tuple`.
+pub(super) fn tuple_component_type(kb: &KnowledgeBase, tuple: &Value, label: &str) -> Option<Value> {
+    named_tuple_fields(kb, tuple)
+        .into_iter()
+        .find(|(s, _)| kb.local_name_of(*s) == label)
+        .map(|(_, t)| t)
+}
+
+/// WI-20261020-JV9J6 — does a slot of type `at` give an ARROW to a function value written in
+/// `arg`, at any depth: in a field of a construction, a component of a tuple, an element of a
+/// literal, or a construction in one of these?
+///
+/// The gate asked it one construction deep, so `apply(h(f: lambda (x) -> tyOf(x)))` was typed at
+/// the `H[A = Int64]` it stands at, and the same `h(…)` one construction further in at nothing:
+/// over `applyB(b: Box[V = H[A = Int64]])` the lambda's binder in `applyB(box(h(f: lambda (x) ->
+/// …)))` was a type nothing said, so a call in it of an operation that requires a spec at that
+/// type was refused "expected a type for 'B', got unconstrained", `tyOf(x)` answered `?` for the
+/// `Int64` the slot says (077 S3b reads a type nothing says so), and `applyB(box(h(f: tyOf)))`
+/// loaded and died at the call (MEASURED).
+///
+/// A BRANCH IS NOT ASKED: `apply(if c then h(f: lambda …) else …)` is typed as before. A
+/// construction given an expectation answers the type its fields built; an `if` or a `match`
+/// answers the expectation itself, so a parameter's type still holding the callee's variables
+/// would stand for what the branches are.
+fn slot_types_a_function_value_in(
+    kb: &mut KnowledgeBase,
+    arg: &Rc<NodeOccurrence>,
+    at: &Value,
+) -> bool {
+    if arg_is_function_value_literal(kb, arg) {
+        return type_head_is_callable(kb, at);
+    }
+    if !arg_holds_function_value(kb, arg) {
+        return false;
+    }
+    // A `[…]` / `{…}` declares no element fields; a `cons` / `nil` spine declares `head` and
+    // `tail`, and is read below as the construction it is.
+    let elements: Option<&[Rc<NodeOccurrence>]> = match arg.as_expr() {
+        Some(Expr::ListLit(es) | Expr::SetLit(es)) => Some(es),
+        Some(Expr::Constructor { name, pos_args, .. })
+            if SeqLiteral::of_constructor(kb, *name).is_some() =>
+        {
+            Some(pos_args)
+        }
+        _ => None,
+    };
+    if let Some(elements) = elements {
+        let element =
+            seq_literal_kind(kb, arg).and_then(|k| declared_element_type(kb, k, Some(at)));
+        return element
+            .is_some_and(|t| elements.iter().any(|e| slot_types_a_function_value_in(kb, e, &t)));
+    }
+    let Some((ctor, pos_args, named_args)) = construction_parts(kb, arg) else {
+        return false;
+    };
+    let Some(ctor) = ctor else {
+        return pos_args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (positional_label(i), a))
+            .chain(named_args.iter().map(|(l, a)| (kb.local_name_of(*l).to_string(), a)))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .any(|(label, a)| {
+                tuple_component_type(kb, at, &label)
+                    .is_some_and(|t| slot_types_a_function_value_in(kb, a, &t))
+            });
+    };
+    let Some(fields) = kb.entity_field_types(ctor).map(|f| f.to_vec()) else {
+        return false;
+    };
+    let at = Some(at.clone());
+    let pos_fields = positional_param_indices(kb, &fields, pos_args.len(), named_args);
+    pos_args
+        .iter()
+        .zip(pos_fields)
+        .filter_map(|(a, slot)| Some((fields.get(slot?)?.0, a)))
+        .chain(named_args.iter().map(|(label, a)| (*label, a)))
+        .any(|(field, a)| {
+            arg_holds_function_value(kb, a)
+                && ctor_field_expected(kb, ctor, field, &at)
+                    .is_some_and(|t| slot_types_a_function_value_in(kb, a, &t))
+        })
+}
+
+/// WI-20261020-JV9J6 — [`ctor_arg_unlocks_a_field_hint`] for the function values written
+/// further in: does the slot's type `pt` give one of them, through a field of the construction
+/// or a component of the tuple `arg`, an arrow that the field's declared type does not? A field
+/// whose declared type `pt` leaves as it was gains nothing from it.
+///
+/// A literal is not asked, nor the `cons` / `nil` spine it is lowered to: its expectation
+/// declares its element type, and [`seq_slot_arg_hint`] says where a slot may.
+///
+/// CENSUS (MEASURED 2026-12-27, the gate before and after side by side): no stdlib site newly
+/// receives a hint and none loses one.
+fn instance_types_a_function_value_in(
+    kb: &mut KnowledgeBase,
+    arg: &Rc<NodeOccurrence>,
+    pt: &Value,
+) -> bool {
+    if seq_literal_kind(kb, arg).is_some()
+        || arg_is_function_value_literal(kb, arg)
+        || !arg_holds_function_value(kb, arg)
+    {
+        return false;
+    }
+    let Some((ctor, pos_args, named_args)) = construction_parts(kb, arg) else {
+        return false;
+    };
+    let Some(ctor) = ctor else {
+        return slot_types_a_function_value_in(kb, arg, pt);
+    };
+    let Some(fields) = kb.entity_field_types(ctor).map(|f| f.to_vec()) else {
+        return false;
+    };
+    let pt = Some(pt.clone());
+    let pos_fields = positional_param_indices(kb, &fields, pos_args.len(), named_args);
+    pos_args
+        .iter()
+        .zip(pos_fields)
+        .filter_map(|(a, slot)| Some((fields.get(slot?)?, a)))
+        .chain(
+            named_args
+                .iter()
+                .filter_map(|(label, a)| Some((fields.iter().find(|(f, _)| f == label)?, a))),
+        )
+        .any(|((field, declared), a)| {
+            arg_holds_function_value(kb, a)
+                && ctor_field_expected(kb, ctor, *field, &pt).is_some_and(|walked| {
+                    !crate::kb::term_view::views_structurally_equal(kb, declared, &walked)
+                        && slot_types_a_function_value_in(kb, a, &walked)
+                })
+        })
+}
+
+/// WI-20261020-JV9J6 — a slot whose type AT THE INSTANCE the construction round it is expected
+/// at is `slot`, given `arg`, which holds a function value. The value itself takes the slot's
+/// arrow as its hint, ahead of the declared one ([`arrow_field_expected_from_ctor`]'s reading,
+/// WI-20260911-VNQTR); a construction, a tuple or a literal takes the slot on its visit's
+/// environment ([`Env::typed_at`]), returned here, and keeps the expectation it had.
+///
+/// NOT AS ITS EXPECTATION. Pushed so, the instance declared the element type of a literal under
+/// it, also one it reached through a `some(…)` or a `box(…)`: over `entity ls(g: List[T = (z:
+/// Cell[V = Int64]) -> Int64 @ {E}])`, `let b: Lst[E = {Modify[q]}] = ls(g: [lambda (z) -> 2])`
+/// loaded, where the same function at a field `g: (z: …) -> Int64 @ {E}` is refused — the
+/// arguments say what `E` is (MEASURED, the first two cuts).
+pub(super) fn function_value_typed_at(
+    kb: &KnowledgeBase,
+    arg: &Rc<NodeOccurrence>,
+    slot: Option<Value>,
+    hint: &mut Option<Value>,
+) -> Option<Value> {
+    let slot = slot?;
+    if !arg_is_function_value_literal(kb, arg) {
+        return Some(slot);
+    }
+    if type_head_is_callable(kb, &slot) {
+        *hint = Some(slot);
+    }
+    None
+}
+
+/// WI-20261020-JV9J6 — the hints a construction written in a RULE BODY gives the function
+/// values in its fields, as an operation body's gives them: each at the field's type at
+/// `instance`, else as the field is declared. A call written there is typed as an operation
+/// body's is (068 §3), and a clause accepts no bracket on a constructor, so nothing else could
+/// state the instance: `apply(h(f: lambda (x) -> tyOf(x)))` over `apply(v: H[A = Int64])` was
+/// refused, its `tyOf(x)` "unconstrained", and `apply(h(f: tyOf))` for want of an arrow
+/// (MEASURED). Only those fields: any other is a term the clause matches, and is typed as it was.
+///
+/// Answers what the visit of each field takes on its environment ([`function_value_typed_at`]),
+/// positional then named.
+#[allow(clippy::type_complexity)]
+pub(super) fn function_value_field_hints(
+    kb: &mut KnowledgeBase,
+    ctor: Symbol,
+    pos_args: &[Rc<NodeOccurrence>],
+    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    instance: &Option<Value>,
+    pos_hints: &mut [Option<Value>],
+    named_hints: &mut [Option<Value>],
+) -> (Vec<Option<Value>>, Vec<Option<Value>>) {
+    let mut pos_at = vec![None; pos_args.len()];
+    let mut named_at = vec![None; named_args.len()];
+    if !pos_args
+        .iter()
+        .chain(named_args.iter().map(|(_, a)| a))
+        .any(|a| arg_holds_function_value(kb, a))
+    {
+        return (pos_at, named_at);
+    }
+    let Some(fields) = kb.entity_field_types(ctor).map(|f| f.to_vec()) else {
+        return (pos_at, named_at);
+    };
+    let mut typed = |kb: &mut KnowledgeBase,
+                     (field, declared): &(Symbol, Value),
+                     a: &Rc<NodeOccurrence>,
+                     hint: &mut Option<Value>| {
+        if !arg_holds_function_value(kb, a) {
+            return None;
+        }
+        if hint.is_none() {
+            *hint = if seq_literal_kind(kb, a).is_some() {
+                seq_slot_arg_hint(kb, a, Some(declared), SlotOwner::Construction(ctor))
+            } else {
+                slot_types_a_function_value_in(kb, a, declared).then(|| declared.clone())
+            };
+        }
+        let slot = ctor_field_expected(kb, ctor, *field, instance);
+        function_value_typed_at(kb, a, slot, hint)
+    };
+    let pos_fields = positional_param_indices(kb, &fields, pos_args.len(), named_args);
+    for (i, (a, slot)) in pos_args.iter().zip(pos_fields).enumerate() {
+        if let Some(field) = slot.and_then(|f| fields.get(f)) {
+            pos_at[i] = typed(kb, field, a, &mut pos_hints[i]);
+        }
+    }
+    for (i, (label, a)) in named_args.iter().enumerate() {
+        if let Some(field) = fields.iter().find(|(f, _)| f == label) {
+            named_at[i] = typed(kb, field, a, &mut named_hints[i]);
+        }
+    }
+    (pos_at, named_at)
 }
 
 /// Aggregate sibling errors into one `TypeError`. Flattens nested

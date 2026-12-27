@@ -11,12 +11,14 @@
 
 The Rust workspace builds `tree-sitter-anthill`. A fresh checkout has no
 generated `tree-sitter-anthill/src/parser.c`, so install the locked JavaScript
-dependencies without running the Node binding's install hook, generate the
-parser, and then optionally build that binding:
+dependencies without running the Node binding's install hook, run the install
+script of the tree-sitter CLI alone, generate the parser, and then optionally
+build that binding:
 
 ```bash
 cd tree-sitter-anthill
 npm ci --ignore-scripts
+npm rebuild tree-sitter-cli   # downloads the tree-sitter program
 npm run generate
 npm rebuild                 # optional: required for the Node binding, not Rust
 ```

@@ -1,0 +1,7 @@
+Anthill
+Copyright 2026 Ruslan Shevchenko
+
+examples/webots-modelling/lf1/cpp/mavic_base.cpp and mavic_base.hpp are based on
+the DJI Mavic 2 PRO controllers of the Webots robot simulator
+(https://github.com/cyberbotics/webots), mavic2pro.c and mavic2pro_patrol.py,
+Copyright 1996-2024 Cyberbotics Ltd., licensed under the Apache License, Version 2.0.
