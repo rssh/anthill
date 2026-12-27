@@ -1,0 +1,15 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 2.
+-- The control: a sort with no constructors and no operation. Its block is read: its `fill`
+-- gives no value, so the answer is conditional.
+namespace c2a
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Abs[T]
+    provides SortDomain[Abs[T]] where
+      rule fill(?x) :- true
+    end
+  end
+
+  rule anyAbs(?a: Abs[Int64]) :- true
+end

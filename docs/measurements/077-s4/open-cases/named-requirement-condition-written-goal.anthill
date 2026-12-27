@@ -1,0 +1,22 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 3.
+-- The condition written on the provision, and the goal `SortDomain[E].fill(?v)`. It gave
+-- both values before the change; with the change it is refused, as every sort is that writes
+-- its domain and a named requirement of `SortDomain`.
+namespace x9
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    requires D: SortDomain[E]
+    entity lbox(v: E)
+    provides SortDomain[LBox[E]] :- SortDomain[E] where
+      rule fill(lbox(?v)) :- SortDomain[E].fill(?v)
+    end
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+end

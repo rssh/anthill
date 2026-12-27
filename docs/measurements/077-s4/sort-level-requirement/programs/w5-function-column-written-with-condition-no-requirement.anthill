@@ -1,0 +1,22 @@
+namespace w5
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    provides SortDomain[LBox[E]] :- SortDomain[E] where
+      rule fill(lbox(?v)) :- anyE(?v)
+    end
+  end
+
+  operation unbox(b: LBox[Colour]) -> Colour = red
+  operation other(c: Colour) -> Colour = c
+  fact named("unbox", unbox)
+  fact named("other", other)
+  rule fnCol(?n, ?f: (LBox[Colour]) -> Colour) :- named(?n, ?f)
+end

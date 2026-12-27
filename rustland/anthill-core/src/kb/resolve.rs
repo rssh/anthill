@@ -4108,10 +4108,13 @@ impl SearchStream {
             // branch is an answer of round `k` only where it spent all `k`; one that spent
             // less generated a smaller member, which the round of its size answered. Past
             // the end the branch is out of the round, and a fill after it opens rounds of
-            // its own. THAT IS A LIMIT, stated (kernel-language §5.3): a fill of the round
-            // that WAITED — an `apply_domain` whose condition's type is not pinned yet — was
+            // its own. THAT IS A LIMIT OF THIS BUILD, stated here: a fill of the round that
+            // WAITED — an `apply_domain` whose condition's type is not pinned yet — was
             // rotated behind this end, and generates after it, complete but not fair against
-            // what the round generated.
+            // what the round generated. kernel-language §5.3 says the order a program sees
+            // (every value of size k before any of size k + 1) and no longer this limit: the
+            // sentence on it went with the text of 077's stage S5 (WI-20261127-V69PS), which
+            // keeps how the order is reached out of the spec.
             if let Some(k) = size_round_end_arg(kb, &goal_val) {
                 let f = self.stack.last_mut().unwrap();
                 match f.size.take() {

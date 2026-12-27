@@ -1,0 +1,29 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 1.
+-- The library's `SortDomain` and the program's own spec of that name, each with a `where`
+-- block in one sort. The right answers: `box(v: red)` for `anyBox(?b)`, `box(v: green)` for
+-- `ownBox(?b)`.
+namespace c1o
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort SortDomain
+    sort T = ?
+    rule fill(?x)
+  end
+
+  sort Box
+    entity box(v: Colour)
+    provides anthill.reflect.SortDomain[Box] where
+      rule fill(box(red)) :- true
+    end
+    provides SortDomain[Box] where
+      rule fill(box(green)) :- true
+    end
+  end
+
+  rule anyBox(?b: Box) :- true
+  rule viaOwn[A](?x: A) :- SortDomain[A], SortDomain.fill(?x)
+  rule ownBox(?b: Box) :- viaOwn(?b)
+end

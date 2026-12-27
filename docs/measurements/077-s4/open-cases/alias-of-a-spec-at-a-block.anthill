@@ -1,0 +1,33 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 1.
+-- A block written with an alias of its spec: refused before the change and with it.
+namespace ts2.left
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+end
+
+namespace ts2.right
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+end
+
+namespace ts2
+  sort RPick = ts2.right.Pick
+
+  sort Colour
+    entity red
+    entity green
+    provides ts2.left.Pick[Colour] where
+      rule pick(red) :- true
+    end
+    provides RPick[Colour] where
+      rule pick(green) :- true
+    end
+  end
+
+  rule viaLeft(?x) :- ts2.left.Pick[Colour].pick(?x)
+  rule viaRight(?x) :- ts2.right.Pick[Colour].pick(?x)
+end

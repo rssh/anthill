@@ -1,0 +1,12 @@
+namespace y4
+  import anthill.prelude.{Set, Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort LBox[E]
+    requires SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+  end
+
+  rule atSet(?x: LBox[Set[Int64]]) :- true
+end

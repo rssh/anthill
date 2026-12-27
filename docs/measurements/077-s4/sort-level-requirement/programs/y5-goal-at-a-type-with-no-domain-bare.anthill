@@ -1,0 +1,24 @@
+namespace y5bare
+  import anthill.prelude.{Int64, Set}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    requires SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    provides SortDomain[LBox[E]] where
+      rule fill(lbox(?v)) :- anyE(?v)
+    end
+  end
+
+  rule viaGoalSet(?x) :- SortDomain[LBox[Set[Int64]]].fill(?x)
+  rule viaGoal(?x) :- SortDomain[LBox[Colour]].fill(?x)
+  fact cand(1, lbox(red))
+  fact cand(2, lbox(7))
+  rule checked(?n) :- cand(?n, ?v), SortDomain[LBox[Colour]].check(?v)
+end

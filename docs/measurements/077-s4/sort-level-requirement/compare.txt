@@ -1,0 +1,119 @@
+WHAT MOVED (23 goals of 70): the build before, then the final build
+MOVED  sort-level-requirement-with-a-sortdomain-block :: anyLB(?x)
+   before: warning: apply_domain: the dictionary handed to `s5s2.LBox.fill#SortDomain` has no sub-dictionary 0, where its provisi | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+MOVED  sort-level-requirement-with-a-sortdomain-block-that-writes-the-condition :: anyLB(?x)
+   before: warning: apply_domain: the dictionary handed to `s5s6.LBox.fill#SortDomain` has no sub-dictionary 0, where its provisi | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+MOVED  sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter :: anyLB(?x)
+   before: error: sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter.anthill:15:30: type mismatch in fill.rule 
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+MOVED  sort-level-requirement-with-a-sortdomain-line :: anyLB(?x)
+   before: error: sort-level-requirement-with-a-sortdomain-line.anthill:14:5: the unguarded rule head `fill` in 's5s4.LBox' joins | error: WI-20260925-SHED7: `s5s4.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its  | error: sort-level-requirement-with-a-sortdomain-line.anthill:10:3: type mismatch in fill.rule (rule): expected a relat
+   after:  error: sort-level-requirement-with-a-sortdomain-line.anthill:14:5: the unguarded rule head `fill` in 's5s4.LBox' joins | error: sort-level-requirement-with-a-sortdomain-line.anthill:10:3: type mismatch in fill.rule (rule): expected a relat
+MOVED  x1-check-and-generic :: anyLB(?x)
+   before: warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+MOVED  x1-check-and-generic :: viaGeneric(?x)
+   before: warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+MOVED  x1-check-and-generic :: nested(?x)
+   before: warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: lbox(v: red)) | ?x = lbox(v: lbox(v: green)) | 2 solution(s)
+MOVED  x1-check-and-generic :: boxes(?l)
+   before: warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?l = nil | ?l = [lbox(v: ?_)] | ?l = [lbox(v: ?_), lbox(v: ?_)] | ?l = [lbox(v: ?_), lbox(v: ?_), lbox(v: ?_)] | 4 solution(s) shown, 3 conditional (residual goals undischarged) — more exist, raise --max-results
+   after:  ?l = nil | ?l = [lbox(v: red)] | ?l = [lbox(v: green)] | ?l = [lbox(v: red), lbox(v: red)] | 4 solution(s) shown — more exist, raise --max-results
+MOVED  x3-two-parameters :: anyTwo(?x)
+   before: warning: apply_domain: the dictionary handed to `x3.Two.fill#SortDomain` has no sub-dictionary 0, where its provision' | ?x = two(a: red, b: ?_) | ?x = two(a: green, b: ?_) | 2 solution(s), 2 conditional (residual goals undischarged)
+   after:  ?x = two(a: red, b: small) | ?x = two(a: red, b: big) | ?x = two(a: green, b: small) | ?x = two(a: green, b: big) | 4 solution(s)
+MOVED  y2-written-check-more :: typedCand(?n, ?v)
+   before: no solutions
+   after:  ?n = 1, ?v = lbox(v: red) | 1 solution(s)
+MOVED  y2-written-check-more :: typedQueryHelper(?x: y2.LBox[y2.Colour])
+   before: warning: apply_domain: the dictionary handed to `y2.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+MOVED  y3-column-at-a-type-with-no-domain :: atSet(?x)
+   before: warning: apply_domain: the dictionary handed to `y3.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = ?_ | 1 solution(s), 1 conditional (residual goals undischarged)
+MOVED  w2-function-column-written-no-condition :: fnCol(?n, ?f)
+   before: warning: apply_domain: the provider holds no provider at `w2.LBox`'s parameter `E` | ?n = "unbox", ?f = unbox | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?n = "unbox", ?f = unbox | 1 solution(s)
+MOVED  v1-two-parameters-requirement-first :: anyTwo(?x)
+   before: warning: apply_domain: the dictionary handed to `v1.Two.fill#SortDomain` has no sub-dictionary 1, where its provision' | ?x = two(a: ?_, b: small) | ?x = two(a: ?_, b: big) | 2 solution(s), 2 conditional (residual goals undischarged)
+   after:  ?x = two(a: red, b: small) | ?x = two(a: red, b: big) | ?x = two(a: green, b: small) | ?x = two(a: green, b: big) | 4 solution(s)
+MOVED  v1-two-parameters-requirement-first :: typedCand(?n, ?v)
+   before: no solutions
+   after:  ?n = 1, ?v = two(a: red, b: big) | 1 solution(s)
+MOVED  v2-two-requirements-no-condition :: anyTwo(?x)
+   before: error: v2-two-requirements-no-condition.anthill:18:43: type mismatch in fill.rule (rule): expected the relation writte
+   after:  ?x = two(a: red, b: small) | ?x = two(a: red, b: big) | ?x = two(a: green, b: small) | ?x = two(a: green, b: big) | 4 solution(s)
+MOVED  v2-two-requirements-no-condition :: viaGoal(?x)
+   before: error: v2-two-requirements-no-condition.anthill:18:43: type mismatch in fill.rule (rule): expected the relation writte
+   after:  ?x = two(a: red, b: small) | ?x = two(a: red, b: big) | ?x = two(a: green, b: small) | ?x = two(a: green, b: big) | 4 solution(s)
+MOVED  v2-two-requirements-no-condition :: typedCand(?n, ?v)
+   before: error: v2-two-requirements-no-condition.anthill:18:43: type mismatch in fill.rule (rule): expected the relation writte
+   after:  ?n = 1, ?v = two(a: red, b: big) | 1 solution(s)
+MOVED  v4-line-with-the-fill-imported :: anyLB(?x)
+   before: error: WI-20260925-SHED7: `v4.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its `f | error: v4-line-with-the-fill-imported.anthill:9:3: type mismatch in fill.rule (rule): expected a relation with a unifo
+   after:  error: v4-line-with-the-fill-imported.anthill:9:3: type mismatch in fill.rule (rule): expected a relation with a unifo
+MOVED  u2-requirement-and-a-field-of-another-sort :: anyCrate(?c)
+   before: warning: apply_domain: the dictionary handed to `u2.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?c = crate(b: lbox(v: ?_)) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?c = crate(b: lbox(v: red)) | ?c = crate(b: lbox(v: green)) | 2 solution(s)
+MOVED  v6-line-with-the-sorts-fill-declared :: anyLB(?x)
+   before: warning: apply_domain: the dictionary handed to `v6.LBox.fill` has no sub-dictionary 0, where its provision's `SortDom | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+MOVED  v7-line-with-a-typed-head :: anyLB(?x)
+   before: error: WI-20260925-SHED7: `v7.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its `f | error: v7-line-with-a-typed-head.anthill:14:38: type mismatch in fill.body (rule): expected a requirement of `PartialE | error: v7-line-with-a-typed-head.anthill:10:3: type mismatch in __fill.body (rule): expected a `SortDomain` `__fill` h
+   after:  error: v7-line-with-a-typed-head.anthill:14:38: type mismatch in fill.body (rule): expected a requirement of `PartialE | error: v7-line-with-a-typed-head.anthill:10:3: type mismatch in __fill.body (rule): expected a `SortDomain` `__fill` h
+MOVED  u7-requirement-twice :: anyLB(?x)
+   before: warning: apply_domain: the dictionary handed to `u7.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision | ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)
+   after:  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+
+THE SAME BEFORE AND AFTER (47 goals)
+SAME   sort-level-requirement-with-a-block-of-another-spec :: viaPick(?x)  =>  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+SAME   sort-level-requirement-and-no-sortdomain-written :: anyLB(?x)  =>  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+SAME   control-block-with-condition :: anyLB(?x)  =>  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+SAME   x1-check-and-generic :: isLB(?n)  =>  ?n = 1 | 1 solution(s)
+SAME   x1-check-and-generic :: viaGoal(?x)  =>  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+SAME   x2-requirement-at-a-type-with-the-parameter-inside :: anyOB(?x)  =>  error: x2-requirement-at-a-type-with-the-parameter-inside.anthill:15:12: type mismatch in fill.head (rule): expected a
+SAME   x4-requirement-read-whole :: anyOB(?x)  =>  error: x4-requirement-read-whole.anthill:14:53: type mismatch in fill.body (rule): expected a requirement of `SortDoma | error: x4-requirement-read-whole.anthill:14:53: type mismatch in check.body (ru
+SAME   x5-requirement-read-whole-other-spec :: viaPick(?x)  =>  error: x5-requirement-read-whole-other-spec.anthill:18:53: type mismatch in fill.body (rule): expected a requirement o
+SAME   x6-unused-requirement-goal :: anyOB(?x)  =>  no solutions
+SAME   x7-typed-rule-at-a-type-read-whole :: anyMB(?x)  =>  ?x = mbox(n: a) | ?x = mbox(n: b) | 2 solution(s)
+SAME   x8-generic-rule-called-at-a-compound-type :: anyOB(?x)  =>  error: x8-generic-rule-called-at-a-compound-type.anthill:15:12: type mismatch in fill.head (rule): expected a conditio
+SAME   x9-named-sortdomain-requirement :: anyLB(?x)  =>  error: x9-named-sortdomain-requirement.anthill:19:23: type mismatch in fill.body (rule): expected a `SortDomain` the p
+SAME   y1-made-domain-check :: anyLB(?x)  =>  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+SAME   y1-made-domain-check :: isLB(?n)  =>  ?n = 1 | 1 solution(s)
+SAME   y1-made-domain-check :: typedCand(?n, ?v)  =>  ?n = 1, ?v = lbox(v: red) | 1 solution(s)
+SAME   y1-made-domain-check :: viaGeneric(?x)  =>  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+SAME   y4-column-at-a-type-with-no-domain-made :: atSet(?x)  =>  ?x = ?_ | 1 solution(s), 1 conditional (residual goals undischarged)
+SAME   z1-sort-level-requirement-of-another-spec :: anyLB(?x)  =>  error: z1-sort-level-requirement-of-another-spec.anthill:23:30: type mismatch in liked.body (rule): expected a require
+SAME   z2-sort-level-requirement-of-another-spec-other-block :: viaPick(?x)  =>  error: z2-sort-level-requirement-of-another-spec-other-block.anthill:27:30: type mismatch in liked.body (rule): expect
+SAME   z3-typed-rule-reads-another-sort-level-requirement :: anyLB(?x)  =>  error: z3-typed-rule-reads-another-sort-level-requirement.anthill:23:27: type mismatch in liked.body (rule): expected 
+SAME   z5-typed-rule-states-the-other-requirement :: anyLB(?x)  =>  error: z5-typed-rule-states-the-other-requirement.anthill:23:41: type mismatch in liked.body (rule): expected a requir | error: z5-typed-rule-states-the-other-requirement.anthill:25:30: type mismatch 
+SAME   w3-function-column-written-with-condition :: fnCol(?n, ?f)  =>  ?n = "unbox", ?f = unbox | 1 solution(s)
+SAME   w4-function-column-made :: fnCol(?n, ?f)  =>  ?n = "unbox", ?f = unbox | 1 solution(s)
+SAME   w5-function-column-written-with-condition-no-requirement :: fnCol(?n, ?f)  =>  ?n = "unbox", ?f = unbox | 1 solution(s)
+SAME   x8-generic-rule-called-at-a-compound-type :: viaGoal(?x)  =>  error: x8-generic-rule-called-at-a-compound-type.anthill:15:12: type mismatch in fill.head (rule): expected a conditio
+SAME   x9-named-sortdomain-requirement :: viaGoal(?x)  =>  error: x9-named-sortdomain-requirement.anthill:19:23: type mismatch in fill.body (rule): expected a `SortDomain` the p
+SAME   z5-typed-rule-states-the-other-requirement :: viaGoal(?x)  =>  error: z5-typed-rule-states-the-other-requirement.anthill:23:41: type mismatch in liked.body (rule): expected a requir | error: z5-typed-rule-states-the-other-requirement.anthill:25:30: type mismatch 
+SAME   z6-the-typed-rule-called-directly :: viaRule(?x)  =>  error: z6-the-typed-rule-called-directly.anthill:23:41: type mismatch in liked.body (rule): expected a requirement of 
+SAME   v1-two-parameters-requirement-first :: viaGoal(?x)  =>  ?x = two(a: red, b: small) | ?x = two(a: red, b: big) | ?x = two(a: green, b: small) | ?x = two(a: green, b: big) | 4 solution(s)
+SAME   v3-requirement-of-one-parameter-only :: anyTwo(?x)  =>  error: v3-requirement-of-one-parameter-only.anthill:19:12: type mismatch in fill.head (rule): expected a condition `So
+SAME   v5-line-with-the-condition-no-requirement :: anyLB(?x)  =>  ?x = lbox(v: red) | ?x = lbox(v: green) | 2 solution(s)
+SAME   u1-two-clauses :: anyLB(?x)  =>  error: `u1.LBox`'s `SortDomain` block: it provides `SortDomain` in another clause too, and a type has one domain (prop
+SAME   u2-requirement-and-a-field-of-another-sort :: anyHolder(?h)  =>  ?h = holder(b: lbox(v: red)) | ?h = holder(b: lbox(v: green)) | 2 solution(s)
+SAME   u3-the-same-with-the-made-block :: anyHolder(?h)  =>  ?h = holder(b: lbox(v: red)) | ?h = holder(b: lbox(v: green)) | 2 solution(s)
+SAME   u3-the-same-with-the-made-block :: anyCrate(?c)  =>  ?c = crate(b: lbox(v: red)) | ?c = crate(b: lbox(v: green)) | 2 solution(s)
+SAME   u4-a-spec-that-forwards-to-sortdomain :: anyLB(?x)  =>  error: u4-a-spec-that-forwards-to-sortdomain.anthill:10:5: 'u4.Listed' writes `provides anthill.reflect.SortDomain[T = | error: the provision at u4-a-spec-that-forwards-to-sortdomain.anthill:16:5: `u4
+SAME   u4-a-spec-that-forwards-to-sortdomain :: viaGoal(?x)  =>  error: u4-a-spec-that-forwards-to-sortdomain.anthill:10:5: 'u4.Listed' writes `provides anthill.reflect.SortDomain[T = | error: the provision at u4-a-spec-that-forwards-to-sortdomain.anthill:16:5: `u4
+SAME   u5-a-spec-that-forwards-and-the-block-written :: anyLB(?x)  =>  error: u5-a-spec-that-forwards-and-the-block-written.anthill:10:5: 'u5.Listed' writes `provides anthill.reflect.SortDo | error: the `where` block of the provision at u5-a-spec-that-forwards-and-the-bl
+SAME   u5-a-spec-that-forwards-and-the-block-written :: viaGoal(?x)  =>  error: u5-a-spec-that-forwards-and-the-block-written.anthill:10:5: 'u5.Listed' writes `provides anthill.reflect.SortDo | error: the `where` block of the provision at u5-a-spec-that-forwards-and-the-bl
+SAME   y5-goal-at-a-type-with-no-domain-bare :: viaGoalSet(?x)  =>  error: y5-goal-at-a-type-with-no-domain-bare.anthill:19:26: type mismatch in fill.body (rule): expected a `SortDomain`
+SAME   y5-goal-at-a-type-with-no-domain-bare :: viaGoal(?x)  =>  error: y5-goal-at-a-type-with-no-domain-bare.anthill:19:26: type mismatch in fill.body (rule): expected a `SortDomain`
+SAME   y5-goal-at-a-type-with-no-domain-bare :: checked(?n)  =>  error: y5-goal-at-a-type-with-no-domain-bare.anthill:19:26: type mismatch in fill.body (rule): expected a `SortDomain`
+SAME   y5-goal-at-a-type-with-no-domain-made :: viaGoalSet(?x)  =>  error: y5-goal-at-a-type-with-no-domain-made.anthill:16:26: type mismatch in fill.body (rule): expected a `SortDomain`
+SAME   y5-goal-at-a-type-with-no-domain-made :: viaGoal(?x)  =>  error: y5-goal-at-a-type-with-no-domain-made.anthill:16:26: type mismatch in fill.body (rule): expected a `SortDomain`
+SAME   y5-goal-at-a-type-with-no-domain-made :: checked(?n)  =>  error: y5-goal-at-a-type-with-no-domain-made.anthill:16:26: type mismatch in fill.body (rule): expected a `SortDomain`
+SAME   u6-provision-at-one-type-of-the-sort :: anyLB(?x)  =>  error: u6-provision-at-one-type-of-the-sort.anthill:13:5: 'u6.LBox' writes `provides anthill.reflect.SortDomain[T = LB
+SAME   u8-requirement-and-a-named-one :: anyLB(?x)  =>  ?x = lbox(v: ?_) | 1 solution(s), 1 conditional (residual goals undischarged)

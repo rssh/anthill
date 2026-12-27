@@ -17578,6 +17578,10 @@ fn load_phase_inner(
     // spec does (kernel-language §5.1): its condition, before anything reads the relation.
     super::typing::condition_spec_provisions_on_their_provider(kb);
     mark!("condition_spec_provisions_on_their_provider");
+    // Kernel-language §8.7 — a sort-level `requires SortDomain[T = P]` is the condition of the
+    // sort's own `SortDomain` provision, before anything reads the relation.
+    super::typing::condition_domain_provisions_on_sort_level_requirements(kb);
+    mark!("condition_domain_provisions_on_sort_level_requirements");
     kb.invalidate_requires_chain_cache();
     if let Err(e) = super::typing::derive_forwarded_provisions(kb) {
         all_errors.push(e);
@@ -21197,6 +21201,9 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // standard library's took the loader down at `fill_derive`, index 0 of an empty
     // list, where it was to be refused. The first declaration is the sort's.
     let mut queued: HashSet<Symbol> = HashSet::new();
+    // The sorts whose job this pass reads as far as what the sort WRITES for its domain: every
+    // other sort that writes one is refused below ([`refuse_written_domains_not_read`]).
+    let mut reached: HashSet<Symbol> = HashSet::new();
     for job in jobs {
         if !queued.insert(kb.canonical_sort_sym(job.sort)) {
             continue;
@@ -21219,6 +21226,7 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         {
             continue;
         }
+        reached.insert(kb.canonical_sort_sym(job.sort));
         let sort_qn = kb.qualified_name_of(job.sort).to_string();
 
         // Proposal 077 S2b (WI-20261127-V69PS) — A `SortDomain` BLOCK'S `fill` IS THE SORT'S
@@ -21355,6 +21363,45 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 unreachable!("a domain a program writes is a block's or the sort's own rules; `Made` is the load's")
             }
         };
+        // A REQUIREMENT OF `SortDomain` WRITTEN WITH A NAME, BESIDE A DOMAIN THE SORT WRITES: not
+        // built, refused (WI-20261127-V69PS, decided with the user 2026-12-26, "refuse at load").
+        // A provider of `SortDomain` that is built from a type holds, in a named requirement's
+        // slot, the provider that the type writes at the name, and the unwritten mark where the
+        // type writes none (`typing::named_requirement_route`). A rule of the written domain
+        // that reads the `SortDomain` of the requirement's type is handed that slot
+        // (`typing::route_member_reads`, which lists a sort-level slot with a name before the
+        // provision's conditions). MEASURED before: `sort LBox[E] requires D: SortDomain[E]
+        // entity lbox(v: E) rule anyE(?x: E) :- true provides SortDomain[LBox[E]] where rule
+        // fill(lbox(?v)) :- anyE(?v) end end` loaded with no message, and `rule anyLB(?x:
+        // LBox[Colour]) :- true` gave one answer with no value in the field; so did the same
+        // with `requires SortDomain[E]` beside the named one, and with the condition `:-
+        // SortDomain[E]` on the provision. With the name left out it gives both values. A sort
+        // that writes no domain is not asked: the rules that the load makes read their own
+        // conditions, and such a sort answers (MEASURED).
+        if let Some(fill) = block_sym {
+            if let Some(binder) = named_sort_domain_requirement(kb, job.sort) {
+                let binder = crate::kb::typing::short_name_of(kb.local_name_of(binder)).to_string();
+                errors.push(LoadError::Other {
+                    message: format!(
+                        "`{sort_qn}`'s {written_what}: `{sort_qn}` writes a requirement of \
+                         `SortDomain` with a name, `requires {binder}: SortDomain[…]`. A domain \
+                         that a sort writes reads no requirement through its name yet (not \
+                         built): at a type that does not write `{binder}`, its rules would be \
+                         handed no `SortDomain`. Write the requirement with no name, `requires \
+                         SortDomain[…]`"
+                    ),
+                });
+                // A refused block loads nothing, as below.
+                if written_in == crate::kb::WrittenIn::Block {
+                    for rel in [Some(fill), block_check].into_iter().flatten() {
+                        for rid in kb.rules_by_functor(rel) {
+                            kb.retract(rid);
+                        }
+                    }
+                }
+                continue;
+            }
+        }
         // A block is read at the conditions its provision writes (077 S2b): `sort Box[T] …
         // provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where … end`.
         let mut block: Option<super::fill_derive::WrittenDomain> = None;
@@ -21428,6 +21475,7 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         }
         pending.push((job, block));
     }
+    errors.extend(refuse_written_domains_not_read(kb, &reached));
 
     // PASS 2 — WI-20260925-SHED7: every sort's `SortDomain` — its `fill` relation, derived
     // per entity and per field, or the written one, a primitive type's among them
@@ -21436,6 +21484,74 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     errors.extend(super::fill_derive::run(kb, pending));
     errors.extend(super::fill_derive::refuse_no_constructor_domains_given_an_operation(kb));
     errors
+}
+
+/// A DOMAIN THAT A SORT WRITES AND THE LOAD DOES NOT READ IS REFUSED (WI-20261127-V69PS, decided
+/// with the user 2026-12-26, "refuse at load"). [`derive_sort_domains`]' first pass reads what a
+/// sort writes for its `SortDomain` — its block's rules, or its own under a `provides` line —
+/// where the sort's job reaches that point (`reached`). A sort that is given no domain before
+/// it keeps the conformance check alone, and what it wrote was read by nothing, with no message:
+/// a sort with a field whose type holds a value, for which no job is queued
+/// (`Loader::collect_domain_job`), and a sort with no constructors that
+/// `fill_derive::declined_with_no_constructors` declines. MEASURED before: `sort Holder entity
+/// holder(f: Foo[T = Colour, N = 3], c: Colour) provides SortDomain[Holder] where rule
+/// fill(holder(foo(red), red)) :- true end end` loaded with no message, and a typed column at
+/// `Holder` gave one answer with no value; so did the same with the rule in the sort and a
+/// `provides SortDomain[Holder]` line; and `sort Handle operation make(n: Int64) -> Handle
+/// operation size(h: Handle) -> Int64 provides SortDomain[Handle] where rule fill(?x) :- true end
+/// end` loaded with no message, as it does where it writes no domain. (A sort with no
+/// constructors that HAS a domain — no operation, as `sort Abs[T]` — is reached, and its block
+/// read.)
+///
+/// NOT ASKED of a sort that HAS a domain: a later load's clause for a sort of an earlier load
+/// leaves that domain as it is (`docs/design/077-s4-plan.md` 13.4, finding 4, not decided). Nor
+/// of a sort whose job the first pass read: what that pass refuses it says, and what the second
+/// pass declines is recorded with its reason (`fill_derive::run`).
+fn refuse_written_domains_not_read(kb: &KnowledgeBase, reached: &HashSet<Symbol>) -> Vec<LoadError> {
+    let Some(sort_domain) = kb.try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC) else {
+        return Vec::new();
+    };
+    let sort_domain = kb.canonical_sort_sym(sort_domain);
+    // One refusal a sort, at its first clause.
+    let mut said: HashSet<Symbol> = HashSet::new();
+    let mut errors = Vec::new();
+    for clause in kb.written_provides_clauses() {
+        let sort = kb.canonical_sort_sym(clause.provider);
+        if kb.canonical_sort_sym(clause.spec) != sort_domain
+            || reached.contains(&sort)
+            || kb.has_sort_domain(sort)
+            || !said.insert(sort)
+        {
+            continue;
+        }
+        let sort_qn = kb.qualified_name_of(sort);
+        let why = match kb.sort_domain_decline_reason(sort) {
+            Some(why) => format!("`{sort_qn}` has no domain: {why}"),
+            None => format!("no domain is made for `{sort_qn}`"),
+        };
+        errors.push(LoadError::Other {
+            message: format!(
+                "`{sort_qn}` writes its own `SortDomain` (at {at}), and {why}. A domain written \
+                 for such a sort is not read yet (not built)",
+                at = render_decl_site(kb, clause.span),
+            ),
+        });
+    }
+    errors
+}
+
+/// The name of a requirement of `SortDomain` that `sort` writes with a name (`requires D:
+/// SortDomain[E]`), where it writes one: a slot of its provider that holds what a type writes at
+/// the name (`typing::sort_domain_binder_slots`), and that a rule of a written domain is handed
+/// for a read of that `SortDomain` (`typing::route_member_reads`).
+fn named_sort_domain_requirement(kb: &mut KnowledgeBase, sort: Symbol) -> Option<Symbol> {
+    let sort_domain = kb.try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC)?;
+    let sort_domain = kb.canonical_sort_sym(sort_domain);
+    super::typing::provider_dict_entries(kb, sort, None)
+        .entries()
+        .iter()
+        .find(|entry| entry.binder.is_some() && kb.canonical_sort_sym(entry.required_sort) == sort_domain)
+        .and_then(|entry| entry.binder)
 }
 
 /// Proposal 077 S2c (WI-20261127-V69PS) — FILE EVERY ADMITTED BLOCK'S MEMBERS
@@ -21888,7 +22004,7 @@ fn sort_domain_block_conditions(
 /// (a provision row's spelling, a bare name or its nullary application). `None` for any other
 /// condition: one on a named slot's provider (`O: Ord[T]`) is no `SortDomain` at a parameter.
 /// `spec` is `SortDomain`, canonical.
-fn sort_domain_condition_param(
+pub(crate) fn sort_domain_condition_param(
     kb: &KnowledgeBase,
     spec: Symbol,
     condition: &super::ProvisionCondition,
@@ -30673,6 +30789,10 @@ struct Loader<'a> {
     /// written): a second is refused ([`Loader::admit_block_rule`]), as its rules would join the
     /// first's under one name (`pick#Pick`).
     spec_blocks: HashMap<(Symbol, Symbol), u32>,
+    /// The spec whose block each carrier has under each LAST NAME a spec is written with — the
+    /// name a block's rules are kept under (`pick#Pick`, the converter's): a block of another
+    /// spec written with that last name is refused ([`Loader::admit_block_rule`]).
+    block_spec_names: HashMap<(Symbol, String), Symbol>,
     // 060.1 §8.5: the guards of an introducer after its first (`rule p[A](…) :- WeakOrd[T =
     // A], Eq[T = A]`), each a requirement of the carrier the first gives
     // ([`Loader::register_further_guards`]). Cleared per rule with `rule_tvar_bounds`.
@@ -31202,6 +31322,7 @@ impl<'a> Loader<'a> {
             rule_tvar_vars: HashMap::new(),
             block_verdicts: HashMap::new(),
             spec_blocks: HashMap::new(),
+            block_spec_names: HashMap::new(),
             rule_tvar_further_guards: Vec::new(),
             rule_named_requirements: Vec::new(),
             in_rule_head_bound: false,
@@ -48267,9 +48388,9 @@ impl<'a> Loader<'a> {
                     self.kb.record_sort_domain_declined(
                         sort_functor,
                         format!(
-                            "field `{field}` of constructor `{name}` has a type this \
-                             derivation cannot name as a term (a value-in-type or \
-                             dependent field type)"
+                            "field `{field}` of constructor `{name}` has a type that holds a \
+                             value, or is read off one (`Vector[Int64, 3]`, `Modify[c]`), and no \
+                             domain is made for a sort with such a field yet"
                         ),
                     );
                     return;
@@ -49916,6 +50037,39 @@ impl<'a> Loader<'a> {
                 Some(_) => {}
                 None => {
                     self.spec_blocks.insert(at, key.1);
+                }
+            }
+        }
+        // ONE SPEC OF A LAST NAME at a carrier. A block's rules are kept under the last name its
+        // spec is written with (`pick#Pick`, the converter's, which reads no scope), so the
+        // blocks of two specs written with one last name would give their rules ONE name, and
+        // the rules of the two blocks would be one relation's. Not built: refused, loudly
+        // (WI-20261127-V69PS, decided with the user 2026-12-26, "refuse at load"). MEASURED
+        // before: over `ts1.left.Pick` and `ts1.right.Pick`, `sort Colour … provides
+        // ts1.left.Pick[Colour] where rule pick(red) :- true end provides ts1.right.Pick[Colour]
+        // where rule pick(green) :- true end end` loaded with no message, and a goal through
+        // either spec gave `red` and `green`. The library's `SortDomain` beside a program's own
+        // spec of that name is the same case. A `where` block stands in its sort's own body
+        // (`convert_provides_clause_items`), so the blocks of a sort are one file's.
+        if let (Some(spec), Some(last)) = (block_spec, spec_name.and_then(|n| n.segments.last())) {
+            let last = self.parsed.symbols.local_name(*last).to_owned();
+            let spec = self.kb.canonical_sort_sym(spec);
+            match self.block_spec_names.get(&(self.kb.canonical_sort_sym(domain), last.clone())) {
+                Some(&first) if first != spec => {
+                    refusal = Some(format!(
+                        "`{provider}` has a `where` block of `{first}` already, and `{second}` \
+                         ends in the same name: the rules of a block are kept under the last \
+                         name of its spec (`{last}`), so the rules of the two blocks would be one \
+                         relation's. Two specs whose names end the same, each with a `where` \
+                         block in one sort, are not built yet",
+                        provider = self.kb.qualified_name_of(domain),
+                        first = self.kb.qualified_name_of(first),
+                        second = self.kb.qualified_name_of(spec),
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    self.block_spec_names.insert((self.kb.canonical_sort_sym(domain), last), spec);
                 }
             }
         }

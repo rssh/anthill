@@ -1,0 +1,274 @@
+=== sort-level-requirement-with-a-block-of-another-spec :: viaPick(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+=== sort-level-requirement-and-no-sortdomain-written :: anyLB(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+=== sort-level-requirement-with-a-sortdomain-block :: anyLB(?x)
+warning: apply_domain: the dictionary handed to `s5s2.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== sort-level-requirement-with-a-sortdomain-block-that-writes-the-condition :: anyLB(?x)
+warning: apply_domain: the dictionary handed to `s5s6.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter :: anyLB(?x)
+error: sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter.anthill:15:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+=== sort-level-requirement-with-a-sortdomain-line :: anyLB(?x)
+error: sort-level-requirement-with-a-sortdomain-line.anthill:14:5: the unguarded rule head `fill` in 's5s4.LBox' joins predicate 'anthill.reflect.SortDomain.fill' through a non-enclosing scope edge. `requires`, `provides`, and a wildcard import expose a whole scope; they do not opt this clause into another predicate. Declare `fill` in 's5s4.LBox' to keep a separate predicate, or import 'anthill.reflect.SortDomain.fill' by name to extend it explicitly.
+error: WI-20260925-SHED7: `s5s4.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its `fill` reads 2 (its conditions at offset 1) — the two layouts disagree
+error: sort-level-requirement-with-a-sortdomain-line.anthill:10:3: type mismatch in fill.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `anthill.reflect.SortDomain.fill`)
+=== control-block-with-condition :: anyLB(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+=== x1-check-and-generic :: anyLB(?x)
+warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== x1-check-and-generic :: isLB(?n)
+  ?n = 1
+1 solution(s)
+=== x1-check-and-generic :: viaGeneric(?x)
+warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = ?_]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox)), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== x1-check-and-generic :: viaGoal(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+=== x1-check-and-generic :: nested(?x)
+warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = LBox[E = Colour]]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== x1-check-and-generic :: boxes(?l)
+warning: apply_domain: the dictionary handed to `x1.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?l = nil
+  ?l = [lbox(v: ?_)]
+    residual: __domain_guard([lbox(v: ?_)], List[T = LBox[E = Colour]]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+  ?l = [lbox(v: ?_), lbox(v: ?_)]
+    residual: __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox)), __domain_guard([lbox(v: ?_), lbox(v: ?_)], List[T = LBox[E = Colour]]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+  ?l = [lbox(v: ?_), lbox(v: ?_), lbox(v: ?_)]
+    residual: __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox)), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox)), __domain_guard([lbox(v: ?_), lbox(v: ?_), lbox(v: ?_)], List[T = LBox[E = Colour]]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+4 solution(s) shown, 3 conditional (residual goals undischarged) — more exist, raise --max-results
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== x2-requirement-at-a-type-with-the-parameter-inside :: anyOB(?x)
+error: x2-requirement-at-a-type-with-the-parameter-inside.anthill:15:12: type mismatch in fill.head (rule): expected a condition `SortDomain[T = T]` on `OBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `T`'s `SortDomain` from, got `OBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `T`. A call through `SortDomain` hands it the `SortDomain` at `T` only from the provision's condition: write `:- SortDomain[T = T]` on the provision
+=== x3-two-parameters :: anyTwo(?x)
+warning: apply_domain: the dictionary handed to `x3.Two.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = two(a: red, b: ?_)
+    residual: __domain_guard(two(a: red, b: ?_), Two[A = Colour, B = Size]), __domain_guard(?_, Two[A = ?t, B = ?t]), apply_domain(?_, ?_, Two[A = ?t, B = ?t], Dictionary(impl: Two))
+  ?x = two(a: green, b: ?_)
+    residual: __domain_guard(two(a: green, b: ?_), Two[A = Colour, B = Size]), __domain_guard(?_, Two[A = ?t, B = ?t]), apply_domain(?_, ?_, Two[A = ?t, B = ?t], Dictionary(impl: Two))
+2 solution(s), 2 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== x4-requirement-read-whole :: anyOB(?x)
+error: x4-requirement-read-whole.anthill:14:53: type mismatch in fill.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.fill` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+error: x4-requirement-read-whole.anthill:14:53: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+=== x5-requirement-read-whole-other-spec :: viaPick(?x)
+error: x5-requirement-read-whole-other-spec.anthill:18:53: type mismatch in fill.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.fill` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+=== x6-unused-requirement-goal :: anyOB(?x)
+  no solutions
+=== x7-typed-rule-at-a-type-read-whole :: anyMB(?x)
+  ?x = mbox(n: a)
+  ?x = mbox(n: b)
+2 solution(s)
+=== x8-generic-rule-called-at-a-compound-type :: anyOB(?x)
+error: x8-generic-rule-called-at-a-compound-type.anthill:15:12: type mismatch in fill.head (rule): expected a condition `SortDomain[T = T]` on `OBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `T`'s `SortDomain` from, got `OBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `T`. A call through `SortDomain` hands it the `SortDomain` at `T` only from the provision's condition: write `:- SortDomain[T = T]` on the provision
+=== x9-named-sortdomain-requirement :: anyLB(?x)
+error: x9-named-sortdomain-requirement.anthill:19:23: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Colour]]`, got `anthill.reflect.SortDomain[T = x9.LBox[E = x9.Colour]]` is undecided (the carrier's type does not write named slot `D` of `x9.LBox`: the value's `D` was chosen at its construction and no dictionary travels with a value, so a provider supplied here would not be the value's own. Write `D` in that `x9.LBox[…]`: a witness, or a named slot the enclosing declaration declares)
+=== y1-made-domain-check :: anyLB(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+=== y1-made-domain-check :: isLB(?n)
+  ?n = 1
+1 solution(s)
+=== y1-made-domain-check :: typedCand(?n, ?v)
+  ?n = 1, ?v = lbox(v: red)
+1 solution(s)
+=== y1-made-domain-check :: viaGeneric(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+=== y2-written-check-more :: typedCand(?n, ?v)
+  no solutions
+=== y2-written-check-more :: typedQueryHelper(?x: y2.LBox[y2.Colour])
+warning: apply_domain: the dictionary handed to `y2.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== y3-column-at-a-type-with-no-domain :: atSet(?x)
+warning: apply_domain: the dictionary handed to `y3.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Set[T = Int64]]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== y4-column-at-a-type-with-no-domain-made :: atSet(?x)
+  ?x = ?_
+    residual: domain(?_, LBox[E = Set[T = Int64]])
+1 solution(s), 1 conditional (residual goals undischarged)
+=== z1-sort-level-requirement-of-another-spec :: anyLB(?x)
+error: z1-sort-level-requirement-of-another-spec.anthill:23:30: type mismatch in liked.body (rule): expected a requirement of `Liked` the clause states, `:- Liked[T = …]`, its dictionary reading the goal, got `z1.Liked.liked` is a rule member of `Liked`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+=== z2-sort-level-requirement-of-another-spec-other-block :: viaPick(?x)
+error: z2-sort-level-requirement-of-another-spec-other-block.anthill:27:30: type mismatch in liked.body (rule): expected a requirement of `Liked` the clause states, `:- Liked[T = …]`, its dictionary reading the goal, got `z2.Liked.liked` is a rule member of `Liked`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+=== z3-typed-rule-reads-another-sort-level-requirement :: anyLB(?x)
+error: z3-typed-rule-reads-another-sort-level-requirement.anthill:23:27: type mismatch in liked.body (rule): expected a requirement of `Liked` the clause states, `:- Liked[T = …]`, its dictionary reading the goal, got `z3.Liked.liked` is a rule member of `Liked`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+=== z5-typed-rule-states-the-other-requirement :: anyLB(?x)
+error: z5-typed-rule-states-the-other-requirement.anthill:23:41: type mismatch in liked.body (rule): expected a requirement of `Liked` the clause states, `:- Liked[T = …]`, its dictionary reading the goal, got `z5.Liked.liked` is a rule member of `Liked`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+error: z5-typed-rule-states-the-other-requirement.anthill:25:30: type mismatch in fill#SortDomain.body (rule): expected a requirement, `Liked`, fixed where the goal is written, got the goal puts it at a type nothing fixes: a variable the clause's body binds, which no head column reaches, so no caller can pass the dictionary, and none is read from the value when the goal runs — give the argument a type
+=== w2-function-column-written-no-condition :: fnCol(?n, ?f)
+warning: apply_domain: the provider holds no provider at `w2.LBox`'s parameter `E`
+  ?n = "unbox", ?f = unbox
+    residual: apply_domain(?_, unbox, Dictionary(Dictionary(Dictionary(impl: LBox), impl: LBox), Dictionary(impl: Colour), Dictionary(impl: EffectsRows), impl: Function))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== w3-function-column-written-with-condition :: fnCol(?n, ?f)
+  ?n = "unbox", ?f = unbox
+1 solution(s)
+=== w4-function-column-made :: fnCol(?n, ?f)
+  ?n = "unbox", ?f = unbox
+1 solution(s)
+=== w5-function-column-written-with-condition-no-requirement :: fnCol(?n, ?f)
+  ?n = "unbox", ?f = unbox
+1 solution(s)
+=== x8-generic-rule-called-at-a-compound-type :: viaGoal(?x)
+error: x8-generic-rule-called-at-a-compound-type.anthill:15:12: type mismatch in fill.head (rule): expected a condition `SortDomain[T = T]` on `OBox`'s provision of `SortDomain`, which a call through `SortDomain` hands `T`'s `SortDomain` from, got `OBox`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `T`. A call through `SortDomain` hands it the `SortDomain` at `T` only from the provision's condition: write `:- SortDomain[T = T]` on the provision
+=== x9-named-sortdomain-requirement :: viaGoal(?x)
+error: x9-named-sortdomain-requirement.anthill:19:23: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Colour]]`, got `anthill.reflect.SortDomain[T = x9.LBox[E = x9.Colour]]` is undecided (the carrier's type does not write named slot `D` of `x9.LBox`: the value's `D` was chosen at its construction and no dictionary travels with a value, so a provider supplied here would not be the value's own. Write `D` in that `x9.LBox[…]`: a witness, or a named slot the enclosing declaration declares)
+=== z5-typed-rule-states-the-other-requirement :: viaGoal(?x)
+error: z5-typed-rule-states-the-other-requirement.anthill:23:41: type mismatch in liked.body (rule): expected a requirement of `Liked` the clause states, `:- Liked[T = …]`, its dictionary reading the goal, got `z5.Liked.liked` is a rule member of `Liked`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+error: z5-typed-rule-states-the-other-requirement.anthill:25:30: type mismatch in fill#SortDomain.body (rule): expected a requirement, `Liked`, fixed where the goal is written, got the goal puts it at a type nothing fixes: a variable the clause's body binds, which no head column reaches, so no caller can pass the dictionary, and none is read from the value when the goal runs — give the argument a type
+=== z6-the-typed-rule-called-directly :: viaRule(?x)
+error: z6-the-typed-rule-called-directly.anthill:23:41: type mismatch in liked.body (rule): expected a requirement of `Liked` the clause states, `:- Liked[T = …]`, its dictionary reading the goal, got `z6.Liked.liked` is a rule member of `Liked`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+=== v1-two-parameters-requirement-first :: anyTwo(?x)
+warning: apply_domain: the dictionary handed to `v1.Two.fill#SortDomain` has no sub-dictionary 1, where its provision's `SortDomain` condition is laid out
+  ?x = two(a: ?_, b: small)
+    residual: __domain_guard(?_, Two[A = ?t, B = ?t]), apply_domain(?_, ?_, Two[A = ?t, B = ?t], Dictionary(impl: Two)), __domain_guard(two(a: ?_, b: small), Two[A = Colour, B = Size])
+  ?x = two(a: ?_, b: big)
+    residual: __domain_guard(?_, Two[A = ?t, B = ?t]), apply_domain(?_, ?_, Two[A = ?t, B = ?t], Dictionary(impl: Two)), __domain_guard(two(a: ?_, b: big), Two[A = Colour, B = Size])
+2 solution(s), 2 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== v1-two-parameters-requirement-first :: viaGoal(?x)
+  ?x = two(a: red, b: small)
+  ?x = two(a: red, b: big)
+  ?x = two(a: green, b: small)
+  ?x = two(a: green, b: big)
+4 solution(s)
+=== v1-two-parameters-requirement-first :: typedCand(?n, ?v)
+  no solutions
+=== v2-two-requirements-no-condition :: anyTwo(?x)
+error: v2-two-requirements-no-condition.anthill:18:43: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+=== v2-two-requirements-no-condition :: viaGoal(?x)
+error: v2-two-requirements-no-condition.anthill:18:43: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+=== v2-two-requirements-no-condition :: typedCand(?n, ?v)
+error: v2-two-requirements-no-condition.anthill:18:43: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+=== v3-requirement-of-one-parameter-only :: anyTwo(?x)
+error: v3-requirement-of-one-parameter-only.anthill:19:12: type mismatch in fill.head (rule): expected a condition `SortDomain[T = B]` on `Two`'s provision of `SortDomain`, which a call through `SortDomain` hands `B`'s `SortDomain` from, got `Two`'s rule `fill` answers `SortDomain`'s `fill`, and a goal of it needs the `SortDomain` at `B`. A call through `SortDomain` hands it the `SortDomain` at `B` only from the provision's condition: write `:- SortDomain[T = B]` on the provision
+=== v4-line-with-the-fill-imported :: anyLB(?x)
+error: WI-20260925-SHED7: `v4.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its `fill` reads 2 (its conditions at offset 1) — the two layouts disagree
+error: v4-line-with-the-fill-imported.anthill:9:3: type mismatch in fill.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `anthill.reflect.SortDomain.fill`)
+=== v5-line-with-the-condition-no-requirement :: anyLB(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+=== u1-two-clauses :: anyLB(?x)
+error: `u1.LBox`'s `SortDomain` block: it provides `SortDomain` in another clause too, and a type has one domain (proposal 077 §5.1)
+=== u2-requirement-and-a-field-of-another-sort :: anyHolder(?h)
+  ?h = holder(b: lbox(v: red))
+  ?h = holder(b: lbox(v: green))
+2 solution(s)
+=== u2-requirement-and-a-field-of-another-sort :: anyCrate(?c)
+warning: apply_domain: the dictionary handed to `u2.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?c = crate(b: lbox(v: ?_))
+    residual: __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== u3-the-same-with-the-made-block :: anyHolder(?h)
+  ?h = holder(b: lbox(v: red))
+  ?h = holder(b: lbox(v: green))
+2 solution(s)
+=== u3-the-same-with-the-made-block :: anyCrate(?c)
+  ?c = crate(b: lbox(v: red))
+  ?c = crate(b: lbox(v: green))
+2 solution(s)
+=== u4-a-spec-that-forwards-to-sortdomain :: anyLB(?x)
+error: u4-a-spec-that-forwards-to-sortdomain.anthill:10:5: 'u4.Listed' writes `provides anthill.reflect.SortDomain[T = T]`, but a `SortDomain` is written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one domain, and this clause would give `T` a second one. Write the domain in the type's own sort, as `provides SortDomain[T = …] where rule fill(…) … end`, and delete this clause.
+error: the provision at u4-a-spec-that-forwards-to-sortdomain.anthill:16:5: `u4.LBox` provides `Listed` and writes no rule `check` — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+error: the provision at u4-a-spec-that-forwards-to-sortdomain.anthill:16:5: `u4.LBox` provides `Listed` and writes no rule `fill` — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+=== u4-a-spec-that-forwards-to-sortdomain :: viaGoal(?x)
+error: u4-a-spec-that-forwards-to-sortdomain.anthill:10:5: 'u4.Listed' writes `provides anthill.reflect.SortDomain[T = T]`, but a `SortDomain` is written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one domain, and this clause would give `T` a second one. Write the domain in the type's own sort, as `provides SortDomain[T = …] where rule fill(…) … end`, and delete this clause.
+error: the provision at u4-a-spec-that-forwards-to-sortdomain.anthill:16:5: `u4.LBox` provides `Listed` and writes no rule `check` — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+error: the provision at u4-a-spec-that-forwards-to-sortdomain.anthill:16:5: `u4.LBox` provides `Listed` and writes no rule `fill` — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+=== u5-a-spec-that-forwards-and-the-block-written :: anyLB(?x)
+error: u5-a-spec-that-forwards-and-the-block-written.anthill:10:5: 'u5.Listed' writes `provides anthill.reflect.SortDomain[T = T]`, but a `SortDomain` is written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one domain, and this clause would give `T` a second one. Write the domain in the type's own sort, as `provides SortDomain[T = …] where rule fill(…) … end`, and delete this clause.
+error: the `where` block of the provision at u5-a-spec-that-forwards-and-the-block-written.anthill:19:7: `Listed` declares the rule `check`, and the block writes no rule `check`, nor does `u5.LBox` — a provision implements every member of its spec
+=== u5-a-spec-that-forwards-and-the-block-written :: viaGoal(?x)
+error: u5-a-spec-that-forwards-and-the-block-written.anthill:10:5: 'u5.Listed' writes `provides anthill.reflect.SortDomain[T = T]`, but a `SortDomain` is written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one domain, and this clause would give `T` a second one. Write the domain in the type's own sort, as `provides SortDomain[T = …] where rule fill(…) … end`, and delete this clause.
+error: the `where` block of the provision at u5-a-spec-that-forwards-and-the-block-written.anthill:19:7: `Listed` declares the rule `check`, and the block writes no rule `check`, nor does `u5.LBox` — a provision implements every member of its spec
+=== v6-line-with-the-sorts-fill-declared :: anyLB(?x)
+warning: apply_domain: the dictionary handed to `v6.LBox.fill` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== v7-line-with-a-typed-head :: anyLB(?x)
+error: WI-20260925-SHED7: `v7.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its `fill` reads 2 (its conditions at offset 1) — the two layouts disagree
+error: v7-line-with-a-typed-head.anthill:14:38: type mismatch in fill.body (rule): expected a requirement of `PartialEq` the clause declares, at the type the call of `anthill.prelude.PartialEq.eq` is at, got the clause declares none, and a rule takes no dictionary it does not declare: a rule declares a requirement as an operation does — a type parameter on the head's introducer and a guard naming the spec at it, `rule r[A](?x: A, …) :- Spec[T = A], …`, or with the keyword, `require Spec[T = A]`; to call through it by name, `require s: Spec[T = A]` and `s.op(…)`. A call at a concrete type needs no requirement; `===` compares any two values structurally
+error: v7-line-with-a-typed-head.anthill:10:3: type mismatch in __fill.body (rule): expected a `SortDomain` `__fill` holds at the type the goal of `anthill.reflect.SortDomain.fill` is at, got `__fill` cites `anthill.reflect.SortDomain.fill` at its sort's parameter `E`, which no column of `__fill` carries, so no citation of `__fill` passes a `SortDomain` there. A relation reads no type off a value (proposal 060.1 §9): type a column of `__fill` at `E`, or cite `fill` at a closed type
+=== y5-goal-at-a-type-with-no-domain-bare :: viaGoalSet(?x)
+error: y5-goal-at-a-type-with-no-domain-bare.anthill:19:26: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Set[T = Int64]]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Set[T = anthill.prelude.Int64]]` (`anthill.prelude.Set` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+=== y5-goal-at-a-type-with-no-domain-bare :: viaGoal(?x)
+error: y5-goal-at-a-type-with-no-domain-bare.anthill:19:26: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Set[T = Int64]]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Set[T = anthill.prelude.Int64]]` (`anthill.prelude.Set` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+=== y5-goal-at-a-type-with-no-domain-bare :: checked(?n)
+error: y5-goal-at-a-type-with-no-domain-bare.anthill:19:26: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Set[T = Int64]]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Set[T = anthill.prelude.Int64]]` (`anthill.prelude.Set` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+=== y5-goal-at-a-type-with-no-domain-made :: viaGoalSet(?x)
+error: y5-goal-at-a-type-with-no-domain-made.anthill:16:26: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Set[T = Int64]]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Set[T = anthill.prelude.Int64]]` (`anthill.prelude.Set` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+=== y5-goal-at-a-type-with-no-domain-made :: viaGoal(?x)
+error: y5-goal-at-a-type-with-no-domain-made.anthill:16:26: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Set[T = Int64]]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Set[T = anthill.prelude.Int64]]` (`anthill.prelude.Set` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+=== y5-goal-at-a-type-with-no-domain-made :: checked(?n)
+error: y5-goal-at-a-type-with-no-domain-made.anthill:16:26: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = LBox[E = Set[T = Int64]]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Set[T = anthill.prelude.Int64]]` (`anthill.prelude.Set` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+=== u6-provision-at-one-type-of-the-sort :: anyLB(?x)
+error: u6-provision-at-one-type-of-the-sort.anthill:13:5: 'u6.LBox' writes `provides anthill.reflect.SortDomain[T = LBox[E = Colour]]`, but a sort has one domain, for every type of it (proposal 077 §5.1). This clause writes it for `LBox[E = Colour]` only, and the sort's other types would have none. Write it for `LBox[E = E]`, with a condition `SortDomain[T = P]` for each parameter `P` its `fill` reads; or delete this clause, and the sort has the domain its constructors make.
+=== u7-requirement-twice :: anyLB(?x)
+warning: apply_domain: the dictionary handed to `u7.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+1 solution(s), 1 conditional (residual goals undischarged)
+note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+=== u8-requirement-and-a-named-one :: anyLB(?x)
+  ?x = lbox(v: ?_)
+    residual: __domain_guard(lbox(v: ?_), LBox[E = Colour, D = ?_]), __domain_guard(?_, ?_), apply_domain(?_, ?_, ?_, Dictionary(impl: Unwritten))
+1 solution(s), 1 conditional (residual goals undischarged)
+=== r1-block-that-reads-no-domain :: atSet(?x)
+  ?x = tag
+1 solution(s)
+=== r1-block-that-reads-no-domain :: atInt(?x)
+  ?x = tag
+1 solution(s)
+=== r2-block-that-reads-no-domain-made :: atSet(?x)
+  ?x = ?_
+    residual: domain(?_, Tag[E = Set[T = Int64]])
+1 solution(s), 1 conditional (residual goals undischarged)
+=== r2-block-that-reads-no-domain-made :: atInt(?x)
+  ?x = tag
+1 solution(s)
+=== r3-block-that-reads-no-domain-no-requirement :: atSet(?x)
+  ?x = tag
+1 solution(s)
+=== r3-block-that-reads-no-domain-no-requirement :: atInt(?x)
+  ?x = tag
+1 solution(s)

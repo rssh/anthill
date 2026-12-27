@@ -1,0 +1,16 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 2.
+-- A sort with no constructors and operations of its own writes its domain in a block.
+namespace c2o
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Handle
+    operation make(n: Int64) -> Handle
+    operation size(h: Handle) -> Int64
+    provides SortDomain[Handle] where
+      rule fill(?x) :- true
+    end
+  end
+
+  rule anyH(?h: Handle) :- true
+end

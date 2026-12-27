@@ -1,0 +1,17 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 3.
+-- The control: a named requirement in a sort that writes no domain.
+namespace x9
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    requires D: SortDomain[E]
+    entity lbox(v: E)
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+end

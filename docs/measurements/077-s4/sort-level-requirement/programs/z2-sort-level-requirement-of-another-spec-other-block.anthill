@@ -1,0 +1,32 @@
+namespace z2
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Liked[T]
+    rule liked(?x)
+  end
+
+  sort ColourLikes
+    provides Liked[Colour] where
+      rule liked(green)
+    end
+  end
+
+  sort Pick[T]
+    rule pick(?x)
+  end
+
+  sort LBox[E]
+    requires Liked[E]
+    entity lbox(v: E)
+    provides Pick[LBox[E]] where
+      rule pick(lbox(?v)) :- Liked.liked(?v)
+    end
+  end
+
+  rule viaPick(?x) :- Pick[LBox[Colour]].pick(?x)
+end

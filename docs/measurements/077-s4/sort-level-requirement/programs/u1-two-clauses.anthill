@@ -1,0 +1,20 @@
+namespace u1
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    requires SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    provides SortDomain[LBox[E]]
+    provides SortDomain[LBox[E]] :- SortDomain[E] where
+      rule fill(lbox(?v)) :- anyE(?v)
+    end
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+end

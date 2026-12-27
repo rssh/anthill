@@ -1,0 +1,21 @@
+namespace x8
+  import anthill.prelude.{Option}
+  import anthill.reflect.{SortDomain}
+
+  sort Letter
+    entity a
+    entity b
+  end
+
+  sort OBox[T]
+    requires SortDomain[Option[T]]
+    entity obox(v: Option[T])
+    rule anyOf[A](?x: A) :- true
+    provides SortDomain[OBox[T]] where
+      rule fill(obox(?v)) :- anyOf[Option[T]](?v)
+    end
+  end
+
+  rule anyOB(?x: OBox[Letter]) :- true
+  rule viaGoal(?x) :- SortDomain[OBox[Letter]].fill(?x)
+end

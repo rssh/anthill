@@ -1,0 +1,29 @@
+namespace v2
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Size
+    entity small
+    entity big
+  end
+
+  sort Two[A, B]
+    entity two(a: A, b: B)
+    rule anyA(?x: A) :- true
+    rule anyB(?x: B) :- true
+    provides SortDomain[Two[A, B]] where
+      rule fill(two(?a, ?b)) :- anyA(?a), SortDomain[B].fill(?b)
+    end
+    requires SortDomain[B]
+    requires SortDomain[A]
+  end
+
+  rule anyTwo(?x: Two[Colour, Size]) :- true
+  rule viaGoal(?x) :- SortDomain[Two[Colour, Size]].fill(?x)
+  fact cand(1, two(red, big))
+  fact cand(2, two(big, red))
+  rule typedCand(?n, ?v: Two[Colour, Size]) :- cand(?n, ?v)
+end

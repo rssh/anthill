@@ -1,0 +1,31 @@
+namespace z5
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Liked[T]
+    rule liked(?x)
+  end
+
+  sort ColourLikes
+    provides Liked[Colour] where
+      rule liked(green)
+    end
+  end
+
+  sort LBox[E]
+    requires Liked[E]
+    requires SortDomain[E]
+    entity lbox(v: E)
+    rule likedE(?x: E) :- Liked[T = E], Liked.liked(?x)
+    provides SortDomain[LBox[E]] where
+      rule fill(lbox(?v)) :- likedE(?v)
+    end
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+  rule viaGoal(?x) :- SortDomain[LBox[Colour]].fill(?x)
+end

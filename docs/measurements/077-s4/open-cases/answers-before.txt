@@ -1,0 +1,103 @@
+# The build of c9d6c59c0 with the repair of 16.4, BEFORE the three refusals. 2026-12-26.
+== case 1: two specs whose names end the same, each with a where block in one sort
+check two-specs-whose-names-end-the-same
+    loads
+two-specs-whose-names-end-the-same: viaLeft(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+two-specs-whose-names-end-the-same: viaRight(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+check library-sortdomain-beside-own
+    loads
+library-sortdomain-beside-own: anyBox(?b)
+      ?b = box(v: red)
+      ?b = box(v: green)
+    2 solution(s)
+library-sortdomain-beside-own: ownBox(?b)
+      ?b = box(v: red)
+      ?b = box(v: green)
+    2 solution(s)
+check two-specs-with-two-last-names
+    loads
+two-specs-with-two-last-names: viaLeft(?x)
+      ?x = red
+    1 solution(s)
+two-specs-with-two-last-names: viaRight(?x)
+      ?x = green
+    1 solution(s)
+check alias-of-a-spec-at-a-block
+    error: the `where` block of the provision at alias-of-a-spec-at-a-block.anthill:27:7: `RPick` has no type parameter, so no requirement of it reads a rule — a block's rules implement the members of a spec provided at a type (proposal 077)
+== case 2: a SortDomain that a sort writes and the load does not read
+check field-type-holds-a-value-block
+    loads
+field-type-holds-a-value-block: anyHolder(?h)
+      ?h = ?_
+        residual: domain(?_, Holder)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check field-type-holds-a-value-line
+    loads
+field-type-holds-a-value-line: anyHolder(?h)
+      ?h = ?_
+        residual: domain(?_, Holder)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check field-type-holds-a-value-no-domain
+    loads
+field-type-holds-a-value-no-domain: anyHolder(?h)
+      ?h = ?_
+        residual: domain(?_, Holder)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check no-constructors-own-values-block
+    loads
+check no-constructors-own-values-no-domain
+    loads
+check no-constructors-no-operation-block
+    loads
+no-constructors-no-operation-block: anyAbs(?a)
+      ?a = ?_
+        residual: __domain_guard(?_, Abs[T = Int64])
+    1 solution(s), 1 conditional (residual goals undischarged)
+== case 3: a requirement of SortDomain written with a name, in a sort that writes its domain
+check named-requirement-block-calls-typed-rule
+    loads
+named-requirement-block-calls-typed-rule: anyLB(?x)
+      ?x = lbox(v: ?_)
+        residual: __domain_guard(lbox(v: ?_), LBox[E = Colour, D = ?_]), __domain_guard(?_, ?_), apply_domain(?_, ?_, ?_, Dictionary(impl: Unwritten))
+    1 solution(s), 1 conditional (residual goals undischarged)
+check named-requirement-condition-written-calls-typed-rule
+    loads
+named-requirement-condition-written-calls-typed-rule: anyLB(?x)
+      ?x = lbox(v: ?_)
+        residual: __domain_guard(lbox(v: ?_), LBox[E = Colour, D = ?_]), __domain_guard(?_, ?_), apply_domain(?_, ?_, ?_, Dictionary(impl: Unwritten))
+    1 solution(s), 1 conditional (residual goals undischarged)
+check named-requirement-beside-the-unnamed-one
+    loads
+named-requirement-beside-the-unnamed-one: anyLB(?x)
+      ?x = lbox(v: ?_)
+        residual: __domain_guard(lbox(v: ?_), LBox[E = Colour, D = ?_]), __domain_guard(?_, ?_), apply_domain(?_, ?_, ?_, Dictionary(impl: Unwritten))
+    1 solution(s), 1 conditional (residual goals undischarged)
+check named-requirement-condition-written-goal
+    loads
+named-requirement-condition-written-goal: anyLB(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)
+check named-requirement-block-reads-no-domain
+    loads
+named-requirement-block-reads-no-domain: atInt(?x)
+      ?x = tag
+    1 solution(s)
+check requirement-with-no-name
+    loads
+requirement-with-no-name: anyLB(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)
+check named-requirement-no-written-domain
+    loads
+named-requirement-no-written-domain: anyLB(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)

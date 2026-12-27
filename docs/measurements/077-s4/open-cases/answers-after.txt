@@ -1,0 +1,82 @@
+# The same tree with the three refusals. 2026-12-26.
+== case 1: two specs whose names end the same, each with a where block in one sort
+check two-specs-whose-names-end-the-same
+    error: two-specs-whose-names-end-the-same.anthill: the `where` block of the provision at two-specs-whose-names-end-the-same.anthill:26:7: `ts1.Colour` has a `where` block of `ts1.left.Pick` already, and `ts1.right.Pick` ends in the same name: the rules of a block are kept under the last name of its spec (`Pick`), so the rules of the two blocks would be one relation's. Two specs whose names end the same, each with a `where` block in one sort, are not built yet
+two-specs-whose-names-end-the-same: viaLeft(?x)
+    error: two-specs-whose-names-end-the-same.anthill: the `where` block of the provision at two-specs-whose-names-end-the-same.anthill:26:7: `ts1.Colour` has a `where` block of `ts1.left.Pick` already, and `ts1.right.Pick` ends in the same name: the rules of a block are kept under the last name of its spec (`Pick`), so the rules of the two blocks would be one relation's. Two specs whose names end the same, each with a `where` block in one sort, are not built yet
+two-specs-whose-names-end-the-same: viaRight(?x)
+    error: two-specs-whose-names-end-the-same.anthill: the `where` block of the provision at two-specs-whose-names-end-the-same.anthill:26:7: `ts1.Colour` has a `where` block of `ts1.left.Pick` already, and `ts1.right.Pick` ends in the same name: the rules of a block are kept under the last name of its spec (`Pick`), so the rules of the two blocks would be one relation's. Two specs whose names end the same, each with a `where` block in one sort, are not built yet
+check library-sortdomain-beside-own
+    error: library-sortdomain-beside-own.anthill: the `where` block of the provision at library-sortdomain-beside-own.anthill:22:7: `c1o.Box` has a `where` block of `anthill.reflect.SortDomain` already, and `c1o.SortDomain` ends in the same name: the rules of a block are kept under the last name of its spec (`SortDomain`), so the rules of the two blocks would be one relation's. Two specs whose names end the same, each with a `where` block in one sort, are not built yet
+library-sortdomain-beside-own: anyBox(?b)
+    error: library-sortdomain-beside-own.anthill: the `where` block of the provision at library-sortdomain-beside-own.anthill:22:7: `c1o.Box` has a `where` block of `anthill.reflect.SortDomain` already, and `c1o.SortDomain` ends in the same name: the rules of a block are kept under the last name of its spec (`SortDomain`), so the rules of the two blocks would be one relation's. Two specs whose names end the same, each with a `where` block in one sort, are not built yet
+library-sortdomain-beside-own: ownBox(?b)
+    error: library-sortdomain-beside-own.anthill: the `where` block of the provision at library-sortdomain-beside-own.anthill:22:7: `c1o.Box` has a `where` block of `anthill.reflect.SortDomain` already, and `c1o.SortDomain` ends in the same name: the rules of a block are kept under the last name of its spec (`SortDomain`), so the rules of the two blocks would be one relation's. Two specs whose names end the same, each with a `where` block in one sort, are not built yet
+check two-specs-with-two-last-names
+    loads
+two-specs-with-two-last-names: viaLeft(?x)
+      ?x = red
+    1 solution(s)
+two-specs-with-two-last-names: viaRight(?x)
+      ?x = green
+    1 solution(s)
+check alias-of-a-spec-at-a-block
+    error: the `where` block of the provision at alias-of-a-spec-at-a-block.anthill:27:7: `RPick` has no type parameter, so no requirement of it reads a rule — a block's rules implement the members of a spec provided at a type (proposal 077)
+== case 2: a SortDomain that a sort writes and the load does not read
+check field-type-holds-a-value-block
+    error: `c2b.Holder` writes its own `SortDomain` (at field-type-holds-a-value-block.anthill:20:5), and `c2b.Holder` has no domain: field `f` of constructor `c2b.Holder.holder` has a type that holds a value, or is read off one (`Vector[Int64, 3]`, `Modify[c]`), and no domain is made for a sort with such a field yet. A domain written for such a sort is not read yet (not built)
+field-type-holds-a-value-block: anyHolder(?h)
+    error: `c2b.Holder` writes its own `SortDomain` (at field-type-holds-a-value-block.anthill:20:5), and `c2b.Holder` has no domain: field `f` of constructor `c2b.Holder.holder` has a type that holds a value, or is read off one (`Vector[Int64, 3]`, `Modify[c]`), and no domain is made for a sort with such a field yet. A domain written for such a sort is not read yet (not built)
+check field-type-holds-a-value-line
+    error: `c2l.Holder` writes its own `SortDomain` (at field-type-holds-a-value-line.anthill:21:5), and `c2l.Holder` has no domain: field `f` of constructor `c2l.Holder.holder` has a type that holds a value, or is read off one (`Vector[Int64, 3]`, `Modify[c]`), and no domain is made for a sort with such a field yet. A domain written for such a sort is not read yet (not built)
+field-type-holds-a-value-line: anyHolder(?h)
+    error: `c2l.Holder` writes its own `SortDomain` (at field-type-holds-a-value-line.anthill:21:5), and `c2l.Holder` has no domain: field `f` of constructor `c2l.Holder.holder` has a type that holds a value, or is read off one (`Vector[Int64, 3]`, `Modify[c]`), and no domain is made for a sort with such a field yet. A domain written for such a sort is not read yet (not built)
+check field-type-holds-a-value-no-domain
+    loads
+field-type-holds-a-value-no-domain: anyHolder(?h)
+      ?h = ?_
+        residual: domain(?_, Holder)
+    1 solution(s), 1 conditional (residual goals undischarged)
+check no-constructors-own-values-block
+    error: `c2o.Handle` writes its own `SortDomain` (at no-constructors-own-values-block.anthill:10:5), and `c2o.Handle` has no domain: a sort with no constructors has no domain when its values are its own (an operation of its own returns or receives one), and no check of them is built yet (proposal 077 question 9). A domain written for such a sort is not read yet (not built)
+check no-constructors-own-values-no-domain
+    loads
+check no-constructors-no-operation-block
+    loads
+no-constructors-no-operation-block: anyAbs(?a)
+      ?a = ?_
+        residual: __domain_guard(?_, Abs[T = Int64])
+    1 solution(s), 1 conditional (residual goals undischarged)
+== case 3: a requirement of SortDomain written with a name, in a sort that writes its domain
+check named-requirement-block-calls-typed-rule
+    error: `x9.LBox`'s `SortDomain` block: `x9.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+named-requirement-block-calls-typed-rule: anyLB(?x)
+    error: `x9.LBox`'s `SortDomain` block: `x9.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+check named-requirement-condition-written-calls-typed-rule
+    error: `x9.LBox`'s `SortDomain` block: `x9.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+named-requirement-condition-written-calls-typed-rule: anyLB(?x)
+    error: `x9.LBox`'s `SortDomain` block: `x9.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+check named-requirement-beside-the-unnamed-one
+    error: `u8.LBox`'s `SortDomain` block: `u8.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+named-requirement-beside-the-unnamed-one: anyLB(?x)
+    error: `u8.LBox`'s `SortDomain` block: `u8.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+check named-requirement-condition-written-goal
+    error: `x9.LBox`'s `SortDomain` block: `x9.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+named-requirement-condition-written-goal: anyLB(?x)
+    error: `x9.LBox`'s `SortDomain` block: `x9.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+check named-requirement-block-reads-no-domain
+    error: `c3n.Tag`'s `SortDomain` block: `c3n.Tag` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+named-requirement-block-reads-no-domain: atInt(?x)
+    error: `c3n.Tag`'s `SortDomain` block: `c3n.Tag` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`. A domain that a sort writes reads no requirement through its name yet (not built): at a type that does not write `D`, its rules would be handed no `SortDomain`. Write the requirement with no name, `requires SortDomain[…]`
+check requirement-with-no-name
+    loads
+requirement-with-no-name: anyLB(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)
+check named-requirement-no-written-domain
+    loads
+named-requirement-no-written-domain: anyLB(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)

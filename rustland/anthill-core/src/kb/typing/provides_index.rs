@@ -2194,6 +2194,91 @@ pub(crate) fn condition_spec_provisions_on_their_provider(kb: &mut KnowledgeBase
     kb.invalidate_requires_chain_cache();
 }
 
+/// Kernel-language §8.7, "A sort-level `requires SortDomain[T = T]` serves as that condition" —
+/// THE SORT'S OWN `SortDomain` PROVISION IS CONDITIONED ON IT. Where a sort writes `requires
+/// SortDomain[T = P]`, `P` a type parameter of its own, and a `SortDomain` provision with no
+/// condition at `P`, the condition is filed on the provision — a condition fact and the clause
+/// record, as the loader files a written one, and as [`condition_spec_provisions_on_their_provider`]
+/// files its own. The provision is then the one that writes `:- SortDomain[T = P]`: its provider
+/// holds `P`'s `SortDomain` in a condition's slot, where every builder of a provider and every
+/// reader of one has it.
+///
+/// MEASURED before (2026-12-26): `sort LBox[E] requires SortDomain[E] … provides
+/// SortDomain[LBox[E]] where rule fill(lbox(?v)) :- anyE(?v) end` loaded, a typed column at
+/// `LBox[Colour]` gave one answer with no value, and a bound value was refused there. A provider
+/// built from a type holds PADDING in the sort-level slots (`sort_domain_route`,
+/// `domain_dictionary_over`, `KnowledgeBase::domain_evidence_of_type`), and the block's read of
+/// `E`'s `SortDomain` was handed that slot (`block_members`'s `sort_domain_conditions`, which
+/// lists it no more).
+///
+/// A requirement with a binder is left: its slot holds the provider that the binder names
+/// ([`sort_domain_binder_slots`]). So is one at any other type (`requires SortDomain[T =
+/// Option[T = P]]`): a `SortDomain` provision's condition is at a parameter
+/// (`load::sort_domain_block_conditions`). A provision the load makes stands on no row, and is
+/// conditioned on every parameter by itself ([`made_domain_conditions`]).
+pub(crate) fn condition_domain_provisions_on_sort_level_requirements(kb: &mut KnowledgeBase) {
+    let Some(sort_domain) = kb.try_resolve_symbol(SORT_DOMAIN_SPEC).map(|s| kb.canonical_sort_sym(s)) else {
+        return;
+    };
+    // The rows of `SortDomain` alone, by the spec's bucket: a walk of the relation at every load
+    // is what the keyed readers are for.
+    let rows: Vec<DecodedProvision> = provides_rows_of_spec(kb, sort_domain)
+        .map(|row| DecodedProvision {
+            rid: row.rid,
+            carrier: kb.canonical_sort_sym(row.provider),
+            base: sort_domain,
+            bindings: row.bindings(kb),
+            spec_view: row.spec_view,
+        })
+        .collect();
+    let mut filed = false;
+    for row in rows {
+        let params = crate::kb::fill_derive::declared_params(kb, row.carrier);
+        // A sort with no type parameter writes no requirement at one.
+        if params.is_empty() {
+            continue;
+        }
+        let at_param = |kb: &KnowledgeBase, condition: &ProvisionCondition| {
+            crate::kb::load::sort_domain_condition_param(kb, sort_domain, condition, &params)
+        };
+        let required: Vec<usize> = provider_dict_entries(kb, row.carrier, None)
+            .entries()
+            .iter()
+            .filter(|entry| entry.binder.is_none() && kb.canonical_sort_sym(entry.required_sort) == sort_domain)
+            .filter_map(|entry| at_param(kb, &ProvisionCondition::Spec(entry.spec.clone())))
+            .collect();
+        for j in required {
+            // Read again for each parameter: the one before may have filed the clause.
+            let groups = clause_groups_at_row(kb, &row);
+            let outright = groups.is_empty() || kb.provides_unconditioned_clause(row.carrier, row.base);
+            let lacking: Vec<i64> = groups
+                .iter()
+                .filter(|(_, conditions)| !conditions.iter().any(|c| at_param(kb, c) == Some(j)))
+                .map(|(clause, _)| *clause)
+                .collect();
+            if lacking.is_empty() && !outright {
+                continue;
+            }
+            // As a provision's row spells it ([`made_domain_conditions`]).
+            let param = kb.make_sort_ref(params[j].decl);
+            let condition = ProvisionCondition::Spec(Value::term(crate::kb::eq_derive::spec_view(kb, sort_domain, param)));
+            for clause in lacking {
+                assert_provision_condition(kb, &row, clause, &condition);
+            }
+            // The clause that holds outright: its condition is filed under a clause of its own.
+            if outright {
+                let clause = kb.next_provides_clause_index(kb.symbols.scope_id(row.carrier)) as i64;
+                assert_provision_condition(kb, &row, clause, &condition);
+            }
+            kb.condition_provides_clauses(row.carrier, row.base, condition);
+            filed = true;
+        }
+    }
+    if filed {
+        kb.invalidate_requires_chain_cache();
+    }
+}
+
 /// Does `row` hold only where its provider does, by a condition
 /// [`condition_spec_provisions_on_their_provider`] writes? See there.
 fn holds_only_where_its_provider_does(kb: &KnowledgeBase, row: &DecodedProvision) -> bool {

@@ -1,0 +1,25 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 2.
+-- The same sort writes its domain as its own rule and a `provides` line.
+namespace c2l
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Foo
+    sort T = ?
+    sort N = ?
+    entity foo(v: T)
+  end
+
+  sort Holder
+    entity holder(f: Foo[T = Colour, N = 3], c: Colour)
+    rule fill(holder(foo(red), red)) :- true
+    provides SortDomain[Holder]
+  end
+
+  rule anyHolder(?h: Holder) :- true
+end

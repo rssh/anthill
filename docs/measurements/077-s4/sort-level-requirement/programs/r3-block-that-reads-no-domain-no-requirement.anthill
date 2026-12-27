@@ -1,0 +1,13 @@
+namespace r3
+  import anthill.prelude.{Int64, Set}
+  import anthill.reflect.{SortDomain}
+  -- as r1, without the line `requires SortDomain[E]` on the sort: the block has no condition
+  sort Tag[E]
+    entity tag
+    provides SortDomain[Tag[E]] where
+      rule fill(tag) :- true
+    end
+  end
+  rule atSet(?x: Tag[Set[Int64]]) :- true
+  rule atInt(?x: Tag[Int64]) :- true
+end

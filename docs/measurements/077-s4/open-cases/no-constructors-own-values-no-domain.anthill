@@ -1,0 +1,13 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 2.
+-- The control: the same sort writes no domain.
+namespace c2o
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Handle
+    operation make(n: Int64) -> Handle
+    operation size(h: Handle) -> Int64
+  end
+
+  rule anyH(?h: Handle) :- true
+end

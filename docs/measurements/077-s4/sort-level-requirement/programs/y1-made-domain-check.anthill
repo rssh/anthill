@@ -1,0 +1,23 @@
+namespace y1
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    requires SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+  fact cand(1, lbox(red))
+  fact cand(2, lbox(7))
+  fact cand(3, red)
+  rule isLB(?n) :- cand(?n, ?v), SortDomain[LBox[Colour]].check(?v)
+  rule typedCand(?n, ?v: LBox[Colour]) :- cand(?n, ?v)
+  rule anyBoxOf[A](?x: LBox[A]) :- true
+  rule viaGeneric(?x) :- anyBoxOf[Colour](?x)
+end

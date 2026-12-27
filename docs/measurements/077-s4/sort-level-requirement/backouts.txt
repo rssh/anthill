@@ -1,0 +1,52 @@
+Back-outs of the product change, measured 2026-12-26 over the tests named wi_v69ps (281 with the new file).
+none = the change as it is; P = the load pass files no condition; L = the padded slot is listed for a read, as before;
+PL = both switched off; B = the three product files reverted (git checkout), the test file kept. The switches were temporary and are removed.
+
+##### axis none
+test result: ok. 281 passed; 0 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 34.99s
+##### axis P
+test result: FAILED. 270 passed; 11 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 34.19s
+wi_v69ps_s4_sort_level_requirement_test::a_bound_value_is_tested_at_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_column_at_a_type_with_no_domain_is_not_filled
+wi_v69ps_s4_sort_level_requirement_test::a_goal_at_the_parameter_in_the_block_reads_the_requirement
+wi_v69ps_s4_sort_level_requirement_test::a_goal_at_the_type_answers_as_before
+wi_v69ps_s4_sort_level_requirement_test::a_later_load_leaves_the_provision_as_it_is
+wi_v69ps_s4_sort_level_requirement_test::a_line_that_takes_the_sorts_own_fill_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_parameter_with_neither_is_refused_as_before
+wi_v69ps_s4_sort_level_requirement_test::a_provider_built_from_a_type_holds_the_parameters_provider
+wi_v69ps_s4_sort_level_requirement_test::a_written_block_with_no_condition_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::the_type_is_read_back_off_the_provider
+wi_v69ps_s4_sort_level_requirement_test::two_parameters_each_from_its_own_place
+##### axis L
+test result: FAILED. 274 passed; 7 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 35.06s
+wi_v69ps_s4_sort_level_requirement_test::a_bound_value_is_tested_at_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_later_load_leaves_the_provision_as_it_is
+wi_v69ps_s4_sort_level_requirement_test::a_line_that_takes_the_sorts_own_fill_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_provider_built_from_a_type_holds_the_parameters_provider
+wi_v69ps_s4_sort_level_requirement_test::a_written_block_that_writes_the_condition_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_written_block_with_no_condition_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::two_parameters_each_from_its_own_place
+##### axis PL
+test result: FAILED. 271 passed; 10 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 33.24s
+wi_v69ps_s4_sort_level_requirement_test::a_bound_value_is_tested_at_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_column_at_a_type_with_no_domain_is_not_filled
+wi_v69ps_s4_sort_level_requirement_test::a_goal_at_the_parameter_in_the_block_reads_the_requirement
+wi_v69ps_s4_sort_level_requirement_test::a_later_load_leaves_the_provision_as_it_is
+wi_v69ps_s4_sort_level_requirement_test::a_line_that_takes_the_sorts_own_fill_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_provider_built_from_a_type_holds_the_parameters_provider
+wi_v69ps_s4_sort_level_requirement_test::a_written_block_that_writes_the_condition_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_written_block_with_no_condition_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::the_type_is_read_back_off_the_provider
+wi_v69ps_s4_sort_level_requirement_test::two_parameters_each_from_its_own_place
+##### axis B (the product change reverted, the final test file kept)
+test result: FAILED. 271 passed; 10 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 34.37s
+wi_v69ps_s4_sort_level_requirement_test::a_bound_value_is_tested_at_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_column_at_a_type_with_no_domain_is_not_filled
+wi_v69ps_s4_sort_level_requirement_test::a_goal_at_the_parameter_in_the_block_reads_the_requirement
+wi_v69ps_s4_sort_level_requirement_test::a_later_load_leaves_the_provision_as_it_is
+wi_v69ps_s4_sort_level_requirement_test::a_line_that_takes_the_sorts_own_fill_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_provider_built_from_a_type_holds_the_parameters_provider
+wi_v69ps_s4_sort_level_requirement_test::a_written_block_that_writes_the_condition_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::a_written_block_with_no_condition_fills_the_column
+wi_v69ps_s4_sort_level_requirement_test::the_type_is_read_back_off_the_provider
+wi_v69ps_s4_sort_level_requirement_test::two_parameters_each_from_its_own_place

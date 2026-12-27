@@ -1,0 +1,22 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 3.
+-- A requirement of `SortDomain` written with a name, and the sort's own block, whose rule
+-- calls a typed rule of the sort. The right answers: `lbox(v: red)`, `lbox(v: green)`.
+namespace x9
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    requires D: SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    provides SortDomain[LBox[E]] where
+      rule fill(lbox(?v)) :- anyE(?v)
+    end
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+end

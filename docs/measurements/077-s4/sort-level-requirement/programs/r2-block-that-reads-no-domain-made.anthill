@@ -1,0 +1,11 @@
+namespace r2
+  import anthill.prelude.{Int64, Set}
+  import anthill.reflect.{SortDomain}
+  -- no SortDomain written: the compiler adds the block
+  sort Tag[E]
+    requires SortDomain[E]
+    entity tag
+  end
+  rule atSet(?x: Tag[Set[Int64]]) :- true
+  rule atInt(?x: Tag[Int64]) :- true
+end

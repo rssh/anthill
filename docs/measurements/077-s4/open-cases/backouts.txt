@@ -1,0 +1,18 @@
+[control] exit 0, built: True, 636 passed, 0 failed
+[N] exit 101, built: True, 634 passed, 2 failed
+    FAILED wi_v69ps_s5_three_refusals_test::the_librarys_sortdomain_beside_a_programs_own_is_refused
+    FAILED wi_v69ps_s5_three_refusals_test::two_blocks_of_specs_that_end_in_one_name_are_refused
+[R] exit 101, built: True, 633 passed, 3 failed
+    FAILED wi_v69ps_s5_three_refusals_test::a_block_in_a_sort_with_a_field_whose_type_holds_a_value_is_refused
+    FAILED wi_v69ps_s5_three_refusals_test::a_block_in_a_sort_with_no_constructors_and_values_of_its_own_is_refused
+    FAILED wi_v69ps_s5_three_refusals_test::a_line_in_a_sort_with_a_field_whose_type_holds_a_value_is_refused
+[K] exit 101, built: True, 635 passed, 1 failed
+    FAILED wi_v69ps_s5_three_refusals_test::a_block_in_a_sort_with_no_constructors_and_values_of_its_own_is_refused
+[H] exit 101, built: True, 634 passed, 2 failed
+    FAILED wi_4zrtg_sealed_library_test::an_unsealed_kb_may_be_presented_its_files_again
+    FAILED wi_v69ps_s4_step6_no_table_test::a_later_clause_that_moves_the_layout_is_refused
+[Q] exit 101, built: True, 633 passed, 3 failed
+    FAILED wi_v69ps_s5_three_refusals_test::a_named_sortdomain_requirement_beside_a_written_block_is_refused
+    FAILED wi_v69ps_s5_three_refusals_test::the_named_requirement_beside_the_unnamed_one_is_refused_too
+    FAILED wi_v69ps_s5_three_refusals_test::the_named_requirement_with_the_condition_written_is_refused_too
+the source is as it was

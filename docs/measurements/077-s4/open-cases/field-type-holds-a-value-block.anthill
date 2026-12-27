@@ -1,0 +1,26 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 2.
+-- A sort with a field whose type holds a value writes its domain in a `where` block.
+namespace c2b
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Foo
+    sort T = ?
+    sort N = ?
+    entity foo(v: T)
+  end
+
+  sort Holder
+    entity holder(f: Foo[T = Colour, N = 3], c: Colour)
+    provides SortDomain[Holder] where
+      rule fill(holder(foo(red), red)) :- true
+    end
+  end
+
+  rule anyHolder(?h: Holder) :- true
+end

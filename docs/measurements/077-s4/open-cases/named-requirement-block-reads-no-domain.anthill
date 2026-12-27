@@ -1,0 +1,17 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 3.
+-- A block whose rule reads no domain. It gave `tag` before the change; with the change it is
+-- refused, as every sort is that writes its domain and a named requirement of `SortDomain`.
+namespace c3n
+  import anthill.prelude.{Int64, Set}
+  import anthill.reflect.{SortDomain}
+
+  sort Tag[E]
+    requires D: SortDomain[E]
+    entity tag
+    provides SortDomain[Tag[E]] where
+      rule fill(tag) :- true
+    end
+  end
+
+  rule atInt(?x: Tag[Int64]) :- true
+end

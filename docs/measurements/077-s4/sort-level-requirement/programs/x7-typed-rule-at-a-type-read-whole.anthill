@@ -1,0 +1,22 @@
+namespace x7
+  import anthill.reflect.{SortDomain}
+
+  sort Letter
+    entity a
+    entity b
+  end
+
+  sort Marker[T]
+  end
+
+  sort MBox[T]
+    requires SortDomain[Marker[T]]
+    entity mbox(n: Letter)
+    rule anyM(?x: Marker[T]) :- true
+    provides SortDomain[MBox[T]] where
+      rule fill(mbox(?n)) :- anyM(?m), SortDomain[Letter].fill(?n)
+    end
+  end
+
+  rule anyMB(?x: MBox[Letter]) :- true
+end

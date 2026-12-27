@@ -1,0 +1,32 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 1.
+-- Two specs whose names end the same, each with a `where` block in one sort.
+-- The right answers: `red` for `viaLeft(?x)`, `green` for `viaRight(?x)`.
+namespace ts1.left
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+end
+
+namespace ts1.right
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+end
+
+namespace ts1
+  sort Colour
+    entity red
+    entity green
+    provides ts1.left.Pick[Colour] where
+      rule pick(red) :- true
+    end
+    provides ts1.right.Pick[Colour] where
+      rule pick(green) :- true
+    end
+  end
+
+  rule viaLeft(?x) :- ts1.left.Pick[Colour].pick(?x)
+  rule viaRight(?x) :- ts1.right.Pick[Colour].pick(?x)
+end

@@ -2888,6 +2888,10 @@ mod wi_v69ps_s4_step6_no_table_test;
 mod wi_v69ps_s4_layout_cache_test;
 #[path = "include/wi_v69ps_s4_step6d_typing_test.rs"]
 mod wi_v69ps_s4_step6d_typing_test;
+#[path = "include/wi_v69ps_s4_sort_level_requirement_test.rs"]
+mod wi_v69ps_s4_sort_level_requirement_test;
+#[path = "include/wi_v69ps_s5_three_refusals_test.rs"]
+mod wi_v69ps_s5_three_refusals_test;
 #[path = "include/wi_dapcn_s35c_law_matched_one_way_test.rs"]
 mod wi_dapcn_s35c_law_matched_one_way_test;
 #[path = "include/wi_dapcn_s35c_query_typed_as_clause_test.rs"]

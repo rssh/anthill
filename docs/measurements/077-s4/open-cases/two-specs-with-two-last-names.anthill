@@ -1,0 +1,31 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 1.
+-- The control: the two specs end in two names.
+namespace ts3.left
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+end
+
+namespace ts3.right
+  sort Choose
+    sort T = ?
+    rule choose(?x)
+  end
+end
+
+namespace ts3
+  sort Colour
+    entity red
+    entity green
+    provides ts3.left.Pick[Colour] where
+      rule pick(red) :- true
+    end
+    provides ts3.right.Choose[Colour] where
+      rule choose(green) :- true
+    end
+  end
+
+  rule viaLeft(?x) :- ts3.left.Pick[Colour].pick(?x)
+  rule viaRight(?x) :- ts3.right.Choose[Colour].choose(?x)
+end

@@ -858,7 +858,9 @@ fn at_provider_params(kb: &mut KnowledgeBase, provider: Symbol, rid: RuleId, at:
 /// of the dictionary it is at. Those of the provider's sort-level `requires`, which condition
 /// every provision (kernel-language §8.7), after the spec's own chain; then the provision's
 /// conditions ([`block_layout`]). `Err` where the dictionary holds no condition slot, saying why,
-/// and no sort-level `requires` of `SortDomain` is there to read either.
+/// and no sort-level `requires` of `SortDomain` is there to read either. For a provision of
+/// `SortDomain` itself the sort-level ones are left out but a named requirement's: they are
+/// among its conditions.
 fn sort_domain_conditions(
     kb: &mut KnowledgeBase,
     provider: Symbol,
@@ -871,8 +873,14 @@ fn sort_domain_conditions(
     let mut at = Vec::new();
     let spec_half = direct_requires_chain_rc(kb, kb.canonical_sort_sym(spec)).len();
     let sort_level = provider_dict_entries(kb, provider, None).entries;
+    // A provider of `SortDomain` ITSELF is built from its type too, and then holds PADDING in the
+    // sort-level slots but a named requirement's (`sort_domain_binder_slots`). A read is handed no
+    // padding: at a parameter it is handed the provision's condition, which the load files for
+    // the sort-level requirement too (`condition_domain_provisions_on_sort_level_requirements`).
+    // Any other spec's provider is built by the dispatch alone, which fills every sort-level slot.
+    let padded = kb.canonical_sort_sym(spec) == sort_domain;
     for (i, entry) in sort_level.iter().enumerate() {
-        if kb.canonical_sort_sym(entry.required_sort) != sort_domain {
+        if kb.canonical_sort_sym(entry.required_sort) != sort_domain || (padded && entry.binder.is_none()) {
             continue;
         }
         if let Some(ty) = sole_binding(kb, &entry.spec) {

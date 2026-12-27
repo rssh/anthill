@@ -1,0 +1,66 @@
+The final runs on the final tree, 2026-12-26 (dev profile unless said).
+
+##### selected  [no switch]  filters: wi_v69ps  (exit 0)
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+test result: ok. 281 passed; 0 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 35.25s
+##### wide  [no switch]  filters: wi_v69ps wi_hwd8a wi_dapcn wi_je2mt wi_5tk6b wi_5g28a wi_8dxvk wi_z2p21 wi_yr3n7 wi_8j8ng wi_cbrd2 wi_gfs6a wi_j9ssg wi_mhrn1 wi_rydnv wi_2hx69 wi_shed7 wi_p7vp4 wi_50zmn wi_gp8jc wi_atvc1 wi_d5wfq wi_0rrqp wi_41gh9 wi_r4g9v wi_x9rrn wi_tv0pa wi_dbr8v wi_nnq1s wi_ank4x wi_a3nnd include_registration wi966 wi968 wi_rah0z  (exit 0)
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+provider index agreement OBSERVED by wi_tests::wi_ank4x_provider_index_takes_rows_test: off (0 reads of one load made both ways)
+provision oracle OBSERVED by wi_tests::wi_a3nnd_checked_provisions_test: off (0 narrowed runs of the check compared with a full one in one later load)
+test result: ok. 1129 passed; 0 failed; 0 ignored; 0 measured; 10016 filtered out; finished in 110.58s
+##### fresh  [ANTHILL_TEST_FRESH_LOAD=1]  filters: wi_v69ps  (exit 0)
+load:    ONE SHOT in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=1 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+test result: ok. 281 passed; 0 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 276.74s
+##### two-step  [ANTHILL_TEST_TWO_STEP_LOAD=1]  filters: wi_v69ps  (exit 0)
+load:    TWO-STEP in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=1)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+test result: ok. 281 passed; 0 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 293.20s
+##### index-agreement  [ANTHILL_PROVIDES_INDEX_AGREEMENT=1]  filters: wi_v69ps_s4_sort_level wi_ank4x  (exit 0)
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+provider index agreement OBSERVED by wi_tests::wi_ank4x_provider_index_takes_rows_test: ON (19815 reads of one load made both ways)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 11128 filtered out; finished in 284.87s
+##### index-agreement-fresh  [ANTHILL_PROVIDES_INDEX_AGREEMENT=1 ANTHILL_TEST_FRESH_LOAD=1]  filters: wi_v69ps_s4_sort_level wi_ank4x  (exit 0)
+load:    ONE SHOT in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=1 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+provider index agreement OBSERVED by wi_tests::wi_ank4x_provider_index_takes_rows_test: ON (716549 reads of one load made both ways)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 11128 filtered out; finished in 930.03s
+##### provision-oracle  [ANTHILL_PROVISION_ORACLE=1]  filters: wi_v69ps_s4_sort_level wi_a3nnd  (exit 0)
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+provision oracle OBSERVED by wi_tests::wi_a3nnd_checked_provisions_test: ON (1 narrowed runs of the check compared with a full one in one later load)
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 11113 filtered out; finished in 15.95s
+##### provision-oracle-two-step  [ANTHILL_PROVISION_ORACLE=1 ANTHILL_TEST_TWO_STEP_LOAD=1]  filters: wi_v69ps_s4_sort_level wi_a3nnd  (exit 0)
+load:    TWO-STEP in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=1)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+provision oracle OBSERVED by wi_tests::wi_a3nnd_checked_provisions_test: ON (1 narrowed runs of the check compared with a full one in one later load)
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 11113 filtered out; finished in 42.69s
+##### typer-oracle  [ANTHILL_TYPER_ORACLE=1]  filters: wi_v69ps_s4_sort_level  (exit 0)
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 11131 filtered out; finished in 30.60s
+##### node-carrier  [ANTHILL_TEST_NODE_CARRIER=1]  filters: wi_v69ps_s4_sort_level alias_written_name  (exit 0)
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: A NODE for every sort named where an alias would ride one (ANTHILL_TEST_NODE_CARRIER=1)
+node carrier OBSERVED by wi_tests::alias_written_name_test: A NODE for every sort
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 11112 filtered out; finished in 11.60s
+
+##### the directive's selected run once more, after the last edit of the test file's comment
+test result: ok. 281 passed; 0 failed; 0 ignored; 0 measured; 10864 filtered out; finished in 34.49s
+
+##### scripts/families.sh
+── a-declaration-rule — 6160 programs, 53.2 s, 97 child processes, 24 at a time ──
+── b-projected-call — 800 programs, 12.1 s, 89 child processes, 24 at a time ──
+── c-callback-row — 864 programs, 13.0 s, 96 child processes, 24 at a time ──
+── d-mutual-callbacks — 8 programs, 1.1 s, 8 child processes, 24 at a time ──
+── e-applied-arrow — 408 programs, 8.6 s, 82 child processes, 24 at a time ──
+── f-supplier-routes — 70 programs, 6.1 s, 70 child processes, 24 at a time ──
+── g-compatibility — 155 programs, 8.0 s, 78 child processes, 24 at a time ──
+test families::run ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11144 filtered out; finished in 102.28s
+
+##### ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core --test wi_tests   (the whole binary, optimized)
+test result: ok. 11138 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 144.47s

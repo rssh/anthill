@@ -1,0 +1,21 @@
+-- WI-20261127-V69PS, section 17 of docs/design/077-s4-plan.md, case 3.
+-- The same, with the condition written on the provision.
+namespace x9
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort LBox[E]
+    requires D: SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    provides SortDomain[LBox[E]] :- SortDomain[E] where
+      rule fill(lbox(?v)) :- anyE(?v)
+    end
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+end
