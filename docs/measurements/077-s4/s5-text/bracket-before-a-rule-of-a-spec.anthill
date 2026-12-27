@@ -1,5 +1,5 @@
 namespace s5y
-  sort Pickable[T]
+  sort Pick[T]
     rule pick(?x)
   end
 
@@ -7,10 +7,10 @@ namespace s5y
     entity red
     entity green
 
-    provides Pickable[Colour] where
+    provides Pick[Colour] where
       rule pick(red) :- true
     end
   end
 
-  rule viaPick(?x) :- Pickable[Colour].pick(?x)
+  rule viaPick(?x) :- Pick[Colour].pick(?x)
 end

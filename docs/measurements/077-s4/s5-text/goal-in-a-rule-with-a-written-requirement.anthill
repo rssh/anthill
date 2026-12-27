@@ -11,6 +11,6 @@ namespace s5p3r
     entity mpair(first: E, second: Colour)
   end
 
-  rule pairsOf[E](?i) :- SortDomain[E], SortDomain[MPair[E]].fill(?i)
+  rule pairsOf[E](?i: MPair[E]) :- SortDomain[E], SortDomain[MPair[E]].fill(?i)
   rule viaPairs(?i) :- pairsOf[Bool](?i)
 end

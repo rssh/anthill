@@ -1,0 +1,65 @@
+namespace s5o
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  -- an ordinary relation: a rule with a body is written before two clauses with none
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+  end
+  rule ord(?x) :- ?x <=> hb
+  rule ord(hr) :- true
+  fact ord(hg)
+
+  -- a `fill` that a program writes: a rule with a body is written before two with none
+  sort WHue
+    entity wr
+    entity wg
+    entity wb
+    provides SortDomain[WHue] where
+      rule fill(?x) :- ?x <=> wb
+      rule fill(wr) :- true
+      rule fill(wg) :- true
+    end
+  end
+  rule anyWHue(?h: WHue) :- true
+
+  -- MShape writes no SortDomain; the constructor that holds two shapes is declared first
+  sort MShape
+    entity mpair(a: MShape, b: MShape)
+    entity mdot(c: Colour)
+    entity mnone
+  end
+  rule anyMShape(?s: MShape) :- true
+
+  -- WShape writes one rule for each constructor, in the order of the constructors
+  sort WShape
+    entity wpair(a: WShape, b: WShape)
+    entity wdot(c: Colour)
+    entity wnone
+    provides SortDomain[WShape] where
+      rule fill(wpair(?a, ?b)) :- SortDomain[WShape].fill(?a), SortDomain[WShape].fill(?b)
+      rule fill(wdot(?c)) :- SortDomain[Colour].fill(?c)
+      rule fill(wnone) :- true
+    end
+  end
+  rule anyWShape(?s: WShape) :- true
+
+  -- VShape writes the same rules in another order
+  sort VShape
+    entity vpair(a: VShape, b: VShape)
+    entity vdot(c: Colour)
+    entity vnone
+    provides SortDomain[VShape] where
+      rule fill(vnone) :- true
+      rule fill(vdot(?c)) :- SortDomain[Colour].fill(?c)
+      rule fill(vpair(?a, ?b)) :- SortDomain[VShape].fill(?a), SortDomain[VShape].fill(?b)
+    end
+  end
+  rule anyVShape(?s: VShape) :- true
+end

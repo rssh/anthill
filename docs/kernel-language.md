@@ -3399,7 +3399,9 @@ A sort with a rule is a spec too, with or without type parameters.
 A rule is an operation, one that returns a `Relation`.
 Its members run through its provider's dictionary.
 A type constructor such as `Concat` has none either.
-A type written with it reduces to another type, which the test does not compute.
+A type written with it reduces to another type.
+A typed column of a rule head written with it has the type that it reduces to, and so has a typed variable of a query.
+For example, `rule colC(?r: Concat[(x: Bool), (y: Bool)]) :- true` gives the four values of `(x: Bool, y: Bool)`.
 A requirement of their domain cannot be supplied,
 so a citation at one is refused at load.
 
@@ -3538,37 +3540,50 @@ field typed `(Colour, Size)` is filled the same way. A bound value is checked by
 tuple is read (§4.5): `(s: small, c: red)` is a member of `(c: Colour, s: Size)`. A
 component of a type with no cases keeps the conformance guard, as a field of that type does.
 
-**Finiteness is not a condition.** It decides only whether the stream ENDS. A
-closed sort with a recursive constructor has a fair, lazy, INFINITE domain
-(`takeN` reads the rows within the search's limits; a drain past them raises
-`search_truncated`, §5.2, §8.3), and fairness comes from SIZE
-(WI-20260911-09E6M): a `fill` not asked inside another's round generates in
-ROUNDS, the k-th yielding every member built of k constructors with fields — a nullary
-constructor, a primitive's value, a tuple and a part already bound cost nothing
-— so each member comes out once, in the round of its size, and a round that cut
-nothing short ends the stream (a finite domain ends; `Colour` is one round). One
-round spans the whole value: the two infinite fields of `node(l: Tree, r: Tree)`,
-the components of a tuple and the holes of a bound value (`[?, ?]` at
-`List[T = Tree]`) share it, and so do a clause's typed columns written one
-after another (`rule pair(a: Tree, b: Tree)`), so a free `Tree` reaches
-`node(node(leaf, leaf), leaf)` in the round of size 2, which clause order alone
-never did. A fill that WAITS inside a round — its condition's type not pinned
-yet — generates after the round ends: complete, but not fair against it. A condition at a
+**Finiteness is not a condition.**
+It decides only whether the stream ENDS.
+A closed sort with a recursive constructor has infinitely many values, and its `fill` gives them one at a time (`takeN` reads the rows within the search's limits; a drain past them raises `search_truncated`, §5.2, §8.3).
+A sort with finitely many values ends: `Colour` gives `red`, `green`, and no more.
+
+**A `fill` gives the values breadth-first: a smaller value comes before a bigger one** (WI-20260911-09E6M).
+The size of a value is the number of constructors with fields in it: `leaf` has size 0, `node(leaf, leaf)` has size 1, and `node(leaf, node(leaf, leaf))` has size 2.
+A constructor with no field, a value of a primitive type and a tuple add nothing.
+The `fill` gives each value once, and every value of size k before any value of size k + 1.
+So every value comes after finitely many others.
+For example, `Tree` has `leaf` and `node(l: Tree, r: Tree)`.
+A typed column at `Tree` gives `leaf`, then `node(leaf, leaf)`, then `node(leaf, node(leaf, leaf))` and `node(node(leaf, leaf), leaf)`.
+
+A tuple's components are counted together: the sizes of their values are added.
+So are the variables with no value inside a value that the goal gives, as `?x` and `?y` in `[?x, ?y]` at `List[Tree]`.
+So are the typed columns of one rule head.
+For example, `rule twoTrees(?t: Tree, ?u: Tree) :- true` gives `leaf, leaf`, then `leaf, node(leaf, leaf)` and `node(leaf, leaf), leaf`.
+
+A condition at a
 type nothing fixes holds for a bound value, at some type, and binds nothing. Such a type is a
 parameter a field's type leaves unwritten: `B` in `entity holder(d: Duo[A = Int64])`, where
 `Duo` declares `entity duo(a: A, x: B, y: B)`. No citation can pass it, since `Holder` has no
 parameter for it. So two positions at it are not held to one type:
 `holder(d: duo(a: 1, x: circle(r: 1), y: square(s: 2)))` is in `Holder`'s domain, though the
 typer refuses that value in an operation body. An unbound value at such a type waits: nothing
-enumerates an unknown type. The fill's clause
-order — base constructors before recursive ones, and inside a case the recursive
-fields before the others — orders the members of ONE size, so a free
-`List[T = Letter]` comes out `[]`, `[a]`, `[b]`, `[c]`, `[a, a]`, `[b, a]`, ….
-A cut that commits past a fill commits its later rounds away. A bound value is
-checked in round 0, and a ground check costs per element what the same domain
-written a clause per constructor does. Only a sort with NO cases (an infinite
-primitive such as `String`, an abstract sort, a spec) keeps §2's ladder: delay,
-re-ask on binding, flounder loudly at the end.
+enumerates an unknown type.
+
+Among values of one size, the rules of the `fill` are tried in the order in which they are written (§8.3).
+In the block that the compiler adds, a constructor with no field whose type names the sort itself stands before the others.
+In a rule of that block, the goals of the fields whose type names the sort itself stand first.
+So a typed column at `List[Letter]` gives `[]`, `[a]`, `[b]`, `[c]`, `[a, a]`, `[b, a]`, ….
+A cut after a `fill` keeps its first value.
+
+A `fill` that a program writes gives its values in that order if each rule of the `fill` has its constructor in the rule head.
+A rule that gives its value in its body gives its values depth-first instead.
+For example, `BTree` writes `rule fill(?t) :- ?t <=> bleaf` and `rule fill(?t) :- ?t <=> bnode(?l, ?r), SortDomain[BTree].fill(?l), SortDomain[BTree].fill(?r)`.
+A typed column at `BTree` gives `bleaf`, `bnode(bleaf, bleaf)`, `bnode(bleaf, bnode(bleaf, bleaf))`, and so on: the left branch stays `bleaf`.
+The load does not detect such a `fill`.
+
+**A `fill` may give no value.**
+Asked for a variable that has no value, such a `fill` waits (§2), and the values of its type are not enumerated.
+The `fill` of `Int64`, `BigInt`, `Float` and `String` is one (above).
+A field of such a type stays without a value while the other fields are enumerated.
+For example, with `entity tagged(c: Colour, n: Int64)`, a typed column at `Tagged` gives `tagged(c: red, n: ?)` and `tagged(c: green, n: ?)`, and each answer is conditional.
 
 **The generated goal is APPENDED, where the tests are prepended**,
 and the two placements are not interchangeable: a generator ahead of the written
@@ -4747,7 +4762,7 @@ A requirement a call fixes only in part is answered at load as §8.7 answers a d
 
 **Both call-site spellings validate alike, and a type is held to the first rule only** (WI-20260911-TX0G6). A companion receiver's binding of a named slot, `SortedSet[T = String, O = W].empty()`, is refused exactly where the callee's `SortedSet.empty[T = String, O = W]()` is, and in the same words. That covers a value with no sort head and a sort that provides nothing. A **type** that carries a named slot's witness — the type of a parameter, a result or a `let`, or the type inference writes for a bracket-less construction — is held to the first rule only, that the witness provide the spec: `SortedSet.empty[T = Pair[Int64, Int64]]()` itself infers `O = Pair`, the prelude's own ordering of pairs, and every later call reads that back out of the value's type. A named slot bound at a call to one of the enclosing declaration's own **parameters** selects nothing. It is a **forward**: `[O = OE]` inside a sort declaring `requires OE: WeakOrd[E]` means whatever that sort's caller chose for `OE`, and it means the same in either bracket spelling as in a type. A forward is answered by the enclosing frame's dictionary **for that parameter**, and by nothing else. That dictionary is the parameter's own named slot, on the sort or on the operation, or a slot a requirement of the enclosing declaration binds to it: `requires PersistentCollection[C = SortedSet[T = E, O = OE], …]` holds `SortedSet`'s own `O` dictionary, for `OE`. A requirement that merely covers the slot's goal is not the parameter's and is never used in its place — another parameter's slot of the same spec, or an anonymous `requires WeakOrd[E]` — and no dictionary is constructed for the goal either. The value was built with the parameter's provider, and any other answers for a different ordering. So a **plain** parameter (`[O = P]`, or a set typed `O = P`, beside `sort P = ?`) that no such requirement ties to a dictionary is refused. The refusal is the same on every route a forward takes: a direct call, a call through the spec, an operation used as a function value, and either bracket spelling (WI-20260923-WN9P8). A key reached by a spec short name (rung 2 above) binds no parameter, so it has nothing to forward through: a value there that names a requirement of the enclosing declaration on that sort is a selection of it (*A call through a requirement's name*, above), and any other parameter is refused.
 
-The bracket is read in exactly **three** positions: on a call **in an operation body**, written applicatively or as a dot; on a citation of a rule that declares type parameters or requirements, in an operation body or as a rule-body goal, as a call's is — `cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)`; and as a rule **head's** type-variable introducer, where only the *bare* form is accepted (`keep[T](…) = …`, §8 — a concrete binding such as `r[A = Int64](…)` is an error). Written **anywhere else** it is a load error naming the callee — a rule-body goal of a relation that declares nothing, a `fact` head, a `constraint`, an operation's `requires` / `ensures` contract expression, and any other position: the rule is *"read or refused"*, enforced by checking that some lowering consumed the bracket rather than by a list of positions, so an unlisted position refuses too. A sort's bracket written before a relation's name in a rule-body goal is read as a citation reads it (§8.1): over `rule el(?x: T) :- src(?x)` in `sort Wrap[T]`, the goal `Wrap[T = Int64].el(?x)` passes `el` the `SortDomain[T = Int64]` its typed head reads and answers `src`'s `Int64` values alone, and so does the goal through an alias that fixes `T`. A query's goal reads the bracket as a rule body's does. Over `rule el(?x: T) :- true` in `sort Wrap[T]`, `Wrap[T = Bool].el(true)` holds, and `Wrap[T = Bool].el(5)` is refused at the column. A spec's rule member is lowered there too: `SortDomain[T = Int64].check(5)` holds. Written before a relation named as a value (`?r <=> Wrap[T = Int64].el`), or before a goal of a relation with no clause of its own, it is refused: nothing passes it on. A spec's rule member is the exception (proposal 077), at a type with no variable. Its bracket names the provider whose clauses answer. `SortDomain[T = Colour].fill(?x)` answers `Colour`'s values, and `SortDomain[T = Colour].check(?x)` checks one (§5.3). A rule body selects an instance on a citation of a rule that declares the requirement; elsewhere it calls an operation whose body carries the bracket (proposal 058 §4.2). This is distinct from a parameterized **type** written in term position (`is_modifiable(Cell[V = Int64])`, §5.2), which is a different production and remains valid wherever a type may be written. A bracket written alone on an operation or a relation — `two[1, 2]`, `mine[1, 2]`, a head `fact myrel[T = Red]` — is a load error in every position: a rule is an operation, and the bracket on either writes its type arguments, never its arguments.
+The bracket is read in exactly **three** positions: on a call **in an operation body**, written applicatively or as a dot; on a citation of a rule that declares type parameters or requirements, in an operation body or as a rule-body goal, as a call's is — `cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)`; and as a rule **head's** type-variable introducer, where only the *bare* form is accepted (`keep[T](…) = …`, §8 — a concrete binding such as `r[A = Int64](…)` is an error). Written **anywhere else** it is a load error naming the callee — a rule-body goal of a relation that declares nothing, a `fact` head, a `constraint`, an operation's `requires` / `ensures` contract expression, and any other position: the rule is *"read or refused"*, enforced by checking that some lowering consumed the bracket rather than by a list of positions, so an unlisted position refuses too. A sort's bracket written before a relation's name in a rule-body goal is read as a citation reads it (§8.1): over `rule el(?x: T) :- src(?x)` in `sort Wrap[T]`, the goal `Wrap[T = Int64].el(?x)` passes `el` the `SortDomain[T = Int64]` its typed head reads and answers `src`'s `Int64` values alone, and so does the goal through an alias that fixes `T`. A query's goal reads the bracket as a rule body's does. Over `rule el(?x: T) :- true` in `sort Wrap[T]`, `Wrap[T = Bool].el(true)` holds, and `Wrap[T = Bool].el(5)` is refused at the column. A spec's rule member is lowered there too: `SortDomain[T = Int64].check(5)` holds. Written before a relation named as a value (`?r <=> Wrap[T = Int64].el`), or before a goal of a relation with no clause of its own, it is refused: nothing passes it on. If the relation is a rule that a spec declares, the goal is allowed (proposal 077). Such a rule has no clause in the spec: `rule pick(?x)` in `sort Pick[T]` declares `pick` with no body (§5.3). A sort that provides `Pick` writes the clauses (§8.7). The goal `Pick[Colour].pick(?x)` runs the clauses that the provider of `Pick` at `Colour` writes for `pick`. If no sort provides `Pick` at `Colour`, the goal is refused at load. `SortDomain` is such a spec: `SortDomain[Colour].fill(?x)` gives `?x` each value of `Colour`, and `SortDomain[Colour].check(?x)` tests one (§5.3). A rule body selects an instance on a citation of a rule that declares the requirement; elsewhere it calls an operation whose body carries the bracket (proposal 058 §4.2). This is distinct from a parameterized **type** written in term position (`is_modifiable(Cell[V = Int64])`, §5.2), which is a different production and remains valid wherever a type may be written. A bracket written alone on an operation or a relation — `two[1, 2]`, `mine[1, 2]`, a head `fact myrel[T = Red]` — is a load error in every position: a rule is an operation, and the bracket on either writes its type arguments, never its arguments.
 
 A dot call carries the bracket of the call it resolves to. The bracket written on the member of a dot on a value is the type arguments of the call the dot is replaced by: over `ByHeat` and `ByName` both providing `Score[T = Colour]`, `red().score[Score = ByHeat]()` is `Score.score[Score = ByHeat](red())`, and `xs.map(f).map[Dst = Int64](g)` binds the second `map`'s `Dst`. The bracket is read where a call's is, by the rule above, and a key the call does not take is refused as on the applicative spelling. A selection of a provider of the spec the receiver's own member backs makes the dot that spec operation's call: `leaf().describe[Desc = W]()` is `Desc.describe[Desc = W](leaf())`. A dot that makes no operation call refuses the bracket: one that reads a field or a relation's column (`p.x[T = Int64]()`), one a `@[simp]` dot rule rewrites, and one on a receiver that denotes a sort (`t.tag[T = Int64]()` after `let t = Box[V = Int64]`), whose call is written on the sort. A qualified companion receiver keeps the bracket and reads it as the call's type arguments: `Map[K = String, V = Int64].empty[T = Int64]()` means what `Map.empty[T = Int64]()` means. Off a call the bracket is not admitted (`?x.field[T = Int]` is a syntax error).
 
@@ -7335,7 +7350,12 @@ The kernel's reasoning engine supports:
 
 **Backward chaining (top-down):** Given a query `?- goal`, the engine searches for rules whose head unifies with the goal, then recursively proves the body terms.
 
-**The clauses are tried in CLAUSE ORDER, facts first** (WI-20260911-SXZ3G): the clauses whose heads match a goal are tried in the order they were asserted, those with no body before those with one, so a relation's answers come in an order the program fixes — three facts declared `red`, `green`, `blue` answer in that order on every run, at a variable position as at a bound one. A sort's derived domain (§5.3) is tried in clause order alone inside each round of its generation: its order within one size is the derivation's, base constructors first. (The index the candidates are looked up in kept no order before, and the answers came in one that changed from run to run.)
+**The clauses are tried in CLAUSE ORDER, facts first** (WI-20260911-SXZ3G): the clauses whose heads match a goal are tried in the order they were asserted, those with no body before those with one, so a relation's answers come in an order the program fixes — three facts declared `red`, `green`, `blue` answer in that order on every run, at a variable position as at a bound one. (The index the candidates are looked up in kept no order before, and the answers came in one that changed from run to run.)
+
+A `fill` gives the values of its type breadth-first: a smaller value comes before a bigger one (§5.3).
+Among values of one size, the rules of the `fill` are tried in the order in which they are written, those with a body and those with none alike.
+For example, a sort's `fill` writes `rule fill(?x) :- ?x <=> wb`, then `rule fill(wr) :- true`, then `rule fill(wg) :- true`.
+A typed column at that sort gives `wb`, `wr`, `wg`.
 
 **A search has two limits, its depth and its fuel** (WI-20261115-0WT09). A goal's *depth* is its NESTING: the query's goals are at depth 0, and a goal of the body of the clause that answers a goal at depth `d` is at `d + 1` — as is a goal a quantifier opens for one of its instances. Every other goal keeps its own depth: the two operands of a conjunction or a choice stand where the goal stood, as do the goals a builtin puts in its place and a goal lowered to a call of the relation it names, and a goal moved behind the others to wait is no deeper for it. So a conjunct's proof is never charged to the goals beside it: two walks of one list need the depth of one. A goal deeper than the search's depth limit (`--max-depth`, default 100) is not asked, and since a derivation that never ends opens clauses without end, the depth limit stops every such descent. A search's *fuel* is the number of steps it may take, counting every branch and the sub-search of each negation it decides (`--max-steps`); out of it, the search stops. A typed column's `apply_domain` dispatch to the `fill` its dictionary names (§5.3) is asked in the step that lowered it, so the dispatch costs no fuel as it costs no depth (WI-20261115-YR3N7); other lowerings — a predicate variable applied — take a step. The depth bounds how deep a proof goes, the fuel how much work a search does, which a shallow search can still make exponential: a rule that calls itself twice per level is as deep as its argument and takes twice as long at every level. A search cut by either limit is *incomplete*. Its answers are answers, but its end is not the claim that they were all: a negation over it is undecided, never a refutation, and a stream or relation over it raises `search_truncated(limit)` where it would have ended (§5.2), its `limit` naming the limit that cut it — `depth(max_depth)`, or `steps(max_steps)` where its fuel ran out. A carrier's `eq` decided in a closed sub-proof (below), and a search an operation's body runs, have budgets of their own and are not charged to the search that asked; one of them cut ends that search as cut at its depth limit, whichever of its own limits cut it.
 

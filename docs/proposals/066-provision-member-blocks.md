@@ -67,7 +67,7 @@ provides PartialEq[Pair] :- PartialEq[A], PartialEq[B] where {
 }
 ```
 
-- **The block admits operations only**, and each must be an operation the provided spec itself declares (§5 Q2, decided: a helper goes outside with its own `requires`). A provision's facts, rules and nested provisions are written as they are today; widening the item set is a separate decision.
+- **The block admits operations and rules** (rules since proposal 077, §2), and each must be one that the provided spec itself declares, as `SortDomain` declares `fill` (§5 Q2, decided: a helper goes outside with its own `requires`). A provision's facts and nested provisions are written as they are today; widening the item set is a separate decision.
 - **In a sort or enum body only.** A namespace body and a `provides … language …` binding block have no carrier to own the operations; a block there is a parse error.
 - **`where` without `:- goals` is legal**, and means a provision whose members are grouped with it but which has no conditions to scope. It reads the same as writing the operations outside, and exists so that adding a condition later does not move code.
 - **Not the proposal-038 block.** `provides Spec language L … end` is a standalone binding block that opens the carrier's scope. The two share `provides … end`, but the new block has `where` where that one has `language`, so they never collide.

@@ -1,0 +1,7 @@
+namespace s5b
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  rule isE[E](?x: E) :- SortDomain[E], SortDomain.check(?x)
+  rule viaE(?n) :- isE[Bool](true), ?n <=> 1
+end

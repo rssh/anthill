@@ -123,10 +123,21 @@ end
   this bullet made an unconditional provision's members the providing sort's own rules —
   `sort Colour { … provides SortDomain[T = Colour]  rule fill(red) :- true … }`, the shape the
   je2mt / cxr5b witnesses write today with `domain` for `fill`; those witnesses move into a block.
-- **A primitive's provision is written in the stdlib's source**, not in Rust:
-  `Int64`'s body gains `provides SortDomain[T = Int64] where rule fill(?x) :- domain(?x, Int64) end`,
-  and `Bool`'s block its two cases (`rule fill(true) :- true`, `rule fill(false) :- true`), in place
-  of `fill_derive::FINITE_PRIMITIVES`.
+- **A primitive's provision is written in the stdlib's source**, not in Rust.
+  `Int64`'s declaration writes:
+
+  ```anthill
+  provides SortDomain[Int64] where
+    rule fill(?x) :- is_int64(?x)
+    rule check(?x) :- is_int64(?x)
+  end
+  ```
+
+  `is_int64(?x)` holds if `?x` is an `Int64` literal, such as `3`, and of no other value.
+  If `?x` has no value, it waits.
+  `anthill.reflect` declares it, and `is_bigint`, `is_float` and `is_string` beside it: `BigInt`,
+  `Float` and `String` write the same block over their own.
+  `Bool`'s declaration writes its two cases, `rule fill(true) :- true` and `rule fill(false) :- true`.
 - **A sort that defines its own domain writes its provision** — parameterised or not:
 
   ```anthill
@@ -264,20 +275,15 @@ still the sort's code, made once at load.
 
 ## 6. What goes
 
-- the per-sort table: `sort_domains`, `SortDomainEntry`, `SortDomainKind`, `fill_relations`,
-  `kb::sort_domain_derive` and its demand gate and layout check;
-- `fill_derive::FINITE_PRIMITIVES` and the primitives' Rust derivation (§1, stdlib source);
-- `__domain_sub` (a call through the condition) and `fill_goal`'s `Written` arm with its
-  `__unrouted` reads;
-- `typing::sort_domain_route`'s table arm and `domain_evidence_of_type`'s dictionary built from a
-  type (§4; the open-condition read of §5.2 stays a run-time read, by decision — superseded with
-  §5.2 if 060.1 §9 is approved: then no run-time read stays);
-- the written-domain special cases: a 1-ary `domain(?x)` in a sort body, its arity ladder, the
-  parameterised refusal, the typer's self-call exclusion (`own_fill_kind`) — a written domain is a
-  provision, and its own clauses carry no typed column over its carrier;
+- the per-sort table (*The problem*);
+- the primitives' Rust derivation (§1, stdlib source);
+- the written-domain special cases: a 1-ary `domain(?x)` in a sort body, its arity ladder and the
+  parameterised refusal — a written domain is a provision, and its own clauses carry no typed
+  column over its carrier;
 - both defects of the problem's row 2, by construction;
-- `anthill.kernel.domain` as a name a program writes (§9): a written goal is `SortDomain[T = T].check`,
-  and the builtin stays only as the outer-type test inside the primitives' provisions.
+- `anthill.kernel.domain` as a name a program writes (§9): a written goal is
+  `SortDomain[T = T].check`. No primitive's provision calls it: each is written over its type's
+  own test (§1).
 
 ## 7. What stays
 
@@ -404,11 +410,9 @@ end
   `narrow` also puts that part into the list `?open`, with the `SortDomain` whose `check` waits on
   it. `fillEach(?open)` runs the `fill` of that `SortDomain` on each such part. `narrow` has no
   clause written in Anthill: it is given for every type, as `check` and `fill` are.
-- **A primitive's `check` is the kernel's outer-type test**, kept as a builtin — the question
-  `domain` answers today, which already waits while its value is unbound — and no longer a name a
-  program writes: `Int64`'s block reads `rule check(?x) :- <outer-type test>(?x, Int64)`, as its
-  `fill` does. `Bool`'s is `List`'s shape, with `checkCase(true) :- true` and
-  `checkCase(false) :- true`.
+- **A primitive's `check` is a rule that its declaration writes** (§1): `Int64`'s block reads
+  `rule check(?x) :- is_int64(?x)`, as its `fill` does. `Bool`'s is `List`'s shape, with
+  `checkCase(true) :- true` and `checkCase(false) :- true`.
 - **Its dictionary is threaded as `fill`'s (§4)**: built at load at a concrete type; the citation's
   instance at a sort's parameter (row 2's `T`); the caller's `requires` slot at a rigid; an open
   condition (§5.2) at a type not pinned at load, read off the value once a part pins it (row 6). A
@@ -439,9 +443,9 @@ end
 | a written `anthill.kernel.domain(?x, T)` | `SortDomain[T = T].check(?x)`, `T` threaded: row 2's `isT(true)` answers 1 |
 | the whole check of a typed column with no fill | that type's `check`: a function type, a spec, an abstract sort and a tuple each get a `SortDomain` provision whose `check` is the outer-type test and whose `fill` waits (open questions 4 and 9, decided) |
 | a typed query variable `?x: T` | as a typed column |
-| an infinite primitive's `fill` | the same clause, through the provision written in stdlib source (§1); `check` is the same clause |
+| an infinite primitive's `fill` | the rule that the type's declaration writes, `rule fill(?x) :- is_int64(?x)` for `Int64` (§1); its `check` has the same body |
 | the guard `__domain_guard` in front of a body | nothing in the callee: the caller proves each value it passes, and a value that nothing proves is refused at load, where the program narrows it (060, "The caller proves what it passes"; user, 2026-12-20 and 2026-12-21). The `check` runs where a typed variable takes a value that nothing proves, before the variable gets it: at an untyped column of a goal of the body, or at `<=>` with a value that has no proof (060, "The rule", item 1; user, 2026-12-21). Until that is built, open question 8's design is what runs |
-| the residual `domain(?_, Int64)` | the waiting clause's body (`nonvar(?_), checkCase(?_)`, as measured above), or a primitive's outer-type test |
+| the residual `domain(?_, Int64)` | the waiting clause's body (`nonvar(?_), checkCase(?_)`, as measured above), or a primitive's own test (`is_int64(?_)`) |
 
 **A goal at a rigid is a requirement.** A rigid `X` has no value at run time; what knows its domain
 is the dictionary its caller hands. So a `fill` or a `check` at `X` is a requirement on `X` — 065's

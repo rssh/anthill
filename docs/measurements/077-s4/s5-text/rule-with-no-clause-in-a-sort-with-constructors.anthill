@@ -1,0 +1,10 @@
+namespace s5d
+  import anthill.prelude.{Int64}
+
+  sort Box[T]
+    entity box(v: T)
+    rule pick(?x)
+  end
+
+  rule viaPick(?x) :- Box[Int64].pick(?x)
+end

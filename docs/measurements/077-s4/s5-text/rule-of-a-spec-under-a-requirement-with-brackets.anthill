@@ -1,0 +1,17 @@
+namespace s5q
+  sort Pick[T]
+    rule pick(?x)
+  end
+
+  sort Colour
+    entity red
+    entity green
+
+    provides Pick[Colour] where
+      rule pick(red) :- true
+    end
+  end
+
+  rule pickOf[A](?x: A) :- Pick[A], Pick[A].pick(?x)
+  rule viaOf(?x) :- pickOf[Colour](?x)
+end

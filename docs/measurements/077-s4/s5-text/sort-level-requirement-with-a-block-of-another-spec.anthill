@@ -1,0 +1,24 @@
+namespace s5s1
+  import anthill.reflect.{SortDomain}
+
+  sort Pick[T]
+    rule pick(?x)
+  end
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  -- the requirement is written on the sort, and the provision writes no condition
+  sort LBox[E]
+    requires SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    provides Pick[LBox[E]] where
+      rule pick(lbox(?v)) :- anyE(?v)
+    end
+  end
+
+  rule viaPick(?x) :- Pick[LBox[Colour]].pick(?x)
+end

@@ -1,0 +1,26 @@
+namespace s5w
+  import anthill.prelude.{Int64, String}
+
+  -- a sort with no constructors
+  sort Token
+  end
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  -- a constructor with one field of a type that is enumerated and one that is not
+  sort Tagged
+    entity tagged(c: Colour, n: Int64)
+  end
+
+  rule anyInt(?x: Int64) :- true
+  rule anyString(?s: String) :- true
+  rule anyToken(?t: Token) :- true
+  rule anyTagged(?v: Tagged) :- true
+
+  -- the variable gets its value from a later goal
+  rule intLater(?x: Int64) :- ?x <=> 3
+  rule taggedLater(?v: Tagged) :- ?v <=> tagged(?c, 7)
+end

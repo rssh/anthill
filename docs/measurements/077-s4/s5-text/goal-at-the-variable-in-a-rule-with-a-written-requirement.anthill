@@ -2,6 +2,6 @@ namespace s5p3v
   import anthill.prelude.{Bool}
   import anthill.reflect.{SortDomain}
 
-  rule valuesOf[E](?x) :- SortDomain[E], SortDomain[E].fill(?x)
+  rule valuesOf[E](?x: E) :- SortDomain[E], SortDomain[E].fill(?x)
   rule viaValues(?x) :- valuesOf[Bool](?x)
 end

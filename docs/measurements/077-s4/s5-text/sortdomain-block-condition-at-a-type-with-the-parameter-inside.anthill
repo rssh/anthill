@@ -1,0 +1,19 @@
+namespace s5c2
+  import anthill.prelude.{Option}
+  import anthill.reflect.{SortDomain}
+
+  sort Letter
+    entity a
+    entity b
+  end
+
+  sort OBox[T]
+    entity obox(v: Option[T])
+
+    provides SortDomain[OBox[T]] :- SortDomain[Option[T]] where
+      rule fill(obox(?v)) :- SortDomain[Option[T]].fill(?v)
+    end
+  end
+
+  rule anyOB(?x: OBox[Letter]) :- true
+end

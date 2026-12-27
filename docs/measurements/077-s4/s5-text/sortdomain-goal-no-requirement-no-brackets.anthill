@@ -1,0 +1,7 @@
+namespace s5q
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  rule valuesOf[E](?x: E) :- SortDomain.fill(?x)
+  rule viaValues(?x) :- valuesOf[Bool](?x)
+end

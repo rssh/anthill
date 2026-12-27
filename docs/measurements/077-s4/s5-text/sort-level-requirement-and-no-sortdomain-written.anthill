@@ -1,0 +1,18 @@
+namespace s5s5
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  -- the requirement is written on the sort
+  sort LBox[E]
+    requires SortDomain[E]
+    entity lbox(v: E)
+    rule anyE(?x: E) :- true
+    -- no SortDomain is written: the compiler adds the block
+  end
+
+  rule anyLB(?x: LBox[Colour]) :- true
+end

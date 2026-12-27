@@ -1,0 +1,10 @@
+namespace s5l
+  import anthill.prelude.{Bool, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Wrap[T]
+    rule isL(?x) :- SortDomain[List[T]].check(?x)
+  end
+
+  rule viaL(?n) :- Wrap[Bool].isL([true]), ?n <=> 1
+end

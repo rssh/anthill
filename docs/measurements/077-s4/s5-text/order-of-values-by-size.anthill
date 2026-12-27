@@ -1,0 +1,46 @@
+namespace s5v
+  import anthill.prelude.{Bool, List}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Letter
+    entity a
+    entity b
+    entity c
+  end
+
+  sort Tree
+    entity leaf
+    entity node(l: Tree, r: Tree)
+  end
+
+  sort Two
+    entity two(x: Colour, y: Colour)
+  end
+
+  sort Nat
+    entity zero
+    entity succ(n: Nat)
+  end
+
+  -- one constructor for each kind of field, to see which values are smaller
+  sort Mix
+    entity mnone
+    entity mtwo(t: Two)
+    entity mnat(n: Nat)
+    entity mtup(p: (Colour, Colour))
+    entity mbool(i: Bool)
+  end
+
+  rule anyColour(?c: Colour) :- true
+  rule anyLetters(?l: List[Letter]) :- true
+  rule anyTree(?t: Tree) :- true
+  rule twoTrees(?t: Tree, ?u: Tree) :- true
+  rule tupleOfTrees(?p: (Tree, Tree)) :- true
+  rule listOfTrees(?l: List[Tree]) :- true
+  rule anyMix(?m: Mix) :- true
+  rule firstTree(?t) :- anyTree(?t), !
+end

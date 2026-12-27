@@ -1,0 +1,16 @@
+-- Stage S5 of WI-20261127-V69PS, for kernel-language section 5.3: a typed column of a rule head
+-- written with a type constructor has the type that the constructor reduces to.
+-- Built by the first of the two fixes of step 6d (commit 1c8fe322f). A build before it gives
+-- `colC(?r)` one answer with no value.
+-- What the build with the fix answers (measured 2026-12-26): `colC(?r)` and `colT(?r)` each give
+-- the four values of `(x: Bool, y: Bool)`; `viaC(?n)` answers 1.
+namespace s5tc
+  import anthill.prelude.{Int64, Bool, Concat}
+
+  rule colC(?r: Concat[(x: Bool), (y: Bool)]) :- true
+  rule colT(?r: (x: Bool, y: Bool)) :- true
+
+  fact recs(1, (x: true, y: false))
+  fact recs(2, 7)
+  rule viaC(?n) :- recs(?n, ?r), colC(?r)
+end

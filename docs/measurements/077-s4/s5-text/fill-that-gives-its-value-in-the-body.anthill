@@ -1,0 +1,25 @@
+namespace s5z
+  import anthill.reflect.{SortDomain}
+
+  -- HTree writes each rule of its `fill` with the constructor in the rule head
+  sort HTree
+    entity hleaf
+    entity hnode(left: HTree, right: HTree)
+    provides SortDomain[HTree] where
+      rule fill(hleaf) :- true
+      rule fill(hnode(?l, ?r)) :- SortDomain[HTree].fill(?l), SortDomain[HTree].fill(?r)
+    end
+  end
+  rule anyHTree(?t: HTree) :- true
+
+  -- BTree writes the same two rules with the value given in the body
+  sort BTree
+    entity bleaf
+    entity bnode(left: BTree, right: BTree)
+    provides SortDomain[BTree] where
+      rule fill(?t) :- ?t <=> bleaf
+      rule fill(?t) :- ?t <=> bnode(?l, ?r), SortDomain[BTree].fill(?l), SortDomain[BTree].fill(?r)
+    end
+  end
+  rule anyBTree(?t: BTree) :- true
+end

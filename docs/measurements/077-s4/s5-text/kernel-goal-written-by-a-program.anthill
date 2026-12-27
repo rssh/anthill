@@ -1,0 +1,8 @@
+-- Stage S5 of WI-20261127-V69PS, for proposal 077 section 6 ("What goes").
+-- A program that writes the kernel's own test is refused at load. The message names the goal
+-- that a program writes, `SortDomain[T = Int64].check(?x)`.
+namespace s5kd
+  import anthill.prelude.{Int64}
+
+  rule isInt(?x) :- anthill.kernel.domain(?x, Int64)
+end

@@ -1,0 +1,23 @@
+namespace s5c4
+  import anthill.prelude.{Option}
+  import anthill.reflect.{SortDomain}
+
+  sort Pick[T]
+    rule pick(?x)
+  end
+
+  sort Letter
+    entity a
+    entity b
+  end
+
+  sort OBox[T]
+    entity obox(v: Option[T])
+
+    provides Pick[OBox[T]] :- SortDomain[Option[T]] where
+      rule pick(obox(?v)) :- SortDomain[Option[T]].fill(?v)
+    end
+  end
+
+  rule viaPick(?x) :- Pick[OBox[Letter]].pick(?x)
+end

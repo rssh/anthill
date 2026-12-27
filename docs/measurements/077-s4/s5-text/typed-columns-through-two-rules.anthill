@@ -1,0 +1,16 @@
+namespace s5t
+  import anthill.prelude.{Bool}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  rule anyOf[E](?x: E) :- true
+  rule pairsVia[F](?p: MPair[F]) :- anyOf[MPair[F]](?p)
+  rule boolPairs(?p: MPair[Bool]) :- pairsVia[Bool](?p)
+end

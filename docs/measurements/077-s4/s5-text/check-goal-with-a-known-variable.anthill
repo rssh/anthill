@@ -1,0 +1,26 @@
+namespace s5h
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort MPair[E]
+    entity mpair(first: E, second: Colour)
+  end
+
+  sort WOuter[E]
+    entity wouter(i: MPair[E])
+
+    provides SortDomain[WOuter[E]] :- SortDomain[E] where
+      rule fill(wouter(?i)) :- SortDomain[MPair[E]].fill(?i)
+      rule check(wouter(?i)) :- SortDomain[MPair[E]].check(?i)
+    end
+  end
+
+  fact cand(1, wouter(mpair(true, red)))
+  fact cand(2, wouter(mpair(7, red)))
+  rule isOuter(?n) :- cand(?n, ?v), SortDomain[WOuter[Bool]].check(?v)
+end

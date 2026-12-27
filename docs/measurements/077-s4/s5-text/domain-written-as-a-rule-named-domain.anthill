@@ -1,0 +1,19 @@
+-- Stage S5 of WI-20261127-V69PS, for proposal 077 section 6 ("What goes").
+-- Before proposal 077 a sort wrote its own domain as a rule named `domain` in its body, beside a
+-- `provides SortDomain[…]` line. Under 077 a written domain is a block,
+-- `provides SortDomain[…] where rule fill(…) … end`.
+-- What the build answers for the old way: the file loads with no message, the rule `domain` is
+-- an ordinary rule of the sort, and the typed column gives all three values.
+namespace s5old
+  import anthill.reflect.{SortDomain}
+
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue]
+    rule domain(?x) :- ?x <=> hr
+  end
+
+  rule anyH(?x: Hue) :- true
+end

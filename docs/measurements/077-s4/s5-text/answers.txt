@@ -1,4 +1,4 @@
-# what run.sh printed, 2026-12-25, with the release build of f03836356 (rustland/target/077-s4-cache/anthill-cache)
+# what run.sh printed, 2026-12-26, with the release build of f03836356 (rustland/target/077-s4-cache/anthill-cache)
 check primitive-domains
     loads
 primitive-domains: b(?x)
@@ -101,13 +101,13 @@ goal-with-a-known-variable: isColour(red)
 check goal-with-an-unknown-variable
     error: goal-with-an-unknown-variable.anthill:18:32: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds the type parameter `E`, and such a goal is read in a provision's `where` block, through a `SortDomain` condition of the provision at each parameter the type holds — write `:- SortDomain[T = E]` on the provision
 check goal-in-a-rule-with-a-written-requirement
-    error: goal-in-a-rule-with-a-written-requirement.anthill:14:41: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds `?E`, which is no type parameter, so no `SortDomain` is passed for it
+    error: goal-in-a-rule-with-a-written-requirement.anthill:14:51: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds `?E`, which is no type parameter, so no `SortDomain` is passed for it
 goal-in-a-rule-with-a-written-requirement: viaPairs(?i)
-    error: goal-in-a-rule-with-a-written-requirement.anthill:14:41: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds `?E`, which is no type parameter, so no `SortDomain` is passed for it
+    error: goal-in-a-rule-with-a-written-requirement.anthill:14:51: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds `?E`, which is no type parameter, so no `SortDomain` is passed for it
 check goal-at-the-variable-in-a-rule-with-a-written-requirement
-    error: goal-at-the-variable-in-a-rule-with-a-written-requirement.anthill:5:42: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+    error: goal-at-the-variable-in-a-rule-with-a-written-requirement.anthill:5:45: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
 goal-at-the-variable-in-a-rule-with-a-written-requirement: viaValues(?x)
-    error: goal-at-the-variable-in-a-rule-with-a-written-requirement.anthill:5:42: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+    error: goal-at-the-variable-in-a-rule-with-a-written-requirement.anthill:5:45: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
 check bracket-before-a-relation
     loads
 bracket-before-a-relation: viaWrap(?x)
@@ -118,4 +118,282 @@ check bracket-before-a-rule-of-a-spec
     loads
 bracket-before-a-rule-of-a-spec: viaPick(?x)
       ?x = red
+    1 solution(s)
+check rule-of-a-spec-no-provider
+    error: rule-of-a-spec-no-provider.anthill:11:23: type mismatch in pick.body (rule): expected a `Pick` the provisions build at the goal's bracket, `Pick[T = Colour]`, got no provider answers `s5n.Pick[T = s5n.Colour]` (no impl provides s5n.Pick; declare `provides s5n.Pick[…]` on the carrier or on a witness sort)
+check rule-of-a-spec-no-brackets
+    error: rule-of-a-spec-no-brackets.anthill:15:23: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `s5m.Pick.pick` is a rule member of `Pick`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+check rule-of-a-spec-under-a-requirement
+    loads
+rule-of-a-spec-under-a-requirement: viaOf(?x)
+      ?x = red
+    1 solution(s)
+check rule-of-a-spec-under-a-requirement-with-brackets
+    error: rule-of-a-spec-under-a-requirement-with-brackets.anthill:15:37: type mismatch in pick.rule (rule): expected the relation written without the bracket, `s5q.Pick.pick(…)`, got a sort's type bracket on `s5q.Pick.pick` in a rule body is not read — `s5q.Pick.pick` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `Pick` is read in its sort's `Pick` block, through a condition of the provision — `provides Pick[T = …] :- Pick[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- Pick[T = A]`)
+check sortdomain-goal-under-a-requirement-no-brackets
+    loads
+sortdomain-goal-under-a-requirement-no-brackets: viaValues(?x)
+      ?x = true
+      ?x = false
+    2 solution(s)
+check rule-with-no-clause-in-a-sort-with-constructors
+    error: rule-with-no-clause-in-a-sort-with-constructors.anthill:9:23: type mismatch in pick.rule (rule): expected the relation written without the bracket, `s5d.Box.pick(…)`, got a sort's type bracket on `s5d.Box.pick` in a rule body is not read — `s5d.Box.pick` has no clause of its own, so the goal reaches none the bracket could select
+check goal-at-the-parameter-of-the-sort
+    loads
+goal-at-the-parameter-of-the-sort: viaT(?n)
+      ?n = 1
+    1 solution(s)
+check goal-at-a-type-with-the-parameter-of-the-sort-inside
+    error: goal-at-a-type-with-the-parameter-of-the-sort-inside.anthill:6:21: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds the type parameter `T`, and such a goal is read in a provision's `where` block, through a `SortDomain` condition of the provision at each parameter the type holds — `provides SortDomain[T = …] :- SortDomain[T = T] where …`
+check fill-goal-at-the-parameter-of-the-sort
+    error: fill-goal-at-the-parameter-of-the-sort.anthill:6:22: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a value of the sort's parameter is filled by a typed column — `rule r(?x: T) :- …` fills `?x` through the dictionary the citation passes at `T`
+check check-goal-no-brackets-under-a-requirement
+    loads
+check-goal-no-brackets-under-a-requirement: viaE(?n)
+      ?n = 1
+    1 solution(s)
+check check-goal-with-brackets-under-a-requirement
+    error: check-goal-with-brackets-under-a-requirement.anthill:5:40: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+check check-goal-with-a-known-variable
+    loads
+check-goal-with-a-known-variable: isOuter(?n)
+      ?n = 1
+    1 solution(s)
+check sortdomain-goal-no-requirement-no-brackets
+    error: sortdomain-goal-no-requirement-no-brackets.anthill:5:30: type mismatch in fill.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.fill` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+sortdomain-goal-no-requirement-no-brackets: viaValues(?x)
+    error: sortdomain-goal-no-requirement-no-brackets.anthill:5:30: type mismatch in fill.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.fill` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+check typed-columns-through-two-rules
+    loads
+typed-columns-through-two-rules: boolPairs(?p)
+      ?p = mpair(first: true, second: red)
+      ?p = mpair(first: true, second: green)
+      ?p = mpair(first: false, second: red)
+      ?p = mpair(first: false, second: green)
+    4 solution(s)
+check sortdomain-block-condition-at-the-parameter
+    loads
+sortdomain-block-condition-at-the-parameter: anyOB(?x)
+      ?x = obox(v: none)
+      ?x = obox(v: some(value: a))
+      ?x = obox(v: some(value: b))
+    3 solution(s)
+check sortdomain-block-condition-at-a-type-with-the-parameter-inside
+    error: `s5c2.OBox`'s `SortDomain` block: its condition `SortDomain[T = Option[T = T]]` is not `SortDomain` at one of `OBox`'s parameters, the condition a `SortDomain` block reads (proposal 077 S2b)
+check block-of-another-spec-condition-at-the-parameter
+    loads
+block-of-another-spec-condition-at-the-parameter: viaPick(?x)
+      ?x = obox(v: none)
+      ?x = obox(v: some(value: a))
+      ?x = obox(v: some(value: b))
+    3 solution(s)
+check block-of-another-spec-condition-at-a-type-with-the-parameter-inside
+    error: block-of-another-spec-condition-at-a-type-with-the-parameter-inside.anthill:18:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds the type parameter `T`, and such a goal is read in a provision's `where` block, through a `SortDomain` condition of the provision at each parameter the type holds — write `:- SortDomain[T = T]` on the provision
+block-of-another-spec-condition-at-a-type-with-the-parameter-inside: viaPick(?x)
+    error: block-of-another-spec-condition-at-a-type-with-the-parameter-inside.anthill:18:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; the bracket's type holds the type parameter `T`, and such a goal is read in a provision's `where` block, through a `SortDomain` condition of the provision at each parameter the type holds — write `:- SortDomain[T = T]` on the provision
+check order-of-the-rules-of-a-fill
+    loads
+order-of-the-rules-of-a-fill: ord(?x)
+      ?x = hr
+      ?x = hg
+      ?x = hb
+    3 solution(s)
+order-of-the-rules-of-a-fill: anyWHue(?h)
+      ?h = wb
+      ?h = wr
+      ?h = wg
+    3 solution(s)
+order-of-the-rules-of-a-fill: anyMShape(?s)
+      ?s = mnone
+      ?s = mdot(c: red)
+      ?s = mdot(c: green)
+      ?s = mpair(a: mnone, b: mnone)
+      ?s = mpair(a: mdot(c: red), b: mnone)
+    5 solution(s) shown — more exist, raise --max-results
+order-of-the-rules-of-a-fill: anyWShape(?s)
+      ?s = wnone
+      ?s = wpair(a: wnone, b: wnone)
+      ?s = wdot(c: red)
+      ?s = wdot(c: green)
+      ?s = wpair(a: wpair(a: wnone, b: wnone), b: wnone)
+    5 solution(s) shown — more exist, raise --max-results
+order-of-the-rules-of-a-fill: anyVShape(?s)
+      ?s = vnone
+      ?s = vdot(c: red)
+      ?s = vdot(c: green)
+      ?s = vpair(a: vnone, b: vnone)
+      ?s = vpair(a: vnone, b: vdot(c: red))
+    5 solution(s) shown — more exist, raise --max-results
+check sort-level-requirement-with-a-block-of-another-spec
+    loads
+sort-level-requirement-with-a-block-of-another-spec: viaPick(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)
+check sort-level-requirement-with-a-sortdomain-block
+    loads
+sort-level-requirement-with-a-sortdomain-block: anyLB(?x)
+    warning: apply_domain: the dictionary handed to `s5s2.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+      ?x = lbox(v: ?_)
+        residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+check sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter
+    error: sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter.anthill:15:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter: anyLB(?x)
+    error: sort-level-requirement-with-a-sortdomain-block-goal-at-the-parameter.anthill:15:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+check sort-level-requirement-with-a-sortdomain-line
+    error: sort-level-requirement-with-a-sortdomain-line.anthill:14:5: the unguarded rule head `fill` in 's5s4.LBox' joins predicate 'anthill.reflect.SortDomain.fill' through a non-enclosing scope edge. `requires`, `provides`, and a wildcard import expose a whole scope; they do not opt this clause into another predicate. Declare `fill` in 's5s4.LBox' to keep a separate predicate, or import 'anthill.reflect.SortDomain.fill' by name to extend it explicitly.
+    error: WI-20260925-SHED7: `s5s4.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its `fill` reads 2 (its conditions at offset 1) — the two layouts disagree
+    error: sort-level-requirement-with-a-sortdomain-line.anthill:10:3: type mismatch in fill.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `anthill.reflect.SortDomain.fill`)
+sort-level-requirement-with-a-sortdomain-line: anyLB(?x)
+    error: sort-level-requirement-with-a-sortdomain-line.anthill:14:5: the unguarded rule head `fill` in 's5s4.LBox' joins predicate 'anthill.reflect.SortDomain.fill' through a non-enclosing scope edge. `requires`, `provides`, and a wildcard import expose a whole scope; they do not opt this clause into another predicate. Declare `fill` in 's5s4.LBox' to keep a separate predicate, or import 'anthill.reflect.SortDomain.fill' by name to extend it explicitly.
+    error: WI-20260925-SHED7: `s5s4.LBox`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, where its `fill` reads 2 (its conditions at offset 1) — the two layouts disagree
+    error: sort-level-requirement-with-a-sortdomain-line.anthill:10:3: type mismatch in fill.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `anthill.reflect.SortDomain.fill`)
+check sort-level-requirement-and-no-sortdomain-written
+    loads
+sort-level-requirement-and-no-sortdomain-written: anyLB(?x)
+      ?x = lbox(v: red)
+      ?x = lbox(v: green)
+    2 solution(s)
+check sort-level-requirement-with-a-sortdomain-block-that-writes-the-condition
+    loads
+sort-level-requirement-with-a-sortdomain-block-that-writes-the-condition: anyLB(?x)
+    warning: apply_domain: the dictionary handed to `s5s6.LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is laid out
+      ?x = lbox(v: ?_)
+        residual: __domain_guard(lbox(v: ?_), LBox[E = Colour]), __domain_guard(?_, LBox[E = ?t]), apply_domain(?_, ?_, LBox[E = ?t], Dictionary(impl: LBox))
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+check fill-that-gives-its-value-in-the-body
+    loads
+fill-that-gives-its-value-in-the-body: anyHTree(?t)
+      ?t = hleaf
+      ?t = hnode(left: hleaf, right: hleaf)
+      ?t = hnode(left: hleaf, right: hnode(left: hleaf, right: hleaf))
+      ?t = hnode(left: hnode(left: hleaf, right: hleaf), right: hleaf)
+      ?t = hnode(left: hleaf, right: hnode(left: hleaf, right: hnode(left: hleaf, right: hleaf)))
+    5 solution(s) shown — more exist, raise --max-results
+fill-that-gives-its-value-in-the-body: anyBTree(?t)
+      ?t = bleaf
+      ?t = bnode(left: bleaf, right: bleaf)
+      ?t = bnode(left: bleaf, right: bnode(left: bleaf, right: bleaf))
+      ?t = bnode(left: bleaf, right: bnode(left: bleaf, right: bnode(left: bleaf, right: bleaf)))
+      ?t = bnode(left: bleaf, right: bnode(left: bleaf, right: bnode(left: bleaf, right: bnode(left: bleaf, right: bleaf))))
+    5 solution(s) shown — more exist, raise --max-results
+check order-of-values-by-size
+    loads
+order-of-values-by-size: anyColour(?c)
+      ?c = red
+      ?c = green
+    2 solution(s)
+order-of-values-by-size: anyLetters(?l)
+      ?l = nil
+      ?l = [a]
+      ?l = [b]
+      ?l = [c]
+      ?l = [a, a]
+      ?l = [b, a]
+      ?l = [c, a]
+    7 solution(s) shown — more exist, raise --max-results
+order-of-values-by-size: anyTree(?t)
+      ?t = leaf
+      ?t = node(l: leaf, r: leaf)
+      ?t = node(l: leaf, r: node(l: leaf, r: leaf))
+      ?t = node(l: node(l: leaf, r: leaf), r: leaf)
+    4 solution(s) shown — more exist, raise --max-results
+order-of-values-by-size: twoTrees(?t, ?u)
+      ?t = leaf, ?u = leaf
+      ?t = leaf, ?u = node(l: leaf, r: leaf)
+      ?t = node(l: leaf, r: leaf), ?u = leaf
+      ?t = leaf, ?u = node(l: leaf, r: node(l: leaf, r: leaf))
+      ?t = leaf, ?u = node(l: node(l: leaf, r: leaf), r: leaf)
+      ?t = node(l: leaf, r: leaf), ?u = node(l: leaf, r: leaf)
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values-by-size: tupleOfTrees(?p)
+      ?p = (leaf, leaf)
+      ?p = (leaf, node(l: leaf, r: leaf))
+      ?p = (node(l: leaf, r: leaf), leaf)
+      ?p = (leaf, node(l: leaf, r: node(l: leaf, r: leaf)))
+      ?p = (leaf, node(l: node(l: leaf, r: leaf), r: leaf))
+      ?p = (node(l: leaf, r: leaf), node(l: leaf, r: leaf))
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values-by-size: listOfTrees([?x, ?y])
+      ?x = leaf, ?y = leaf
+      ?x = node(l: leaf, r: leaf), ?y = leaf
+      ?x = leaf, ?y = node(l: leaf, r: leaf)
+      ?x = node(l: leaf, r: node(l: leaf, r: leaf)), ?y = leaf
+      ?x = node(l: node(l: leaf, r: leaf), r: leaf), ?y = leaf
+      ?x = node(l: leaf, r: leaf), ?y = node(l: leaf, r: leaf)
+    6 solution(s) shown — more exist, raise --max-results
+order-of-values-by-size: anyMix(?m)
+      ?m = mnone
+      ?m = mnat(n: zero)
+      ?m = mtup(p: (red, red))
+      ?m = mtup(p: (red, green))
+      ?m = mtup(p: (green, red))
+      ?m = mtup(p: (green, green))
+      ?m = mbool(i: true)
+      ?m = mbool(i: false)
+      ?m = mtwo(t: two(x: red, y: red))
+      ?m = mtwo(t: two(x: red, y: green))
+      ?m = mtwo(t: two(x: green, y: red))
+      ?m = mtwo(t: two(x: green, y: green))
+      ?m = mnat(n: succ(n: zero))
+      ?m = mnat(n: succ(n: succ(n: zero)))
+    14 solution(s) shown — more exist, raise --max-results
+order-of-values-by-size: firstTree(?t)
+      ?t = leaf
+    1 solution(s)
+check fill-that-gives-no-value
+    loads
+fill-that-gives-no-value: anyInt(?x)
+      ?x = ?_
+        residual: __domain_guard(?_, Int64), is_int64(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+fill-that-gives-no-value: anyString(?s)
+      ?s = ?_
+        residual: __domain_guard(?_, String), is_string(?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+fill-that-gives-no-value: anyToken(?t)
+      ?t = ?_
+    1 solution(s)
+fill-that-gives-no-value: anyTagged(?v)
+      ?v = tagged(c: red, n: ?_)
+        residual: is_int64(?_)
+      ?v = tagged(c: green, n: ?_)
+        residual: is_int64(?_)
+    2 solution(s), 2 conditional (residual goals undischarged)
+fill-that-gives-no-value: intLater(?x)
+      ?x = 3
+    1 solution(s)
+fill-that-gives-no-value: taggedLater(?v)
+      ?v = tagged(c: red, n: 7)
+      ?v = tagged(c: green, n: 7)
+    2 solution(s)
+check domain-written-as-a-rule-named-domain
+    loads
+domain-written-as-a-rule-named-domain: anyH(?x)
+      ?x = hr
+      ?x = hg
+      ?x = hb
+    3 solution(s)
+check kernel-goal-written-by-a-program
+    error: kernel-goal-written-by-a-program.anthill:7:21: type mismatch in domain.goal (type-test): expected the type test a program writes, `SortDomain[T = Int64].check(?x)`, got `anthill.kernel.domain`, the kernel's own test, which a program does not write
+-- the next program is run on the build of c9d6c59c0 with the repair of 16.4 (the build of f03836356 has no reduction of a column's type)
+check column-written-with-a-type-constructor
+    loads
+column-written-with-a-type-constructor: colC(?r)
+      ?r = (x: true, y: true)
+      ?r = (x: true, y: false)
+      ?r = (x: false, y: true)
+      ?r = (x: false, y: false)
+    4 solution(s)
+column-written-with-a-type-constructor: colT(?r)
+      ?r = (x: true, y: true)
+      ?r = (x: true, y: false)
+      ?r = (x: false, y: true)
+      ?r = (x: false, y: false)
+    4 solution(s)
+column-written-with-a-type-constructor: viaC(?n)
+      ?n = 1
     1 solution(s)

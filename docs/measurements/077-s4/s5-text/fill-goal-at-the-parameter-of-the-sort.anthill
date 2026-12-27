@@ -1,0 +1,10 @@
+namespace s5f
+  import anthill.prelude.{Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Wrap[T]
+    rule anyT(?x) :- SortDomain[T].fill(?x)
+  end
+
+  rule viaAny(?x) :- Wrap[Bool].anyT(?x)
+end
