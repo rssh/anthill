@@ -257,6 +257,13 @@ pub(crate) enum KeySide {
 ///    ([`positional_labels_wildcarded`]): it meets any labels by position, as a list of labels
 ///    meets the same labels in the same order, and no other (`unify_arrow_params`).
 ///
+/// And with each argument of a sort labelled by its parameter's NAME, which is what a label says
+/// wherever two types are met: a type read off a written value labels it by the parameter itself,
+/// `Option.T`, and a declared one by `T`. MEASURED while the key kept them (2026-12-27): `c1(id:
+/// ?i, v: some("x"))` found nothing over `fact c1(id: 1, v: some("x"))` and `v: E`, with no
+/// message, and so for a `List` and a construction of the program's own, where `c1(id: ?i, v:
+/// opt(1))`, whose type an operation declares, found the fact.
+///
 /// A fact's wildcard is a variable, which the tree files as one; a goal's is `__any_type`
 /// ([`key_wildcard`]). `ty` itself where no function type in it changes.
 ///
@@ -288,7 +295,10 @@ fn key_type_at_depth(kb: &mut KnowledgeBase, ty: TermId, side: KeySide, depth: u
         .collect();
     let named: SmallVec<[(Symbol, TermId); 2]> = named_args
         .iter()
-        .map(|(key, arg)| (*key, key_type_at_depth(kb, *arg, side, depth)))
+        .map(|(key, arg)| {
+            let name = short_name_of(kb.local_name_of(*key)).to_owned();
+            (kb.intern(&name), key_type_at_depth(kb, *arg, side, depth))
+        })
         .collect();
     if pos == pos_args && named == named_args {
         return ty;

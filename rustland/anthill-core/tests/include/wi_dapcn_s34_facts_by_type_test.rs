@@ -666,3 +666,47 @@ fn a_later_load_that_files_again_the_facts_a_paired_clause_selects_is_refused() 
     let mut one = load_kb_with(&paired_first("  fact kp([], [\"b\"])\n"));
     assert_eq!(rows(&mut one, "paired.kpBoth"), definite(&["[\"a\"]", "nil"]));
 }
+
+/// A GOAL MEETS A FACT BY THE NAME OF EACH TYPE ARGUMENT, not by the symbol that labels it. A type
+/// read off a written value labels its argument by the declared parameter, `Option.T`, and a type
+/// a declaration writes by `T`: over `v: E`, the goal `c1(id: ?i, v: some("x"))` found nothing
+/// beside the fact `c1(id: 1, v: some("x"))`, with no message, where `v: opt(1)` found it.
+///
+/// FAILS with the labels of a key left as they are (`key_type_at_depth`): each row but the last
+/// two, which pass either way, by design.
+#[test]
+fn a_goal_writes_the_value_its_fact_holds() {
+    let mut kb = load_kb_with(
+        "namespace s34.labels\n  import anthill.prelude.{Int64, Option, String, List}\n  \
+         import anthill.prelude.Option.{some}\n  \
+         sort C[E]\n    entity c1(id: Int64, v: E)\n  end\n  import s34.labels.C.{c1}\n  \
+         operation opt(n: Int64) -> Option[T = String] = some(\"x\")\n  \
+         fact c1(id: 1, v: some(\"x\"))\n  fact c1(id: 2, v: [\"x\"])\n  \
+         fact c1(id: 3, v: some([\"x\"]))\n  fact c1(id: 4, v: c1(id: 9, v: 3))\n  \
+         fact c1(id: 5, v: some(1))\n  \
+         rule option(?i) :- c1(id: ?i, v: some(\"x\"))\n  \
+         rule named(?i) :- c1(id: ?i, v: ?v), ?v <=> some(\"x\")\n  \
+         rule list(?i) :- c1(id: ?i, v: [\"x\"])\n  \
+         rule nested(?i) :- c1(id: ?i, v: some([\"x\"]))\n  \
+         rule own(?i) :- c1(id: ?i, v: c1(id: 9, v: 3))\n  \
+         rule number(?i) :- c1(id: ?i, v: some(1))\n  \
+         rule other(?i) :- c1(id: ?i, v: some(\"y\"))\n  \
+         rule called(?i) :- c1(id: ?i, v: opt(1))\nend\n",
+    );
+    for (relation, found) in [
+        ("option", "1"),
+        ("named", "1"),
+        ("list", "2"),
+        ("nested", "3"),
+        ("own", "4"),
+        ("number", "5"),
+        ("called", "1"),
+    ] {
+        assert_eq!(
+            rows(&mut kb, &format!("labels.{relation}")),
+            definite(&[found]),
+            "{relation}"
+        );
+    }
+    assert_eq!(rows(&mut kb, "labels.other"), definite(&[]));
+}
