@@ -1,0 +1,11 @@
+namespace p25b
+  import anthill.prelude.{Int64}
+  sort Show[T]
+    operation show(x: T) -> Int64
+    operation one() -> Int64 = 1
+  end
+  sort Van
+    entity van
+  end
+  operation f() -> Int64 = Show[T = Van].one()
+end

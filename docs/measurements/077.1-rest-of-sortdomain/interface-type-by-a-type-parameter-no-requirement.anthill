@@ -1,0 +1,11 @@
+namespace b14
+  import anthill.prelude.{Bool, List, Stream}
+
+  fact raw([true])
+  fact raw(7)
+
+  rule anyStream(?s: Stream[Bool]) :- true
+  rule fromRawS[S](?s: S) :- raw(?s)
+
+  rule viaS(?l: List[Bool]) :- fromRawS(?l), anyStream(?l)
+end

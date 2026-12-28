@@ -1,0 +1,12 @@
+namespace p7
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  fact cand(1, [true])
+  fact cand(2, [3])
+  fact cand(3, 7)
+
+  rule holdsList(?n) :- cand(?n, ?l), SortDomain[List].check(?l)
+  rule holdsBools(?n) :- cand(?n, ?l), SortDomain[List[Bool]].check(?l)
+  rule anyList(?l) :- SortDomain[List].fill(?l)
+end

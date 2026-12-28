@@ -1,0 +1,13 @@
+namespace p19
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  const c: SortDomain[Colour] = red
+  operation f(x: SortDomain[Colour]) -> Int64 = 1
+  operation g() -> Int64 = f(c)
+end

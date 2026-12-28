@@ -234,8 +234,10 @@ namespace anthill.reflect
   sort SortDomain
     sort T = ?
     {< `fill(?x)` fills `?x` with a value of `T` in mode (out) — one answer per value, fresh
-       variables minted by opening its clauses — and checks `?x` in mode (in). A RULE, not an
-       operation: it has many answers, and a function returns one.
+       variables minted by opening its clauses — and checks `?x` in mode (in). A RULE: it has
+       many answers, where an operation that returns a value has one. A rule is an operation
+       too, one that returns a `Relation` (kernel-language §5.3), so `fill` and `check` are in
+       the dictionary of `SortDomain`.
 
        `fill` is DECLARED UNTYPED, and that is a soundness rule: typed, it would be a typed
        head whose generated goal runs `fill` itself (060-typedomains §0).

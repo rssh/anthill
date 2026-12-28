@@ -1,0 +1,11 @@
+namespace p13
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  sort Outer
+    sort Mark
+      sort T = ?
+    end
+    fact Mark[T = Int64]
+  end
+  operation d() -> Outer = Dictionary.instance[Outer]()
+end

@@ -1,0 +1,19 @@
+namespace c7
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Sized
+    requires SortDomain[Self]
+    operation size(b: Self) -> Int64
+  end
+
+  sort Two
+    entity one
+    entity two
+    provides Sized
+    operation size(b: Two) -> Int64 = 2
+  end
+
+  rule anySized(?s: Sized) :- true
+  rule viaTwo(?t: Two) :- anySized(?t)
+end

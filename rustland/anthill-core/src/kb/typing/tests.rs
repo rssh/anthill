@@ -9162,3 +9162,33 @@ mod wi_0h36m_spliced_type_child_tests {
         );
     }
 }
+
+/// WI-20261228-0SEQ1 — the class of a sort reads the types written at the rule heads of its
+/// rules (`a_rule_receives_on_the_sort`), and its memo is taken against the count of clauses
+/// stored, which storing those types does not move.
+#[cfg(test)]
+mod class_memo_tests {
+    use crate::eval::value::Value;
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::typing::{sort_class, SortClass};
+
+    /// `Shape` declares a rule, and no variable of its rule head is typed: a sort with a
+    /// dictionary. The type stored for the variable afterwards makes the rule one that receives
+    /// on `Shape`, and the class asked again is the one of a sort with values of its own. FAILS
+    /// with the memo not forgotten where the types are stored
+    /// (`KnowledgeBase::install_rule_type_bounds`): the second answer is the first, remembered.
+    #[test]
+    fn storing_the_types_of_a_rule_head_forgets_the_class_memo() {
+        let mut kb = load_stdlib(Some(
+            "namespace anthill.test.classmemo\n  sort Shape\n    rule round(?s) :- false\n  end\nend\n",
+        ));
+        let shape = kb.try_resolve_symbol("anthill.test.classmemo.Shape").expect("the sort");
+        assert_eq!(sort_class(&kb, shape), SortClass::Dictionary);
+        let round = kb.try_resolve_symbol("anthill.test.classmemo.Shape.round").expect("the rule");
+        let rid = kb.rules_by_functor(round)[0];
+        let head_var = kb.rule_globals(rid)[0];
+        let written = Value::term(kb.make_sort_ref(shape));
+        kb.install_rule_type_bounds(rid, &[(head_var, written)]);
+        assert_eq!(sort_class(&kb, shape), SortClass::OwnValues);
+    }
+}

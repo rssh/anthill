@@ -379,15 +379,21 @@ const NO_DICTIONARY: &[(&str, &str, &str)] = &[
     ),
     ("anthill.cli.Main", "anthill.cli.Main", "declares an operation, so it has no dictionary"),
     ("Marker[T = Int64]", "Marker[T = Int64]", "declares an operation, so it has no dictionary"),
+    // A rule counts as an operation (decided with the user 2026-12-27), so a sort that declares
+    // only rules has a dictionary, its provider's or its own. These two declare rules with no
+    // body and nothing provides them: refused as `Ticker` below is, a rule with no body being an
+    // operation with no body. Until then each was refused for declaring no operation.
     (
         "anthill.logic.Constructive.Constructive",
         "anthill.logic.Constructive.Constructive",
-        "declares an operation, so it has no dictionary",
+        "nothing provides `anthill.logic.Constructive.Constructive`, and its rule \
+         `anthill.logic.Constructive.Constructive.conjunction_elim_l` has no clause to run",
     ),
     (
         "anthill.logic.Classical.Classical",
         "anthill.logic.Classical.Classical",
-        "declares an operation, so it has no dictionary",
+        "nothing provides `anthill.logic.Classical.Classical`, and its rule \
+         `anthill.logic.Classical.Classical.contradiction` has no clause to run",
     ),
     // Since stage 3 (WI-20261113-Q2C01) a sort with operations and no parameter has a
     // dictionary, its provider's or, where nothing provides it, its own: refused only where

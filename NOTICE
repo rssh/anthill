@@ -1,5 +1,5 @@
 Anthill
-Copyright 2026 Ruslan Shevchenko
+Copyright 2026 Ruslan Shevchenko, Institute of Software Systems, NASU
 
 examples/webots-modelling/lf1/cpp/mavic_base.cpp and mavic_base.hpp are based on
 the DJI Mavic 2 PRO controllers of the Webots robot simulator

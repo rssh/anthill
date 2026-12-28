@@ -366,6 +366,13 @@ pub(crate) fn param_a_provider_stands_at(kb: &KnowledgeBase, spec: Symbol, provi
 /// (kernel-language §8.2). An ABSTRACT sort is one with no constructors; it has a dictionary
 /// where its chain declares an operation and none receives on the sort, and values of its
 /// own otherwise.
+///
+/// A RULE IS AN OPERATION, one that returns a `Relation` (kernel-language §5.3), so the rules
+/// that a sort declares are in its dictionary (decided with the user 2026-12-27): a rule in the
+/// chain gives the sort a dictionary as an operation in it does ([`chain_declares_a_rule`]).
+/// Until then the class read `operation`s alone, and `SortDomain`, whose members are the rules
+/// `fill` and `check`, was a sort with no dictionary: `f(red)` loaded for `f(x: SortDomain[T =
+/// Colour])`, and `Dictionary.instance[SortDomain[T = Colour]]()` was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SortClass {
     /// A data sort: constructors — an entity, an enum, with or without operations. Its values
@@ -378,26 +385,30 @@ pub(crate) enum SortClass {
     /// through a `provides` that binds a spec's parameter to the sort itself (`Stream`,
     /// `Symbol provides PartialEq[T = Symbol]`).
     OwnValues,
-    /// An abstract sort nothing in whose chain declares an operation (`sort KVStore { sort K
-    /// = ?  sort V = ? }`, `Main`): it has values of its own, its providers', and a
+    /// An abstract sort nothing in whose chain declares an operation or a rule (`sort KVStore {
+    /// sort K = ?  sort V = ? }`, `Main`): it has values of its own, its providers', and a
     /// requirement of it passes nothing at run time — with no operation, nothing could make it
     /// a dictionary (decided with the user 2026-11-14: the existential returns of WI-391…488
     /// type a provider's value so).
     OperationFree,
     /// An abstract sort with a dictionary: its chain declares operations — its own, those its
     /// `requires` and its conversions reach — none receives on the sort itself and none returns
-    /// it (`Additive`, `Default`, `Ord`, `Ticker`). A value typed at it is its dictionary, its
-    /// provider.
+    /// it (`Additive`, `Default`, `Ord`, `Ticker`), or it declares rules (`SortDomain`, a
+    /// program's `sort Pick[T] rule pick(?x) end`, `anthill.logic.Classical`). A value typed at
+    /// it is its dictionary, its provider.
     Dictionary,
 }
 
 /// The class of `sort` ([`SortClass`]).
 ///
 /// Memoized on `kb.sort_class_cache`, against the count of clauses the KB has stored: a class
-/// reads the sort's provisions, its `requires` and its operations, each a stored fact, so a
-/// clause stored since — a provision a later load writes, a secondary entry's operation —
-/// starts the memo again, and a class asked early in a load is not kept past the clauses the
-/// load stores after it. A layer snapshots the memo with the rules it discards.
+/// reads the sort's provisions, its `requires`, its operations and its rules, each a stored fact
+/// or clause, so a clause stored since — a provision a later load writes, a secondary entry's
+/// operation or rule — starts the memo again, and a class asked early in a load is not kept past
+/// the clauses the load stores after it. A layer snapshots the memo with the rules it discards.
+/// A rule DECLARED with no clause (`rule pick(?x)`) stores none; it is recorded while its sort's
+/// body is loaded, and a class asked before that in the same load reads the sort without it, as
+/// one asked before the sort's `SortInfo` is stored reads it without its operations.
 pub(crate) fn sort_class(kb: &KnowledgeBase, sort: Symbol) -> SortClass {
     let canon = kb.canonical_sort_sym(sort);
     let stored = kb.rules.len();
@@ -415,7 +426,9 @@ pub(crate) fn sort_class(kb: &KnowledgeBase, sort: Symbol) -> SortClass {
         SortClass::Data
     } else if has_values_by_declaration(kb, canon) {
         SortClass::OwnValues
-    } else if !chain_declares_an_operation(kb, canon) {
+    } else if !chain_declares_an_operation(kb, canon)
+        && !sort_chain_declares_a_rule(kb, canon)
+    {
         SortClass::OperationFree
     } else {
         SortClass::Dictionary
@@ -425,16 +438,44 @@ pub(crate) fn sort_class(kb: &KnowledgeBase, sort: Symbol) -> SortClass {
 }
 
 /// Is the abstract sort `sort` one with values of its own by what its declaration says of
-/// them — declared opaque, returned by its operation, or received on (its own operation, or a
-/// `provides` at itself) — rather than for declaring no operation? A TYPE PARAMETER (`Monad[M[T]]`'s `M`, whose own
+/// them — declared opaque, returned by its operation, or received on (its own operation, its
+/// own rule, or a `provides` at itself) — rather than for declaring no operation? A TYPE PARAMETER (`Monad[M[T]]`'s `M`, whose own
 /// parameter would make it a spec over one) declares no operation, and is
 /// [`SortClass::OperationFree`]: a value typed at it is a value of the type it stands for.
 pub(super) fn has_values_by_declaration(kb: &KnowledgeBase, sort: Symbol) -> bool {
     let canon = kb.canonical_sort_sym(sort);
     kb.opaque_sorts.contains(&canon)
         || spec_is_self_representing(kb, canon)
+        || a_rule_receives_on_the_sort(kb, canon)
         || provides_at_itself(kb, canon)
         || an_operation_returns_the_sort(kb, canon)
+}
+
+/// A RULE IS AN OPERATION (kernel-language §5.3), and A TYPED VARIABLE OF A RULE HEAD COUNTS AS
+/// A PARAMETER OF AN OPERATION (decided with the user 2026-12-28) — has a rule of `sort` a
+/// variable of its rule head typed at the sort itself (`rule round(?s: Shape) :- false` in `sort
+/// Shape`)? The rule receives on the sort, as `operation area(s: Shape)` does
+/// ([`spec_is_self_representing`]), so the sort has values of its own: those of the sorts that
+/// provide it. A rule with no variable typed at the sort (`rule big(?n) :- ?n = 100`, `rule
+/// big(?n: Int64) :- …`, `rule all(?l: List[Shape]) :- …`) receives none, as `operation big() ->
+/// Int64` does not, and its sort is a sort with a dictionary.
+///
+/// THE TYPE AS WRITTEN: a type that the typing of the rule gave an unwritten column
+/// (`typing::install_inferred_column_bounds`) is found while the bodies are typed, which is
+/// after the class is first asked, and is not read. Such a type is a data sort's, or one with a
+/// check of its own ([`KnowledgeBase::is_check_only_bound`]), which a sort that declares a rule
+/// has none of. The rules are the sort's own ([`rules_a_sort_declares`]): a rule written outside
+/// the sort does not make it an interface type, as an operation written outside does not.
+fn a_rule_receives_on_the_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    let canon = kb.canonical_sort_sym(sort);
+    rules_a_sort_declares(kb, canon).any(|relation| {
+        kb.rules_by_functor_iter(relation).any(|rid| {
+            kb.rule_type_bounds(rid).iter().any(|(slot, written)| {
+                !kb.is_check_only_bound(rid, *slot)
+                    && sort_functor_of_view(kb, written).is_some_and(|head| same_sort_canonical(kb, head, canon))
+            })
+        })
+    })
 }
 
 /// Does an operation of `sort` return the sort itself (`operation unit(x: Int64) -> Self`)? It
@@ -455,30 +496,50 @@ fn an_operation_returns_the_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
 /// waiting type check, in one load as in two) — has `sort` values of its own
 /// ([`SortClass::OwnValues`]) BY A PROVISION AT ITSELF ALONE? It provides a spec at itself
 /// ([`provides_at_itself`]: `Handle provides PartialEq[T = Handle]`), its chain declares no
-/// operation (so no operation of its own returns or receives its value), and it is not opaque.
-/// Such a provision says an operation of the SPEC receives the sort's value. It makes none: the
-/// sort's values are still those of the sorts that require it.
+/// operation and no rule (so no operation or rule of its own returns or receives its value), and
+/// it is not opaque. Such a provision says an operation of the SPEC receives the sort's value.
+/// It makes none: the sort's values are still those of the sorts that require it.
 pub(crate) fn own_values_by_a_provision_alone(kb: &KnowledgeBase, sort: Symbol) -> bool {
     let canon = kb.canonical_sort_sym(sort);
-    !kb.opaque_sorts.contains(&canon) && !chain_declares_an_operation(kb, canon) && provides_at_itself(kb, canon)
+    !kb.opaque_sorts.contains(&canon)
+        && !chain_declares_an_operation(kb, canon)
+        && !chain_declares_a_rule(kb, canon)
+        && provides_at_itself(kb, canon)
 }
 
 /// Does `sort` provide a spec with one of the spec's parameters bound to `sort` itself
 /// (`Symbol provides PartialEq[T = Symbol]`) — which makes it that spec's carrier, a sort with
 /// values of its own? A binding to the sort's own PARAMETER (`Ord provides WeakOrd[T = T]`)
 /// is a conversion, and is no such provision. Nor is a provision of a sort whose chain
-/// declares no operation: `Error provides Effect[T = Error[?]]` registers an effect kind and
-/// `Cell provides Modifiable[T = Self]` admits a `Modify`, and neither says that an operation
-/// receives a value of the sort.
+/// declares no operation and no rule: `Error provides Effect[T = Error[?]]` registers an effect
+/// kind and `Cell provides Modifiable[T = Self]` admits a `Modify`, and neither says that an
+/// operation receives a value of the sort.
+///
+/// A RULE COUNTS AS AN OPERATION HERE TOO (decided with the user 2026-12-28): a provision of a
+/// spec that declares a rule, at the sort itself (`provides Pick[T = H]` in `sort H`, over `sort
+/// Pick[T] rule pick(?x) end`), gives the sort its values, as one of a spec that declares an
+/// operation does. MEASURED before the decision, with an operation that neither receives nor
+/// returns the sort (`operation code() -> Int64`): the provision gave `H` the values of the sort
+/// that provides it.
+///
+/// `SortDomain` DECLARES RULES, AND A PROVISION OF IT THAT A SORT WRITES COUNTS AS ANY OTHER. The
+/// domain that the load makes for a sort stores no provision (`typing::domain_made_at_the_call`),
+/// so nothing of the compiler's is read here. A sort with no constructors that writes its own
+/// `provides SortDomain[T = Shape] where … end` and declares nothing else moves from
+/// [`SortClass::OperationFree`] to [`SortClass::OwnValues`], by a provision alone
+/// ([`own_values_by_a_provision_alone`]): it has its providers' values and its domain either way.
+/// MEASURED 2026-12-28, with `SortDomain` left out here by name: no test of the core suite
+/// answered otherwise, so no exception is written.
 fn provides_at_itself(kb: &KnowledgeBase, sort: Symbol) -> bool {
     provides_rows_of_provider(kb, sort).any(|row| row_provides_at_itself(kb, sort, &row))
 }
 
 /// Is `row`, a provision `sort` makes, one [`provides_at_itself`] counts?
 pub(super) fn row_provides_at_itself(kb: &KnowledgeBase, sort: Symbol, row: &ProvidesRow) -> bool {
+    let spec = kb.canonical_sort_sym(row.spec_base);
     !same_sort_canonical(kb, row.spec_base, sort)
         && !is_derived_only_spec(kb, row.spec_base)
-        && chain_declares_an_operation(kb, kb.canonical_sort_sym(row.spec_base))
+        && (chain_declares_an_operation(kb, spec) || chain_declares_a_rule(kb, spec))
         && row
             .bindings(kb)
             .iter()
@@ -512,19 +573,69 @@ pub(super) fn chain_declares_an_operation(kb: &KnowledgeBase, sort: Symbol) -> b
 /// which the domain leaves out.
 ///
 /// Read where a sort with no constructors is given its domain
-/// (`fill_derive::why_no_domain_with_no_constructors`), not by [`sort_class`], which reads `operation`s alone.
+/// (`fill_derive::why_no_domain_with_no_constructors`), and by [`sort_class`] through
+/// [`sort_chain_declares_a_rule`].
 pub(crate) fn chain_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
-    let declares = |s: Symbol| -> bool {
-        let canon = kb.canonical_sort_sym(s);
-        let Some(scope) = kb.symbols.scope(kb.symbols.scope_id(canon)) else {
-            return false;
-        };
-        scope.locals.values().any(|&sym| {
-            (!kb.predicate_declarations_of(sym).is_empty() || !kb.rules_by_functor(sym).is_empty())
-                && !kb.is_block_rule(sym)
+    sort_declares_a_rule(kb, sort) || transitive_required_sorts(kb, sort).into_iter().any(|s| sort_declares_a_rule(kb, s))
+}
+
+/// Does `sort` ITSELF declare a rule ([`rules_a_sort_declares`]), whatever the sorts it requires
+/// declare? [`chain_declares_a_rule`]'s question of one sort.
+pub(super) fn sort_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    rules_a_sort_declares(kb, sort).next().is_some()
+}
+
+/// The RULES `sort` itself declares ([`chain_declares_a_rule`] says which a rule of a sort is):
+/// each relation its scope holds, declared or with clauses, less the rules of a provision's
+/// `where` block.
+fn rules_a_sort_declares(kb: &KnowledgeBase, sort: Symbol) -> impl Iterator<Item = Symbol> + '_ {
+    let canon = kb.canonical_sort_sym(sort);
+    kb.symbols
+        .scope(kb.symbols.scope_id(canon))
+        .into_iter()
+        .flat_map(|scope| scope.locals.values().copied())
+        .filter(move |&relation| {
+            (!kb.predicate_declarations_of(relation).is_empty() || kb.rules_by_functor_iter(relation).next().is_some())
+                && !kb.is_block_rule(relation)
         })
-    };
-    declares(sort) || transitive_required_sorts(kb, sort).into_iter().any(declares)
+}
+
+/// The rules `sort` ITSELF declares WITH NO CLAUSE of its own (`rule pick(?x)`): each a member
+/// that a provider's clauses answer (kernel-language §8.7), an operation with no body by "a rule
+/// is an operation" (§5.3).
+///
+/// ITS OWN, as `operations_of_sort` gives a sort its own operations. `load::spec_rule_members`
+/// reads those of the specs the sort provides too (`Mid`'s `pick` is `Pick`'s where `Mid provides
+/// Pick[T = T]`), which a dispatch through `Mid` needs; the provider of `Pick` answers those, as
+/// it answers `Pick`'s operations. MEASURED with that reader in the two places that ask this:
+/// over `sort Base[T] rule pick(?x) end`, `sort Mid[T] provides Base[T = T] operation two() ->
+/// Int64 = 2 end` and a `Van` that provides `Base`, `Mid[T = Van].two()` and
+/// `Dictionary.instance[Mid[T = Van]]()` were refused, "`Van` provides no `Mid`", where the same
+/// program with `operation show(x: T) -> Int64` in `Base` gives 2 and `Mid`'s own dictionary.
+fn rules_with_no_clause(kb: &KnowledgeBase, sort: Symbol) -> impl Iterator<Item = Symbol> + '_ {
+    rules_a_sort_declares(kb, sort).filter(move |&relation| kb.rules_by_functor_iter(relation).next().is_none())
+}
+
+/// Does `sort` itself declare a rule with no clause of its own ([`rules_with_no_clause`])?
+pub(super) fn sort_declares_a_rule_with_no_clause(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    rules_with_no_clause(kb, sort).next().is_some()
+}
+
+/// The first, by name, of the rules `sort` itself declares with no clause of its own
+/// ([`rules_with_no_clause`]): the one a refusal names.
+pub(super) fn first_rule_with_no_clause(kb: &KnowledgeBase, sort: Symbol) -> Option<Symbol> {
+    rules_with_no_clause(kb, sort).min_by(|a, b| kb.qualified_name_of(*a).cmp(kb.qualified_name_of(*b)))
+}
+
+/// [`chain_declares_a_rule`], as [`sort_class`] asks it: of a SORT alone. The class is asked of a
+/// namespace too (the scope a call is written in, `check_apply_call`), and a namespace's rules
+/// give it no dictionary, as its operations give it none: [`chain_declares_an_operation`] reads a
+/// sort's `SortInfo`, which a namespace has none of, and this reader reads a scope, which a
+/// namespace has. MEASURED over the workspace's tests with the kind not asked: 620 names that
+/// are no sort, each a namespace that holds a rule or a fact, were classed
+/// [`SortClass::Dictionary`], beside the 12 sorts that declare rules and no operation.
+fn sort_chain_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    kb.has_kind(sort, crate::intern::SymbolKind::Sort) && chain_declares_a_rule(kb, sort)
 }
 
 /// Has `sort` constructors of its own? Read off the sort → constructors index, which is

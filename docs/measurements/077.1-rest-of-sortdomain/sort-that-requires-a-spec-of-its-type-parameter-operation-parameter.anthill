@@ -1,0 +1,23 @@
+namespace r1c
+  import anthill.prelude.{Int64}
+
+  sort Rank[T]
+    operation rank(x: T) -> Int64
+  end
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Ranked[E]
+    requires Rank[E]
+    entity ranked(v: E)
+  end
+
+  operation atColour(x: Ranked[Colour]) -> Int64 = 1
+  operation atParameter[E](x: Ranked[E]) -> Int64 = 1
+
+  rule fromFact(?r: Ranked[Colour]) :- held(?r)
+  fact held(ranked(v: red))
+end

@@ -1,0 +1,18 @@
+namespace c6
+  import anthill.realization.runtime.Dictionary
+
+  sort Pick[T]
+    rule pick(?x)
+  end
+
+  sort Colour
+    entity red
+    entity green
+
+    provides Pick[Colour] where
+      rule pick(red) :- true
+    end
+  end
+
+  operation pickOfColour() -> Pick[Colour] = Dictionary.instance[Pick[Colour]]()
+end

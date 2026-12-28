@@ -1,0 +1,9 @@
+namespace p2d
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag[T]
+    entity bag(l: List[T])
+  end
+
+  fact mixed(bag([true, 3]))
+end

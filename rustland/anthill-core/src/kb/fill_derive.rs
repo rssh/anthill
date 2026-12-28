@@ -901,23 +901,27 @@ fn why_no_domain_with_no_constructors(kb: &KnowledgeBase, sort: Symbol) -> Optio
     // `Classical`'s `excluded_middle`). Until then a sort's class read its `operation`s alone, and
     // 6b kept a sort with rules and no type parameter at the test it had before
     // (`sort Pickable rule pick(?x) end`), which 6b++ made the test at load alone.
-    if crate::kb::typing::chain_declares_a_rule(kb, sort) {
-        return Some(
-            "it declares a rule, an operation that returns a `Relation`, which runs through its \
-             provider's dictionary: a value typed at it is its provider, which checks it — a test \
-             not built yet (proposal 077 question 9, refined 2026-12-05)",
-        );
-    }
+    //
+    // The class counts a rule too since 2026-12-27 (`typing::sort_class`), so the class says it:
+    // a sort whose chain declares a rule is a sort with a dictionary, or has values of its own
+    // where a rule of it receives on it or it provides a spec at itself (decided with the user
+    // 2026-12-28), and it has no domain either way. Not by a provision alone: that reads no
+    // operation and no rule in the chain (`typing::own_values_by_a_provision_alone`).
     match crate::kb::typing::sort_class(kb, sort) {
         SortClass::OperationFree => None,
         SortClass::OwnValues if crate::kb::typing::own_values_by_a_provision_alone(kb, sort) => None,
+        SortClass::Dictionary if crate::kb::typing::chain_declares_a_rule(kb, sort) => Some(
+            "it declares a rule, an operation that returns a `Relation`, which runs through its \
+             provider's dictionary: a value typed at it is its provider, which checks it — a test \
+             not built yet (proposal 077 question 9, refined 2026-12-05)",
+        ),
         SortClass::Dictionary => Some(
             "a value typed at it is its provider, which checks it — a test not built yet (proposal \
              077 question 9, refined 2026-12-05)",
         ),
         SortClass::OwnValues => Some(
-            "its values are its own (an operation of its own returns or receives one), and no \
-             check of them is built yet (proposal 077 question 9)",
+            "its values are its own (an operation or a rule of it returns or receives one, or it \
+             provides a spec at itself), and no check of them is built yet (proposal 077 question 9)",
         ),
         // The loader queues this job for a sort body that declares no constructor, and the
         // class says it has one.

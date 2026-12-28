@@ -1,0 +1,23 @@
+namespace own1o
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+
+  sort Base
+    sort T = ?
+    operation show(x: T) -> Int64
+  end
+
+  sort Mid
+    sort T = ?
+    provides Base[T = T]
+    operation two() -> Int64 = 2
+  end
+
+  sort Van
+    entity van
+    provides Base[T = Van]
+    operation show(x: Van) -> Int64 = 7
+  end
+
+  operation d() -> Mid[T = Van] = Dictionary.instance[Mid[T = Van]]()
+end

@@ -1,0 +1,12 @@
+namespace p8
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.prelude.List.{nil, cons}
+
+  fact cand(1, [true])
+  fact cand(2, [3])
+  fact cand(3, 7)
+
+  rule isList(nil) :- true
+  rule isList(cons(?h, ?t)) :- isList(?t)
+  rule holdsByHand(?n) :- cand(?n, ?l), isList(?l)
+end

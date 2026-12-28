@@ -12381,11 +12381,19 @@ impl KnowledgeBase {
     /// `pub(crate)`, not `pub` (WI-903): the loader's refusal is what keeps a bound
     /// off a rule no site enforces it on, so the installer must not be reachable
     /// around it from outside the crate.
+    ///
+    /// A sort's class reads the types written at the rule heads of its rules
+    /// (`typing::sort_class`: a typed variable at the sort itself gives the sort values of
+    /// its own), and its memo is taken against the count of clauses stored, which this does
+    /// not move: the memo is forgotten here.
     pub(crate) fn install_rule_type_bounds(
         &mut self,
         id: RuleId,
         var_bounds: &[(VarId, crate::eval::value::Value)],
     ) {
+        if !var_bounds.is_empty() {
+            self.sort_class_cache.borrow_mut().1.clear();
+        }
         let globals = self.rules[id.index()].globals.clone();
         let mut bounds: Vec<(u32, crate::eval::value::Value)> =
             Vec::with_capacity(var_bounds.len());

@@ -1,0 +1,16 @@
+namespace p18b
+  import anthill.prelude.{Int64}
+  sort Show[T]
+    operation show(x: T) -> Int64
+  end
+  sort Handle
+    provides Show[Handle]
+    operation show(x: Handle) -> Int64 = 1
+  end
+  sort File
+    entity file(n: Int64)
+    provides Handle
+  end
+  operation f(h: Handle) -> Int64 = 1
+  operation g() -> Int64 = f(file(n: 1))
+end

@@ -1,0 +1,9 @@
+namespace anthill.prelude.Time.Clock
+  rule extra(?x) :- true
+end
+
+namespace p8i
+  import anthill.prelude.Time.{Clock}
+  import anthill.realization.runtime.Dictionary
+  operation d() -> Clock = Dictionary.instance[Clock]()
+end

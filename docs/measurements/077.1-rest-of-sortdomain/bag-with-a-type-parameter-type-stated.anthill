@@ -1,0 +1,17 @@
+namespace p1b
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag[E]
+    entity bag(l: List[E])
+  end
+
+  rule anyL(?l: List) :- true
+
+  fact cand(1, bag([true]))
+  fact cand(2, bag([3]))
+
+  rule listOf(?b: Bag[Bool], ?l: List[Bool]) :- ?b <=> bag(?l)
+  rule viaBoolBag(?n) :- cand(?n, ?b), listOf(?b, ?l), anyL(?l)
+
+  rule anyBag(?b: Bag[Bool]) :- true
+end

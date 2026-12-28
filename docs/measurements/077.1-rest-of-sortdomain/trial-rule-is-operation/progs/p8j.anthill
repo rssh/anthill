@@ -1,0 +1,5 @@
+namespace p8j
+  import anthill.prelude.Time.{Clock}
+  import anthill.realization.runtime.Dictionary
+  operation d() -> Clock = Dictionary.instance[Clock]()
+end

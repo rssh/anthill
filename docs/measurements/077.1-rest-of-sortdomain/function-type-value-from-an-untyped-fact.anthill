@@ -1,0 +1,16 @@
+namespace f1
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  operation inc(n: Int64) -> Int64 = n + 1
+  operation shout(s: String) -> String = s
+
+  fact raw(inc)
+  fact raw(shout)
+  fact raw(7)
+
+  rule anyFn(?f: (Int64) -> Int64) :- true
+  rule isFn(?v) :- raw(?v), SortDomain[(Int64) -> Int64].check(?v)
+  rule fnFromRaw(?f: (Int64) -> Int64) :- raw(?f)
+  rule handler(?f: (Int64) -> Int64) :- ?f <=> inc
+end

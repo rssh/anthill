@@ -1,0 +1,9 @@
+namespace p1
+  import anthill.prelude.{Int64}
+  import anthill.logic.Classical.{Classical}
+  sort Tag
+    requires Classical
+    entity tag(n: Int64)
+  end
+  operation mk() -> Tag = tag(n: 1)
+end

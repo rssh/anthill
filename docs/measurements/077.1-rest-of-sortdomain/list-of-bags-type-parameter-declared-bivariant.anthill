@@ -1,0 +1,17 @@
+namespace p6
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{Covariant, Contravariant}
+
+  sort Bag
+    sort T = ?
+    fact Covariant(sort: Bag, param: T)
+    fact Contravariant(sort: Bag, param: T)
+    entity bag(l: List[T])
+  end
+
+  rule bags(?bs: List[Bag]) :- true
+  rule twoKinds() :- bags([bag([true]), bag([3])])
+
+  rule boolBag(?b: Bag[Bool]) :- true
+  rule intInBoolBag() :- boolBag(bag([3]))
+end

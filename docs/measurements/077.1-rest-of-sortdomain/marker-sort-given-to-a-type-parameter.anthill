@@ -1,0 +1,9 @@
+namespace b15
+  sort Base end
+
+  fact raw(true)
+  fact raw(7)
+
+  rule fromRaw[T](?x: T) :- raw(?x)
+  rule viaBase(?b: Base) :- fromRaw(?b)
+end

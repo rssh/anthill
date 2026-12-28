@@ -1,0 +1,27 @@
+namespace p24
+  import anthill.prelude.{Int64, Error, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    provides Pick[T = Colour] where
+      rule pick(red) :- true
+    end
+  end
+  sort Shape
+    requires Pick[T = Colour]
+    entity sq
+  end
+  rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+  sort Driver
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X], SortDomain[T = X] =
+      picks[A = X]().takeN(10).collect()
+    operation handed(d: Pick[T = Colour]) -> List[T = (x: Colour)] effects {Error} = listPicks[X = Colour]()
+    operation viaShape() -> List[T = (x: Colour)] effects {Error} = handed(sq)
+  end
+end

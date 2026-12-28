@@ -1,0 +1,11 @@
+namespace k2
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  rule twoOf[E](?x: E, ?y: E) :- SortDomain[E].fill(?x), SortDomain[E].fill(?y), ?x !== ?y
+  rule twoColours(?x: Colour, ?y: Colour) :- twoOf(?x, ?y)
+end

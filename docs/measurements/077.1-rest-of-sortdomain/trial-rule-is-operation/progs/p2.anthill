@@ -1,0 +1,8 @@
+namespace p2
+  import anthill.prelude.{Int64}
+  import anthill.logic.Classical.{Classical}
+  import anthill.realization.runtime.Dictionary
+  operation cl() -> Classical = Dictionary.instance[Classical]()
+  operation f(c: Classical) -> Int64 = 1
+  operation g() -> Int64 = f(cl())
+end

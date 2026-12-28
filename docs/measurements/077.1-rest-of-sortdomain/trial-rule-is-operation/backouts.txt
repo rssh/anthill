@@ -1,0 +1,27 @@
+== back-out 0: test result: FAILED(B. 378 passed; 3 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 11.65s
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value
+== back-out 1: test result: FAILED(B. 374 passed; 7 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 11.63s
+test rule_is_operation_class_test::a_sort_of_rules_with_clauses_is_its_own_provider
+test rule_is_operation_class_test::a_sort_whose_declared_rule_has_no_clause_is_no_provider_of_itself
+test rule_is_operation_class_test::not_decided_a_sort_of_its_providers_values_that_declares_a_rule
+test rule_is_operation_class_test::t1_the_provider_of_sortdomain_is_a_value_typed_at_it
+test rule_is_operation_class_test::t2_the_provider_of_a_spec_of_rules_is_a_value_typed_at_it
+test rule_is_operation_class_test::t3_a_providers_value_is_no_value_of_a_spec_of_rules
+test wi_9bkz4_sealed_bodies_test::a_provision_that_moves_a_sealed_sort_to_another_class_is_refused
+== back-out 2: test result: FAILED(B. 377 passed; 4 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 12.14s
+test rule_is_operation_class_test::a_namespace_that_holds_a_rule_has_no_dictionary
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value
+== back-out 3: test result: FAILED(B. 377 passed; 4 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 11.59s
+test rule_is_operation_class_test::a_sort_whose_declared_rule_has_no_clause_is_no_provider_of_itself
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value
+== back-out 4: test result: FAILED(B. 377 passed; 4 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 11.42s
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_9bkz4_sealed_bodies_test::a_provision_that_moves_a_sealed_sort_to_another_class_is_refused
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value

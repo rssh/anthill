@@ -1,0 +1,11 @@
+-- Answer 1, the example of kernel-language §8.2: a sort of rules that no sort provides.
+-- Its one rule is declared with no body, so it has nothing to run and the sort is not its
+-- own provider. MEASURED 2026-12-28: refused at load on the new build, "nothing provides
+-- `q1nobody.Rules`, and its rule `q1nobody.Rules.good` has no clause to run". The build
+-- before the change refuses it too, "no impl provides q1nobody.Rules".
+namespace q1nobody
+  import anthill.prelude.{Int64}
+  sort Rules { rule good(?x) }
+  sort Tag { requires Rules  entity tag(n: Int64) }
+  operation mk() -> Tag = tag(n: 1)
+end

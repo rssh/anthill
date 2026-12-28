@@ -1,0 +1,16 @@
+namespace p22
+  import anthill.prelude.{Int64}
+
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+
+  sort Holder
+    sort U = ?
+    requires Pick[T = U]
+    operation get(x: U) -> Int64 = 1
+  end
+
+  rule names(?x, ?n) :- ?n = Holder.get(?x)
+end

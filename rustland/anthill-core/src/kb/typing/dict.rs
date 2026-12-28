@@ -4153,8 +4153,17 @@ pub(super) fn held_spec_views(kb: &KnowledgeBase, env: &TypingEnv) -> Vec<HeldSp
 ///
 /// NOT A VERDICT ON ITS OWN, in either direction: it EXEMPTS, and the refusal it guards
 /// needs [`dep_completes_to_a_unique_provider`] to fail as well.
+///
+/// A RULE IS AN OPERATION (kernel-language §5.3), so A SPEC THAT DECLARES A RULE IS NO MARKER
+/// (decided with the user 2026-12-28): its provider answers the rule, and a goal of a rule body
+/// that leaves the provider open is refused as one at a spec of operations is. Over `sort
+/// Pick[T] rule pick(?x) end` and `sort Holder[U] requires Pick[T = U] operation get(x: Int64)
+/// -> Int64 = x end`, `rule names(?x, ?n) :- ?n = Holder.get(?x)` loaded, and is refused: "`T =
+/// Holder.U` is unconstrained at this call site", the refusal of the same program with
+/// `operation shown(x: T) -> Int64` in `Pick`.
 fn spec_is_a_marker(kb: &KnowledgeBase, spec_sort: Symbol) -> bool {
     crate::kb::op_requirements::operations_of_sort(kb, spec_sort).is_empty()
+        && !sort_declares_a_rule(kb, spec_sort)
 }
 
 /// WI-883 — does `spec` declare an operation with NO IMPLEMENTATION OF ITS OWN — no body,
@@ -4171,10 +4180,19 @@ fn spec_is_a_marker(kb: &KnowledgeBase, spec_sort: Symbol) -> bool {
 ///
 /// A STRUCTURAL FACT about the declaration, decidable at load — the sibling of
 /// [`spec_is_a_marker`], which exempts the other end (no operations at all).
+///
+/// A RULE WITH NO BODY COUNTS AS AN OPERATION WITH NO BODY (kernel-language §5.3, "a rule is an
+/// operation"; decided with the user 2026-12-28): a rule that the spec itself declares and gives
+/// no clause ([`sort_declares_a_rule_with_no_clause`]) is a member that a provider's clauses
+/// answer. Over `sort Pick[T] rule pick(?x) operation one() -> Int64 = 1 end` that no sort
+/// provides at `Van`, `Pick[T = Van].one()` ran `one`'s body and gave 1, and is refused, "`Van`
+/// provides no `Pick`", as the same program with `operation show(x: T) -> Int64` in `Pick` is.
+/// The spec's OWN rules: one of a spec that it provides is that spec's, whose provider answers.
 pub(super) fn spec_has_an_abstract_member(kb: &KnowledgeBase, spec: Symbol) -> bool {
     crate::kb::op_requirements::operations_of_sort(kb, spec)
         .iter()
         .any(|&op| !host_implements(kb, op) && !op_has_runnable_body(kb, op))
+        || sort_declares_a_rule_with_no_clause(kb, spec)
 }
 
 /// Does a call of a defaulted member of `spec`, at a carrier load does not know, owe an instance

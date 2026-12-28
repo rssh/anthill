@@ -1,0 +1,23 @@
+namespace mid2r
+  import anthill.prelude.{Int64}
+
+  sort Base
+    sort T = ?
+    rule pick(?x)
+  end
+
+  sort Mid
+    sort T = ?
+    provides Base[T = T]
+    operation two() -> Int64 = 2
+  end
+
+  sort Van
+    entity van
+    provides Base[T = Van] where
+      rule pick(van) :- true
+    end
+  end
+
+  operation f() -> Int64 = Mid[T = Van].two()
+end

@@ -1,0 +1,360 @@
+== check bag-with-a-type-parameter
+error: docs/measurements/077.1-rest-of-sortdomain/bag-with-a-type-parameter.anthill:12:41: the type of `anyL`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `anyL`'s head
+== check bag-with-a-type-parameter-type-stated
+
+== bag-with-a-type-parameter-type-stated: p1b.viaBoolBag(?n)
+  ?n = 1
+1 solution(s)
+== bag-with-a-type-parameter-type-stated: p1b.anyBag(?b)
+  ?b = bag(l: nil)
+  ?b = bag(l: [true])
+  ?b = bag(l: [false])
+  ?b = bag(l: [true, true])
+4 solution(s) shown — more exist, raise --max-results
+== bag-with-a-type-parameter-type-stated: p1b.cand(?n, ?b: Bag[Bool])
+  ?b = bag(l: [true]), ?n = 1
+1 solution(s)
+== bag-with-a-type-parameter-type-stated: p1b.cand(?n, ?b: Bag)
+error: --pattern: the query's typed variable `?b: Bag` leaves a type parameter unwritten: its domain is a requirement at an open type, and a query has no caller to pass it; write the type in full
+== check list-of-bags-field-with-no-type-argument
+
+== list-of-bags-field-with-no-type-argument: p2a.oneKind()
+  true
+1 solution(s)
+== list-of-bags-field-with-no-type-argument: p2a.twoKinds()
+  true
+1 solution(s)
+== check list-of-bags-type-parameter-written
+error: docs/measurements/077.1-rest-of-sortdomain/list-of-bags-type-parameter-written.anthill:10:46: type mismatch in cons.head (entity-field): expected Bool, got Int64
+== check list-of-bags-type-parameter-written-one-kind
+
+== list-of-bags-type-parameter-written-one-kind: p2c.oneKind()
+  true
+1 solution(s)
+== list-of-bags-type-parameter-written-one-kind: p2c.twoGoals()
+  true
+1 solution(s)
+== check list-of-bags-rule-type-parameter-written
+
+== list-of-bags-rule-type-parameter-written: p2e.oneKind()
+  true
+1 solution(s)
+== list-of-bags-rule-type-parameter-written: p2e.twoGoals()
+  true
+1 solution(s)
+== check list-of-bags-rule-type-parameter-written-two-kinds
+error: docs/measurements/077.1-rest-of-sortdomain/list-of-bags-rule-type-parameter-written-two-kinds.anthill:11:46: type mismatch in cons.head (entity-field): expected Bool, got Int64
+== check two-kinds-in-a-sort-that-names-them
+
+== two-kinds-in-a-sort-that-names-them: p5.twoKinds()
+  true
+1 solution(s)
+== two-kinds-in-a-sort-that-names-them: p5.anyOne(?a)
+  ?a = boolBag(b: bag(l: nil))
+  ?a = intBag(b: bag(l: nil))
+  ?a = boolBag(b: bag(l: [true]))
+  ?a = boolBag(b: bag(l: [false]))
+4 solution(s) shown — more exist, raise --max-results
+== check list-of-bags-type-parameter-declared-bivariant
+error: docs/measurements/077.1-rest-of-sortdomain/list-of-bags-type-parameter-declared-bivariant.anthill:13:46: type mismatch in cons.head (entity-field): expected Bool, got Int64
+error: docs/measurements/077.1-rest-of-sortdomain/list-of-bags-type-parameter-declared-bivariant.anthill:16:39: type mismatch in cons.head (entity-field): expected Bool, got Int64
+== check mixed-elements-type-parameter-written
+error: docs/measurements/077.1-rest-of-sortdomain/mixed-elements-type-parameter-written.anthill:8:8: type mismatch in cons.head (entity-field): expected Bool, got Int64
+== check rule-head-bare-and-with-a-type-parameter
+
+== rule-head-bare-and-with-a-type-parameter: p3.viaDup(?l)
+  ?l = [true, true]
+  ?l = [false, false]
+2 solution(s)
+== rule-head-bare-and-with-a-type-parameter: p3.viaDupT(?l)
+  ?l = [true, true]
+  ?l = [false, false]
+2 solution(s)
+== rule-head-bare-and-with-a-type-parameter: p3.dup(?l)
+error: --pattern: 1:6: the type of `dup`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `dup`'s head
+== rule-head-bare-and-with-a-type-parameter: p3.dupT(?l)
+error: --pattern: 1:6: the type of `dupT`'s column `_1` is left open at this goal: it is `List[T = ?E]`, and nothing fixes `dupT`'s type parameter `E` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): write it in the bracket, `dupT[E = …](…)`
+== check goal-that-writes-list-with-no-argument
+
+== goal-that-writes-list-with-no-argument: p7.holdsList(?n)
+  ?n = 1
+  ?n = 2
+2 solution(s)
+== goal-that-writes-list-with-no-argument: p7.holdsBools(?n)
+  ?n = 1
+1 solution(s)
+== goal-that-writes-list-with-no-argument: p7.anyList(?l)
+  ?l = nil
+  ?l = [?_]
+    residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+  ?l = [?_, ?_]
+    residual: apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Unwritten), impl: List), 0), ?_)
+3 solution(s) shown, 2 conditional (residual goals undischarged) — more exist, raise --max-results
+== check list-test-written-by-hand
+error: docs/measurements/077.1-rest-of-sortdomain/list-test-written-by-hand.anthill:11:41: the type of `isList`'s column `_1` is left open at this goal: it is `List[T = ?column]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `isList`'s h
+== check opaque-sort-goal-and-column
+error: docs/measurements/077.1-rest-of-sortdomain/opaque-sort-goal-and-column.anthill:7:24: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Handle]`, got no provider answers `anthill.reflect.SortDomain[T = b1.Handle]` (no impl provides anthill.reflect.SortDomain; declare `provides anthill.reflect.SortDomain[…]` on the carrier 
+== check opaque-sort-column-only
+
+== opaque-sort-column-only: b2.anyHandle(?h)
+  ?h = ?_
+    residual: domain(?_, Handle)
+1 solution(s), 1 conditional (residual goals undischarged)
+== check type-parameter-given-an-opaque-sort
+
+== type-parameter-given-an-opaque-sort: b3.viaHandle(?h)
+  ?h = ?_
+    residual: domain(?_, Handle), __domain_guard(?_, Handle), apply_domain(?_, ?_, Handle, Handle)
+1 solution(s), 1 conditional (residual goals undischarged)
+== check field-of-an-opaque-sort
+
+== field-of-an-opaque-sort: b4.anySlot(?s)
+  ?s = ?_
+    residual: domain(?_, Slot)
+1 solution(s), 1 conditional (residual goals undischarged)
+== field-of-an-opaque-sort: b4.anyTagged(?t)
+  ?t = tagged(c: red, n: ?_)
+    residual: is_int64(?_)
+  ?t = tagged(c: green, n: ?_)
+    residual: is_int64(?_)
+2 solution(s), 2 conditional (residual goals undischarged)
+== check cut-after-a-fill-that-gives-no-value
+
+== cut-after-a-fill-that-gives-no-value: c1.firstBool(?b)
+  ?b = true
+1 solution(s)
+== cut-after-a-fill-that-gives-no-value: c1.laterB(?b)
+  ?b = true
+1 solution(s)
+== cut-after-a-fill-that-gives-no-value: c1.firstInt(?n)
+  ?n = ?_
+    residual: __domain_guard(?_, Int64), __domain_guard(?_, Int64), is_int64(?_), is_int64(?_)
+1 solution(s), 1 conditional (residual goals undischarged)
+== cut-after-a-fill-that-gives-no-value: c1.later(?n)
+  ?n = 5
+  ?n = 7
+2 solution(s)
+== check rule-that-tests-at-its-type-parameter
+
+== rule-that-tests-at-its-type-parameter: b7.h1(?h)
+  ?h = ?_
+    residual: domain(?_, Handle), __domain_guard(?_, Handle), apply_domain(?_, ?_, Handle, Handle)
+1 solution(s), 1 conditional (residual goals undischarged)
+== rule-that-tests-at-its-type-parameter: b7.h2(?h)
+  no solutions
+== rule-that-tests-at-its-type-parameter: b7.b2(?b)
+  ?b = true
+1 solution(s)
+== check marker-sort-goal-and-column
+
+== marker-sort-goal-and-column: b8.isBase(7)
+error: --pattern: 1:1: type mismatch in isBase._1 (rule-column): expected Base, got Int64
+== marker-sort-goal-and-column: b8.anyBase(?b)
+  ?b = ?_
+1 solution(s)
+== check marker-sort-value-from-an-untyped-fact
+error: docs/measurements/077.1-rest-of-sortdomain/marker-sort-value-from-an-untyped-fact.anthill:9:59: type mismatch in check._1 (rule-column): expected Base, got a value of some type: `raw._1` has no type its clauses share, and `Base` is checked only at load: when the program runs, no test reads a value there; a test at a type with no such part narrows `v` first — a head's bound, `SortDomain[T = 
+error: docs/measurements/077.1-rest-of-sortdomain/marker-sort-value-from-an-untyped-fact.anthill:10:8: type mismatch in baseByColumn.x (rule-bound): expected Base, got a value of some type: `raw._1` has no type its clauses share, and `Base` is checked only at load: when the program runs, no test reads a value there; a test at a type with no such part narrows `x` first — a head's bound, `SortDomain
+== check interface-type-goal
+error: docs/measurements/077.1-rest-of-sortdomain/interface-type-goal.anthill:5:24: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Stream[T = Int64]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Stream[T = anthill.prelude.Int64]]` (`anthill.prelude.Stream` has no domain, so no provider answers `an
+== check interface-type-column
+
+== interface-type-column: b10.anyStream(?s)
+error: --pattern: 1:6: the query's goal of `b10.anyStream` needs a value whose sort provides `Stream`, the type of the column of `b10.anyStream` it is passed at, and a variable of the query, for which no caller passes an instance of `Stream`: pass a value of a sort that provides it
+== interface-type-column: b10.anyStream([true])
+  true
+1 solution(s)
+== interface-type-column: b10.viaListOnly(?l)
+  ?l = nil
+  ?l = [true]
+  ?l = [false]
+3 solution(s) shown — more exist, raise --max-results
+== interface-type-column: b10.viaListOnly([])
+  true
+1 solution(s)
+== interface-type-column: b10.viaList(?l)
+  ?l = [true]
+  ?l = [false]
+  ?l = [true, true]
+3 solution(s) shown — more exist, raise --max-results
+== interface-type-column: b10.viaList([])
+  no solutions
+== check interface-type-value-from-an-untyped-fact
+
+== interface-type-value-from-an-untyped-fact: b12.streamFromRaw(?s)
+error: --pattern: 1:6: the query's goal of `b12.streamFromRaw` needs a value whose sort provides `Stream`, the type of the column of `b12.streamFromRaw` it is passed at, and a variable of the query, for which no caller passes an instance of `Stream`: pass a value of a sort that provides it
+== interface-type-value-from-an-untyped-fact: b12.viaStreamFromRaw(?l)
+  no solutions
+== interface-type-value-from-an-untyped-fact: b12.listFromRaw(?l)
+  ?l = [true]
+1 solution(s)
+== interface-type-value-from-an-untyped-fact: b12.viaListFromRaw(?l)
+  ?l = [true]
+1 solution(s)
+== check interface-type-by-a-type-parameter
+
+== interface-type-by-a-type-parameter: b13.viaS(?l)
+  ?l = [true]
+1 solution(s)
+== check interface-type-by-a-type-parameter-no-requirement
+
+== interface-type-by-a-type-parameter-no-requirement: b14.viaS(?l)
+  ?l = [true]
+1 solution(s)
+== check value-typed-at-sortdomain
+
+== check operation-that-returns-a-sortdomain
+error: docs/measurements/077.1-rest-of-sortdomain/operation-that-returns-a-sortdomain.anthill:11:52: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Colour]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run t
+== check operation-that-returns-the-provider-of-a-spec-with-a-rule
+error: docs/measurements/077.1-rest-of-sortdomain/operation-that-returns-the-provider-of-a-spec-with-a-rule.anthill:17:46: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Pick[T = Colour]`: nothing in `Pick`'s chain declares an operation, so it has no dictionary: a value typed `Pick` is one of its providers', and a requirement of it passes nothing at r
+== check interface-sort-that-requires-sortdomain-of-self
+error: docs/measurements/077.1-rest-of-sortdomain/interface-sort-that-requires-sortdomain-of-self.anthill:18:36: type mismatch in anySized.body (rule): expected a value whose sort provides `Sized`, the type of the column of `c7.anySized` it is passed at, got a `Two`: no provider answers `anthill.reflect.SortDomain[T = c7.Sized]` (`c7.Sized` has no domain, so no provider answers `anthill.reflect.So
+error: 'c7.Two' provides 'c7.Sized', which requires 'anthill.reflect.SortDomain', but nothing provides `anthill.reflect.SortDomain[T = c7.Sized]` (declare a provision of `anthill.reflect.SortDomain` at those bindings, or make this provision conditional on it)
+== check value-typed-at-additive
+error: docs/measurements/077.1-rest-of-sortdomain/value-typed-at-additive.anthill:5:28: type mismatch in h.x (op-arg): expected Additive[T = Int64], got Int64 — `anthill.prelude.Additive` is a spec over its parameter `T`: `anthill.prelude.Int64` provides it, so its operations may be used on a value of `anthill.prelude.Int64`, and that does not make the value a `anthill.prelude.Additive`. Type this
+== check function-type-value-from-an-untyped-fact
+
+== function-type-value-from-an-untyped-fact: f1.anyFn(?f)
+  ?f = ?_
+    residual: __domain_guard(?_, (Int64) -> Int64), apply_domain(?_, ?_, Dictionary(Dictionary(impl: Int64), Dictionary(impl: Int64), Dictionary(impl: EffectsRows), impl: Function))
+1 solution(s), 1 conditional (residual goals undischarged)
+== function-type-value-from-an-untyped-fact: f1.isFn(?v)
+  ?v = inc
+1 solution(s)
+== function-type-value-from-an-untyped-fact: f1.fnFromRaw(?f)
+  ?f = inc
+1 solution(s)
+== function-type-value-from-an-untyped-fact: f1.handler(?f)
+  ?f = inc
+1 solution(s)
+== check marker-sort-given-to-a-type-parameter
+
+== marker-sort-given-to-a-type-parameter: b15.viaBase(?b)
+  ?b = true
+  ?b = 7
+2 solution(s)
+== check rule-with-a-type-parameter-that-needs-its-fill
+
+== rule-with-a-type-parameter-that-needs-its-fill: g1.letterWords(?w)
+  ?w = [a, c, b]
+  ?w = [b, c, b]
+  ?w = [b, a, c]
+  ?w = [c, a, c]
+  ?w = [a, b, c]
+  ?w = [c, b, c]
+12 solution(s)
+== rule-with-a-type-parameter-that-needs-its-fill: g1.firstLetter(?l)
+  ?l = a
+1 solution(s)
+== check generator-and-rule-that-takes-a-list-apart
+
+== generator-and-rule-that-takes-a-list-apart: g2.firstFn(?f)
+  ?f = inc
+1 solution(s)
+== generator-and-rule-that-takes-a-list-apart: g2.fnWords(?w)
+  ?w = [?_, ?_, ?_]
+    residual: struct_neq(?_, ?_), struct_neq(?_, ?_), __domain_guard([?_, ?_, ?_], List[T = (Int64) -> Int64]), apply_domain(__domain_sub(Dictionary(Dictionary(Dictionary(impl: Int64), Dictionary(impl: Int64), Dictionary(impl: EffectsRows), impl: Function), impl: List), 0), ?_), apply_domain(__domain_sub(Dictionary(Dictionary(Dictionary(impl: Int64), Dictionary(impl: Int64), Dictionary(impl: Effec
+1 solution(s), 1 conditional (residual goals undischarged)
+== check same-rule-at-a-concrete-type-and-with-a-type-parameter
+
+== same-rule-at-a-concrete-type-and-with-a-type-parameter: g4.firstDirect(?f)
+  ?f = inc
+1 solution(s)
+== same-rule-at-a-concrete-type-and-with-a-type-parameter: g4.firstGeneric(?f)
+  ?f = inc
+1 solution(s)
+== check sort-that-writes-its-own-domain
+
+== sort-that-writes-its-own-domain: d1.isPair(?p)
+  ?p = pair(a: red, b: green)
+  ?p = pair(a: red, b: blue)
+  ?p = pair(a: green, b: red)
+  ?p = pair(a: green, b: blue)
+  ?p = pair(a: blue, b: red)
+  ?p = pair(a: blue, b: green)
+6 solution(s)
+== sort-that-writes-its-own-domain: d1.redGreen()
+  true
+1 solution(s)
+== check sort-that-writes-its-own-domain-value-outside
+
+== sort-that-writes-its-own-domain-value-outside: d1b.redRed()
+  no solutions
+== check sort-with-a-type-parameter-that-writes-its-own-domain
+
+== sort-with-a-type-parameter-that-writes-its-own-domain: d2.anyColourBox(?x)
+  ?x = lbox(v: red)
+  ?x = lbox(v: green)
+2 solution(s)
+== sort-with-a-type-parameter-that-writes-its-own-domain: d2.anyHandleBox(?x)
+  ?x = ?_
+    residual: domain(?_, LBox[E = Handle])
+1 solution(s), 1 conditional (residual goals undischarged)
+== check sort-with-two-type-parameters
+
+== sort-with-two-type-parameters: g5.colourBool(?p)
+  ?p = pair(first: red, second: true)
+  ?p = pair(first: red, second: false)
+  ?p = pair(first: green, second: true)
+  ?p = pair(first: green, second: false)
+4 solution(s)
+== sort-with-two-type-parameters: g5.colourHandle(?p)
+  ?p = ?_
+    residual: domain(?_, Pair[A = Colour, B = Handle])
+1 solution(s), 1 conditional (residual goals undischarged)
+== sort-with-two-type-parameters: g5.viaAnyPair(?p)
+  ?p = pair(first: red, second: ?_)
+    residual: domain(pair(first: red, second: ?_), Pair[A = Colour, B = Handle]), __domain_guard(pair(first: red, second: ?_), Pair[A = Colour, B = Handle]), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Colour), Handle, impl: Pair), 1), ?_)
+  ?p = pair(first: green, second: ?_)
+    residual: domain(pair(first: green, second: ?_), Pair[A = Colour, B = Handle]), __domain_guard(pair(first: green, second: ?_), Pair[A = Colour, B = Handle]), apply_domain(__domain_sub(Dictionary(Dictionary(impl: Colour), Handle, impl: Pair), 1), ?_)
+2 solution(s), 2 conditional (residual goals undischarged)
+== check sort-that-requires-a-spec-of-its-type-parameter
+
+== sort-that-requires-a-spec-of-its-type-parameter: r1.rankedColour(?r)
+  ?r = ranked(v: red)
+  ?r = ranked(v: green)
+2 solution(s)
+== check sort-that-requires-a-spec-of-its-type-parameter-value-built
+error: docs/measurements/077.1-rest-of-sortdomain/sort-that-requires-a-spec-of-its-type-parameter-value-built.anthill:18:38: type mismatch in r1b.Ranked.ranked.requires: expected a requirement suppliable at this construction, got requirement `r1b.Rank[T = r1b.Colour]` of `r1b.Ranked` cannot be supplied for the construction `r1b.Ranked.ranked`; no impl provides r1b.Rank; declare `provides r1b.Rank[
+== check sort-that-requires-a-spec-of-its-type-parameter-operation-parameter
+
+== sort-that-requires-a-spec-of-its-type-parameter-operation-parameter: r1c.held(?r)
+  ?r = ranked(v: red)
+1 solution(s)
+== sort-that-requires-a-spec-of-its-type-parameter-operation-parameter: r1c.fromFact(?r)
+  ?r = ranked(v: red)
+1 solution(s)
+== check sort-that-requires-a-spec-of-its-type-parameter-where-it-is-provided
+
+== sort-that-requires-a-spec-of-its-type-parameter-where-it-is-provided: r1d.rankedSize(?r)
+  ?r = ranked(v: small)
+  ?r = ranked(v: big)
+2 solution(s)
+== sort-that-requires-a-spec-of-its-type-parameter-where-it-is-provided: r1d.viaAnyRanked(?r)
+  ?r = ranked(v: red)
+  ?r = ranked(v: green)
+2 solution(s)
+== check block-that-reads-the-fill-of-its-type-parameter
+
+== block-that-reads-the-fill-of-its-type-parameter: k1.twoColours(?t)
+  ?t = two(lo: red, hi: green)
+  ?t = two(lo: green, hi: red)
+2 solution(s)
+== check block-that-reads-the-fill-of-its-type-parameter-no-condition-written
+error: docs/measurements/077.1-rest-of-sortdomain/block-that-reads-the-fill-of-its-type-parameter-no-condition-written.anthill:12:57: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of
+error: docs/measurements/077.1-rest-of-sortdomain/block-that-reads-the-fill-of-its-type-parameter-no-condition-written.anthill:12:33: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of
+== check rule-that-reads-the-fill-of-its-type-parameter
+error: docs/measurements/077.1-rest-of-sortdomain/rule-that-reads-the-fill-of-its-type-parameter.anthill:9:58: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal r
+error: docs/measurements/077.1-rest-of-sortdomain/rule-that-reads-the-fill-of-its-type-parameter.anthill:9:34: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal r
+== rule-that-reads-the-fill-of-its-type-parameter: k2.twoColours(?x, ?y)
+error: docs/measurements/077.1-rest-of-sortdomain/rule-that-reads-the-fill-of-its-type-parameter.anthill:9:58: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal r
+error: docs/measurements/077.1-rest-of-sortdomain/rule-that-reads-the-fill-of-its-type-parameter.anthill:9:34: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect.SortDomain.fill` has no clause of its own, so the goal r
+== check set-empty-with-no-provider-named
+
+== set-empty-with-no-provider-named: s1.emptyIs(?s)
+error: --pattern: 1:6: the query's goal of `s1.emptyIs` needs a value whose sort provides `Set`, the type of the column of `s1.emptyIs` it is passed at, and a variable of the query, for which no caller passes an instance of `Set`: pass a value of a sort that provides it
+== set-empty-with-no-provider-named: s1.threeIsIn(?b)
+  ?b = true
+1 solution(s)
+== check set-empty-nothing-fixes-the-element-type
+error: docs/measurements/077.1-rest-of-sortdomain/set-empty-nothing-fixes-the-element-type.anthill:4:53: type mismatch in anthill.prelude.Set.empty.dispatch: expected matching impl for per-call bindings, got no impl matches — unresolved: anthill.prelude.Ord[T = ?E] (no provision of `anthill.prelude.Set` whose head matches holds here: `anthill.prelude.SortedSet` holds only where `anthill.prelude.Or

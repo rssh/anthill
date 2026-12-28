@@ -1,0 +1,12 @@
+namespace p11
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pick[T]
+    rule pick(?x)
+  end
+  operation d() -> Pick[Colour] = Dictionary.instance[Pick[Colour]]()
+end

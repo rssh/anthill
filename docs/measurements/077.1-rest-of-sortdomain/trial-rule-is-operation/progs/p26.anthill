@@ -1,0 +1,12 @@
+namespace p26
+  import anthill.prelude.{Int64, String}
+  import anthill.realization.runtime.Dictionary
+  sort Ticker
+    operation now() -> String
+  end
+  sort Marker[T]
+  end
+  operation f() -> Ticker = Dictionary.instance[Ticker]()
+  operation m() -> Marker[Int64] = Dictionary.instance[Marker[Int64]]()
+  operation c() -> anthill.cli.Main = Dictionary.instance[anthill.cli.Main]()
+end

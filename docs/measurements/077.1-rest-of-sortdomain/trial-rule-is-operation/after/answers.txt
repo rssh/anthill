@@ -1,0 +1,14 @@
+today  q3-no-provision-operation-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3g.H` has a dictionary and no parameter: `q3g.G` provides it, so `q3g.H`'s operations may run at `q3g.G`'s, and that does not make a value of `q3g.
+trial  q3-no-provision-operation-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3g.H` has a dictionary and no parameter: `q3g.G` provides it, so `q3g.H`'s operations may run at `q3g.G`'s, and that does not make a value of `q3g.
+today  q3-no-provision-rule-in-the-sort-body: loads
+trial  q3-no-provision-rule-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3f.H` has a dictionary and no parameter: `q3f.G` provides it, so `q3f.H`'s operations may run at `q3f.G`'s, and that does not make a value of `q3f.
+today  q3-operation-in-a-block: loads
+trial  q3-operation-in-a-block: loads
+today  q3-operation-in-the-sort-body: loads
+trial  q3-operation-in-the-sort-body: loads
+today  q3-rule-in-a-block: loads
+trial  q3-rule-in-a-block: loads
+today  q3-rule-in-the-sort-body: loads
+trial  q3-rule-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3c.H` has a dictionary and no parameter: `q3c.G` provides it, so `q3c.H`'s operations may run at `q3c.G`'s, and that does not make a value of `q3c.
+today  q3-typed-rule-in-the-sort-body: loads
+trial  q3-typed-rule-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3e.H` has a dictionary and no parameter: `q3e.G` provides it, so `q3e.H`'s operations may run at `q3e.G`'s, and that does not make a value of `q3e.

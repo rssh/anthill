@@ -1805,12 +1805,67 @@ namespace test.lib074.Mark
 end
 "#;
 
+/// A RULE IS AN OPERATION (2026-12-27): a rule that a later load writes in a secondary entry of
+/// the operation-free `Mark` gives it a dictionary as the conversion above does, and stores no
+/// fact of the sort, so the refusal reads it off the clause.
+const MARK_GAINS_A_RULE: &str = r#"
+namespace test.lib074.Mark
+  rule extra(1) :- true
+end
+"#;
+
+/// A TYPED VARIABLE OF A RULE HEAD COUNTS AS A PARAMETER OF AN OPERATION (WI-20261228-0SEQ1,
+/// 2026-12-28): a rule that a later load writes in a secondary entry of a sealed sort, with a
+/// variable typed at the sort itself, receives on the sort and gives it values of its own.
+const TICKER_GAINS_A_RULE_THAT_RECEIVES_ON_IT: &str = r#"
+namespace test.lib074.Ticker
+  rule ticked(?t: Ticker) :- false
+end
+"#;
+
+const MARK_GAINS_A_RULE_THAT_RECEIVES_ON_IT: &str = r#"
+namespace test.lib074.Mark
+  rule held(?m: Mark) :- false
+end
+"#;
+
+/// A PROVISION OF A SPEC THAT DECLARES A RULE, AT THE SORT ITSELF, GIVES THE SORT ITS VALUES
+/// (WI-20261228-0SEQ1, 2026-12-28), as a provision of `Named`, a spec of operations, does
+/// ([`TICKER_PROVIDES_AT_ITSELF`]). The spec is the later load's own, and the sort's own rule
+/// of the name answers it: a `where` block is admitted in a sort's body alone.
+const TICKER_PROVIDES_A_SPEC_OF_RULES_AT_ITSELF: &str = r#"
+namespace test.lib074r
+  sort Picked
+    sort T = ?
+    rule picked(?x)
+  end
+end
+
+namespace test.lib074.Ticker
+  import test.lib074r.{Picked}
+  provides Picked[T = Ticker]
+  rule picked(1) :- true
+end
+"#;
+
 /// WI-20261113-2KSAA (proposal 074 §2) — a later load's secondary entry that moves a sealed
 /// sort from one class to another is refused, in both directions; one call over both reads
 /// the one class, and loads. A provision at the sort itself makes a sort with a dictionary one
 /// with values of its own — `Ticker`, and `Coll`, whose dictionary is over `E`; a conversion
-/// gives the operation-free `Mark` a dictionary. FAILS with the refusal backed out
-/// (`sorts_a_later_load_moves`), where each second load is clean.
+/// gives the operation-free `Mark` a dictionary, and so does a rule ([`MARK_GAINS_A_RULE`]).
+/// FAILS with the refusal backed out (`sorts_a_later_load_moves`), where each second load is
+/// clean. The rule's row alone FAILS with the clauses stored since the seal not read there: its
+/// second load is refused for `Mark`'s domain, and not for its class.
+///
+/// THE LAST THREE ROWS (WI-20261228-0SEQ1) are the two other ways a rule moves a class. A rule
+/// with a variable typed at the sealed sort itself gives it values of its own, `Ticker` from a
+/// dictionary and `Mark` from no operation and no rule; the two rows FAIL with the types written
+/// at a rule head not read for the class (`typing::a_rule_receives_on_the_sort`): `Ticker`'s
+/// second load is clean, and `Mark`'s is refused as moved to a sort with a dictionary. A
+/// provision of a spec of rules at the sort itself gives `Ticker` values of its own; the row
+/// FAILS with such a provision not counted (`typing::row_provides_at_itself` reading
+/// `operation`s alone), where the second load is clean. MEASURED 2026-12-28, each back-out made
+/// in the source and taken out again.
 #[test]
 fn a_provision_that_moves_a_sealed_sort_to_another_class_is_refused() {
     for (program, sort, from, to) in [
@@ -1829,8 +1884,32 @@ fn a_provision_that_moves_a_sealed_sort_to_another_class_is_refused() {
         (
             MARK_GAINS_A_CONVERSION,
             "Mark",
-            "an abstract sort with no operation, whose values are its providers'",
+            "an abstract sort with no operation and no rule, whose values are its providers'",
             "an abstract sort with a dictionary",
+        ),
+        (
+            MARK_GAINS_A_RULE,
+            "Mark",
+            "an abstract sort with no operation and no rule, whose values are its providers'",
+            "an abstract sort with a dictionary",
+        ),
+        (
+            TICKER_GAINS_A_RULE_THAT_RECEIVES_ON_IT,
+            "Ticker",
+            "an abstract sort with a dictionary",
+            "an abstract sort with values of its own",
+        ),
+        (
+            MARK_GAINS_A_RULE_THAT_RECEIVES_ON_IT,
+            "Mark",
+            "an abstract sort with no operation and no rule, whose values are its providers'",
+            "an abstract sort with values of its own",
+        ),
+        (
+            TICKER_PROVIDES_A_SPEC_OF_RULES_AT_ITSELF,
+            "Ticker",
+            "an abstract sort with a dictionary",
+            "an abstract sort with values of its own",
         ),
     ] {
         loaded(one_call(LIB_TICKER, program), "one call");

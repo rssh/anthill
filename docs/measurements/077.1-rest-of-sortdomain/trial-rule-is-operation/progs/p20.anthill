@@ -1,0 +1,12 @@
+namespace p20
+  import anthill.prelude.{Int64}
+  import anthill.logic.Classical.{Classical}
+  sort Logic
+    requires Classical
+  end
+  sort Tag
+    requires Logic
+    entity tag(n: Int64)
+  end
+  operation mk() -> Tag = tag(n: 1)
+end

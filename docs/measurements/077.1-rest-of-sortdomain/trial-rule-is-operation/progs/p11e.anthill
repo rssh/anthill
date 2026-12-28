@@ -1,0 +1,13 @@
+namespace p11e
+  import anthill.prelude.{Int64}
+  sort Rules
+    rule good(1) :- true
+    rule good(2) :- true
+  end
+  sort Tag
+    requires Rules
+    entity tag(n: Int64)
+  end
+  operation mk() -> Tag = tag(n: 1)
+  rule viaGood(?x) :- Rules.good(?x)
+end

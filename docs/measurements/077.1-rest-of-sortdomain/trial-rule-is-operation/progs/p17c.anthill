@@ -1,0 +1,18 @@
+namespace p17c
+  import anthill.prelude.{Int64}
+  sort Colour
+    entity red
+    entity green
+  end
+  rule keep[A](?x: A) :- Pick[T = A], Pick[A].pick(?x)
+  sort Pick[T]
+    rule pick(?x)
+  end
+  namespace Colour
+    provides Pick[Colour] where
+      rule pick(green) :- true
+    end
+  end
+  rule viaKeep(?x) :- keep(?x), ?x = green
+  rule viaKeepC(?x: Colour) :- keep(?x)
+end

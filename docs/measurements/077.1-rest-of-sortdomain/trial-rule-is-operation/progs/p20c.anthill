@@ -1,0 +1,14 @@
+namespace p20c
+  import anthill.prelude.{Int64}
+  sort Rules
+    rule good(?x)
+  end
+  sort Logic
+    requires Rules
+  end
+  sort Tag
+    requires Logic
+    entity tag(n: Int64)
+  end
+  operation mk() -> Tag = tag(n: 1)
+end

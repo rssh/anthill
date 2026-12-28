@@ -1,0 +1,19 @@
+namespace p18
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  sort Pick[T]
+    rule pick(?x)
+  end
+  sort Handle
+    provides Pick[Handle] where
+      rule pick(?x) :- false
+    end
+  end
+  sort File
+    entity file(n: Int64)
+    provides Handle
+  end
+  operation f(h: Handle) -> Int64 = 1
+  operation g() -> Int64 = f(file(n: 1))
+  rule typed(?h: Handle) :- ?h = file(n: 1)
+end

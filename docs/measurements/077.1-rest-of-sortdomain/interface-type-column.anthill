@@ -1,0 +1,9 @@
+namespace b10
+  import anthill.prelude.{Bool, List, Stream}
+
+  rule anyStream(?s: Stream[Bool]) :- true
+  rule anyList(?l: List[Bool]) :- true
+
+  rule viaList(?l: List[Bool]) :- anyStream(?l)
+  rule viaListOnly(?l: List[Bool]) :- anyList(?l)
+end

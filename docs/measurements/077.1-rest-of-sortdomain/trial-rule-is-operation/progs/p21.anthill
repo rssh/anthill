@@ -1,0 +1,6 @@
+namespace p21
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  rule anyF(?f: (Int64) -> Int64) :- true
+  rule viaFill(?f) :- SortDomain[(Int64) -> Int64].fill(?f)
+end

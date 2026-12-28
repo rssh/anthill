@@ -1,0 +1,40 @@
+namespace test.bvg8m.lawsop
+  import anthill.prelude.{Int64}
+  import anthill.prelude.PartialOrd.{gte, gt}
+  import anthill.prelude.PartialEq.{eq}
+
+  sort Measured
+    sort T = ?
+
+    operation {
+      weight(a: T) -> Int64 = 0
+      heavier(a: T, b: T) -> Bool = gt(weight(a), weight(b))
+    }
+
+    rule weight_nonneg: gte(weight(?a), 0) <=> true
+    rule heavier(?a, ?a) <=> false
+    rule weight_bound: gte(?w, 0)
+      :- eq(?w, weight(?a))
+    rule weight_then: eq(?w, weight(?a)) -: gte(?w, 0)
+    rule two_heads: gte(weight(?a), 0), gte(weight(?a), -1) :- ?a === ?a
+    fact gte(weight(?a), -5) <=> true
+    constraint weight_sane: gte(weight(?a), 0) :- ?a === ?a
+    operation declaredOp(a: T) -> Int64
+  end
+
+  sort Scope
+    sort T = ?
+    sort U = ?
+    requires Measured[T = T]
+    requires anthill.prelude.Eq[T = U]
+  end
+
+  sort Bare
+    sort T = ?
+  end
+
+  sort Sampled
+    entity Sample(n: Int64)
+    fact Sample(n: 1)
+  end
+end

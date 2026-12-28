@@ -1,0 +1,14 @@
+namespace p20b
+  import anthill.prelude.{Int64, String}
+  sort Sp
+    operation name() -> String
+  end
+  sort Logic
+    requires Sp
+  end
+  sort Tag
+    requires Logic
+    entity tag(n: Int64)
+  end
+  operation mk() -> Tag = tag(n: 1)
+end

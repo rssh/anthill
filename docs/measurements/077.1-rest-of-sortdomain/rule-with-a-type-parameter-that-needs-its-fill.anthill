@@ -1,0 +1,16 @@
+namespace g1
+  import anthill.prelude.{List}
+
+  sort Letter
+    entity a
+    entity b
+    entity c
+  end
+
+  rule noRepeat[E](?w: List[E]) :- ?w <=> [?x, ?y, ?z], ?x !== ?y, ?y !== ?z
+  rule letterWords(?w: List[Letter]) :- noRepeat(?w)
+
+  rule anyOf[E](?x: E) :- true
+  rule firstOf[E](?x: E) :- anyOf(?x), !
+  rule firstLetter(?l: Letter) :- firstOf(?l)
+end

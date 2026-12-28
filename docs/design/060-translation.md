@@ -5,6 +5,22 @@
 ([`060-draft.md`](060-draft.md)) yet. Nothing in it is built: `narrow` with three columns and
 `fillEach` do not exist, and today's build translates in another way (§7).
 
+**Changed since (proposal 077.1, 2026-12-27). The text below is not rewritten.**
+
+- A `fill` goal reads `SortDomainFill`: `SortDomainFill[E].fill(?x)`, where this chapter writes
+  `SortDomain[E].fill(?x)`.
+- For each type parameter `E` of a rule, the compiler adds the requirement `SortDomainFill[E]`,
+  and each goal that calls the rule passes the `SortDomainFill` of the type that it gives for `E`.
+- A rule that tests a value at its type parameter writes the requirement `SortDomain[E]`. The rule
+  `take` of §6 is then written `rule take[E](?l: List[E]) :- SortDomain[E], srcAny(?l)`.
+- `narrow[A]` has the requirement `SortDomain[A]`. A `narrow` goal at a type that provides no
+  `SortDomain` is refused at load.
+- An entry of `?open` holds the `SortDomain` of its part, as §6 says. `fillEach` reads the `fill`
+  from it, through `requires SortDomainFill`.
+
+Proposal 060 has these corrections. Proposal 077.1 §4 shows the translation of a rule with a type
+parameter, written and translated by hand.
+
 **Words.** Clause, goal, body, rule head, column, caller, query, answer, type parameter,
 `SortDomain`: [`docs/terms.md`](../terms.md). A *typed variable* is a variable that the typing of
 the clause gives a type (kernel-language §5.3). This chapter has three kinds:

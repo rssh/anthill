@@ -1,0 +1,23 @@
+namespace p7
+  import anthill.prelude.{Int64, Error, List, Bool}
+  import anthill.reflect.{SortDomain}
+  import anthill.realization.runtime.Dictionary
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation direct() -> Int64 effects {Error} = countAt[X = Colour]()
+    operation handed(d: SortDomain[T = Colour]) -> Int64 effects {Error} = countAt[X = Colour]()
+    operation viaHanded() -> Int64 effects {Error} = handed(Dictionary.instance[SortDomain[T = Colour]]())
+    operation open(d: SortDomain) -> Int64 effects {Error} = countAt[X = d.T]()
+    operation viaOpenColour() -> Int64 effects {Error} = open(Dictionary.instance[SortDomain[T = Colour]]())
+    operation viaOpenBool() -> Int64 effects {Error} = open(Dictionary.instance[SortDomain[T = Bool]]())
+  end
+end

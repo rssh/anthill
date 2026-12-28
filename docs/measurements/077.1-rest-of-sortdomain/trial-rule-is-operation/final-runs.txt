@@ -1,0 +1,29 @@
+== focused, shared: test result: FAILED(B. 378 passed; 3 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 12.34s
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value
+== focused, fresh: test result: FAILED(B. 378 passed; 3 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 56.00s
+load:    ONE SHOT in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=1 ANTHILL_TEST_TWO_STEP_LOAD=0)
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value
+== focused, two-step: test result: FAILED(B. 378 passed; 3 failed; 0 ignored; 0 measured; 10793 filtered out; finished in 58.05s
+load:    TWO-STEP in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=1)
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value
+== full run: exit=101; 36 result lines; 13958 passed; 3 failed; 26 ignored
+test wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is
+test wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary
+test wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_a_sortdomain_value
+== families: exit=0; [  60s] test families::run has been running for over 60 seconds [ 100s] test families::run ... ok [ 100s] test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11173 filtered out; finished in 
+ M anthill-core/src/kb/fill_derive.rs
+ M anthill-core/src/kb/load.rs
+ M anthill-core/src/kb/typing/provision.rs
+ M anthill-core/src/kb/typing/rules.rs
+ M anthill-core/src/kb/typing/sealed.rs
+ M anthill-core/src/kb/typing/synth.rs
+ M anthill-core/tests/include/wi_9bkz4_sealed_bodies_test.rs
+ M anthill-core/tests/wi_tests.rs
+?? anthill-core/tests/include/rule_is_operation_class_test.rs

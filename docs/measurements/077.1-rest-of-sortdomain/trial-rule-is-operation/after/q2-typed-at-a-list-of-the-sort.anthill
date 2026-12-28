@@ -1,0 +1,12 @@
+namespace q2c
+  import anthill.prelude.{Int64, List}
+  sort Shape
+    rule all(?l: List[Shape]) :- false
+  end
+  sort Circle
+    entity circle(r: Int64)
+    provides Shape
+  end
+  operation f(x: Shape) -> Int64 = 1
+  operation g() -> Int64 = f(circle(r: 1))
+end

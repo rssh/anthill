@@ -1,0 +1,5 @@
+namespace b2
+  sort Handle = ?
+
+  rule anyHandle(?h: Handle) :- true
+end

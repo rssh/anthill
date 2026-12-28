@@ -1,0 +1,13 @@
+namespace p14b
+  import anthill.prelude.{Int64}
+  sort Pickable
+    rule pick(?x)
+  end
+  sort A
+    entity a1
+    provides Pickable
+  end
+  operation f(p: Pickable) -> Int64 = 1
+  operation old() -> Int64 = f(a1)
+  rule viaPick(?x) :- Pickable.pick(?x)
+end

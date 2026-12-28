@@ -1,0 +1,13 @@
+namespace p9.lib
+  import anthill.prelude.{Int64}
+  rule r(1) :- true
+  operation one() -> Int64 = 1
+end
+
+namespace p9.use
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  operation d() -> p9.lib = Dictionary.instance[p9.lib]()
+  operation f(x: p9.lib) -> Int64 = 1
+  operation g() -> Int64 = f(d())
+end

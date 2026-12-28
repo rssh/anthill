@@ -1,0 +1,11 @@
+namespace p11f
+  import anthill.prelude.{Int64}
+  sort Ops
+    operation one() -> Int64 = 1
+  end
+  sort Tag
+    requires Ops
+    entity tag(n: Int64)
+  end
+  operation mk() -> Tag = tag(n: 1)
+end

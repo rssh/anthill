@@ -1,0 +1,9 @@
+namespace s1
+  import anthill.prelude.{Set, Int64, Bool}
+
+  operation emptyInts() -> Set[Int64] = Set.empty[T = Int64]()
+  operation hasThree() -> Bool = Set.contains(Set.insert(emptyInts(), 3), 3)
+
+  rule emptyIs(?s) :- ?s <=> emptyInts()
+  rule threeIsIn(?b) :- ?b <=> hasThree()
+end

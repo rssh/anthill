@@ -980,13 +980,17 @@ pub(crate) fn domain_made_at_the_call(kb: &KnowledgeBase, sort: Symbol, spec: Sy
 /// `None` where none is made.
 ///
 /// The readers that ask at which binding a sort provides a spec ([`provider_spec_view_bindings`])
-/// and whether it provides it ([`sort_provides`]) read it where no row stands. So a value of a sort
-/// with a domain is a `SortDomain` value, as it was: `SortDomain` has no dictionary, and a value
-/// typed at it is a value of one of its providers. MEASURED without it: `f(red)` for `f(x:
-/// SortDomain)`, at `SortDomain[T = Colour]`, at `SortDomain[T = Wrap[T = Colour]]` for
-/// `wrap(v: red)`, an entity field, a list element, a rule head `?x: SortDomain` and an argument
-/// of `Fillable` (a spec since removed) were each refused, "expected SortDomain, got Colour", where each loaded with the rows
-/// stored.
+/// and whether it provides it ([`sort_provides`]) read it where no row stands. Until the class of
+/// a sort counted its rules (2026-12-27, [`sort_class`]) that made a value of a sort with a domain
+/// a `SortDomain` value: `SortDomain` had no dictionary, and a value typed at it was a value of
+/// one of its providers. MEASURED then, without this reader: `f(red)` for `f(x: SortDomain)`, at
+/// `SortDomain[T = Colour]`, at `SortDomain[T = Wrap[T = Colour]]` for `wrap(v: red)`, an entity
+/// field, a list element, a rule head `?x: SortDomain` and an argument of `Fillable` (a spec
+/// since removed) were each refused, "expected SortDomain, got Colour", where each loaded with
+/// the rows stored. `SortDomain` has a dictionary now, its members being rules, and each of
+/// those is refused with this reader too, as a provider's value is at any spec over its
+/// parameter; what the reader gives is the provider a position typed `SortDomain[T = Colour]`
+/// takes, `Dictionary.instance[SortDomain[T = Colour]]()`, which is `Colour`'s.
 pub(crate) fn made_domain_view(
     kb: &KnowledgeBase,
     sort: Symbol,

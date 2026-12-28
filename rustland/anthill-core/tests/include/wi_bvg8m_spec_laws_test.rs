@@ -40,6 +40,13 @@ use crate::common::{load_kb_with, load_stdlib_kb, named_field_term, proof_record
 /// has one — are in `Sampled`, a data sort of their own: a sort with constructors is
 /// closed, and a `requires` naming one is refused at load (proposal 074 stage 5,
 /// WI-20261113-DY84V). Until the stage they were `Measured`'s, which `Scope` required.
+///
+/// The rule declared with no body, `declared(?p)`, is in `Declaring`, a spec of its own, since
+/// 2026-12-28 (WI-20261228-0SEQ1: a rule with no body counts as an operation with no body). It
+/// was `Measured`'s. A spec that declares one is to be provided, so a call of one of its
+/// operations owes its provider, and three of `Measured`'s laws call `weight` at a variable that
+/// nothing gives a type: with the declaration there the program is refused at load, as it is
+/// with `operation declaredOp(a: T) -> Int64` in its place (MEASURED, both).
 const SRC: &str = r#"
 namespace test.bvg8m.laws
   import anthill.prelude.{Int64}
@@ -62,7 +69,11 @@ namespace test.bvg8m.laws
     rule two_heads: gte(weight(?a), 0), gte(weight(?a), -1) :- ?a === ?a
     fact gte(weight(?a), -5) <=> true
     constraint weight_sane: gte(weight(?a), 0) :- ?a === ?a
+  end
+
+  sort Declaring
     rule declared(?p)
+    rule kept_holds: kept(1) :- true
   end
 
   sort Scope
@@ -134,11 +145,11 @@ fn count_and_labels(kb: &KnowledgeBase, spec_qn: &str) -> (usize, Vec<String>) {
 /// Eight clauses of `Measured` are laws: the labelled equation; the equation with no
 /// label; the rule written `head :- body` and the rule written `body -: head` — one
 /// stored form, the two; the rule of two heads, which is two clauses under one label;
-/// the equation written `fact`; and the constraint. Two things in the same sort are
-/// not: the default body of `heavier` (stored there as the equation
-/// `heavier(a, b) = gt(…)`) and the declaration `declared(?p)`; nor are the two of
-/// `Sampled`, the fact `Sample(n: 1)` and the `domain` rule the loader derives for a sort
-/// that has an entity.
+/// the equation written `fact`; and the constraint. The default body of `heavier`, in the
+/// same sort, is not (stored there as the equation `heavier(a, b) = gt(…)`); nor is the
+/// declaration `declared(?p)` of `Declaring`, whose one law is the rule beside it; nor are
+/// the two of `Sampled`, the fact `Sample(n: 1)` and the `domain` rule the loader derives
+/// for a sort that has an entity.
 #[test]
 fn a_law_is_a_rule_or_a_constraint_written_in_the_spec() {
     let kb = load_kb_with(SRC);
@@ -171,6 +182,8 @@ fn a_law_is_a_rule_or_a_constraint_written_in_the_spec() {
     // none, `- constraint clause`).
     assert_eq!(of_measured, ["gte-# fact equation", "weight_sane constraint clause"]);
 
+    // A rule that declares its predicate and asserts nothing is no law: the rule beside it is.
+    assert_eq!(laws(&kb, "test.bvg8m.laws.Declaring"), ["kept_holds rule clause"]);
     // A sort that requires a spec has none of the spec's laws for its own.
     assert_eq!(laws(&kb, "test.bvg8m.laws.Scope"), Vec::<String>::new());
     // A fact of a constructor and the derived `domain` rule are no laws.

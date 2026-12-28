@@ -1,0 +1,10 @@
+namespace p17b
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  rule viaSort(?x: SortDomain) :- true
+  rule callIt(?r) :- viaSort(red), ?r = 1
+end

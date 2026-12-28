@@ -1,0 +1,5 @@
+namespace s2
+  import anthill.prelude.{Set, Eq}
+
+  operation emptyOf[E]() -> Set[E] requires Eq[E] = Set.empty[T = E]()
+end

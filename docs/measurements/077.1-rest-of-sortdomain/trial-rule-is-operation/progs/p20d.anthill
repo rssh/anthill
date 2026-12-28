@@ -1,0 +1,9 @@
+namespace p20d
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  import anthill.logic.Classical.{Classical}
+  sort Logic
+    requires Classical
+  end
+  operation d() -> Logic = Dictionary.instance[Logic]()
+end

@@ -1,0 +1,17 @@
+namespace p5
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag[T]
+    entity bag(l: List[T])
+  end
+
+  sort AnyBag
+    entity boolBag(b: Bag[Bool])
+    entity intBag(b: Bag[Int64])
+  end
+
+  rule bags(?bs: List[AnyBag]) :- true
+  rule twoKinds() :- bags([boolBag(bag([true])), intBag(bag([3]))])
+
+  rule anyOne(?a: AnyBag) :- true
+end

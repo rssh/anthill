@@ -1,0 +1,9 @@
+namespace test.odps.ret
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+  end
+  sort D
+    operation g() -> SortDomain = red
+  end
+end
