@@ -277,7 +277,7 @@ pub(super) fn build_type(
                     }
                 }
             }
-            let (pos_hints, named_hints) = apply_arg_hints(
+            let (mut pos_hints, mut named_hints) = apply_arg_hints(
                 kb,
                 fn_sym,
                 Some(&op_params),
@@ -289,6 +289,13 @@ pub(super) fn build_type(
                     call: &openings,
                 }),
                 site.as_ref(),
+            );
+            put_option_payload_hints(
+                kb,
+                &occ,
+                expected.as_ref(),
+                &mut pos_hints,
+                &mut named_hints,
             );
             let staged_pairs: Vec<(usize, Result<TypeResult, TypeError>)> =
                 staged.iter().copied().zip(staged_results).collect();

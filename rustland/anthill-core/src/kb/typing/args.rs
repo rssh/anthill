@@ -209,7 +209,19 @@ pub(super) fn validate_arg_against_param(
         // read it as wrapped, and `match k` failed at run time (`orElse(41, 0)` over `d: k.T`;
         // `f(3, b)` over a value-in-type payload — MEASURED: review 9); read raw instead, `k.T`
         // asked the bare value for a member and correct calls were refused.
-        if is_option_type(kb, &declared_g) && decidedly_not_an_option(kb, &actual_g) {
+        //
+        // So is a call whose type is open and can be no option ([`payload_of_no_option`]):
+        // `?a - ?b` at a bare `v: Option`, which says nothing of what it holds
+        // ([`inferred_payload_slot`]).
+        let can_be_no_option = |kb: &mut KnowledgeBase| {
+            is_open_type(kb, &actual_g)
+                && actual_node.is_some_and(|node| {
+                    payload_of_no_option(kb, subst, &declared_g, node).is_some()
+                })
+        };
+        if is_option_type(kb, &declared_g)
+            && (decidedly_not_an_option(kb, &actual_g) || can_be_no_option(kb))
+        {
             return some_coercion(kb, subst, actual_g, declared_g, span, context, actual_node);
         }
         return ArgValidation::Ok;
@@ -280,6 +292,13 @@ fn some_coercion(
     actual_node: Option<&Rc<NodeOccurrence>>,
 ) -> ArgValidation {
     match extract_type_param(kb, &declared_g, "T") {
+        // An option given for an `Option[T = Term]` is the slot's value: what it holds converts
+        // to a `Term`, as any value does at one. Read as the payload, which a `Term` admits too,
+        // `some("s")` went in as `some(some("s"))` (MEASURED, WI-20261227-0H77H: `qt(q:
+        // some("s"))` in an operation body, over `q: Option[T = Term]`).
+        Some(inner) if is_reflect_term_type(kb, &inner) && is_option_type(kb, &actual_g) => {
+            ArgValidation::Ok
+        }
         Some(inner) => {
             match validate_arg_against_param(
                 kb,
@@ -341,11 +360,348 @@ pub(super) fn some_coerced_slot(
     extract_type_param(kb, slot, "T")
 }
 
+/// The slot the argument `value`, of type `arg`, meets for the inference a call and a construction
+/// make before they check: [`some_coerced_slot`]'s, and the payload's too where the argument's type
+/// is open and the call can give no option ([`payload_of_no_option`]). Met as a bare `Option`,
+/// `?a - ?b` was given the type `Option` and taken for the slot's own value, and a goal's `raw(v: ?a
+/// - ?b)` met no fact, with no message (MEASURED, WI-20261227-0H77H).
+pub(super) fn inferred_payload_slot(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    slot: &Value,
+    arg: &Value,
+    value: &Rc<NodeOccurrence>,
+) -> Option<Value> {
+    if let Some(payload) = some_coerced_slot(kb, subst, slot, arg) {
+        return Some(payload);
+    }
+    if !is_option_type(kb, slot) {
+        return None;
+    }
+    let arg = walk_type_deep_value(kb, subst, arg);
+    is_open_type(kb, &arg)
+        .then(|| payload_of_no_option(kb, subst, slot, value))
+        .flatten()
+}
+
+/// The slot a computed value of type `ty` meets in a clause where it is the PAYLOAD of `slot`, an
+/// `Option[T]` ([`some_coercion`]): one decidedly no option ([`some_coerced_slot`]), or an option
+/// where the slot holds options of options and it is no value of the slot itself (`opt(1)`, an
+/// `Option[T = String]`, at an `Option[T = Option[T = String]]`). `None` where the value is the
+/// slot's own, or its type is still open and may be.
+pub(super) fn some_payload_slot(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    slot: &Value,
+    ty: &Value,
+) -> Option<Value> {
+    // At what the clause has said of the slot: beside `k: opt(1)`, the `v` of `boxk(k: E, v:
+    // Option[T = E])` holds options of options.
+    let slot = &walk_type_deep_value(kb, subst, slot);
+    if let Some(payload) = some_coerced_slot(kb, subst, slot, ty) {
+        return Some(payload);
+    }
+    let ty = walk_type_deep_value(kb, subst, ty);
+    // A bare `Option` says nothing of what it holds: a value that is no option is its payload, at
+    // the value's own type ([`some_coercion`]), and any option is its own.
+    if is_bare_option(kb, slot) {
+        return decidedly_not_an_option(kb, &ty).then_some(ty);
+    }
+    // A value of the very type the slot holds is its payload, whatever that type turns out to be:
+    // no type is an option of itself. `idE(?x)`, over `idE(x: E) -> E`, is one at an `Option[T = E]`.
+    let holds = extract_type_param(kb, slot, "T").filter(|_| is_option_type(kb, slot));
+    if let Some(holds) = holds.filter(|holds| views_structurally_equal(kb, holds, &ty)) {
+        return Some(holds);
+    }
+    let payload = option_of_options(kb, slot).filter(|_| is_an_option(kb, &ty))?;
+    // By conformance, as an operation body's argument is met: an `Option[T = red]` is a value of
+    // an `Option[T = Colour]`. What an option holds may be open, as beside `some(none())`.
+    let conforms = |kb: &mut KnowledgeBase, to: &Value| {
+        let to = walk_type_deep_value(kb, subst, to);
+        types_compatible(kb, &mut subst.clone(), &ty, &to)
+            || unify_types(kb, &mut subst.clone(), &to, &ty)
+    };
+    (!conforms(kb, slot) && conforms(kb, &payload)).then_some(payload)
+}
+
+/// Is `slot` an `Option` that says nothing of what it holds (`v: Option`)?
+pub(super) fn is_bare_option(kb: &KnowledgeBase, slot: &Value) -> bool {
+    is_option_type(kb, slot) && extract_type_param(kb, slot, "T").is_none()
+}
+
+/// Is `ty` a sort applied over an option, at any depth (`Bx[E = Option[T = String]]`, a list of
+/// these, a tuple with one)?
+pub(super) fn is_applied_over_an_option(kb: &KnowledgeBase, ty: &Value) -> bool {
+    let components = named_tuple_fields(kb, ty);
+    components
+        .iter()
+        .any(|(_, component)| is_applied_over_an_option(kb, component))
+        || nominal_head_parts(kb, ty).is_some_and(|(_, bindings)| {
+            bindings
+                .iter()
+                .any(|(_, held)| is_option_type(kb, held) || is_applied_over_an_option(kb, held))
+        })
+}
+
+/// Is `slot` an `Option` declared to hold options?
+pub(super) fn holds_options_of_options(kb: &KnowledgeBase, slot: &Value) -> bool {
+    option_of_options(kb, slot).is_some()
+}
+
+/// The payload of `slot`, where it holds options of options.
+fn option_of_options(kb: &KnowledgeBase, slot: &Value) -> Option<Value> {
+    is_option_type(kb, slot)
+        .then(|| extract_type_param(kb, slot, "T"))
+        .flatten()
+        .filter(|payload| is_option_type(kb, payload))
+}
+
+/// What a value written at the `Option` slot `slot` is asked for its type by, to say whether it is
+/// the slot's payload: the value itself, or, where it is written `some(…)` and the slot may hold
+/// options of options, what that holds — `some(txt(1))` at an `Option[T = Option[T = String]]` is
+/// the payload, and `some(opt(1))` the slot's own. `None` where the writing says it is the slot's
+/// own: `none`, and a `some(…)` where the slot holds no option.
+pub(crate) fn asked_at_option(
+    kb: &KnowledgeBase,
+    slot: &Value,
+    value: &Value,
+) -> Option<AskedAtOption> {
+    let mut value = value.clone();
+    // What the `some(…)` read so far stand at; `None` once it is a type nothing has fixed.
+    let mut at = Some(slot.clone());
+    let mut in_some = false;
+    while crate::kb::load::is_written_option(kb, &value) {
+        let holds = at.and_then(|at| extract_type_param(kb, &at, "T"));
+        at = match holds {
+            Some(holds) if is_option_type(kb, &holds) => Some(holds),
+            Some(holds) if !may_become_an_option(kb, &holds) => return None,
+            _ => None,
+        };
+        value = held_in_some(kb, &value)?;
+        in_some = true;
+    }
+    Some(AskedAtOption {
+        value,
+        in_some,
+        holds_unknown: at.is_none(),
+    })
+}
+
+/// [`asked_at_option`]'s answer.
+pub(crate) struct AskedAtOption {
+    /// The value, out of each `some(…)` it is written in.
+    pub(crate) value: Value,
+    /// Is it written in one?
+    pub(crate) in_some: bool,
+    /// Is what the slot holds a type nothing has fixed (`v: Option[T = E]`)? The loader puts no
+    /// `some` around data there.
+    pub(crate) holds_unknown: bool,
+}
+
+/// What `value` holds, written `some(…)`; `None` for `none`.
+pub(super) fn held_in_some<V: TermView>(kb: &KnowledgeBase, value: &V) -> Option<Value> {
+    let ViewHead::Functor { pos_arity, .. } = value.head(kb) else {
+        return None;
+    };
+    let positional = view_pos_children(kb, value, pos_arity).into_iter();
+    let named = view_named_children(kb, value).into_iter();
+    positional.chain(named.map(|(_, held)| held)).next()
+}
+
+/// May the `Option` type `slot` hold options, for all that is known of it here: is what it holds a
+/// type nothing has fixed?
+pub(crate) fn holds_a_type_unknown(kb: &KnowledgeBase, slot: &Value) -> bool {
+    extract_type_param(kb, slot, "T").is_none_or(|holds| may_become_an_option(kb, &holds))
+}
+
+/// Is `ty` a type nothing has fixed yet ([`is_open_type`]) that an instance may make an option: not
+/// an opaque sort's name (`Type`), which stands for itself?
+fn may_become_an_option(kb: &KnowledgeBase, ty: &Value) -> bool {
+    match type_head(kb, ty) {
+        TypeHead::SortRef(_) => is_type_param_view(kb, ty),
+        _ => is_open_type(kb, ty),
+    }
+}
+
+/// Can what the clause has yet to say of `ty`, the type of a value at the `Option` slot `slot`,
+/// make it the slot's payload ([`some_payload_slot`])? It is open itself — `same(txt(1))` over
+/// `same[A](a: A) -> A`, before `txt(1)` is read — or, where the slot holds options of options, an
+/// option of what is.
+pub(super) fn payload_is_undecided(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    slot: &Value,
+    ty: &Value,
+) -> bool {
+    let slot = &walk_type_deep_value(kb, subst, slot);
+    if !is_option_type(kb, slot) {
+        return false;
+    }
+    let ty = walk_type_deep_value(kb, subst, ty);
+    is_open_type(kb, &ty)
+        || option_of_options(kb, slot).is_some()
+            && is_option_type(kb, &ty)
+            && extract_type_param(kb, &ty, "T").is_none_or(|of| is_open_type(kb, &of))
+}
+
+/// Can what the clause has yet to say of the `Option` slot `slot` itself make an option of type
+/// `ty` its payload: is what the slot holds still open? `boxk(v: opt(1), k: opt(1))` over
+/// `boxk(k: E, v: Option[T = E])`, before `k` is read.
+pub(super) fn slot_may_hold_options(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    slot: &Value,
+    ty: &Value,
+) -> bool {
+    let slot = walk_type_deep_value(kb, subst, slot);
+    let ty = walk_type_deep_value(kb, subst, ty);
+    is_option_type(kb, &slot)
+        && is_an_option(kb, &ty)
+        && extract_type_param(kb, &slot, "T").is_some_and(|holds| is_open_type(kb, &holds))
+}
+
+/// The payload type of the `Option` slot `slot`, where the call `value`, whose own type is open,
+/// can give no `Option` whatever fixes that type: the type it gives must provide a spec that no
+/// provision answers at an `Option`. `?a + ?b` is one — nothing provides `Additive` at an
+/// `Option` — and so is `top(?a, ?b)` over `top[A](a: A, b: A) -> A requires Ord[A]`; and a call
+/// that gives the type of an argument which is one, `same(?a + ?b)`. Read as the slot's own
+/// value, the arithmetic was held to an `Additive` at the `Option` and refused in a goal, and in a
+/// head stored bare with no message (MEASURED).
+pub(super) fn payload_of_no_option(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    slot: &Value,
+    value: &Rc<NodeOccurrence>,
+) -> Option<Value> {
+    let slot = walk_type_deep_value(kb, subst, slot);
+    if !is_option_type(kb, &slot) {
+        return None;
+    }
+    // A bare `Option` holds a value of any type.
+    let holds = extract_type_param(kb, &slot, "T");
+    // Asked at an option of a type nothing has fixed (`Option[T = ?T]`, as a call opens a bare
+    // `o: Option`), a provision has no answer yet; what no `Option` provides, that one does not.
+    let option = match (&holds, nominal_head_parts(kb, &slot)) {
+        (Some(holds), Some((option, _))) if is_open_type(kb, holds) => {
+            Value::term(kb.make_sort_ref(option))
+        }
+        _ => slot,
+    };
+    if !gives_no_option(kb, &option, value) {
+        return None;
+    }
+    Some(holds.unwrap_or_else(|| {
+        let name = kb.intern("T");
+        Value::Var(Var::Global(kb.fresh_var(name)))
+    }))
+}
+
+/// [`payload_of_no_option`]'s question of `value`, at the `Option` type `option`.
+fn gives_no_option(kb: &mut KnowledgeBase, option: &Value, value: &Rc<NodeOccurrence>) -> bool {
+    let Some((op, pos, named)) = value.as_expr().and_then(expr_call_parts) else {
+        return false;
+    };
+    let signature = kb.op_record(op).and_then(|rec| rec.signature.as_ref());
+    let Some((gives, params)) = signature.map(|sig| (sig.return_type.clone(), sig.params.clone()))
+    else {
+        return false;
+    };
+    let parameter = |kb: &KnowledgeBase, ty: &Value| match type_head(kb, ty) {
+        TypeHead::FlexVar(var) => Some(var),
+        TypeHead::SortRef(name) | TypeHead::TypeVar(name) => type_param_global_var(kb, name),
+        _ => None,
+    };
+    let Some(result) = parameter(kb, &gives) else {
+        return false;
+    };
+    let mut at_option = Substitution::new();
+    at_option.bind_value(kb, result, option.clone());
+    // The spec whose member it is, at its parameters as the option fixes them; and each the
+    // operation requires.
+    let mut goals: Vec<SortGoal> = Vec::new();
+    if let Some(spec) = spec_op_parent_sort(kb, op).filter(|_| woven_call_dispatches(kb, op)) {
+        goals.push(sort_goal_from_subst(kb, &at_option, spec, None));
+    }
+    for entry in op_requires_entries(kb, op) {
+        let entry = normalize_op_requires_entry(kb, &entry);
+        let Some(mut goal) = goal_from_requires_entry(kb, &entry) else {
+            continue;
+        };
+        goal.bindings
+            .retain(|(_, ty)| parameter(kb, ty) == Some(result));
+        for (_, ty) in &mut goal.bindings {
+            *ty = option.clone();
+        }
+        goals.push(goal);
+    }
+    let unanswered = goals.into_iter().any(|goal| {
+        !goal.bindings.is_empty()
+            && spec_has_any_providers(kb, goal.spec_sort)
+            && matches!(
+                resolve_at_declaration(kb, &goal),
+                ResolutionResult::NoMatch { .. }
+            )
+    });
+    unanswered
+        || arguments_at_their_parameters(kb, &params, pos, named)
+            .into_iter()
+            .any(|(_, argument, (_, ty))| {
+                parameter(kb, ty) == Some(result) && gives_no_option(kb, option, argument)
+            })
+}
+
+/// Each argument of a call that fills a parameter, with its place, positional before named, and
+/// the parameter it fills.
+pub(super) fn arguments_at_their_parameters<'a>(
+    kb: &KnowledgeBase,
+    params: &'a [(Symbol, Value)],
+    pos_args: &'a [Rc<NodeOccurrence>],
+    named_args: &'a [(Symbol, Rc<NodeOccurrence>)],
+) -> Vec<(usize, &'a Rc<NodeOccurrence>, &'a (Symbol, Value))> {
+    let slots = positional_param_indices(kb, params, pos_args.len(), named_args);
+    let positional = pos_args
+        .iter()
+        .zip(slots)
+        .map(|(arg, slot)| (arg, slot.and_then(|slot| params.get(slot))));
+    let named = named_args
+        .iter()
+        .map(|(label, arg)| (arg, match_named_arg_param(kb, params, *label)));
+    positional
+        .chain(named)
+        .enumerate()
+        .filter_map(|(index, (arg, param))| Some((index, arg, param?)))
+        .collect()
+}
+
 /// Is `ty` decidedly NOT an option — neither an option (bare, applied, or one of its
 /// constructors' variant types; an alias of one reads as one through [`walk_view`]) nor a type
-/// still open (a variable, a declared type parameter, an unresolved projection) that an option
-/// may yet turn out to be?
+/// still open ([`is_open_type`]) that an option may yet turn out to be?
 fn decidedly_not_an_option(kb: &KnowledgeBase, ty: &Value) -> bool {
+    !is_open_type(kb, ty) && !is_an_option(kb, ty)
+}
+
+/// Is `ty` an option: `Option`, bare or applied, or one of its constructors' variant types
+/// (`Option.some[T = String]`)?
+fn is_an_option(kb: &KnowledgeBase, ty: &Value) -> bool {
+    nominal_head_parts(kb, ty)
+        .is_some_and(|(base, _)| is_option_sort(kb, kb.sort_of_constructor(base).unwrap_or(base)))
+}
+
+/// How many options deep is `ty`, read under `subst`: 2 for an `Option[T = Option[T = String]]`,
+/// 0 for a `String`.
+pub(super) fn option_depth(kb: &mut KnowledgeBase, subst: &Substitution, ty: &Value) -> usize {
+    let mut depth = 0;
+    let mut ty = Some(walk_type_deep_value(kb, subst, ty));
+    while let Some(option) = ty.filter(|ty| is_an_option(kb, ty)) {
+        depth += 1;
+        ty = extract_type_param(kb, &option, "T");
+    }
+    depth
+}
+
+/// Is `ty` a type nothing has fixed yet: a variable, a declared type parameter, an unresolved
+/// projection?
+fn is_open_type(kb: &KnowledgeBase, ty: &Value) -> bool {
     match type_head(kb, ty) {
         TypeHead::FlexVar(_)
         | TypeHead::TypeVar(_)
@@ -353,19 +709,17 @@ fn decidedly_not_an_option(kb: &KnowledgeBase, ty: &Value) -> bool {
         | TypeHead::ExprCarried
         | TypeHead::RigidProjection
         | TypeHead::Nothing
-        | TypeHead::Error => false,
+        | TypeHead::Error => true,
         // A head that is itself a parameter — a declared type parameter, an opaque `sort T =
         // ?` — is no nominal head ([`nominal_head_parts`]), and still open.
         TypeHead::Parameterized { .. } | TypeHead::SortRef(_) => {
-            nominal_head_parts(kb, ty).is_some_and(|(base, _)| {
-                !is_option_sort(kb, kb.sort_of_constructor(base).unwrap_or(base))
-            })
+            nominal_head_parts(kb, ty).is_none()
         }
         TypeHead::Skolem(_)
         | TypeHead::Arrow
         | TypeHead::PolyType
         | TypeHead::EffectsRows
-        | TypeHead::NamedTuple => true,
+        | TypeHead::NamedTuple => false,
     }
 }
 
@@ -840,6 +1194,24 @@ pub(super) fn synthesize_some_wrap(
     );
     node.set_inferred_type(declared.clone());
     node
+}
+
+/// `some(child)` as a clause writes it, for a payload the clause's typing found: the dispatch walk
+/// reads it as the application it is.
+pub(super) fn some_as_written(
+    kb: &mut KnowledgeBase,
+    child: &Rc<NodeOccurrence>,
+) -> Rc<NodeOccurrence> {
+    let functor = kb.resolve_symbol("anthill.prelude.Option.some");
+    let written = Expr::Apply {
+        recv_type: None,
+        functor,
+        pos_args: Vec::new(),
+        named_args: vec![(some_payload_label(kb), Rc::clone(child))],
+        type_args: Vec::new(),
+    };
+    let pass = crate::kb::simp_rewrite::simp_pass(kb);
+    NodeOccurrence::synthesized_expr(written, Rc::clone(child), pass, child.owner)
 }
 
 /// The field `some(…)` holds its payload at — the label [`synthesize_some_wrap`] writes, and the

@@ -948,11 +948,24 @@ pub(super) fn visit_type(
                 .iter()
                 .chain(named_args.iter().map(|(_, a)| a))
                 .any(|a| yields_spec_application(kb, a, None));
+            // A literal of a rule's own term or of a contract, where its slot may say that a value
+            // it holds is an option's payload ([`option_payload_hint`]). An operation body's is a
+            // constructor.
+            let has_payload_arg = pos_args
+                .iter()
+                .chain(named_args.iter().map(|(_, a)| a))
+                .any(|a| {
+                    matches!(
+                        a.as_expr(),
+                        Some(Expr::ListLit(_) | Expr::SetLit(_) | Expr::TupleLit { .. })
+                    ) && fills_an_option_field_with_a_computed_value(kb, a)
+                });
             let reads_params = has_hof_arg
                 || has_call_arg
                 || has_ctor_arg
                 || has_fn_value_arg
-                || has_spec_application_arg;
+                || has_spec_application_arg
+                || has_payload_arg;
             // WI-20261013-M32C2: WHAT THE CALLEE IS decides where its slots are read. A value
             // in scope — a parameter, a `let` — is a function value, whose slots are its
             // arrow's ([`function_value_param_slots`]); any other name is an operation, whose
@@ -1074,6 +1087,13 @@ pub(super) fn visit_type(
                         }
                     }
                 }
+                put_option_payload_hints(
+                    kb,
+                    &occ,
+                    expected.as_ref(),
+                    &mut pos_hints,
+                    &mut named_hints,
+                );
                 if kb.is_entity_constructor(functor) {
                     let instance = if typed_at.is_some() { &typed_at } else { &expected };
                     (pos_at, named_at) = function_value_field_hints(
@@ -1124,7 +1144,7 @@ pub(super) fn visit_type(
                     .as_ref()
                     .map(|ps| positional_param_indices(kb, ps, pos_args.len(), named_args))
                     .unwrap_or_default();
-                let staged_hints: Vec<Option<Value>> = staged
+                let mut staged_hints: Vec<Option<Value>> = staged
                     .iter()
                     .map(|&unified| {
                         let (arg, pt) = if unified < pos_args.len() {
@@ -1168,6 +1188,11 @@ pub(super) fn visit_type(
                         )
                     })
                     .collect();
+                for (index, slot) in option_payload_slots(kb, &occ, expected.as_ref()) {
+                    if let Some(k) = staged.iter().position(|unified| *unified == index) {
+                        put_payload_slot(kb, &mut staged_hints[k], slot);
+                    }
+                }
                 work.push(TypeWorkOp::Build(TypeBuildFrame::ApplyHints {
                     occ: occ_clone,
                     fn_sym: functor,
@@ -1456,6 +1481,13 @@ pub(super) fn visit_type(
                         })
                 })
                 .collect();
+            put_option_payload_hints(
+                kb,
+                &occ,
+                expected.as_ref(),
+                &mut pos_hints,
+                &mut named_hints,
+            );
             // THE FUNCTION VALUES FURTHER IN are typed at the instance this node is expected at,
             // or stands at in one ([`Env::typed_at`]), beside the hints above and into none of
             // them but a function value's own ([`function_value_typed_at`]).
@@ -1646,19 +1678,29 @@ pub(super) fn visit_type(
             let positional = positional.clone();
             let named = named.clone();
             let named_names: Vec<Symbol> = named.iter().map(|(s, _)| *s).collect();
+            // The components take no hint but this one, in a clause's or a contract's tuple.
+            let mut pos_hints: Vec<Option<Value>> = vec![None; positional.len()];
+            let mut named_hints: Vec<Option<Value>> = vec![None; named.len()];
+            put_option_payload_hints(
+                kb,
+                &occ,
+                expected.as_ref(),
+                &mut pos_hints,
+                &mut named_hints,
+            );
             // Drain order [pos…, named…]: push named reversed, then
-            // positional reversed. Tuple fields take no hint.
+            // positional reversed.
             work.push(TypeWorkOp::Build(TypeBuildFrame::TupleLit {
                 occ: Rc::clone(&occ),
                 env: Rc::clone(&env.types),
                 pos_count: positional.len(),
                 named_names,
             }));
-            for (_, e) in named.iter().rev() {
-                push_visit_no_hint(work, Rc::clone(e), env.clone(), fuel);
+            for ((_, e), hint) in named.iter().zip(named_hints).rev() {
+                push_visit(work, Rc::clone(e), env.clone(), hint, fuel);
             }
-            for e in positional.iter().rev() {
-                push_visit_no_hint(work, Rc::clone(e), env.clone(), fuel);
+            for (e, hint) in positional.iter().zip(pos_hints).rev() {
+                push_visit(work, Rc::clone(e), env.clone(), hint, fuel);
             }
         }
 

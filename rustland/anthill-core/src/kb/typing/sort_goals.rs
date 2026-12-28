@@ -530,7 +530,24 @@ pub(crate) fn check_sort_goal_declarations(
                 .located_in_kb_source(kb, at.source),
             );
         }
-        if named_nothing || !goal_params(kb, decl.sort, decl.goal).is_empty() {
+        if named_nothing {
+            continue;
+        }
+        // What it holds in an `Option` field, before its verdict: a payload left bare there meets
+        // no fact, and the goal would be refused as one that does not hold.
+        let env = clause_typing_env(kb, decl.sort, &ClauseConstraints::new());
+        let mut payloads = Vec::new();
+        let goal = Value::term(decl.goal);
+        refuse_payloads_in_a_stored_goal(kb, &env, &goal, "a sort's goal", at, &mut payloads);
+        if !payloads.is_empty() {
+            errors.extend(payloads.iter().map(|payload| {
+                payload
+                    .to_load_error(kb)
+                    .located_in_kb_source(kb, at.source)
+            }));
+            continue;
+        }
+        if !goal_params(kb, decl.sort, decl.goal).is_empty() {
             continue;
         }
         if let Some(undecided) = decide_sort_goal(kb, decl.goal, &[]) {

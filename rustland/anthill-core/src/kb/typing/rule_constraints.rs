@@ -120,21 +120,42 @@ pub(super) struct ClauseConstraints {
     /// so a lambda written there is met with its parameter as the call's check leaves it
     /// ([`LambdaAt::OperationParameter`]).
     lambda_at_operation: bool,
-    /// 077 S3b.6b++ — each nullary operation's name the walk read as its function value
-    /// ([`nullary_function_value_at`]), for the clause's body to hold that value.
-    pub(super) lifted: Vec<LiftedName>,
+    /// What the clause's typing settled of the values it holds, for its body to hold them so.
+    pub(super) settled: Vec<SettledValue>,
+    /// Whether the occurrence the walk reads next fills a slot at which the dispatch walk puts a
+    /// `some(…)` around a payload — an operation's parameter or a construction's field, and not a
+    /// relation's column — set and taken as [`Self::lambda_at_operation`] is.
+    at_coercing_slot: bool,
+    /// The calls of the head at `Option` fields ([`judge_head_fields`]).
+    pub(super) head_fields: Vec<HeadField>,
+    /// The calls the head gives a call, each at the type of the parameter it fills, an inner one
+    /// before the one that holds it ([`judge_head_fields`]).
+    pub(super) head_call_arguments: Vec<HeadField>,
+    /// Whether the walk of the head is in a compound expression or a quote, whose fields are not
+    /// held ([`judge_head_fields`]).
+    pub(super) in_code: bool,
 }
 
-/// 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — a nullary operation's
-/// name, written without parentheses, that the clause's typing read as its function value
-/// ([`nullary_function_value_at`]): the name's occurrence, the operation, and the type of the
-/// position it stands at, which the value's dictionary is built at
-/// ([`goals_with_function_values`]).
+/// A value that the clause's typing settled to be other than it is written, at the type of the
+/// position it stands at: the clause's body is rewritten with it before the dispatch walk
+/// ([`goals_with_settled_values`]).
 #[derive(Clone)]
-pub(super) struct LiftedName {
+pub(super) struct SettledValue {
     pub(super) occ: Rc<NodeOccurrence>,
-    pub(super) op: Symbol,
+    pub(super) reading: SettledAs,
     pub(super) position: Value,
+}
+
+/// What a [`SettledValue`] is.
+#[derive(Clone)]
+pub(super) enum SettledAs {
+    /// 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — the name of this
+    /// nullary operation, written without parentheses, is its function value
+    /// ([`nullary_function_value_at`]), whose dictionary is built at the position's type.
+    Function(Symbol),
+    /// WI-20261227-0H77H — a computed value is the payload of the `Option` slot it stands in, and
+    /// is held in a `some(…)` ([`settle_typed_position`]).
+    OptionPayload,
 }
 
 /// 077 S3.5c (060.1 §8.24 (i)) — THE GOALS A CLAUSE DOES NOT COMMIT TO, as its walk met them: a
@@ -192,13 +213,17 @@ impl ClauseConstraints {
             scope: None,
             scoped: ScopedGoals::default(),
             lambda_at_operation: false,
-            lifted: Vec::new(),
+            settled: Vec::new(),
+            at_coercing_slot: false,
+            head_fields: Vec::new(),
+            head_call_arguments: Vec::new(),
+            in_code: false,
         }
     }
 
     /// A copy to try one position on: kept where the position fits ([`Self::commit`]),
     /// dropped where it does not, so a position that does not fit pins nothing.
-    fn trial(&self) -> Self {
+    pub(super) fn trial(&self) -> Self {
         let mut subst = self.subst.clone();
         subst.contradiction = false;
         ClauseConstraints {
@@ -231,7 +256,11 @@ impl ClauseConstraints {
             scope: self.scope,
             scoped: ScopedGoals::default(),
             lambda_at_operation: self.lambda_at_operation,
-            lifted: Vec::new(),
+            settled: Vec::new(),
+            at_coercing_slot: self.at_coercing_slot,
+            head_fields: Vec::new(),
+            head_call_arguments: Vec::new(),
+            in_code: false,
         }
     }
 
@@ -258,7 +287,9 @@ impl ClauseConstraints {
         self.uncommitted_vars = trial.uncommitted_vars;
         self.every_instance = trial.every_instance;
         self.fact_goals.extend(trial.fact_goals);
-        self.lifted.extend(trial.lifted);
+        self.settled.extend(trial.settled);
+        self.head_fields.extend(trial.head_fields);
+        self.head_call_arguments.extend(trial.head_call_arguments);
         let ScopedGoals { scopes, goals, fact_goals, typer_only_tests, checks } = trial.scoped;
         assert!(
             scopes.is_empty()
@@ -270,15 +301,15 @@ impl ClauseConstraints {
         );
     }
 
-    /// 077 S3b.6b++ — the nullary names this copy of a clause's typing read as their function
-    /// values ([`LiftedName`]), each position at the type the copy reads, for the clause's own
-    /// typing to hold: a copy reads a goal the clause holds as written.
-    fn lifted_read(&mut self, kb: &mut KnowledgeBase) -> Vec<LiftedName> {
-        std::mem::take(&mut self.lifted)
+    /// The values this copy of a clause's typing settled ([`SettledValue`]), each position at the
+    /// type the copy reads, for the clause's own typing to hold: a copy reads a goal the clause
+    /// holds as written.
+    fn settled_values(&mut self, kb: &mut KnowledgeBase) -> Vec<SettledValue> {
+        std::mem::take(&mut self.settled)
             .into_iter()
-            .map(|mut lifted| {
-                lifted.position = walk_type_deep_value(kb, &self.subst, &lifted.position);
-                lifted
+            .map(|mut settled| {
+                settled.position = walk_type_deep_value(kb, &self.subst, &settled.position);
+                settled
             })
             .collect()
     }
@@ -319,6 +350,8 @@ enum LatePosition {
     /// `T` of `<=>`): the call's result is of that type.
     CallResult {
         position: Value,
+        /// Whether a payload of the slot is wrapped there ([`ClauseConstraints::at_coercing_slot`]).
+        coerces: bool,
         result: CallResult,
         at: crate::span::SourceSpan,
         /// The application, which a [`Self::CalledValue`] names.
@@ -357,6 +390,8 @@ enum LatePosition {
     DotResult {
         dot: Rc<NodeOccurrence>,
         position: Value,
+        /// As [`Self::CallResult`]'s.
+        coerces: bool,
     },
     /// One side of an equality that holds a lambda (`?f <=> lambda () -> now()`, `?l <=> [lambda
     /// () -> now()]`): its type, once the clause types what the lambda's body reads, is the
@@ -417,7 +452,7 @@ enum LatePosition {
 /// Self) -> s.T`) is read off.
 #[derive(Clone)]
 pub(super) struct CallResult {
-    op: Symbol,
+    pub(super) op: Symbol,
     pub(super) ty: Value,
     params: Vec<(Symbol, ArgType)>,
 }
@@ -804,8 +839,8 @@ pub(super) struct ClauseTyping {
     pub(super) column_types: Vec<GoalColumnTypes>,
     /// 077 S3b.6b++ — each nullary operation's name the clause reads as its function value, its
     /// position in the terms `var_types` is in, for the body to hold that value
-    /// ([`goals_with_function_values`]).
-    pub(super) lifted: Vec<LiftedName>,
+    /// ([`goals_with_settled_values`]).
+    pub(super) settled: Vec<SettledValue>,
 }
 
 /// WI-9C2PZ — the canonical type-parameter VARIABLE a declared-type node denotes, if it
@@ -1351,6 +1386,7 @@ fn walk_occurrence_type_constraints(
     // Whether `occ` is an argument of an operation's call: its parent says so for it alone, and
     // nothing beneath it inherits it.
     let at_operation = std::mem::take(&mut st.lambda_at_operation);
+    let coerces = std::mem::take(&mut st.at_coercing_slot);
     // WI-298: descend into Pattern children so a var living in a pattern's
     // nested type-annotation Expr leaf gets the same op-arg / entity-field
     // constraint walk applied to the rest of the rule. Symmetric with
@@ -1586,6 +1622,7 @@ fn walk_occurrence_type_constraints(
                 } else if let Some(position) = position {
                     st.late.push(LatePosition::CallResult {
                         position: position.clone(),
+                        coerces,
                         result,
                         at: occ.span,
                         call: Rc::clone(occ),
@@ -1646,6 +1683,7 @@ fn walk_occurrence_type_constraints(
                         st.late.push(LatePosition::DotResult {
                             dot: Rc::clone(occ),
                             position: position.clone(),
+                            coerces,
                         });
                     }
                 }
@@ -1687,6 +1725,25 @@ fn walk_occurrence_type_constraints(
     for_each_child(expr, |c| children.push(Rc::clone(c)));
     let child_pos = child_body_positions(kb, expr, pos, children.len());
     let operation_call = is_operation_call(kb, occ);
+    // A goal that is a relation's, an operation's that clauses define among them, is typed by
+    // nothing past this walk, and nothing is wrapped in it.
+    let relation_goal = goal
+        && matches!(
+            call_dispatch_shape(kb, occ, pos),
+            None | Some(CallDispatch::Subgoal)
+        );
+    // A slot takes a `some(…)` around a payload where it is DECLARED an `Option`
+    // ([`put_computed_payloads_in_some`]): a field declared `b: A` holds what `A` is, and `pr(a:
+    // opt(1), b: txt(1))`, whose `a` makes it an `Option`, is refused at `b`; so is `b:
+    // same(txt(1))`, over `same[A](a: A) -> A`, whose call is typed with no word of the field.
+    // What a written `some(…)` holds stands in the slot around it ([`asked_at_option`]).
+    let coercing_slots = !relation_goal
+        && (operation_call
+            || parts.is_some_and(|(functor, ..)| {
+                kb.entity_field_types(functor).is_some() && !is_reflect_syntax(kb, functor)
+            }));
+    let held_at_option =
+        coerces && crate::kb::load::is_written_option(kb, &Value::Node(Rc::clone(occ)));
     // 077 S3.5c — the scope a goal of a slot is read in, where the clause does not commit to it
     // ([`ScopedGoals`]): each branch of `|` its own, one for a negand's or a quantifier's slots,
     // and the scope around for a conjunction's. A goal whose commitment ends here without a
@@ -1713,8 +1770,11 @@ fn walk_occurrence_type_constraints(
             };
         }
         st.lambda_at_operation = operation_call;
+        st.at_coercing_slot = held_at_option
+            || coercing_slots && position.is_some_and(|slot| is_option_type(kb, slot));
         collect_occurrence_type_constraints(kb, c, position, p, child_committed, st);
         st.lambda_at_operation = false;
+        st.at_coercing_slot = false;
         st.scope = around;
     }
 }
@@ -1823,40 +1883,60 @@ fn nullary_function_value_at(
     nullary_name_is_function_value(kb, op, &position).then_some(op)
 }
 
-/// 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — `goals` with each
-/// nullary operation's name their typing read as its function value (`lifted`,
-/// [`nullary_function_value_at`]) replaced by that value: the name typed at its position's type as
-/// an operation body types it there ([`type_check_node`] in `env`, [`member_as_function`]), the
-/// reference marked as an operation's function value with what it needs at that type — its
-/// dictionary, the labels of the position's parameters, its type. The loader builds the name as
-/// its call; the resolver evaluates the reference where it stands, to the function value
-/// (`evaluated_form`), as the operation body's evaluator does, so `seven` passed at `() -> Int64`
-/// is the value `getThunk() = seven` returns. With what was refused: what that typing refused,
-/// and a name it did not make a function value of, or the goals do not hold, which is the
-/// typer's fault and is not dropped.
-pub(super) fn goals_with_function_values(
+/// `goals` with each value their typing settled (`settled`, [`SettledValue`]) in the place it was
+/// written at.
+///
+/// A PAYLOAD GOES IN ITS `some(…)`, as it would be written there. The typing of the clause knows of
+/// a slot what its other goals say: over `?b <=> bx(v: opt(1)), hb(b: ?b)`, that `?b` is a `Bx[E =
+/// Option[T = String]]`, whose field holds options. The dispatch walk types one goal, and left
+/// `opt(1)` as the field's own: the clause met no fact, with no message (MEASURED,
+/// WI-20261227-0H77H).
+///
+/// A NAME IS ITS FUNCTION VALUE (077 S3b.6b++, decided with the user 2026-12-16, "Pass the
+/// function"): typed at its position's type as an operation body types it there
+/// ([`type_check_node`] in `env`, [`member_as_function`]), the reference marked as an operation's
+/// function value with what it needs at that type — its dictionary, the labels of the position's
+/// parameters, its type. The loader builds the name as its call; the resolver evaluates the
+/// reference where it stands, to the function value (`evaluated_form`), as the operation body's
+/// evaluator does, so `seven` passed at `() -> Int64` is the value `getThunk() = seven` returns.
+/// With what was refused: what that typing refused, and a name it did not make a function value
+/// of, or a value the goals do not hold, which is the typer's fault and is not dropped.
+pub(super) fn goals_with_settled_values(
     kb: &mut KnowledgeBase,
     env: &TypingEnv,
     goals: &[Rc<NodeOccurrence>],
-    lifted: &[LiftedName],
+    settled: &[SettledValue],
 ) -> (Vec<Rc<NodeOccurrence>>, Vec<(TypeError, Option<crate::span::SourceId>)>) {
     let mut errors = Vec::new();
-    let fault = |op: Symbol, at: &Rc<NodeOccurrence>, expected: &str, actual: String| {
-        let error = TypeError::Other {
-            site: TypeError::here(),
-            span: Some(at.span.span),
-            context: TypeErrorContext::OperationAsFunctionValue { op_name: op },
-            expected: expected.to_string(),
-            actual,
+    let fault =
+        |context: TypeErrorContext, at: &Rc<NodeOccurrence>, expected: &str, actual: String| {
+            let error = TypeError::Other {
+                site: TypeError::here(),
+                span: Some(at.span.span),
+                context,
+                expected: expected.to_string(),
+                actual,
+            };
+            (error, Some(at.span.source))
         };
-        (error, Some(at.span.source))
-    };
-    // One value for each name, which a copy of the typing may read twice.
-    let mut values: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
-    for LiftedName { occ, op, position } in lifted {
+    // One value for each place, which a copy of the typing may read twice.
+    let mut values: Vec<(Rc<NodeOccurrence>, Put)> = Vec::new();
+    for SettledValue {
+        occ,
+        reading,
+        position,
+    } in settled
+    {
         if values.iter().any(|(from, _)| Rc::ptr_eq(from, occ)) {
             continue;
         }
+        let op = match reading {
+            SettledAs::Function(op) => op,
+            SettledAs::OptionPayload => {
+                values.push((Rc::clone(occ), Put::InSome));
+                continue;
+            }
+        };
         let typed = match type_check_node(kb, env, occ, Some(position.clone())) {
             Ok(typed) => typed,
             Err(e) => {
@@ -1867,52 +1947,93 @@ pub(super) fn goals_with_function_values(
         if function_value_operation(&typed.node) != Some(*op) {
             let printed = crate::persistence::print::TermPrinter::new(kb).print_value(&Value::Node(Rc::clone(&typed.node)));
             errors.push(fault(
-                *op,
+                TypeErrorContext::OperationAsFunctionValue { op_name: *op },
                 occ,
                 "the name typed at its position as the function value the clause's typing read it as",
                 format!("`{printed}` (a typer fault)"),
             ));
             continue;
         }
-        values.push((Rc::clone(occ), typed.node));
-    }
-    fn replaced(
-        node: &Rc<NodeOccurrence>,
-        values: &[(Rc<NodeOccurrence>, Rc<NodeOccurrence>)],
-        found: &mut Vec<bool>,
-    ) -> Rc<NodeOccurrence> {
-        if let Some(i) = values.iter().position(|(from, _)| Rc::ptr_eq(from, node)) {
-            found[i] = true;
-            return Rc::clone(&values[i].1);
-        }
-        let Some(expr) = node.as_expr() else {
-            return Rc::clone(node);
-        };
-        let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
-        for_each_child(expr, |c| children.push(Rc::clone(c)));
-        let rebuilt: Vec<Rc<NodeOccurrence>> = children.iter().map(|c| replaced(c, values, found)).collect();
-        if rebuilt.iter().zip(&children).all(|(a, b)| Rc::ptr_eq(a, b)) {
-            return Rc::clone(node);
-        }
-        crate::kb::simp_rewrite::reassemble(node, &rebuilt)
+        values.push((Rc::clone(occ), Put::Function(*op, typed.node)));
     }
     let mut found = vec![false; values.len()];
-    let goals = goals.iter().map(|g| replaced(g, &values, &mut found)).collect();
+    let goals = goals
+        .iter()
+        .map(|g| with_values_put(kb, g, &values, &mut found, false))
+        .collect();
     for ((from, value), _) in values.iter().zip(&found).filter(|(_, found)| !**found) {
-        let op = function_value_operation(value).expect("a value is pushed only once it is an operation's function value");
+        let (context, read_as) = match value {
+            Put::Function(op, _) => (
+                TypeErrorContext::OperationAsFunctionValue { op_name: *op },
+                "its function value",
+            ),
+            Put::InSome => {
+                let some = kb.resolve_symbol("anthill.prelude.Option.some");
+                (
+                    TypeErrorContext::OperationReturn {
+                        op_name: some,
+                        surface: None,
+                    },
+                    "a payload",
+                )
+            }
+        };
         errors.push(fault(
-            op,
+            context,
             from,
-            "a name the clause's goals hold, which its typing read as its function value",
-            "a name the typing read where the goals hold none (a typer fault)".to_string(),
+            &format!("a value the clause's goals hold, which its typing read as {read_as}"),
+            "a value the typing read where the goals hold none (a typer fault)".to_string(),
         ));
     }
     (goals, errors)
 }
 
+/// What [`goals_with_settled_values`] puts in the place of a value.
+enum Put {
+    /// The function value of this operation.
+    Function(Symbol, Rc<NodeOccurrence>),
+    /// What is written there, in a `some(…)`.
+    InSome,
+}
+
+/// `node` with each of `values` it holds put in its place; `found` takes which it holds. A quote
+/// holds code as written, and is met by the same code: a payload inside one (`quoted`) gets no
+/// `some(…)`.
+fn with_values_put(
+    kb: &mut KnowledgeBase,
+    node: &Rc<NodeOccurrence>,
+    values: &[(Rc<NodeOccurrence>, Put)],
+    found: &mut [bool],
+    quoted: bool,
+) -> Rc<NodeOccurrence> {
+    let put = values.iter().position(|(from, _)| Rc::ptr_eq(from, node));
+    if let Some(i) = put {
+        found[i] = true;
+        if let Put::Function(_, value) = &values[i].1 {
+            return Rc::clone(value);
+        }
+    }
+    let parts = node.as_expr().and_then(expr_call_parts);
+    let within = quoted || parts.is_some_and(|(functor, ..)| kb.is_quote_functor(functor));
+    let children = children_of(node);
+    let rebuilt: Vec<Rc<NodeOccurrence>> = children
+        .iter()
+        .map(|c| with_values_put(kb, c, values, found, within))
+        .collect();
+    let unchanged = rebuilt.iter().zip(&children).all(|(a, b)| Rc::ptr_eq(a, b));
+    let node = match unchanged {
+        true => Rc::clone(node),
+        false => crate::kb::simp_rewrite::reassemble(node, &rebuilt),
+    };
+    match put {
+        Some(_) if !quoted => some_as_written(kb, &node),
+        _ => node,
+    }
+}
+
 /// 077 S3b.6b++ — where a nullary operation's name stands at `position` as its function value
 /// ([`nullary_function_value_at`]), record it for the clause's body to hold that value
-/// ([`goals_with_function_values`]); whether it does.
+/// ([`goals_with_settled_values`]); whether it does.
 fn lift_nullary_name(
     kb: &mut KnowledgeBase,
     st: &mut ClauseConstraints,
@@ -1922,9 +2043,9 @@ fn lift_nullary_name(
     let Some(op) = nullary_function_value_at(kb, &st.subst, value, position) else {
         return false;
     };
-    st.lifted.push(LiftedName {
+    st.settled.push(SettledValue {
         occ: Rc::clone(value),
-        op,
+        reading: SettledAs::Function(op),
         position: position.clone(),
     });
     true
@@ -2067,7 +2188,10 @@ fn clause_call_parts(
 /// the types its clause fixes (§8.13), and `src(?x), Show[T = List[T = Int64]].show(?x, ?t)`
 /// fixes `?x`'s. Read by the call's own typing and not here, `?x` was a column nothing typed:
 /// the goal was refused, and `shown(5, ?t)` over `rule shown(?x, ?t) :- Show[T = List[T =
-/// Int64]].show(?x, ?t)` loaded. A receiver entry that names a type parameter is left to the
+/// Int64]].show(?x, ?t)` loaded. A construction's too (`Bx[E = Option[T = String]].bx(v: opt(1))`,
+/// WI-20261227-0H77H), as the type of a field is what says whether `opt(1)` is its payload. Read
+/// with the goal's facts alone ([`settle_fact_goals`]), after `opt(1)` had fixed `E` to a `String`,
+/// the goal was refused (MEASURED). A receiver entry that names a type parameter is left to the
 /// call's own typing, as before: it is written in its sort's terms, not the clause's. MEASURED,
 /// read here: `rule direct(?x: T, ?r) :- Conv[A = T, B = Bool].conv(?x, ?r)` in a sort over `T`
 /// met the head's `T` with the sort's parameter itself, and was refused for fixing it.
@@ -2086,16 +2210,27 @@ fn call_bracket_instances(
     if type_args.is_empty() && recv_type.is_none() {
         return Vec::new();
     }
-    let Some(op) = lookup_operation_info_full(kb, functor) else {
-        return Vec::new();
-    };
+    let env = TypingEnv::empty();
     let mut seeded = Substitution::new();
-    if seed_op_type_args(kb, &mut seeded, &TypingEnv::empty(), &op, occ, functor, None).is_err() {
+    let (own_bracket, parent) = match lookup_operation_info_full(kb, functor) {
+        Some(op) => (
+            seed_op_type_args(kb, &mut seeded, &env, &op, occ, functor, None).map(drop),
+            impl_parent_sort_of_op(kb, functor),
+        ),
+        None => {
+            let sort = kb.sort_of_constructor(functor);
+            if sort.is_none() {
+                return Vec::new();
+            }
+            let read = seed_constructor_type_args(kb, &mut seeded, &env, occ, sort, functor, None);
+            (read, sort)
+        }
+    };
+    if own_bracket.is_err() {
         return Vec::new();
     }
     let by_the_call: HashSet<u32> = seeded.bindings.keys().map(|v| v.raw()).collect();
-    let parent = impl_parent_sort_of_op(kb, functor);
-    if seed_receiver_type_args(kb, &mut seeded, &TypingEnv::empty(), occ, parent, functor, None).is_err() {
+    if seed_receiver_type_args(kb, &mut seeded, &env, occ, parent, functor, None).is_err() {
         return Vec::new();
     }
     let bound: Vec<(VarId, Value)> = seeded
@@ -2264,6 +2399,9 @@ pub(super) fn constrain_application<A: ConstrainedArg>(
         // `dot_apply`): syntax, whose fields say nothing of the variables in them.
     } else if let Some(field_types) = kb.entity_field_types(functor) {
         let field_types = field_types.to_vec();
+        for &(param, ty) in bracket {
+            inst.insert(param.raw(), ty);
+        }
         // The position first, as an operation body reads an expected type into the
         // construction: its parameters are the fields' — `h(inner: w2(a: ?x, b: "s"))` over
         // `inner: W2[A = E, B = Int64]` checks `b` against `Int64`.
@@ -3015,11 +3153,17 @@ pub(super) fn check_fact_constructions(
     let (Some(at), Some(head)) = (kb.rule_head_span(rid), kb.fact_head_term(rid)) else {
         return Vec::new();
     };
-    if is_equation(kb, rid) {
-        return Vec::new();
-    }
     let mut st = ClauseConstraints::new();
     st.at = Some(at);
+    if is_equation(kb, rid) {
+        // Its sides are rewrite patterns, whose constructions are not read as data
+        // ([`walk_clause`]); a call in them is held to its `Option` field as any head's is.
+        st.checks_constructions = false;
+        collect_term_type_constraints(kb, head, None, &mut st);
+        let domain = kb.rule_domain(rid);
+        judge_head_fields(kb, domain, &mut st);
+        return found_once(st.found);
+    }
     match kb.get_term(head).clone() {
         Term::Fn {
             functor,
@@ -3034,12 +3178,17 @@ pub(super) fn check_fact_constructions(
             let args = pos_args.iter().chain(named_args.iter().map(|(_, arg)| arg));
             for (index, &arg) in args.enumerate() {
                 let position = nested_position(&nested, index);
-                collect_term_type_constraints(kb, arg, position, &mut st);
+                let call = collect_term_type_constraints(kb, arg, position, &mut st);
+                hold_head_field(kb, arg, position, call, false, &mut st);
             }
         }
-        _ => collect_term_type_constraints(kb, head, None, &mut st),
+        _ => {
+            collect_term_type_constraints(kb, head, None, &mut st);
+        }
     }
     judge_construction_instances(kb, &mut st);
+    let domain = kb.rule_domain(rid);
+    judge_head_fields(kb, domain, &mut st);
     found_once(st.found)
 }
 
@@ -3084,14 +3233,14 @@ pub(super) fn is_equation(kb: &KnowledgeBase, rid: RuleId) -> bool {
 }
 
 /// Whether `functor` is one of the reflect `Expr` forms a term writes syntax as.
-fn is_reflect_syntax(kb: &KnowledgeBase, functor: Symbol) -> bool {
+pub(super) fn is_reflect_syntax(kb: &KnowledgeBase, functor: Symbol) -> bool {
     kb.sort_of_constructor(functor)
         .is_some_and(|s| kb.qualified_name_of(s) == "anthill.reflect.Expr")
 }
 
 /// Whether `functor` builds a value of an entity: a constructor, and not a type written as a
 /// value — a sort's type face (`Item[]`), one of `TypeExtractor`'s forms.
-fn is_construction_functor(kb: &KnowledgeBase, functor: Symbol) -> bool {
+pub(super) fn is_construction_functor(kb: &KnowledgeBase, functor: Symbol) -> bool {
     kb.entity_field_types(functor).is_some() && !is_type_form_functor(kb, functor)
 }
 
@@ -3314,7 +3463,7 @@ pub(crate) struct ConstraintSite<'a> {
 
 impl ClauseSite<'_> {
     /// The scope the clause's types are read in.
-    fn domain(self, kb: &KnowledgeBase) -> Symbol {
+    pub(super) fn domain(self, kb: &KnowledgeBase) -> Symbol {
         match self {
             Self::Rule { rid, .. } => kb.rule_domain(rid),
             Self::Query { domain, .. } => domain,
@@ -3573,7 +3722,12 @@ pub(super) fn settle_late_positions(
                     continue;
                 }
             };
-            if computed || !settle_typed_position(kb, site, st, &late, &rigids, false, disagreements) {
+            if computed
+                || !matches!(
+                    settle_typed_position(kb, site, st, &late, &rigids, false, disagreements),
+                    Settling::Read
+                )
+            {
                 waiting.push(late);
             }
         }
@@ -3665,7 +3819,7 @@ pub(super) fn settle_late_positions(
             // 077 S3.5e — a carrier the clause fixed after its goal was read.
             disagreements.extend(meet_guard_elements(kb, st, &cited));
             refuse_unfixed_relation_goals(kb, site, st, &cited, disagreements);
-            let mut lifted = Vec::new();
+            let mut settled = Vec::new();
             let cycle_column_types = refuse_unfixed_cycle_goals(
                 kb,
                 site,
@@ -3674,7 +3828,7 @@ pub(super) fn settle_late_positions(
                 &frame,
                 &rigids,
                 disagreements,
-                &mut lifted,
+                &mut settled,
             );
             // 077 S3.4 — and its goals over facts, at the types the clause fixes.
             settle_fact_goals(kb, site, st, &cited, &frame, &rigids, true, disagreements);
@@ -3695,13 +3849,13 @@ pub(super) fn settle_late_positions(
                 &rigids,
                 disagreements,
                 &mut relied_on,
-                &mut lifted,
+                &mut settled,
             );
             relies_on(&mut st.relies_on, relied_on);
             st.fact_keys.extend(keys);
             column_types.extend(scoped_columns);
             st.column_types = column_types;
-            st.lifted.extend(lifted);
+            st.settled.extend(settled);
             // 077 S3b.6b++ — what a citation of the clause is held to ([`SomeTypeVerdict::ReliesOn`]).
             if let ClauseSite::Rule { rid, .. } = site {
                 match st.relies_on.is_empty() {
@@ -3798,7 +3952,7 @@ pub(super) fn settle_late_positions(
             // 077 S3.5c — and the goals it does not commit to, each in its scope, around the
             // copy its own goals were read on.
             let scoped = std::mem::take(&mut st.scoped);
-            let mut lifted = copy.lifted_read(kb);
+            let mut settled = copy.settled_values(kb);
             let (keys, scoped_columns) = settle_scoped_goals(
                 kb,
                 site,
@@ -3808,11 +3962,11 @@ pub(super) fn settle_late_positions(
                 &rigids,
                 disagreements,
                 &mut Vec::new(),
-                &mut lifted,
+                &mut settled,
             );
             st.fact_keys.extend(keys);
             st.column_types.extend(scoped_columns);
-            st.lifted.extend(lifted);
+            st.settled.extend(settled);
         }
     }
     rigids
@@ -3853,8 +4007,8 @@ fn settle_scoped_goals(
     disagreements: &mut Vec<ClauseDisagreement>,
     relied_on: &mut Vec<(Symbol, TestDepth)>,
     // 077 S3b.6b++ — where each scope's nullary names read as their function values go
-    // ([`ClauseConstraints::lifted_read`]).
-    lifted: &mut Vec<LiftedName>,
+    // ([`ClauseConstraints::settled_values`]).
+    settled: &mut Vec<SettledValue>,
 ) -> (Vec<FactGoalKey>, Vec<GoalColumnTypes>) {
     let own = site.own(kb);
     if scoped.scopes.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
@@ -3993,7 +4147,7 @@ fn settle_scoped_goals(
             }
             column_types.push(written);
         }
-        lifted.extend(scope.lifted_read(kb));
+        settled.extend(scope.settled_values(kb));
         read.push(scope);
     }
     (keys, column_types)
@@ -4289,8 +4443,8 @@ fn refuse_unfixed_cycle_goals(
     rigids: &[(VarId, VarId)],
     disagreements: &mut Vec<ClauseDisagreement>,
     // 077 S3b.6b++ — where the copy's nullary names read as their function values go
-    // ([`ClauseConstraints::lifted_read`]).
-    lifted: &mut Vec<LiftedName>,
+    // ([`ClauseConstraints::settled_values`]).
+    settled: &mut Vec<SettledValue>,
 ) -> Vec<GoalColumnTypes> {
     let own = site.own(kb);
     if cycle_goals.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
@@ -4363,7 +4517,7 @@ fn refuse_unfixed_cycle_goals(
     // 077 S3.5e — at what each callee's guards say there.
     disagreements.extend(meet_guard_elements(kb, &mut copy, &cited));
     refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
-    lifted.extend(copy.lifted_read(kb));
+    settled.extend(copy.settled_values(kb));
     settle_goal_column_types(kb, site, &copy, &cited, rigids)
 }
 
@@ -4405,21 +4559,30 @@ fn settle_copied_positions(
 
 /// Read `waiting` in rounds, each reading what the last one made readable
 /// ([`settle_typed_position`]), until a round reads nothing; then once more, as the last round,
-/// and on again from what that made readable.
+/// and on again from what that made readable. In that last round an option at an `Option[T = E]`
+/// slot whose `E` nothing has fixed is read after the rest, and the deepest in options first:
+/// only it can say that the slot holds options. `bk(v: opt(1), w: optopt(1))`, both an `Option[T =
+/// E]`, was refused at `w`, `v` read first having fixed `E` to a `String` (MEASURED,
+/// WI-20261227-0H77H).
 fn settle_in_rounds(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
     st: &mut ClauseConstraints,
-    mut waiting: Vec<LatePosition>,
+    waiting: Vec<LatePosition>,
     rigids: &[(VarId, VarId)],
     disagreements: &mut Vec<ClauseDisagreement>,
 ) {
+    let mut waiting: Vec<_> = waiting
+        .into_iter()
+        .map(|late| (Settling::Waits, late))
+        .collect();
     loop {
         loop {
             let before = waiting.len();
-            for late in std::mem::take(&mut waiting) {
-                if !settle_typed_position(kb, site, st, &late, rigids, false, disagreements) {
-                    waiting.push(late);
+            for (_, late) in std::mem::take(&mut waiting) {
+                match settle_typed_position(kb, site, st, &late, rigids, false, disagreements) {
+                    Settling::Read => {}
+                    waits => waiting.push((waits, late)),
                 }
             }
             if waiting.is_empty() || waiting.len() == before {
@@ -4427,9 +4590,14 @@ fn settle_in_rounds(
             }
         }
         let before = waiting.len();
-        for late in std::mem::take(&mut waiting) {
-            if !settle_typed_position(kb, site, st, &late, rigids, true, disagreements) {
-                waiting.push(late);
+        waiting.sort_by_key(|(waits, _)| match waits {
+            Settling::WaitsAsOption(depth) => (true, std::cmp::Reverse(*depth)),
+            _ => (false, std::cmp::Reverse(0)),
+        });
+        for (_, late) in std::mem::take(&mut waiting) {
+            match settle_typed_position(kb, site, st, &late, rigids, true, disagreements) {
+                Settling::Read => {}
+                waits => waiting.push((waits, late)),
             }
         }
         if waiting.is_empty() || waiting.len() == before {
@@ -4496,8 +4664,18 @@ pub(super) fn provides_the_slot(
     )
 }
 
+/// What [`settle_typed_position`] made of a late position.
+enum Settling {
+    Read,
+    /// Its type cannot be read yet.
+    Waits,
+    /// Its value may be its `Option` slot's own or the payload, as the clause has yet to say; an
+    /// option of this depth ([`option_depth`]), 0 where its type is open.
+    WaitsAsOption(usize),
+}
+
 /// Read one late position that types a slot by a type ([`LatePosition::CallResult`],
-/// [`LatePosition::ResultColumn`], [`LatePosition::DotResult`]), or answer `false` where that
+/// [`LatePosition::ResultColumn`], [`LatePosition::DotResult`]), or say that it waits where that
 /// type cannot be read yet ([`settle_late_positions`]). `last` is the round after the others
 /// stopped reading anything, where what waits on something no round types reads what it can
 /// without it.
@@ -4509,21 +4687,30 @@ fn settle_typed_position(
     rigids: &[(VarId, VarId)],
     last: bool,
     disagreements: &mut Vec<ClauseDisagreement>,
-) -> bool {
+) -> Settling {
+    let coerces = matches!(
+        late,
+        LatePosition::CallResult { coerces: true, .. }
+            | LatePosition::DotResult { coerces: true, .. }
+    );
     let (slot, ty, context, at) = match late {
         LatePosition::CallResult {
             position,
+            coerces: _,
             result,
             at,
             call,
         } => {
             let ty = if holds_a_lambda(call) {
-                dot_value_type(kb, site.domain(kb), st, call)
+                // Typed whole, at what the slot says of a payload the call is given.
+                let slot = walk_type_deep_value(kb, &st.subst, position);
+                let expected = option_payload_hint(kb, call, &slot);
+                type_in_the_clause(kb, site.domain(kb), st, call, expected)
             } else {
                 computed_result_type(kb, site.domain(kb), st, result, *at)
             };
             let Some(ty) = ty else {
-                return false;
+                return Settling::Waits;
             };
             let context = TypeErrorContext::OperationReturn {
                 op_name: result.op,
@@ -4557,10 +4744,10 @@ fn settle_typed_position(
                 .and_then(|ty| opened_for_the_clause(kb, &ty, rigids));
             let ty = match whole {
                 Some(ty) => ty,
-                None if lambda && !last => return false,
+                None if lambda && !last => return Settling::Waits,
                 None => match computed_result_type(kb, site.domain(kb), st, result, arg.span) {
                     Some(ty) => ty,
-                    None => return false,
+                    None => return Settling::Waits,
                 },
             };
             let context = TypeErrorContext::OperationReturn {
@@ -4580,7 +4767,7 @@ fn settle_typed_position(
                 None => dot_value_type(kb, site.domain(kb), st, lambda),
             };
             let Some(ty) = ty else {
-                return false;
+                return Settling::Waits;
             };
             // A lambda whose type holds an unknown of the operation typer's own says nothing here
             // ([`opened_for_the_clause`]).
@@ -4588,7 +4775,7 @@ fn settle_typed_position(
                 let name = site.name(kb);
                 settle_lambda_arg(kb, st, lambda, position, &ty, *at, name, disagreements);
             }
-            return true;
+            return Settling::Read;
         }
         LatePosition::LambdaValue { lambda, other } => {
             // A side that is an operation's name is typed off its signature
@@ -4599,14 +4786,18 @@ fn settle_typed_position(
                 None => dot_value_type(kb, site.domain(kb), st, lambda),
             };
             let Some(ty) = got else {
-                return false;
+                return Settling::Waits;
             };
             let context = TypeErrorContext::rule(site.name(kb), RuleField::Body);
             (SlotOf::Arg(other), ty, context, lambda.span)
         }
-        LatePosition::DotResult { dot, position } => {
+        LatePosition::DotResult {
+            dot,
+            position,
+            coerces: _,
+        } => {
             let Some(ty) = dot_value_type(kb, site.domain(kb), st, dot) else {
-                return false;
+                return Settling::Waits;
             };
             let Some(Expr::DotApply { name, .. }) = dot.as_expr() else {
                 unreachable!("a dot's value is read off a dot");
@@ -4616,10 +4807,8 @@ fn settle_typed_position(
         }
         LatePosition::Element { binder, collection } => {
             let of = argument_type(kb, st, collection);
-            let Some(ty) = declared_element_type(kb, SeqLiteral::List, Some(&of))
-                .or_else(|| declared_element_type(kb, SeqLiteral::Set, Some(&of)))
-            else {
-                return false;
+            let Some(ty) = quantified_element_type(kb, &of) else {
+                return Settling::Waits;
             };
             let context = TypeErrorContext::rule(site.name(kb), RuleField::Body);
             (SlotOf::Arg(binder), ty, context, binder.span)
@@ -4634,6 +4823,42 @@ fn settle_typed_position(
         | LatePosition::CalledPattern { .. } => {
             unreachable!("a variable's value is read after every other position")
         }
+    };
+    // WI-20261227-0H77H — a value that is the payload of its `Option[T]` slot
+    // ([`some_payload_slot`]) meets it at `T` (kernel-language §4.4), as an operation body's
+    // argument does; the dispatch walk writes the `some(…)` ([`dispatch_calls_in_occ`]). One that
+    // does not fit is reported against the slot as declared, and so is one at a relation's column,
+    // where nothing is wrapped: `noted(txt(1))` over `rule noted(?o: Option[T = String])` is
+    // refused, as `noted("x")` is. MEASURED before: the
+    // goal `item(txt(1), id: 1)` over `note: Option[T = String]` was refused, "expected String,
+    // got Option[T = String]", where `item(id: ?i, note: txt(1))` in an operation body is
+    // `some(txt(1))`.
+    //
+    // ONE WHOSE TYPE IS STILL OPEN WAITS for what the clause says of it later, of the calls it
+    // holds first of all: met at once, `same(txt(1))` was the slot's `Option`, and `txt(1)` in it
+    // was refused for giving a `String`. Left open to the end it is the slot's, as a variable is.
+    // But a call that can give no `Option` ([`payload_of_no_option`]) is the payload now.
+    let payload = match slot {
+        SlotOf::Type(position) if coerces => {
+            let undecided = payload_is_undecided(kb, &st.subst, position, &ty);
+            let no_option = match late {
+                LatePosition::CallResult { call, .. } if undecided => {
+                    payload_of_no_option(kb, &st.subst, position, call)
+                }
+                _ => None,
+            };
+            let waits = undecided || slot_may_hold_options(kb, &st.subst, position, &ty);
+            if no_option.is_none() && !last && waits {
+                return Settling::WaitsAsOption(option_depth(kb, &st.subst, &ty));
+            }
+            no_option.or_else(|| some_payload_slot(kb, &st.subst, position, &ty))
+        }
+        _ => None,
+    };
+    let written = slot;
+    let slot = match &payload {
+        Some(payload) => SlotOf::Type(payload),
+        None => written,
     };
     let mut trial = st.trial();
     let fits = match slot {
@@ -4651,6 +4876,18 @@ fn settle_typed_position(
     };
     if fits {
         st.commit(trial);
+        let value = match late {
+            LatePosition::CallResult { call: value, .. }
+            | LatePosition::DotResult { dot: value, .. } => Some(value),
+            _ => None,
+        };
+        if let (Some(position), Some(value)) = (&payload, value) {
+            st.settled.push(SettledValue {
+                occ: Rc::clone(value),
+                reading: SettledAs::OptionPayload,
+                position: position.clone(),
+            });
+        }
     } else {
         let fixed = fits_once_parameters_vary(kb, st, rigids, |kb, varying| match slot {
             SlotOf::Type(position) => {
@@ -4672,7 +4909,7 @@ fn settle_typed_position(
                 // The call's result, or the dot's value, against what the clause says of the
                 // slot it fills — its declared type, or the argument the result is — as an
                 // operation's return is read against what its body gives.
-                let has = match slot {
+                let has = match written {
                     SlotOf::Type(position) => position.clone(),
                     SlotOf::Arg(arg) => argument_type(kb, st, arg),
                 };
@@ -4684,7 +4921,7 @@ fn settle_typed_position(
             }
         });
     }
-    true
+    Settling::Read
 }
 
 /// `ty`, a type the operation typer gave a call or a lambda of the clause ([`dot_value_type`]),
@@ -5100,6 +5337,7 @@ fn occurrence_var_name(kb: &KnowledgeBase, site: ClauseSite<'_>, arg: &Rc<NodeOc
 }
 
 /// What a late position's type is given to: a slot's declared type, or an argument.
+#[derive(Clone, Copy)]
 enum SlotOf<'a> {
     Type(&'a Value),
     Arg(&'a Rc<NodeOccurrence>),
@@ -5109,7 +5347,7 @@ enum SlotOf<'a> {
 /// (`field_access`'s `FieldOf[T = R, Name = Name]`) reduced at what the clause has given its
 /// operands, as an operation body reduces it at the call's return. `None` while an operand
 /// is not known yet, or where the reduction refuses — the dispatch walk reports that.
-fn computed_result_type(
+pub(super) fn computed_result_type(
     kb: &mut KnowledgeBase,
     domain: Symbol,
     st: &ClauseConstraints,
@@ -6915,12 +7153,36 @@ pub(super) fn type_vars_outside_requirement_slots(
 /// The type of the dot `dot`, or of a lambda, typed as the dispatch walk types it, at the types
 /// the clause has given its variables so far; `None` where it does not type — a receiver the
 /// clause has not typed yet, or a refused one, which the dispatch walk reports.
-fn dot_value_type(
+pub(super) fn dot_value_type(
     kb: &mut KnowledgeBase,
     domain: Symbol,
     st: &ClauseConstraints,
     dot: &Rc<NodeOccurrence>,
 ) -> Option<Value> {
+    type_in_the_clause(kb, domain, st, dot, None)
+}
+
+/// [`dot_value_type`] of `value`, which stands where one of type `expected` does.
+fn type_in_the_clause(
+    kb: &mut KnowledgeBase,
+    domain: Symbol,
+    st: &ClauseConstraints,
+    value: &Rc<NodeOccurrence>,
+    expected: Option<Value>,
+) -> Option<Value> {
+    let env = clause_typing_env(kb, domain, st);
+    type_check_node_at(kb, &env, value, expected, NodePos::Value)
+        .ok()
+        .map(|r| r.ty)
+}
+
+/// The environment a value of a clause is typed in, at the types the clause has given its
+/// variables so far.
+pub(super) fn clause_typing_env(
+    kb: &mut KnowledgeBase,
+    domain: Symbol,
+    st: &ClauseConstraints,
+) -> TypingEnv {
     let mut types: HashMap<u32, Value> = HashMap::with_capacity(st.var_types.len());
     for (d, ty) in &st.var_types {
         types.insert(*d, walk_type_deep_value(kb, &st.subst, ty));
@@ -6930,8 +7192,5 @@ fn dot_value_type(
     env.set_rule_scope(domain);
     env.mark_rule_body_dispatch();
     // A dot is a call, typed as the dispatch walk types one.
-    let env = env.as_fragment().unwrap_or(env);
-    type_check_node_at(kb, &env, dot, None, NodePos::Value)
-        .ok()
-        .map(|r| r.ty)
+    env.as_fragment().unwrap_or(env)
 }

@@ -5220,7 +5220,7 @@ pub(super) fn projection_receivers<'a>(
 
 /// `declared`'s option sort at the payload `payload` — the type of `some(v)` for a `v` of that
 /// type, on whichever carrier the payload rides.
-fn option_of(kb: &mut KnowledgeBase, declared: &Value, payload: Value) -> Value {
+pub(super) fn option_of(kb: &mut KnowledgeBase, declared: &Value, payload: Value) -> Value {
     let (base, written) = sort_application_parts(kb, declared)
         .expect("a `some(…)` wrap is validated against an option sort");
     let label = match written.first() {

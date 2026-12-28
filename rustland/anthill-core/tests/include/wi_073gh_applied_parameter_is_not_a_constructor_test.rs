@@ -27,7 +27,7 @@
 //! AFTER that function restored the enclosing scope — so the body was converted with
 //! the operation's own parameters invisible. Every parameter reference then fell down
 //! the resolution ladder to its last rung, WI-476's bare `intern(name)` "resolves to
-//! nothing" symbol, and `rewrite_param_refs` recognised a parameter by that bare
+//! nothing" symbol, and `equation_side` recognised a parameter by that bare
 //! spelling afterwards.
 //!
 //! That bare symbol is scope-less and global, and `register_entity_field_names_scan`
@@ -45,7 +45,7 @@
 //! position that has to remember to consult a shadowing table first (`rule_param_vars`'
 //! shape, which is consulted at the two `Term::Ident` arms and NOT at a functor: see
 //! `applying_a_rule_clause_parameter_is_refused_either_way` for what that costs and why
-//! it costs nothing here). `rewrite_param_refs` correspondingly reads a parameter by the
+//! it costs nothing here). `equation_side` correspondingly reads a parameter by the
 //! op-scoped place symbol (`Loader::op_param_symbol`, off WI-352's `arg_places`) rather
 //! than by the bare intern.
 //!
@@ -79,7 +79,7 @@
 //! ## WHAT IT STILL DOES NOT DO
 //!
 //! An APPLIED parameter is still DROPPED from the equation this walk emits, and that is
-//! pre-existing rather than introduced here: `rewrite_param_refs` rewrites `Ident`/`Ref`
+//! pre-existing rather than introduced here: `equation_side` rewrites `Ident`/`Ref`
 //! LEAVES and never a `Term::Fn` FUNCTOR, so `operation twice(k, n) = k(k(n))` emits
 //! `eq(twice(?#1, ?#0), k(k(?#0)))` — head variable `?#1` unused, functor `k` denoting
 //! nothing. Every higher-order prelude equation has the same shape (`optionMap`,
@@ -403,7 +403,7 @@ fn a_callback_parameter_named_after_a_constructor_applies() {
 /// CONTROL — PASSES EITHER WAY, BY DESIGN, and in its own fixture so it can.
 ///
 /// `keep(h) = h` with `entity h` declared beside it. A parameter in VALUE position is a
-/// `Term::Ident`/`Ref` leaf that `rewrite_param_refs` matched by name under both the old
+/// `Term::Ident`/`Ref` leaf that `equation_side` matched by name under both the old
 /// bare spelling and the new op-scoped one, and no field schema is consulted for a leaf.
 /// It is here because it is the half of the ticket's (d) that was never broken: without
 /// it, "an entity `h` beside a parameter `h`" would look like part of what moved.
@@ -425,7 +425,7 @@ fn a_value_only_parameter_was_never_affected() {
 /// binder's PATTERN at index 0, before `first_scoped`. The first cut therefore pushed the
 /// frame over the scoped children only, leaving the pattern outside it — so in
 /// `operation shadow(x: Int64) = let x = 100 <newline> x + 1` the BINDING occurrence
-/// resolved to the operation's own `x` (the Param place) and `rewrite_param_refs`
+/// resolved to the operation's own `x` (the Param place) and `equation_side`
 /// substituted it, while the USE, inside the frame, stayed `intern("x")`:
 ///
 /// ```text

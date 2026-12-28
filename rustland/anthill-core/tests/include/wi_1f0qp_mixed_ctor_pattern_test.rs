@@ -802,9 +802,9 @@ fn a_type_a_quote_and_a_nested_payload_are_wrapped() {
 /// wrapped in a second `some` is refused at load ("expected Option[T = String], got Option[T =
 /// Option[T = String]]"). `/code-review` read that wrap off the first version of the ranked hint.
 ///
-/// NOT CLAIMED: the all-named and all-positional spellings wrap a computed value, so there the same
-/// calls are refused; and the mixed spelling refuses a call that gives the payload's own type.
-/// Which of the two a computed value is, its type says, and the loader has none: WI-20261227-0H77H.
+/// Which of the two a computed value is — the field's value or its payload — its type says, in
+/// every spelling alike, and the loader has none: the typer puts the `some` around a payload
+/// (`wi_0h77h_some_coercion_by_type_test`).
 #[test]
 fn a_mixed_computed_argument_is_not_wrapped() {
     let p = "test.wi1f0qp.clause";

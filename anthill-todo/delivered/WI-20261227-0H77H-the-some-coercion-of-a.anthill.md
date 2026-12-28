@@ -3,9 +3,9 @@
 - id: WI-20261227-0H77H-the-some-coercion-of-a
 - created: 2026-12-27T08:36:42Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-27T08:36:42Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-28T20:49:23Z
 
 - acceptance: cargo-test
 
@@ -45,4 +45,10 @@ STEPS.
 DONE WHEN. Each row above gives one verdict in the named, the positional and the mixed spelling, and as a query: an `Option` as it stands, a payload wrapped, a bare value under a nested `Option` refused. `mkNamed`'s stored equation holds no added `some`. `wraps_computed` is gone. The rows are tests, each with the back-out that fails it.
 
 RELATED. WI-20261227-SEGJE: a query converted by the clause's walk takes step 3 with it. No order between the two is needed.
+
+## Changes
+
+### 2026-12-28T20:49:16Z — feedback — claude
+
+Delivered 2026-12-28 in f94b04a58, with the label fix 9924b7468 beside it, merged with origin/main in 1e67bee3c. Whether a computed value given for an `Option` field is the field's value or what the option holds is decided by its type, in every spelling and place; the text is in kernel-language §4.4. Acceptance, cargo-test, on the merged tree: 14 036 passed, 0 failed, 26 ignored, over two runs, since `wi_tests` aborted in the full run with the crash of WI-20261223-AQJ2X and passed when run again. To follow as its own change: an operation's equation built from its typed body.
 

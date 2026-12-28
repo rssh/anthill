@@ -1331,9 +1331,12 @@ fn check_apply_call(
                     // recorded so a LATER param projecting THIS one can read it.
                     let deferred = op_has_projection && value_contains_projection(kb, param_type);
                     // A value the `some` coercion wraps meets the option's payload, as its wrapped
-                    // twin does ([`some_coerced_slot`]); the check below reads the whole slot.
+                    // twin does ([`inferred_payload_slot`]); the check below reads the whole slot.
                     let coerced = (!deferred)
-                        .then(|| some_coerced_slot(kb, &subst, param_type, &arg_result.ty))
+                        .then(|| {
+                            let (ty, node) = (&arg_result.ty, &arg_result.node);
+                            inferred_payload_slot(kb, &subst, param_type, ty, node)
+                        })
                         .flatten();
                     let param_type = coerced.as_ref().unwrap_or(param_type);
                     // Rule 6: a callable written at the slot meets it by label or by position
@@ -1953,6 +1956,7 @@ fn check_apply_call(
         // some-wraps), so eval's positional binding is correct. Falls back to
         // the some-wrap-only rebuild for a non-`Apply` node or when there are no
         // named args.
+        env.note_option_payloads(&some_wraps, pos_args, named_args);
         let rebuilt_occ;
         let occ = if !named_args.is_empty() {
             match reorder_named_args_in_apply(
@@ -7235,6 +7239,7 @@ fn check_apply_call(
             // or by position as it met its slot, a lambda hands it to its pattern. AFTER the
             // some-wraps, which index the ORIGINAL children: a coerced argument is wrapped
             // before it becomes a component.
+            env.note_option_payloads(&some_wraps, pos_args, named_args);
             let original_occ = occ;
             let named_node;
             let occ = if let Some(fields) = gather {

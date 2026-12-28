@@ -15505,6 +15505,11 @@ pub struct LoadOptions {
     /// clauses it asserted (WI-20261006-SZKV7). The retired `load` stopped far earlier, which is
     /// why its typer could DISAGREE with the pipeline's: WI-20260901-7ZZ1Z was a shipped
     /// test asserting a refusal that only held because the `Eq` derivation had not run.
+    ///
+    /// WHAT THE KB IS WITHOUT UNTIL THE TYPER RUNS (WI-20261227-0H77H): the equation of an
+    /// operation whose body gives an `Option` field a computed value (`mk(n) = item(id: 1, note:
+    /// txt(n))`). Whether the field holds the value or `some(…)` of it is its type's to say, so the
+    /// load holds the equation and the typer's run stores it, a hand-driven one too.
     pub run_typer: bool,
     /// The most `@[simp]` rewrites a chain may take at a call (kernel-language §5.3). A
     /// call an equation still applies to after this many is a load error
@@ -25996,40 +26001,269 @@ pub(crate) fn build_some(kb: &mut KnowledgeBase, value: TermId) -> TermId {
     })
 }
 
-/// Is `value` WRITTEN DATA that the `some`-coercion wraps at the field type `slot`, an `Option`:
-/// a literal, a collection written out, a type, a quote, or a constructor's application that is
-/// not `some` or `none`? The coercion (kernel-language §4.4) wraps a value of the payload's type,
-/// and of these it is known without a type — that they are, or, where the payload is an `Option`
-/// itself, that they are not. Of a COMPUTED value it is not known: a call, a projection, an `if`, a parameter
-/// of the operation whose body this is may each give an `Option` already. Nor of an operation's
-/// bare name, a call where it takes no parameter and the function where it does (WI-20261227-0H77H
-/// decides these by their types).
+/// Is `value` WRITTEN DATA that the `some`-coercion wraps at the field type `slot`, an `Option`?
+/// The coercion (kernel-language §4.4) wraps a value of the payload's type, and of written data it
+/// is known without a type — that it is, or, where the payload is an `Option` itself, that it is
+/// not. Data is a literal, a collection written out, a type, a quote, a lambda, a constructor's
+/// application that is not `some` or `none`, and a name that names no value: a relation's, a
+/// rule's label, a symbolic constant (§5.3), which declares nothing.
+///
+/// Of a COMPUTED value it is not known: a call, a projection, an `if`, a function that equations
+/// define, a parameter of the operation whose body this is may each give an `Option` already, and
+/// the typer decides these by their types (WI-20261227-0H77H). The name of an operation is the
+/// function, which is no `Option`, where it takes a parameter or the payload is a function type,
+/// and its call elsewhere; what is written `f()` is always the call
+/// ([`Loader::is_call_of_nothing`]). Where the payload is a `Symbol` it is the name itself
+/// ([`super::typing::reflect_slot_admits`]).
+///
+/// A name bound around the value (`let x = … item(id: 1, note: x)`) declares nothing either, and
+/// is its caller's to know ([`Loader::is_bound_locally`]).
 fn is_written_payload<V: TermView>(kb: &KnowledgeBase, value: &V, slot: &Value) -> bool {
-    if !super::typing::is_option_type(kb, slot)
-        || super::typing::extract_type_param(kb, slot, "T")
-            .is_some_and(|payload| super::typing::is_option_type(kb, &payload))
-    {
+    if !super::typing::is_option_type(kb, slot) {
         return false;
     }
-    match value.head(kb) {
-        ViewHead::Const(_) => true,
-        ViewHead::Functor { functor, .. } => match kb.qualified_name_of(functor) {
-            "anthill.prelude.Option.some" | "anthill.prelude.Option.none" => false,
-            _ if functor.is_type_face()
-                || kb.has_kind(functor, SymbolKind::Sort)
-                || kb.is_quote_functor(functor) =>
-            {
-                true
-            }
-            name => {
-                kb.is_entity_constructor(functor)
-                    && (!name.starts_with("anthill.reflect.")
-                        || [dt::LIST_LITERAL, dt::SET_LITERAL, dt::TUPLE_LITERAL]
-                            .iter()
-                            .any(|literal| name == dt::qualified(literal)))
-            }
+    let payload = super::typing::extract_type_param(kb, slot, "T");
+    let payload_is = |test: &dyn Fn(&Value) -> bool| payload.as_ref().is_some_and(test);
+    if payload_is(&|payload| super::typing::is_option_type(kb, payload)) {
+        return false;
+    }
+    let (functor, bare) = match value.head(kb) {
+        ViewHead::Const(_) => return true,
+        ViewHead::Functor {
+            functor, pos_arity, ..
+        } => (functor, pos_arity == 0 && value.named_keys(kb).is_empty()),
+        ViewHead::Ident(name) => (name, true),
+        _ => return false,
+    };
+    if is_written_option(kb, value) {
+        return false;
+    }
+    let kinds = kb.kinds(functor);
+    let a_symbol =
+        bare && payload_is(&|payload| super::typing::is_reflect_symbol_type(kb, payload));
+    if kinds.is_value_place() || kinds.contains(SymbolKind::Const) {
+        return false;
+    }
+    if kinds.contains(SymbolKind::Operation) {
+        // Its parameters as the scan of every file defined them, ahead of any conversion: its
+        // record is not there yet where it is declared further down.
+        let the_function = !kb.symbols.arg_places(functor).is_empty()
+            || payload_is(&|payload| {
+                matches!(extract_type(kb, payload), TypeExtractor::Arrow { .. })
+            });
+        return a_symbol || bare && the_function;
+    }
+    if kinds.contains(SymbolKind::EquationFunctor) {
+        return a_symbol;
+    }
+    // The forms a computed expression's syntax is written as; any other constructor written out is
+    // data, a reflect one too (`IntLiteral(value: 3)`).
+    let name = kb.qualified_name_of(functor);
+    let computed = [
+        dt::HO_APPLY,
+        dt::DOT_APPLY,
+        dt::MATCH_EXPR,
+        dt::IF_EXPR,
+        dt::LET_EXPR,
+    ];
+    if computed.iter().any(|form| name == dt::qualified(form)) {
+        return false;
+    }
+    // An application of what declares nothing is refused as that where the clause is checked.
+    bare || !kinds.is_empty() || functor.is_type_face() || kb.is_quote_functor(functor)
+}
+
+/// Is `value` written as an `Option`: `some(…)` or `none`?
+pub(crate) fn is_written_option<V: TermView>(kb: &KnowledgeBase, value: &V) -> bool {
+    value.head(kb).functor_sym().is_some_and(|functor| {
+        matches!(
+            kb.qualified_name_of(functor),
+            "anthill.prelude.Option.some" | "anthill.prelude.Option.none"
+        )
+    })
+}
+
+/// WI-20261227-0H77H — a computed value an operation's body gives an `Option` field, as the
+/// term of the operation's equation holds it before the body is typed: a variable in its place,
+/// since whether the field holds the value or `some(…)` of it is its type's to say.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UndecidedOption {
+    stands_as: VarId,
+    value: TermId,
+    at: SourceSpan,
+}
+
+/// The equation of an operation whose body gives an `Option` field a computed value: stored once
+/// the typer has typed the body ([`store_pending_equations`]), and not before, so no equation in
+/// the KB holds an [`UndecidedOption`].
+#[derive(Clone, Debug)]
+pub(crate) struct PendingEquation {
+    op: Symbol,
+    domain: Symbol,
+    body: TermId,
+    params: Vec<(Symbol, VarId)>,
+    undecided: Vec<UndecidedOption>,
+}
+
+/// Store each equation that waited for its operation's body to be typed, an undecided value in
+/// `some(…)` where the typer put it in one ([`KnowledgeBase::note_option_payload`]). MEASURED
+/// while the loader decided it, before the typer: `operation mkNamed(n: Option[T = String]) ->
+/// Item = item(id: 1, note: n)` stored `mkNamed(?a) = item(id: 1, note: some(?a))`, with no
+/// message, where the operation gives `item(id: 1, note: ?a)`.
+///
+/// AT THE END OF THE TYPER'S RUN, and nothing in the run reads one before: no proof the typer makes
+/// of a contract is made with an operation's equation. MEASURED with every equation held to here, of
+/// the 11 962 tests of the crate's library and `wi_tests` one failed, the test of an untyped load,
+/// which has no such run (`an_untyped_load_holds_the_equation_for_the_typer`).
+pub(crate) fn store_pending_equations(kb: &mut KnowledgeBase) {
+    let payloads = kb.take_option_payloads();
+    for eq in kb.take_pending_equations() {
+        store_operation_equation(kb, eq, &payloads);
+    }
+}
+
+/// Store `op(?p1, …, ?pn) = body` as a rule with no body, each of the body's references to a
+/// parameter the variable that stands for it.
+fn store_operation_equation(
+    kb: &mut KnowledgeBase,
+    eq: PendingEquation,
+    payloads: &HashSet<SourceSpan>,
+) {
+    let body = equation_side(kb, eq.body, &eq, payloads);
+    let call_pos: SmallVec<[TermId; 4]> = eq
+        .params
+        .iter()
+        .map(|(_, vid)| kb.alloc(Term::Var(Var::Global(*vid))))
+        .collect();
+    let call = kb.alloc(Term::Fn {
+        functor: eq.op,
+        pos_args: call_pos,
+        named_args: SmallVec::new(),
+    });
+    // WI-644: head this operation-definition equation with the CANONICAL equation
+    // functor (`eq_functor` = `anthill.prelude.PartialEq.eq` since the ops moved off
+    // `Eq`), so SLD / `@[simp]` (`rules_by_functor(eq_functor())`) find it — a bare
+    // `intern("eq")` would head a symbol nothing looks up (WI-283).
+    let eq_sym = kb.eq_functor();
+    let head = kb.alloc(Term::Fn {
+        functor: eq_sym,
+        pos_args: SmallVec::from_slice(&[call, body]),
+        named_args: SmallVec::new(),
+    });
+
+    // WI-922: a derived defining equation is a RULE; `PartialEq` was the sort it
+    // is about, not a clause kind.
+    let eq_kind = ClauseKind::Rule;
+    // WI-20261121-G8E02 — labeled as the equation written `rule op(…) <=> body` would
+    // be: the operation's name and a hash of what the clause stores, beside the
+    // operation in the scope it is declared in.
+    let beside = kb
+        .symbols
+        .declaring_scope(eq.op)
+        .expect("a bodied operation is declared in a scope")
+        .owner();
+    kb.assert_rule_debruijn_with_nodes(
+        head,
+        vec![],
+        eq_kind,
+        eq.domain,
+        None,
+        ClauseLabel::Content(beside),
+    );
+}
+
+/// Replace `Ident(s)`/`Ref(s)` matching a parameter symbol with the
+/// corresponding `Var::Global`.
+///
+/// IT USED TO SAY "doesn't alpha-rename inside lambda or let bodies — shadowing
+/// param names is unsupported", and WI-20260911-073GH's binder frames made that
+/// false for the BODY: a binder that shadows a parameter resolves to its own
+/// `binder_sym` gensym, which is not in `param_vars`, so this walk cannot reach it.
+/// MEASURED on `operation shadow(x: Int64) = let x = 100 <newline> x + 1`:
+///
+/// ```text
+///   eq(shadow(?#0), let_expr(pattern_var(?#0), 100, add(x, 1)))
+/// ```
+///
+/// — one symbol `x` in BOTH slots, as the source says. Before that ticket the body's
+/// `x` was the same bare `intern("x")` the parameter was, so this walk substituted it
+/// and the whole `let` came out `let_expr(pattern_var(?#0), 100, add(?#0, 1))` — the
+/// binder erased by the parameter it shadows.
+///
+/// THE PATTERN SLOT WAS BRIEFLY THE RESIDUE and is not any more. The first cut put the
+/// binder frame over `[first_scoped..]` only, leaving the binding occurrence outside
+/// it, so `pattern_var` resolved to the op's Param place and was substituted HERE
+/// while its use — inside the frame — was not: `let_expr(pattern_var(?#0), 100,
+/// add(x, 1))`, one binder with two symbols and a free name in the body.
+/// `convert_term_inner` scopes `{pat_idx} ∪ [first_scoped..]` now, and
+/// `a_shadowing_binder_binds_its_own_use_in_the_emitted_equation` is the reader.
+/// Found by `/code-review`.
+///
+/// `param_vars` carries the OP-SCOPED place symbols (WI-20260911-073GH), which is
+/// what [`Self::emit_operation_equation`]'s conversion produces for a parameter
+/// reference AT A LEAF now that it runs in the operation's own scope.
+///
+/// AT A LEAF IS THE WHOLE REACH, and saying so is the point of this paragraph. The
+/// `Term::Fn` arm rebuilds the arguments and passes `functor` THROUGH, so a parameter
+/// at a FUNCTOR position is not rewritten and the equation drops it:
+/// `operation twice(k: (v: Int64) -> Int64, n: Int64) = k(k(n))` emits
+/// `eq(twice(?#1, ?#0), k(k(?#0)))` — the head variable minted for `k` occurs nowhere
+/// in the body, and the functor denotes nothing. Every higher-order equation the
+/// stdlib emits has that shape (`optionMap`, `optionFlatMap`, `foldLeft`,
+/// `foldRight`, `mapElemsOnto`, `resultMap`, `resultFlatMap`, `delayFlatMap` — the
+/// same eight bodies WI-20260911-073GH's headline measurement names, for the same
+/// reason: they apply a callback parameter), and always has: before that ticket the
+/// functor was the bare `intern(name)` and equally undenoting.
+///
+/// So this is NOT a regression and it is NOT fixed here. What the ticket changed is
+/// that the case where the parameter's name COLLIDED with an entity used to fail the
+/// load loudly — about a constructor, which was the wrong diagnosis — and is now as
+/// quiet as the non-colliding case has always been. Expressing such a body through an
+/// apply form, or refusing to emit an equation for it, is a question about the
+/// equation channel rather than about name capture. Found by `/code-review`.
+fn equation_side(
+    kb: &mut KnowledgeBase,
+    term: TermId,
+    eq: &PendingEquation,
+    payloads: &HashSet<SourceSpan>,
+) -> TermId {
+    match kb.get_term(term).clone() {
+        Term::Ident(s) | Term::Ref(s) => match eq.params.iter().find(|(p, _)| *p == s) {
+            Some((_, vid)) => kb.alloc(Term::Var(Var::Global(*vid))),
+            None => term,
         },
-        _ => false,
+        // The value that stands here, as the typer left it.
+        Term::Var(Var::Global(v)) => match eq.undecided.iter().find(|u| u.stands_as == v) {
+            Some(undecided) => {
+                let value = equation_side(kb, undecided.value, eq, payloads);
+                if payloads.contains(&undecided.at) {
+                    build_some(kb, value)
+                } else {
+                    value
+                }
+            }
+            None => term,
+        },
+        Term::Fn {
+            functor,
+            pos_args,
+            named_args,
+        } => {
+            let pos_args = pos_args
+                .iter()
+                .map(|&t| equation_side(kb, t, eq, payloads))
+                .collect();
+            let named_args = named_args
+                .iter()
+                .map(|&(n, t)| (n, equation_side(kb, t, eq, payloads)))
+                .collect();
+            kb.alloc(Term::Fn {
+                functor,
+                pos_args,
+                named_args,
+            })
+        }
+        _ => term,
     }
 }
 
@@ -26051,17 +26285,35 @@ fn some_payload_type(
         .and_then(|e| super::typing::extract_type_param(kb, e, "T"))
 }
 
+/// Is `parse_id` an application written with an empty argument list, `f()`: not the name `f` alone?
+fn is_written_with_no_argument(terms: &SimpleTermStore, parse_id: ParseTermId) -> bool {
+    matches!(terms.get(parse_id), ParseTerm::Fn { pos_args, named_args, .. }
+        if pos_args.is_empty() && named_args.is_empty())
+        && !terms.is_paren_less_citation(parse_id)
+}
+
 /// The query walk's `some`-coercion, the twin of [`Loader::wrap_bare_option_value`] on the carrier
 /// a query is built on, for written data. MEASURED without it: `fact item(id: 1, note: "x")` over
 /// `note: Option[T = String]` holds `some("x")`, and the query `item(id: 1, note: "x")` found
 /// nothing and said nothing. A computed value is left as written: a query is typed after it is
-/// converted, and one that gives an `Option` answers as it stands.
+/// converted, and one that gives an `Option` answers as it stands; `mkf()`, written at `parse_id`,
+/// is one where `mkf` is an operation ([`Loader::is_call_of_nothing`]).
 fn query_bare_option_value(
     kb: &mut KnowledgeBase,
+    terms: &SimpleTermStore,
+    parse_id: ParseTermId,
     occ: Rc<NodeOccurrence>,
     expected: Option<&Value>,
 ) -> Rc<NodeOccurrence> {
-    if !expected.is_some_and(|slot| is_written_payload(kb, &occ, slot)) {
+    let calls_an_operation = is_written_with_no_argument(terms, parse_id)
+        && match occ.head(kb) {
+            ViewHead::Functor { functor, .. } | ViewHead::Ident(functor) => {
+                kb.has_kind(functor, SymbolKind::Operation)
+            }
+            _ => false,
+        };
+    let data = expected.is_some_and(|slot| is_written_payload(kb, &occ, slot));
+    if calls_an_operation || !data {
         return occ;
     }
     let some = kb.resolve_symbol("anthill.prelude.Option.some");
@@ -28162,7 +28414,7 @@ fn convert_query_node(
                         occ
                     } else {
                         let occ = query_data_slot_name(kb, occ, child);
-                        query_bare_option_value(kb, occ, exp.as_ref())
+                        query_bare_option_value(kb, parse_terms, id, occ, exp.as_ref())
                     }
                 })
                 .collect();
@@ -28190,7 +28442,10 @@ fn convert_query_node(
                         return (kb_sym, occ);
                     }
                     let occ = query_data_slot_name(kb, occ, child);
-                    (kb_sym, query_bare_option_value(kb, occ, exp.as_ref()))
+                    (
+                        kb_sym,
+                        query_bare_option_value(kb, parse_terms, id, occ, exp.as_ref()),
+                    )
                 })
                 .collect();
             let arg_ids: SmallVec<[ParseTermId; 4]> =
@@ -30828,6 +31083,8 @@ struct Loader<'a> {
     /// equation (`load_operation`): the same text `convert_expr_term` built, which the typer
     /// checks as the operation body it is, so a clause-term reading does not apply to it.
     lowering_op_body_term: bool,
+    // The computed values that term gives an `Option` field ([`UndecidedOption`]).
+    undecided_options: Vec<UndecidedOption>,
     // WI-1046: true while building a rule-body occurrence that sits in a GOAL position
     // — a top-level body atom, or a goal slot of a connective above it
     // (`KnowledgeBase::goal_arg_slots`). The MIRROR of `in_op_body_value`, and the half
@@ -31537,6 +31794,7 @@ impl<'a> Loader<'a> {
             written_binder_anns: HashMap::new(),
             in_op_body_value: false,
             lowering_op_body_term: false,
+            undecided_options: Vec::new(),
             in_body_goal: false,
             in_body_goal_wrapper: false,
             in_body_occurrence: false,
@@ -33144,34 +33402,100 @@ impl<'a> Loader<'a> {
             .find_map(|(_param, value)| Self::find_list_element_type(kb, value))
     }
 
-    /// WI-408 (loader leg of the some-insertion pass): a bare value supplied
-    /// for an `Option[…]`-typed entity field is wrapped in `some(…)` at
-    /// conversion time, so term-world content asserted BEFORE the typing pass
-    /// — on-disk facts, rule-body entity atoms — carries properly
-    /// Option-typed slots (the on-disk format may still say `depends_on:
-    /// [...]`; it loads as `some([...])` and round-trips explicit). Skipped
-    /// for: a non-Option (or absent/denoted) field hint; a variable (it binds
-    /// the WHOLE Option value, `some(…)`/`none()` alike); a value already
-    /// headed by `Option.some`/`Option.none`. A constructor PATTERN in an
-    /// Option slot (`depends_on: cons(…)` in a rule body) wraps like a value
-    /// — the pattern then matches the wrapped facts, preserving rule meaning.
-    fn wrap_bare_option_value(&mut self, term: TermId, expected: Option<&Value>) -> TermId {
-        let Some(exp) = expected else { return term };
-        if !super::typing::is_option_type(self.kb, exp) {
+    /// Is `term`, written at `parse_id`, a call with no argument: an operation's, `f()`, over `f()`
+    /// or over `f(n: Int64 = 4)`, or one on a local receiver, `m.noteOf()`? Its term is the
+    /// operation's name (`()` picks no reading, kernel-language §6), as the function's is, or the
+    /// name `m.noteOf`, which declares nothing, as a symbolic constant's does; the text tells them
+    /// apart.
+    fn is_call_of_nothing(&self, parse_id: ParseTermId, term: TermId) -> bool {
+        let names_a_call = matches!(self.kb.get_term(term), Term::Ref(op) | Term::Ident(op)
+            if self.kb.has_kind(*op, SymbolKind::Operation) || self.kb.symbol_declares_nothing(*op));
+        names_a_call && is_written_with_no_argument(&self.parsed.terms, parse_id)
+    }
+
+    /// Is `term` a name that a `let`, a `lambda` or a `match` branch around it binds?
+    fn is_bound_locally(&self, term: TermId) -> bool {
+        matches!(self.kb.get_term(term), Term::Ref(name) | Term::Ident(name)
+            if self.local_names_stack.iter().any(|frame| frame.values().any(|bound| bound == name)))
+    }
+
+    /// The declaration `term`, written at `parse_id`, names: by its bare name, or by a dotted one
+    /// the conversion keeps as a chain of [`dt::FIELD_ACCESS`].
+    fn declaration_named_by(&self, parse_id: ParseTermId, term: TermId) -> Option<Symbol> {
+        match self.kb.get_term(term) {
+            Term::Ref(name) | Term::Ident(name) => Some(*name),
+            Term::Fn { functor, .. }
+                if self.kb.qualified_name_of(*functor) == dt::qualified(dt::FIELD_ACCESS) =>
+            {
+                let name = self.dotted_name_rooted_at_no_binding(parse_id)?;
+                self.resolve_qualified_readonly(&name)
+            }
+            _ => None,
+        }
+    }
+
+    /// WI-408 (loader leg of the `some`-insertion): WRITTEN DATA supplied for an `Option[…]`-typed
+    /// field ([`is_written_payload`]) is wrapped in `some(…)` at conversion, so what is asserted
+    /// before the typing pass — on-disk facts, rule-body entity atoms — carries properly
+    /// `Option`-typed slots (the on-disk format may still say `depends_on: [...]`; it loads as
+    /// `some([...])` and round-trips explicit). A constructor PATTERN there (`depends_on: cons(…)`
+    /// in a rule body) wraps like a value, and then matches the wrapped facts.
+    ///
+    /// A COMPUTED value is left as written, in every spelling: whether it is an `Option` already is
+    /// its type's to say, and the loader has none (WI-20261227-0H77H). In a rule body the typer
+    /// inserts the `some` ([`super::typing`]'s `dispatch_calls_in_occ`), as in an operation body.
+    /// MEASURED while the loader wrapped every value but a variable, `some` and `none`, over
+    /// `opt(n) -> Option[T = String]`: the goal `item(id: 1, note: opt(1))` was refused, "expected
+    /// Option[T = String], got Option[T = Option[T = String]]", and the fact written so held
+    /// `some(opt(1))`, with no message.
+    ///
+    /// In the term of an operation's body that its equation stores, a computed value stands as an
+    /// [`UndecidedOption`] until the typer has typed the body.
+    fn wrap_bare_option_value(
+        &mut self,
+        parse_id: ParseTermId,
+        term: TermId,
+        expected: Option<&Value>,
+    ) -> TermId {
+        let Some(slot) = expected.filter(|slot| super::typing::is_option_type(self.kb, *slot))
+        else {
+            return term;
+        };
+        // An equation's side, a contract and an operation's body keep a dotted name as the chain
+        // it is written as (`K.seven`), and a const as its name: each is read here as what it names.
+        let read = match self.declaration_named_by(parse_id, term) {
+            // A const is its value (kernel-language §4.4). One with none before the evaluator runs
+            // may be an `Option`, and is its type's to decide.
+            Some(name) if self.kb.has_kind(name, SymbolKind::Const) => {
+                self.kb.const_slot_value(name).ok().map(Term::Const)
+            }
+            named => named.map(Term::Ref),
+        };
+        let read = read.map_or(term, |read| self.kb.alloc(read));
+        let data = is_written_payload(self.kb, &read, slot)
+            && !self.is_call_of_nothing(parse_id, term)
+            && !self.is_bound_locally(term);
+        if data {
+            return build_some(self.kb, term);
+        }
+        // An option written out is the slot's own, but for `some(…)` where nothing says yet that
+        // the slot holds no options (`v: Option[T = E]`); where it does hold them, what the
+        // `some(…)` holds stands at an `Option` of its own, and is held there.
+        let own = is_written_option(self.kb, &term)
+            && !(super::typing::holds_a_type_unknown(self.kb, slot)
+                && matches!(self.kb.get_term(term), Term::Fn { .. }));
+        if !self.lowering_op_body_term || own {
             return term;
         }
-        let head_functor = match self.kb.get_term(term) {
-            Term::Var(_) => return term,
-            Term::Fn { functor, .. } | Term::Ref(functor) | Term::Ident(functor) => Some(*functor),
-            _ => None, // Const literal — always a bare payload
-        };
-        if let Some(f) = head_functor {
-            let qn = self.kb.qualified_name_of(f);
-            if qn == "anthill.prelude.Option.some" || qn == "anthill.prelude.Option.none" {
-                return term;
-            }
-        }
-        build_some(self.kb, term)
+        let name = self.kb.intern("undecided");
+        let stands_as = self.kb.fresh_var(name);
+        let at = self.source_span_of(parse_id);
+        self.undecided_options.push(UndecidedOption {
+            stands_as,
+            value: term,
+            at,
+        });
+        self.kb.alloc(Term::Var(Var::Global(stands_as)))
     }
 
     /// [`entity_slots::complete_named_slots`] at this loader's own value/pattern
@@ -35801,7 +36125,7 @@ impl<'a> Loader<'a> {
                 //
                 //   eq(shadow(?p), let_expr(pattern_var(?p), 100, add(x, 1)))
                 //
-                // — the binding occurrence substituted by `rewrite_param_refs` (it had
+                // — the binding occurrence substituted by `equation_side` (it had
                 // resolved to the op's Param place) while its USE, inside the frame,
                 // stayed `intern("x")`. One binder, two symbols, and a `let` body with a
                 // free name in a rule SLD consults. It is `{pat_idx} ∪ [first_scoped..]`
@@ -35920,27 +36244,11 @@ impl<'a> Loader<'a> {
                             PositionalPlan::Skip | PositionalPlan::OverArity { .. } => Some(i),
                         };
                         let declared = field.and_then(|at| types?.get(at)).map(|(_, t)| t.clone());
-                        // A COMPUTED argument is wrapped where it was while the hint was read at
-                        // the argument's index, and nowhere new: `item(mkn(1), id: 1)`, `mkn`
-                        // giving an `Option`, answers as it stands, and wrapped it is refused, as
-                        // `item(id: 1, note: mkn(1))` and `item(1, mkn(1))` are. Whether a computed
-                        // value is an `Option` is its type's to say, and the loader has none
-                        // (WI-20261227-0H77H, which this difference goes with).
-                        let wraps_computed = some_payload_hint.is_some()
-                            || types
-                                .and_then(|ft| ft.get(i))
-                                .is_some_and(|(_, t)| super::typing::is_option_type(self.kb, t));
                         let exp = some_payload_hint.clone().or(declared);
                         self.in_member_name = member_chain && i == 1;
                         let converted = self.convert_arg_value(id, exp.clone(), in_quote);
                         self.in_member_name = false;
-                        let written = exp
-                            .as_ref()
-                            .is_some_and(|slot| is_written_payload(self.kb, &converted, slot));
-                        if !wraps_computed && !written {
-                            return converted;
-                        }
-                        self.wrap_bare_option_value(converted, exp.as_ref())
+                        self.wrap_bare_option_value(id, converted, exp.as_ref())
                     })
                     .collect();
                 // WI-20261001-KDMQS — a named argument is never a goal slot; the
@@ -35976,7 +36284,10 @@ impl<'a> Loader<'a> {
                                 })
                         });
                         let converted = self.convert_arg_value(id, exp.clone(), in_quote);
-                        (new_sym, self.wrap_bare_option_value(converted, exp.as_ref()))
+                        (
+                            new_sym,
+                            self.wrap_bare_option_value(id, converted, exp.as_ref()),
+                        )
                     })
                     .collect();
                 self.contract_bracket_arg = is_contract_type_arg;
@@ -52584,7 +52895,7 @@ impl<'a> Loader<'a> {
         // restored the enclosing scope, so the body used to be converted with its own
         // parameters INVISIBLE: every parameter reference fell through the resolution
         // ladder to the bare `intern(pname)` (WI-476's "resolves to nothing" symbol),
-        // and `rewrite_param_refs` below then recognised a parameter by that bare
+        // and `equation_side` then recognised a parameter by that bare
         // spelling. That is a scope-less global name, and
         // `register_entity_field_names_scan` deliberately registers each entity's field
         // schema under it too — so an entity named `f` ANYWHERE in the load gave
@@ -52670,129 +52981,17 @@ impl<'a> Loader<'a> {
             param_vars.push((kb_sym, var));
         }
 
-        let body_with_vars = self.rewrite_param_refs(body_kb, &param_vars);
-
-        let call_pos: SmallVec<[TermId; 4]> = param_vars
-            .iter()
-            .map(|(_, vid)| self.kb.alloc(Term::Var(Var::Global(*vid))))
-            .collect();
-        let call = self.kb.alloc(Term::Fn {
-            functor: op_functor,
-            pos_args: call_pos,
-            named_args: SmallVec::new(),
-        });
-
-        // WI-644: head this operation-definition equation with the CANONICAL equation
-        // functor (`eq_functor` = `anthill.prelude.PartialEq.eq` since the ops moved off
-        // `Eq`), so SLD / `@[simp]` (`rules_by_functor(eq_functor())`) find it — a bare
-        // `intern("eq")` would head a symbol nothing looks up (WI-283).
-        let eq_sym = self.kb.eq_functor();
-        let head = self.kb.alloc(Term::Fn {
-            functor: eq_sym,
-            pos_args: SmallVec::from_slice(&[call, body_with_vars]),
-            named_args: SmallVec::new(),
-        });
-
-        // WI-922: a derived defining equation is a RULE; `PartialEq` was the sort it
-        // is about, not a clause kind.
-        let eq_kind = ClauseKind::Rule;
-        // WI-20261121-G8E02 — labeled as the equation written `rule op(…) <=> body` would
-        // be: the operation's name and a hash of what the clause stores, beside the
-        // operation in the scope it is declared in.
-        let beside = self
-            .kb
-            .symbols
-            .declaring_scope(op_functor)
-            .expect("a bodied operation is declared in a scope")
-            .owner();
-        self.kb.assert_rule_debruijn_with_nodes(
-            head,
-            vec![],
-            eq_kind,
+        let eq = PendingEquation {
+            op: op_functor,
             domain,
-            None,
-            ClauseLabel::Content(beside),
-        );
-    }
-
-    /// Replace `Ident(s)`/`Ref(s)` matching a parameter symbol with the
-    /// corresponding `Var::Global`.
-    ///
-    /// IT USED TO SAY "doesn't alpha-rename inside lambda or let bodies — shadowing
-    /// param names is unsupported", and WI-20260911-073GH's binder frames made that
-    /// false for the BODY: a binder that shadows a parameter resolves to its own
-    /// `binder_sym` gensym, which is not in `param_vars`, so this walk cannot reach it.
-    /// MEASURED on `operation shadow(x: Int64) = let x = 100 <newline> x + 1`:
-    ///
-    /// ```text
-    ///   eq(shadow(?#0), let_expr(pattern_var(?#0), 100, add(x, 1)))
-    /// ```
-    ///
-    /// — one symbol `x` in BOTH slots, as the source says. Before that ticket the body's
-    /// `x` was the same bare `intern("x")` the parameter was, so this walk substituted it
-    /// and the whole `let` came out `let_expr(pattern_var(?#0), 100, add(?#0, 1))` — the
-    /// binder erased by the parameter it shadows.
-    ///
-    /// THE PATTERN SLOT WAS BRIEFLY THE RESIDUE and is not any more. The first cut put the
-    /// binder frame over `[first_scoped..]` only, leaving the binding occurrence outside
-    /// it, so `pattern_var` resolved to the op's Param place and was substituted HERE
-    /// while its use — inside the frame — was not: `let_expr(pattern_var(?#0), 100,
-    /// add(x, 1))`, one binder with two symbols and a free name in the body.
-    /// `convert_term_inner` scopes `{pat_idx} ∪ [first_scoped..]` now, and
-    /// `a_shadowing_binder_binds_its_own_use_in_the_emitted_equation` is the reader.
-    /// Found by `/code-review`.
-    ///
-    /// `param_vars` carries the OP-SCOPED place symbols (WI-20260911-073GH), which is
-    /// what [`Self::emit_operation_equation`]'s conversion produces for a parameter
-    /// reference AT A LEAF now that it runs in the operation's own scope.
-    ///
-    /// AT A LEAF IS THE WHOLE REACH, and saying so is the point of this paragraph. The
-    /// `Term::Fn` arm rebuilds the arguments and passes `functor` THROUGH, so a parameter
-    /// at a FUNCTOR position is not rewritten and the equation drops it:
-    /// `operation twice(k: (v: Int64) -> Int64, n: Int64) = k(k(n))` emits
-    /// `eq(twice(?#1, ?#0), k(k(?#0)))` — the head variable minted for `k` occurs nowhere
-    /// in the body, and the functor denotes nothing. Every higher-order equation the
-    /// stdlib emits has that shape (`optionMap`, `optionFlatMap`, `foldLeft`,
-    /// `foldRight`, `mapElemsOnto`, `resultMap`, `resultFlatMap`, `delayFlatMap` — the
-    /// same eight bodies WI-20260911-073GH's headline measurement names, for the same
-    /// reason: they apply a callback parameter), and always has: before that ticket the
-    /// functor was the bare `intern(name)` and equally undenoting.
-    ///
-    /// So this is NOT a regression and it is NOT fixed here. What the ticket changed is
-    /// that the case where the parameter's name COLLIDED with an entity used to fail the
-    /// load loudly — about a constructor, which was the wrong diagnosis — and is now as
-    /// quiet as the non-colliding case has always been. Expressing such a body through an
-    /// apply form, or refusing to emit an equation for it, is a question about the
-    /// equation channel rather than about name capture. Found by `/code-review`.
-    fn rewrite_param_refs(&mut self, term: TermId, param_vars: &[(Symbol, VarId)]) -> TermId {
-        match self.kb.get_term(term).clone() {
-            Term::Ident(s) | Term::Ref(s) => {
-                if let Some((_, vid)) = param_vars.iter().find(|(p, _)| *p == s) {
-                    self.kb.alloc(Term::Var(Var::Global(*vid)))
-                } else {
-                    term
-                }
-            }
-            Term::Fn {
-                functor,
-                pos_args,
-                named_args,
-            } => {
-                let mut new_pos: SmallVec<[TermId; 4]> = SmallVec::new();
-                for &t in pos_args.iter() {
-                    new_pos.push(self.rewrite_param_refs(t, param_vars));
-                }
-                let mut new_named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
-                for &(n, t) in named_args.iter() {
-                    new_named.push((n, self.rewrite_param_refs(t, param_vars)));
-                }
-                self.kb.alloc(Term::Fn {
-                    functor,
-                    pos_args: new_pos,
-                    named_args: new_named,
-                })
-            }
-            _ => term,
+            body: body_kb,
+            params: param_vars,
+            undecided: std::mem::take(&mut self.undecided_options),
+        };
+        if eq.undecided.is_empty() {
+            store_operation_equation(self.kb, eq, &HashSet::new());
+        } else {
+            self.kb.hold_equation(eq);
         }
     }
 

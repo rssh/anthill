@@ -48,6 +48,28 @@ pub(super) fn is_compound_expression(expr: &Expr) -> bool {
     )
 }
 
+/// WI-20261227-0H77H — what a typing puts in a `some(…)` (kernel-language §4.4): each payload as it is
+/// WRITTEN, with the `Option` type of the slot it stands in. By the written occurrence, and not by
+/// its place among the arguments of the typed one: the typing fills in the parameters a call leaves
+/// out, puts its named arguments in the order declared, gathers those of a function value in a
+/// tuple, and rewrites the call by an equation.
+///
+/// A CALL'S PAYLOADS ARE NOTED WITH A CONSTRUCTION'S, though nothing reads one today: a call of a
+/// typed atom is stored as typed, with its `some(…)` (MEASURED, no reader over the crate's library
+/// and `wi_tests`). A reader that met one missing would take the value for the slot's own.
+#[derive(Default)]
+pub(super) struct OptionPayloads(Vec<(Rc<NodeOccurrence>, Value)>);
+
+impl OptionPayloads {
+    /// The type of the slot that `written` is the payload of.
+    pub(super) fn slot_of(&self, written: &Rc<NodeOccurrence>) -> Option<&Value> {
+        self.0
+            .iter()
+            .find(|(payload, _)| Rc::ptr_eq(payload, written))
+            .map(|(_, slot)| slot)
+    }
+}
+
 #[derive(Clone)]
 pub struct TypingEnv {
     // WI-259: Symbol-keyed (was String-keyed). Symbol is a Copy
@@ -330,6 +352,9 @@ pub struct TypingEnv {
     /// ([`hold_call_to_guarded_row`]) is recorded here too, for the same reason: the call's
     /// type and effects are still read, and the operation's other verdicts still reported.
     deferred_preconditions: Option<Rc<std::cell::RefCell<Vec<TypeError>>>>,
+    /// Where a typing made for it notes what it puts in a `some(…)` ([`OptionPayloads`]); shared by
+    /// every clone, as the sink above is. `None` where nobody asks.
+    option_payloads: Option<Rc<std::cell::RefCell<OptionPayloads>>>,
     /// The guarded elements of the enclosing operation's own row, which each call in its
     /// body is held to ([`hold_call_to_guarded_row`]). Set by `check_operation_bodies` for an
     /// operation whose row has one; cleared for a lambda's body, whose effects are incurred
@@ -387,6 +412,7 @@ impl TypingEnv {
             // WI-20260830-JM7A8: OFF by default — see the field doc. Only a caller that
             // drains installs a sink.
             deferred_preconditions: None,
+            option_payloads: None,
             guarded_row: None,
             preconditions_vouched_for: None,
         }
@@ -459,6 +485,40 @@ impl TypingEnv {
             Some(sink) => std::mem::take(&mut *sink.borrow_mut()),
             None => Vec::new(),
         }
+    }
+
+    /// Note, from here on, what the typing puts in a `some(…)`.
+    pub(super) fn collect_option_payloads(&mut self) {
+        self.option_payloads = Some(Rc::default());
+    }
+
+    /// The typing of an application given `pos_args` and `named_args`, as the text has them, puts
+    /// each that `wraps` names in a `some(…)`: by its place, positional before named, with the
+    /// `Option` type of its slot.
+    pub(super) fn note_option_payloads(
+        &self,
+        wraps: &[(usize, Value)],
+        pos_args: &[Rc<NodeOccurrence>],
+        named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    ) {
+        let Some(sink) = &self.option_payloads else {
+            return;
+        };
+        for (idx, slot) in wraps {
+            let written = match idx.checked_sub(pos_args.len()) {
+                None => &pos_args[*idx],
+                Some(named) => &named_args[named].1,
+            };
+            sink.borrow_mut().0.push((Rc::clone(written), slot.clone()));
+        }
+    }
+
+    /// Take what was noted, leaving none.
+    pub(super) fn take_option_payloads(&self) -> OptionPayloads {
+        self.option_payloads
+            .as_ref()
+            .map(|sink| sink.take())
+            .unwrap_or_default()
     }
 
     /// WI-557: mark this env as the rule-body dot-dispatch context (see the

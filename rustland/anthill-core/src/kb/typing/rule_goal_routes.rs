@@ -370,9 +370,10 @@ fn route_goals(
     }
     // 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — a nullary
     // operation's name the typing read as its function value (§5.4) is that value in the goals
-    // that run, as in a rule body ([`goals_with_function_values`]): `col0(seven)` passes it.
-    let lifted_goals: Vec<Rc<NodeOccurrence>>;
-    let (query, site) = if typing.lifted.is_empty() {
+    // that run, as in a rule body ([`goals_with_settled_values`]): `col0(seven)` passes it. A
+    // payload it read likewise is in its `some(…)`.
+    let settled_goals: Vec<Rc<NodeOccurrence>>;
+    let (query, site) = if typing.settled.is_empty() {
         (query, site)
     } else {
         let mut env = TypingEnv::empty();
@@ -380,18 +381,18 @@ fn route_goals(
         if let Some(c) = constraint {
             env.set_rule_scope(c.domain);
         }
-        let (goals, refused) = goals_with_function_values(kb, &env, query, &typing.lifted);
+        let (goals, refused) = goals_with_settled_values(kb, &env, query, &typing.settled);
         if !refused.is_empty() {
             return Err(refused);
         }
-        lifted_goals = goals;
+        settled_goals = goals;
         let site = ClauseSite::Query {
             domain,
-            goals: &lifted_goals,
+            goals: &settled_goals,
             refuse: true,
             constraint,
         };
-        (&lifted_goals[..], site)
+        (&settled_goals[..], site)
     };
     let mut sites = query.to_vec();
     for goal in query {
@@ -596,17 +597,7 @@ fn walk_query_goals(
         }
         let mut errors = Vec::new();
         // A query's goals are its top-level goals, as a rule's body atoms are.
-        let walked = dispatch_calls_in_occ(
-            kb,
-            &env,
-            &simp,
-            goal,
-            BodyPos::Goal(GoalCommit::Top),
-            Some(name),
-            None,
-            None,
-            &mut errors,
-        );
+        let walked = dispatch_calls_in_occ(kb, &env, &simp, goal, Some(name), &mut errors);
         refused.extend(errors.into_iter().map(|e| (e, Some(goal.span.source))));
         out.push(walked);
     }

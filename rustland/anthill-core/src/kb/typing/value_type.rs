@@ -470,7 +470,7 @@ pub(super) fn finish_constructor_type(
 /// under-determined type (an unbound var with no recorded bound, an opaque carrier).
 /// Sound — a `type_var` reads as compatible-with-anything in the unify/subtype
 /// dispatch, so an imprecise type never wrong-FIRES a guard (the M6 flounder posture).
-fn fresh_type_var(kb: &mut KnowledgeBase) -> Value {
+pub(super) fn fresh_type_var(kb: &mut KnowledgeBase) -> Value {
     let name = kb.intern("?_");
     Value::term(kb.make_type_var(name))
 }
@@ -1254,17 +1254,8 @@ pub(crate) fn guard_goals_typed_at(
         .iter()
         .map(|atom| {
             let opened = crate::kb::node_occurrence::open_debruijn_node(kb, atom, &mine);
-            let typed = dispatch_calls_in_occ(
-                kb,
-                &env,
-                &(false, Vec::new()),
-                &opened,
-                BodyPos::Goal(GoalCommit::Top),
-                None,
-                None,
-                None,
-                &mut errors,
-            );
+            let typed =
+                dispatch_calls_in_occ(kb, &env, &(false, Vec::new()), &opened, None, &mut errors);
             crate::kb::node_occurrence::substitute_occurrence(kb, &typed, &back)
         })
         .collect();
