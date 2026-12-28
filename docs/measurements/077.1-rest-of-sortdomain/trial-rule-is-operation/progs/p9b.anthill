@@ -1,0 +1,16 @@
+namespace p9b.lib
+  import anthill.prelude.{Int64}
+  rule r(1) :- true
+  operation one() -> Int64 = 1
+end
+
+namespace p9b.use
+  import anthill.prelude.{Int64}
+  operation viaQualified() -> Int64 = p9b.lib.one()
+  rule viaRule(?x) :- p9b.lib.r(?x)
+  sort Needs
+    requires p9b.lib
+    entity needs(n: Int64)
+  end
+  operation mk() -> Needs = needs(n: 1)
+end

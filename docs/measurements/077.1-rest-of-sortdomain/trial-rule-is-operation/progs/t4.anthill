@@ -1,0 +1,12 @@
+namespace t4
+  import anthill.prelude.{Bool, List}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  rule anyC(?c: Colour) :- true
+  rule dupT[E](?l: List[E]) :- ?l <=> [?x, ?x]
+  rule viaDupT(?l: List[Bool]) :- dupT(?l)
+end

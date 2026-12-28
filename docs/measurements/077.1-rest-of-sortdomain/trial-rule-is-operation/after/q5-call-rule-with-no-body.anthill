@@ -1,0 +1,12 @@
+-- Answer 5, the example of kernel-language §5.3, in the spelling of the text: a call of
+-- another operation of a sort that declares a rule with no body, at a type that does not
+-- provide the sort. MEASURED 2026-12-28: refused at load on the new build, "`q5nobody.Van`
+-- provides no `q5nobody.Pick`". The build before the change loads it, and `f()` gives 1.
+-- The same program with `operation show(x: T) -> Int64` in place of the rule is refused
+-- before and after (progs/p25b).
+namespace q5nobody
+  import anthill.prelude.{Int64}
+  sort Pick[T] { rule pick(?x)  operation one() -> Int64 = 1 }
+  sort Van { entity van }
+  operation f() -> Int64 = Pick[Van].one()
+end

@@ -1,0 +1,11 @@
+namespace p20e
+  import anthill.prelude.{Int64, String}
+  import anthill.realization.runtime.Dictionary
+  sort Sp
+    operation name() -> String
+  end
+  sort Logic
+    requires Sp
+  end
+  operation d() -> Logic = Dictionary.instance[Logic]()
+end

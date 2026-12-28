@@ -1,0 +1,4 @@
+namespace anthill.prelude.Time.Clock
+  import anthill.prelude.{Int64}
+  operation tick() -> Int64 = 1
+end

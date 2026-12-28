@@ -1,0 +1,12 @@
+namespace q3g
+  import anthill.prelude.{Int64}
+  sort H
+    operation code() -> Int64 = 7
+  end
+  sort G
+    entity g
+    provides H
+  end
+  operation f(x: H) -> Int64 = 1
+  operation viaG() -> Int64 = f(g)
+end

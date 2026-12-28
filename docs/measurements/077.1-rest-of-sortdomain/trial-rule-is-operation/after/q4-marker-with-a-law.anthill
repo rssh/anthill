@@ -1,0 +1,26 @@
+-- Answer 4: a law is no rule that its spec declares. `Lawful` writes one rule, a law of
+-- the operation `show`, which `Base` declares. `Lawful` declares no rule of its own.
+-- MEASURED 2026-12-28: loads, on the build before the change and on the new build alike.
+-- With `rule pick(?x)` in `Lawful` the new build refuses it (progs/p22).
+namespace q4law
+  import anthill.prelude.{Int64}
+
+  sort Base
+    sort T = ?
+    operation show(x: T) -> Int64
+  end
+
+  sort Lawful
+    sort T = ?
+    provides Base[T = T]
+    rule show_is_one: show(?a) <=> 1
+  end
+
+  sort Holder
+    sort U = ?
+    requires Lawful[T = U]
+    operation get(x: U) -> Int64 = 1
+  end
+
+  rule names(?x, ?n) :- ?n = Holder.get(?x)
+end

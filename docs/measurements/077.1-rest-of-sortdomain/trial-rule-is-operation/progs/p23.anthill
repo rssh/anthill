@@ -1,0 +1,15 @@
+namespace p23
+  import anthill.prelude.{Int64, Bool}
+  import anthill.prelude.PartialEq.{eq}
+  import anthill.realization.runtime.Dictionary
+  sort Lawful
+    sort T = ?
+    rule my_refl: eq(?a, ?a) <=> true
+  end
+  sort Leaf
+    entity leaf(k: Int64)
+    provides Lawful[T = Leaf]
+  end
+  operation keep(x: Lawful[T = Leaf]) -> Int64 = 1
+  operation viaLeaf() -> Int64 = keep(leaf(k: 0))
+end

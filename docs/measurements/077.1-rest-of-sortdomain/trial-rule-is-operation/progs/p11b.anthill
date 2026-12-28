@@ -1,0 +1,12 @@
+namespace p11b
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Show[T]
+    operation show(x: T) -> Int64
+  end
+  operation d() -> Show[Colour] = Dictionary.instance[Show[Colour]]()
+end

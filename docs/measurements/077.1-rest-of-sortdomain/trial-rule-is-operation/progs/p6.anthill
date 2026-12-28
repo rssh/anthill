@@ -1,0 +1,4 @@
+namespace p6
+  import anthill.logic.Classical.{Classical}
+  rule em(?p) :- Classical.excluded_middle(?p)
+end

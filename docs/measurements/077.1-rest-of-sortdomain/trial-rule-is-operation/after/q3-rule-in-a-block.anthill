@@ -1,0 +1,17 @@
+namespace q3d
+  import anthill.prelude.{Int64}
+  sort Pick[T]
+    rule pick(?x)
+  end
+  sort H
+    provides Pick[H] where
+      rule pick(?x) :- false
+    end
+  end
+  sort G
+    entity g
+    provides H
+  end
+  operation f(x: H) -> Int64 = 1
+  operation viaG() -> Int64 = f(g)
+end

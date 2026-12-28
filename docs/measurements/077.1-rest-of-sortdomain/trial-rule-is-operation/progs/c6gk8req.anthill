@@ -1,0 +1,37 @@
+namespace c6gk8.req
+  import anthill.prelude.{Int64, Bool}
+  sort Tag
+    sort T = ?
+    operation tag(x: T) -> Int64
+  end
+  sort IntTag
+    import c6gk8.req.Tag
+    provides Tag[T = Int64]
+    operation tag(x: Int64) -> Int64 = x + 100
+  end
+  sort BoolTag
+    import c6gk8.req.Tag
+    provides Tag[T = Bool]
+    operation tag(x: Bool) -> Int64 = 9000
+  end
+  sort Top
+    import c6gk8.req.Tag
+    sort C = ?
+    requires Tag[T = Int64]
+    operation get(c: C) -> Int64
+  end
+  sort Mid
+    import c6gk8.req.Top
+    provides Top[C = Self]
+    operation get(m: Self) -> Int64
+  end
+  sort Box
+    import c6gk8.req.{Mid, Tag}
+    entity box(n: Int64)
+    requires Tag[T = Int64]
+    provides Mid :- Tag[T = Bool]
+    operation get(b: Self) -> Int64 = match b case box(n) -> Tag.tag(n)
+  end
+  operation probe() -> Int64 = Top.get(box(n: 7))
+  rule viaRule(?r) :- Top.get(box(n: 7), ?r)
+end

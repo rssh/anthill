@@ -1,0 +1,12 @@
+namespace p13b
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  sort Outer
+    sort Inner
+      entity inner(n: Int64)
+    end
+    sort Opaque = ?
+    sort T = ?
+  end
+  operation d() -> Outer[T = Int64] = Dictionary.instance[Outer[T = Int64]]()
+end

@@ -1,0 +1,10 @@
+namespace p15d
+  import anthill.prelude.{Int64}
+  sort Shape
+    rule round(?s: Shape) :- false
+  end
+  sort Circle
+    entity circle(r: Int64)
+    provides Shape
+  end
+end

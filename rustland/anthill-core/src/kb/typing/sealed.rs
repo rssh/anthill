@@ -1144,8 +1144,16 @@ fn type_heads<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Symbol>) {
 /// `requires` or a conversion gives an operation-free sort a dictionary (`namespace Marker
 /// provides Show[T = T]`). Either is refused, naming both classes; one load of both reads the
 /// one class. Only the sealed sorts a clause stored since the seal is about are asked again —
-/// the provider of a provision, the sort of a `requires` or of a rewritten operation list —
-/// so a later load pays for the sorts it touches.
+/// the provider of a provision, the sort of a `requires` or of a rewritten operation list, the
+/// sort a clause is written in — so a later load pays for the sorts it touches.
+///
+/// A RULE IS AN OPERATION (kernel-language §5.3): a rule that a later load writes in a secondary
+/// entry of a sealed sort with no operation gives it a dictionary too (`namespace
+/// anthill.prelude.Time.Clock rule extra(?x) :- true end`), and stores no fact of the sort — its
+/// operation list is not rewritten. It is read off the clause, whose domain is the sort.
+/// MEASURED before this reader, with the class counting rules: that entry loaded, and
+/// `Dictionary.instance[Clock]()` beside it gave `Dictionary(impl: Clock)`, where the same entry
+/// with an operation was refused.
 pub(super) fn sorts_a_later_load_moves(
     kb: &mut KnowledgeBase,
     errors: &mut Vec<TypeError>,
@@ -1178,6 +1186,16 @@ pub(super) fn sorts_a_later_load_moves(
             }
         }
     }
+    for slot in kb.sealed.rule_slots()..kb.rules.len() {
+        if kb.rules[slot].retracted {
+            continue;
+        }
+        let rid = RuleId::from_index(slot);
+        let sort = kb.canonical_sort_sym(kb.rule_domain(rid));
+        if kb.sealed.class_at_seal(sort).is_some() && !touched.iter().any(|(s, _)| *s == sort) {
+            touched.push((sort, rid));
+        }
+    }
     for (sort, rid) in touched {
         let Some(before) = kb.sealed.class_at_seal(sort) else {
             continue;
@@ -1208,7 +1226,7 @@ fn class_phrase(class: SortClass) -> &'static str {
         SortClass::Data => "a data sort",
         SortClass::OwnValues => "an abstract sort with values of its own",
         SortClass::OperationFree => {
-            "an abstract sort with no operation, whose values are its providers'"
+            "an abstract sort with no operation and no rule, whose values are its providers'"
         }
         SortClass::Dictionary => "an abstract sort with a dictionary",
     }

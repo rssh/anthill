@@ -1,0 +1,18 @@
+-- Answer 4, the example of kernel-language §8.7: is the library's `Eq` a spec whose
+-- requirement a rule body may leave open?
+-- `Eq` declares `sort T = ?`, `provides PartialEq[T = T]` and the law
+-- `rule eq_refl: eq(?a, ?a) <=> true` (stdlib/anthill/prelude/eq.anthill).
+-- MEASURED 2026-12-28: refused at load, on the build before the change and on the new
+-- build alike: "a rule takes no dictionary it does not declare". The same program with
+-- `sort Mark { sort T = ? }` in place of `Eq` loads (progs/p22c).
+namespace q4eq
+  import anthill.prelude.{Int64, Eq}
+
+  sort Holder
+    sort U = ?
+    requires Eq[T = U]
+    operation get(x: U) -> Int64 = 1
+  end
+
+  rule names(?x, ?n) :- ?n = Holder.get(?x)
+end

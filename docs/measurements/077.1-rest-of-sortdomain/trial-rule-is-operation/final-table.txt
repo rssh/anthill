@@ -1,0 +1,429 @@
+##### anthill-before: check progs/t1.anthill
+error: progs/t1.anthill:11:52: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Colour]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/t1.anthill
+loaded: 6171 facts, 455 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> t1.g()
+  ?r = 1
+1 solution(s)
+--- anthill-final: query ?r <=> t1.colourDomain()
+  ?r = Dictionary(impl: Colour)
+1 solution(s)
+##### anthill-before: check progs/t2.anthill
+error: progs/t2.anthill:17:46: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Pick[T = Colour]`: nothing in `Pick`'s chain declares an operation, so it has no dictionary: a value typed `Pick` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/t2.anthill
+loaded: 6171 facts, 456 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query t2.viaPick(?x)
+  ?x = red
+1 solution(s)
+--- anthill-final: query ?r <=> t2.pickOfColour()
+  ?r = Dictionary(impl: Colour)
+1 solution(s)
+##### anthill-before: check progs/t2b.anthill
+loaded: 6166 facts, 456 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query t2b.viaPick(?x)
+  ?x = red
+1 solution(s)
+##### anthill-final: check progs/t2b.anthill
+loaded: 6166 facts, 456 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query t2b.viaPick(?x)
+  ?x = red
+1 solution(s)
+##### anthill-before: check progs/t3.anthill
+loaded: 6166 facts, 455 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> t3.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/t3.anthill
+error: progs/t3.anthill:11:28: type mismatch in f.x (op-arg): expected SortDomain[T = Colour], got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `t3.Colour` provides it, so its operations may be used on a value of `t3.Colour`, and that does not make the value a `anthill.reflect.SortDomain`. Type this position `anthill.reflect.SortDomain.T`, or by a type parameter `P` under `requires anthill.reflect.SortDomain[T = P]`
+##### anthill-before: check progs/t3h.anthill
+error: progs/t3h.anthill:5:28: type mismatch in h.x (op-arg): expected Additive[T = Int64], got Int64 — `anthill.prelude.Additive` is a spec over its parameter `T`: `anthill.prelude.Int64` provides it, so its operations may be used on a value of `anthill.prelude.Int64`, and that does not make the value a `anthill.prelude.Additive`. Type this position `anthill.prelude.Additive.T`, or by a type parameter `P` under `requires anthill.prelude.Additive[T = P]`
+##### anthill-final: check progs/t3h.anthill
+error: progs/t3h.anthill:5:28: type mismatch in h.x (op-arg): expected Additive[T = Int64], got Int64 — `anthill.prelude.Additive` is a spec over its parameter `T`: `anthill.prelude.Int64` provides it, so its operations may be used on a value of `anthill.prelude.Int64`, and that does not make the value a `anthill.prelude.Additive`. Type this position `anthill.prelude.Additive.T`, or by a type parameter `P` under `requires anthill.prelude.Additive[T = P]`
+##### anthill-before: check progs/t4.anthill
+loaded: 6159 facts, 458 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query t4.anyC(?c)
+  ?c = red
+  ?c = green
+2 solution(s)
+--- anthill-before: query t4.viaDupT(?l)
+  ?l = [true, true]
+  ?l = [false, false]
+2 solution(s)
+##### anthill-final: check progs/t4.anthill
+loaded: 6159 facts, 458 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query t4.anyC(?c)
+  ?c = red
+  ?c = green
+2 solution(s)
+--- anthill-final: query t4.viaDupT(?l)
+  ?l = [true, true]
+  ?l = [false, false]
+2 solution(s)
+##### anthill-before: check progs/value.anthill
+loaded: 6255 facts, 461 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+##### anthill-final: check progs/value.anthill
+error: progs/value.anthill:20:35: type mismatch in f.x (op-arg): expected SortDomain, got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.value.Colour` provides it, so its operations may be used on a value of `test.odps.value.Colour`, and that does not make the value a `anthill.reflect.SortDomain`. Type this position `anthill.reflect.SortDomain.T`, or by a type parameter `P` under `requires anthill.reflect.SortDomain[T = P]`
+error: progs/value.anthill:21:38: type mismatch in fC.x (op-arg): expected SortDomain[T = Colour], got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.value.Colour` provides it, so its operations may be used on a value of `test.odps.value.Colour`, and that does not make the value a `anthill.reflect.SortDomain`. Type this position `anthill.reflect.SortDomain.T`, or by a type parameter `P` under `requires anthill.reflect.SortDomain[T = P]`
+error: progs/value.anthill:22:36: type mismatch in fW.x (op-arg): expected SortDomain[T = Wrap[T = Colour]], got Wrap[T = Colour] — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.value.Wrap` provides it, so its operations may be used on a value of `test.odps.value.Wrap`, and that does not make the value a `anthill.reflect.SortDomain`. Type this position `anthill.reflect.SortDomain.T`, or by a type parameter `P` under `requires anthill.reflect.SortDomain[T = P]`
+error: progs/value.anthill:23:39: type mismatch in fWAny.x (op-arg): expected SortDomain, got Wrap[T = Colour] — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.value.Wrap` provides it, so its operations may be used on a value of `test.odps.value.Wrap`, and that does not make the value a `anthill.reflect.SortDomain`. Type this position `anthill.reflect.SortDomain.T`, or by a type parameter `P` under `requires anthill.reflect.SortDomain[T = P]`
+error: progs/value.anthill:24:42: type mismatch in holder.d (entity-field): expected SortDomain, got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.value.Colour` provides it, so its operations may be used on a value of `test.odps.value.Colour`, and that does not make the value a `anthill.reflect.SortDomain`. Type the field by a parameter `P` of its sort, and write `requires anthill.reflect.SortDomain[T = P]` on the sort
+error: progs/value.anthill:25:43: type mismatch in list.element 1 (collection-element): expected SortDomain, got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.value.Colour` provides it, so its operations may be used on a value of `test.odps.value.Colour`, and that does not make the value a `anthill.reflect.SortDomain`. Type it `test.odps.value.Colour`, the sort the value is of
+error: progs/value.anthill:27:10: a rule variable is typed `anthill.reflect.SortDomain`, a spec over its parameter `T`: a value whose sort provides it is the `T` of a `anthill.reflect.SortDomain`, not a `anthill.reflect.SortDomain`, so nothing matches. Write `anthill.reflect.SortDomain.T` to require `anthill.reflect.SortDomain` of the matched value's sort, or introduce a type variable and bound it — `r[A](?x: A, …) :- anthill.reflect.SortDomain[A]`
+##### anthill-before: check progs/ret.anthill
+error: progs/ret.anthill: type mismatch in g.return (op-return): expected an interface-expressible return (concrete, input-rooted, or an `ensures` manifest), got an abstracting return: the body provides 'anthill.reflect.SortDomain' only by an upcast that leaves its member(s) 'T' unbound, so the abstract member would escape its scope (the avoidance problem) — bind the member(s) (`anthill.reflect.SortDomain[…]`), return a concrete type, or root them at the operation's inputs
+##### anthill-final: check progs/ret.anthill
+error: progs/ret.anthill:7:35: type mismatch in g.return (op-return): expected SortDomain, got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.ret.Colour` provides it, so its operations may be used on a value of `test.odps.ret.Colour`, and that does not make the value a `anthill.reflect.SortDomain`. Type it `test.odps.ret.Colour`, the sort the value is of
+##### anthill-before: check progs/p1.anthill
+error: progs/p1.anthill:8:27: type mismatch in p1.Tag.tag.requires: expected a requirement suppliable at this construction, got requirement `anthill.logic.Classical.Classical` of `p1.Tag` cannot be supplied for the construction `p1.Tag.tag`; no impl provides anthill.logic.Classical.Classical; declare `provides anthill.logic.Classical.Classical[…]` on the carrier or on a witness sort
+##### anthill-final: check progs/p1.anthill
+error: progs/p1.anthill:8:27: type mismatch in p1.Tag.tag.requires: expected a requirement suppliable at this construction, got requirement `anthill.logic.Classical.Classical` of `p1.Tag` cannot be supplied for the construction `p1.Tag.tag`; nothing provides `anthill.logic.Classical.Classical`, and its rule `anthill.logic.Classical.Classical.contradiction` has no clause to run: declare a sort that provides `anthill.logic.Classical.Classical`, or write a clause of `contradiction` in the sort that declares it
+##### anthill-before: check progs/p2.anthill
+error: progs/p2.anthill:5:33: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Classical`: nothing in `Classical`'s chain declares an operation, so it has no dictionary: a value typed `Classical` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p2.anthill
+error: progs/p2.anthill:5:33: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Classical`, got nothing provides `anthill.logic.Classical.Classical`, and its rule `anthill.logic.Classical.Classical.contradiction` has no clause to run: declare a sort that provides `anthill.logic.Classical.Classical`, or write a clause of `contradiction` in the sort that declares it
+##### anthill-before: check progs/p3.anthill
+error: progs/p3.anthill:22:51: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = List[T = Colour]]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p3.anthill:23:43: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Int64]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p3.anthill:24:43: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Bool]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p3.anthill:25:49: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Box[T = Colour]]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p3.anthill:26:53: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Plain[T = Colour]]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p3.anthill:27:54: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = (_1: Colour, _2: Bool)]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p3.anthill:28:53: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Int64 -> Int64]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p3.anthill
+loaded: 6260 facts, 463 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p3.dList()
+  ?r = Dictionary(Dictionary(impl: Colour), impl: List)
+1 solution(s)
+--- anthill-final: query ?r <=> p3.dInt()
+  ?r = Dictionary(impl: Int64)
+1 solution(s)
+--- anthill-final: query ?r <=> p3.dBool()
+  ?r = Dictionary(impl: Bool)
+1 solution(s)
+--- anthill-final: query ?r <=> p3.dBox()
+  ?r = Dictionary(Dictionary(impl: Colour), impl: Box)
+1 solution(s)
+--- anthill-final: query ?r <=> p3.dPlain()
+  ?r = Dictionary(Dictionary(impl: Colour), impl: Plain)
+1 solution(s)
+--- anthill-final: query ?r <=> p3.dTuple()
+  ?r = Dictionary(Dictionary(impl: Colour), Dictionary(impl: Bool), impl: NamedTuple, labels: (_1, _2))
+1 solution(s)
+--- anthill-final: query ?r <=> p3.dFn()
+  ?r = Dictionary(Dictionary(impl: Int64), Dictionary(impl: Int64), Dictionary(impl: EffectsRows), impl: Function)
+1 solution(s)
+##### anthill-before: check progs/p5.anthill
+error: progs/p5.anthill:29:74: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Pick[T = Colour]`: nothing in `Pick`'s chain declares an operation, so it has no dictionary: a value typed `Pick` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p5.anthill:30:74: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Pick[T = Colour]`: nothing in `Pick`'s chain declares an operation, so it has no dictionary: a value typed `Pick` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p5.anthill
+loaded: 6205 facts, 456 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p5.Driver.colourPicks()
+  ?r = [(x: red)]
+1 solution(s)
+--- anthill-final: query ?r <=> p5.Driver.viaOwn()
+  ?r = [(x: red)]
+1 solution(s)
+--- anthill-final: query ?r <=> p5.Driver.viaAlt()
+  ?r = [(x: green)]
+1 solution(s)
+##### anthill-before: check progs/p5b.anthill
+loaded: 6190 facts, 456 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p5b.Driver.colourPicks()
+  ?r = [(x: red)]
+1 solution(s)
+##### anthill-final: check progs/p5b.anthill
+loaded: 6190 facts, 456 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p5b.Driver.colourPicks()
+  ?r = [(x: red)]
+1 solution(s)
+##### anthill-before: check progs/p6.anthill
+loaded: 6129 facts, 454 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query p6.em(?p)
+  no solutions
+##### anthill-final: check progs/p6.anthill
+loaded: 6129 facts, 454 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query p6.em(?p)
+  no solutions
+##### anthill-before: check progs/p7.anthill
+error: progs/p7.anthill:18:61: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Colour]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p7.anthill:20:63: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Colour]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p7.anthill:21:61: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `SortDomain[T = Bool]`: nothing in `SortDomain`'s chain declares an operation, so it has no dictionary: a value typed `SortDomain` is one of its providers', and a requirement of it passes nothing at run time
+error: progs/p7.anthill:19:62: type mismatch in p7.Driver.countAt.requires: expected a requirement suppliable at this call site, got requirement `anthill.reflect.SortDomain[T = d.T]` cannot be supplied for call to `p7.Driver.countAt`; its carrier is `d.T`, a slot the signature of the CALLING operation `p7.Driver.open` leaves unwritten in the type of its parameter `d`, and `p7.Driver.open` declares no `requires` that covers it — the caller's frame is the only thing that could ever fill this slot, and it holds nothin
+##### anthill-final: check progs/p7.anthill
+loaded: 6225 facts, 460 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p7.Driver.direct()
+  ?r = 2
+1 solution(s)
+--- anthill-final: query ?r <=> p7.Driver.viaHanded()
+  ?r = 2
+1 solution(s)
+--- anthill-final: query ?r <=> p7.Driver.viaOpenColour()
+  ?r = 2
+1 solution(s)
+--- anthill-final: query ?r <=> p7.Driver.viaOpenBool()
+  ?r = 2
+1 solution(s)
+##### anthill-before: check progs/p7b.anthill
+loaded: 6200 facts, 460 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p7b.Driver.direct()
+  ?r = 2
+1 solution(s)
+##### anthill-final: check progs/p7b.anthill
+loaded: 6200 facts, 460 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p7b.Driver.direct()
+  ?r = 2
+1 solution(s)
+##### anthill-before: check progs/p8.anthill
+error: `anthill.logic.Minimal.Minimal`'s domain is the check made only at load, derived when its chain declared no operation (proposal 077 question 9). A later load changes that: it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05). The test does not check the values `anthill.logic.Minimal.Minimal` has then. Declare its operations in the load 
+##### anthill-final: check progs/p8.anthill
+error: `anthill.logic.Minimal.Minimal`'s domain is the check made only at load, derived when its chain declared no operation (proposal 077 question 9). A later load changes that: it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05). The test does not check the values `anthill.logic.Minimal.Minimal` has then. Declare its operations in the load 
+error: this load moves 'anthill.logic.Minimal.Minimal', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.logic.Minimal.Minimal' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.logic.Minimal.Minimal'
+##### anthill-before: check progs/p8b.anthill
+error: `anthill.logic.Minimal.Minimal`'s domain is the check made only at load, derived when its chain declared no operation (proposal 077 question 9). A later load changes that: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05). The test does not check the values `anthill.logic.Minimal.Minimal` has then. Declare its operations in the load that declares `anthill.logic.Minimal.Minimal`
+error: this load moves 'anthill.logic.Minimal.Minimal', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.logic.Minimal.Minimal' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.logic.Minimal.Minimal'
+##### anthill-final: check progs/p8b.anthill
+error: `anthill.logic.Minimal.Minimal`'s domain is the check made only at load, derived when its chain declared no operation (proposal 077 question 9). A later load changes that: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05). The test does not check the values `anthill.logic.Minimal.Minimal` has then. Declare its operations in the load that declares `anthill.logic.Minimal.Minimal`
+error: this load moves 'anthill.logic.Minimal.Minimal', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.logic.Minimal.Minimal' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.logic.Minimal.Minimal'
+##### anthill-before: check progs/p8c.anthill
+loaded: 6129 facts, 453 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+##### anthill-final: check progs/p8c.anthill
+error: this load moves 'anthill.prelude.Time.Clock', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.prelude.Time.Clock' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.prelude.Time.Clock'
+##### anthill-before: check progs/p8d.anthill
+loaded: 6129 facts, 453 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+##### anthill-final: check progs/p8d.anthill
+error: this load moves 'anthill.prelude.Concat', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.prelude.Concat' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.prelude.Concat'
+##### anthill-before: check progs/p8e.anthill
+error: this load moves 'anthill.prelude.Time.Clock', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.prelude.Time.Clock' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.prelude.Time.Clock'
+##### anthill-final: check progs/p8e.anthill
+error: this load moves 'anthill.prelude.Time.Clock', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.prelude.Time.Clock' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.prelude.Time.Clock'
+##### anthill-before: check progs/p8g.anthill
+loaded: 6129 facts, 453 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+##### anthill-final: check progs/p8g.anthill
+error: this load moves 'anthill.prelude.Suspension', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.prelude.Suspension' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.prelude.Suspension'
+##### anthill-before: check progs/p8i.anthill
+error: progs/p8i.anthill:8:28: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Clock`: nothing in `Clock`'s chain declares an operation, so it has no dictionary: a value typed `Clock` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p8i.anthill
+error: this load moves 'anthill.prelude.Time.Clock', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abstract sort with a dictionary (proposal 074 §2, kernel-language §8.2): the sealed load's bodies were typed reading a value typed 'anthill.prelude.Time.Clock' by the class it had, and a later load may not change how an earlier body reads it. Put the declaration in the source that declares 'anthill.prelude.Time.Clock'
+##### anthill-before: check progs/p8j.anthill
+error: progs/p8j.anthill:4:28: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Clock`: nothing in `Clock`'s chain declares an operation, so it has no dictionary: a value typed `Clock` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p8j.anthill
+error: progs/p8j.anthill:4:28: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Clock`: nothing in `Clock`'s chain declares an operation, so it has no dictionary: a value typed `Clock` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-before: check progs/p9.anthill
+error: progs/p9.anthill:10:20: `p9.lib` names no type here: it is a namespace
+error: progs/p9.anthill:11:18: `p9.lib` names no type here: it is a namespace
+error: progs/p9.anthill:10:29: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `lib`: nothing in `lib`'s chain declares an operation, so it has no dictionary: a value typed `lib` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p9.anthill
+error: progs/p9.anthill:10:20: `p9.lib` names no type here: it is a namespace
+error: progs/p9.anthill:11:18: `p9.lib` names no type here: it is a namespace
+error: progs/p9.anthill:10:29: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `lib`: nothing in `lib`'s chain declares an operation, so it has no dictionary: a value typed `lib` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-before: check progs/p9b.anthill
+error: progs/p9b.anthill:12:5: `requires p9b.lib`: 'p9b.lib' is a declaration of kind Namespace, and a `requires` names a SPEC — only a sort (§5.2) has the operations a requiring sort dispatches against, so this clause would wire in a scope the author never named. Name the spec sort itself; to refer to one of its members, import that member.
+error: progs/p9b.anthill:15:29: type mismatch in p9b.use.Needs.needs.requires: expected a requirement suppliable at this construction, got requirement `p9b.lib` of `p9b.use.Needs` cannot be supplied for the construction `p9b.use.Needs.needs`; no impl provides p9b.lib; declare `provides p9b.lib[…]` on the carrier or on a witness sort
+##### anthill-final: check progs/p9b.anthill
+error: progs/p9b.anthill:12:5: `requires p9b.lib`: 'p9b.lib' is a declaration of kind Namespace, and a `requires` names a SPEC — only a sort (§5.2) has the operations a requiring sort dispatches against, so this clause would wire in a scope the author never named. Name the spec sort itself; to refer to one of its members, import that member.
+error: progs/p9b.anthill:15:29: type mismatch in p9b.use.Needs.needs.requires: expected a requirement suppliable at this construction, got requirement `p9b.lib` of `p9b.use.Needs` cannot be supplied for the construction `p9b.use.Needs.needs`; no impl provides p9b.lib; declare `provides p9b.lib[…]` on the carrier or on a witness sort
+##### anthill-before: check progs/p9c.anthill
+error: progs/p9c.anthill:11:18: `p9c.lib` names no type here: it is a namespace
+##### anthill-final: check progs/p9c.anthill
+error: progs/p9c.anthill:11:18: `p9c.lib` names no type here: it is a namespace
+##### anthill-before: check progs/p11.anthill
+error: progs/p11.anthill:11:35: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Pick[T = Colour]`: nothing in `Pick`'s chain declares an operation, so it has no dictionary: a value typed `Pick` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p11.anthill
+error: progs/p11.anthill:11:35: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Pick[T = Colour]`, got no impl provides p11.Pick; declare `provides p11.Pick[…]` on the carrier or on a witness sort
+##### anthill-before: check progs/p11b.anthill
+error: progs/p11b.anthill:11:35: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Show[T = Colour]`, got no impl provides p11b.Show; declare `provides p11b.Show[…]` on the carrier or on a witness sort
+##### anthill-final: check progs/p11b.anthill
+error: progs/p11b.anthill:11:35: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Show[T = Colour]`, got no impl provides p11b.Show; declare `provides p11b.Show[…]` on the carrier or on a witness sort
+##### anthill-before: check progs/p11d.anthill
+error: progs/p11d.anthill:12:27: type mismatch in p11d.Tag.tag.requires: expected a requirement suppliable at this construction, got requirement `p11d.Rules` of `p11d.Tag` cannot be supplied for the construction `p11d.Tag.tag`; no impl provides p11d.Rules; declare `provides p11d.Rules[…]` on the carrier or on a witness sort
+error: progs/p11d.anthill:13:28: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Rules`: nothing in `Rules`'s chain declares an operation, so it has no dictionary: a value typed `Rules` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p11d.anthill
+loaded: 6169 facts, 458 rules
+summary: 135 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 135 total
+--- anthill-final: query ?r <=> p11d.mk()
+  ?r = tag(n: 1)
+1 solution(s)
+--- anthill-final: query ?r <=> p11d.d()
+  ?r = Dictionary(impl: Rules)
+1 solution(s)
+--- anthill-final: query p11d.viaGood(?x)
+  ?x = 1
+  ?x = 2
+2 solution(s)
+##### anthill-before: check progs/p11e.anthill
+error: progs/p11e.anthill:11:27: type mismatch in p11e.Tag.tag.requires: expected a requirement suppliable at this construction, got requirement `p11e.Rules` of `p11e.Tag` cannot be supplied for the construction `p11e.Tag.tag`; no impl provides p11e.Rules; declare `provides p11e.Rules[…]` on the carrier or on a witness sort
+##### anthill-final: check progs/p11e.anthill
+loaded: 6164 facts, 458 rules
+summary: 135 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 135 total
+--- anthill-final: query ?r <=> p11e.mk()
+  ?r = tag(n: 1)
+1 solution(s)
+--- anthill-final: query p11e.viaGood(?x)
+  ?x = 1
+  ?x = 2
+2 solution(s)
+##### anthill-before: check progs/p11f.anthill
+loaded: 6164 facts, 457 rules
+summary: 135 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 135 total
+--- anthill-before: query ?r <=> p11f.mk()
+  ?r = tag(n: 1)
+1 solution(s)
+##### anthill-final: check progs/p11f.anthill
+loaded: 6164 facts, 457 rules
+summary: 135 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 135 total
+--- anthill-final: query ?r <=> p11f.mk()
+  ?r = tag(n: 1)
+1 solution(s)
+##### anthill-before: check progs/p12.anthill
+loaded: 6173 facts, 456 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p12.viaG()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p12.anthill
+error: progs/p12.anthill:15:31: type mismatch in f.x (op-arg): expected H, got G — `p12.H` has a dictionary and no parameter: `p12.G` provides it, so `p12.H`'s operations may run at `p12.G`'s, and that does not make a value of `p12.G` a `p12.H`. A value typed `p12.H` is its provider: pass `Dictionary.instance[p12.H]()`
+##### anthill-before: check progs/p12b.anthill
+loaded: 6180 facts, 455 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p12b.viaG()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p12b.anthill
+loaded: 6180 facts, 455 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p12b.viaG()
+  ?r = 1
+1 solution(s)
+##### anthill-before: check progs/p13b.anthill
+error: progs/p13b.anthill:11:39: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Outer[T = Int64]`: nothing in `Outer`'s chain declares an operation, so it has no dictionary: a value typed `Outer` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p13b.anthill
+error: progs/p13b.anthill:11:39: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Outer[T = Int64]`: nothing in `Outer`'s chain declares an operation, so it has no dictionary: a value typed `Outer` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-before: check progs/p13c.anthill
+loaded: 6165 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p13c.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p13c.anthill
+loaded: 6165 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p13c.g()
+  ?r = 1
+1 solution(s)
+##### anthill-before: check progs/p13d.anthill
+loaded: 6165 facts, 458 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p13d.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p13d.anthill
+loaded: 6165 facts, 458 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p13d.g()
+  ?r = 1
+1 solution(s)
+##### anthill-before: check progs/p14.anthill
+error: the provision at progs/p14.anthill:9:5: `Pickable` has no type parameter, so no requirement of it reads a rule — a provider's rules implement the members of a spec provided at a type (proposal 077)
+error: progs/p14.anthill:12:34: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Pickable`: nothing in `Pickable`'s chain declares an operation, so it has no dictionary: a value typed `Pickable` is one of its providers', and a requirement of it passes nothing at run time
+##### anthill-final: check progs/p14.anthill
+error: the provision at progs/p14.anthill:9:5: `Pickable` has no type parameter, so no requirement of it reads a rule — a provider's rules implement the members of a spec provided at a type (proposal 077)
+##### anthill-before: check progs/p14b.anthill
+error: the provision at progs/p14b.anthill:8:5: `Pickable` has no type parameter, so no requirement of it reads a rule — a provider's rules implement the members of a spec provided at a type (proposal 077)
+##### anthill-final: check progs/p14b.anthill
+error: the provision at progs/p14b.anthill:8:5: `Pickable` has no type parameter, so no requirement of it reads a rule — a provider's rules implement the members of a spec provided at a type (proposal 077)
+error: progs/p14b.anthill:11:30: type mismatch in f.p (op-arg): expected Pickable, got A — `p14b.Pickable` has a dictionary and no parameter: `p14b.A` provides it, so `p14b.Pickable`'s operations may run at `p14b.A`'s, and that does not make a value of `p14b.A` a `p14b.Pickable`. A value typed `p14b.Pickable` is its provider: pass `Dictionary.instance[p14b.Pickable]()`
+##### anthill-before: check progs/p15.anthill
+loaded: 6164 facts, 458 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p15.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p15.anthill
+error: progs/p15.anthill:11:28: type mismatch in f.x (op-arg): expected Shape, got Circle — `p15.Shape` has a dictionary and no parameter: `p15.Circle` provides it, so `p15.Shape`'s operations may run at `p15.Circle`'s, and that does not make a value of `p15.Circle` a `p15.Shape`. A value typed `p15.Shape` is its provider: pass `Dictionary.instance[p15.Shape]()`
+error: progs/p15.anthill:4:16: a rule variable is typed `p15.Shape`, a sort with a dictionary and no parameter: a value typed at it is its provider, and a value whose sort provides it is not one, so nothing matches. Bound the variable at the provider's own sort
+##### anthill-before: check progs/p15b.anthill
+loaded: 6171 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p15b.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p15b.anthill
+loaded: 6171 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p15b.g()
+  ?r = 1
+1 solution(s)
+##### anthill-before: check progs/p15c.anthill
+loaded: 6164 facts, 458 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p15c.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p15c.anthill
+loaded: 6164 facts, 458 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p15c.g()
+  ?r = 1
+1 solution(s)
+##### anthill-before: check progs/p17.anthill
+error: progs/p17.anthill:8:22: `anthill.reflect.SortDomain.T` in a rule head requires `anthill.reflect.SortDomain` of the matched value's sort, and `anthill.reflect.SortDomain` is not a spec over a parameter: a sort that provides it is a `anthill.reflect.SortDomain`. Type the variable `anthill.reflect.SortDomain`
+##### anthill-final: check progs/p17.anthill
+loaded: 6158 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query p17.callIt(?r)
+  ?r = ?_
+    residual: eq(?_, 1)
+1 solution(s), 1 conditional (residual goals undischarged)
+##### anthill-before: check progs/p17b.anthill
+loaded: 6158 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query p17b.callIt(?r)
+  ?r = ?_
+    residual: eq(?_, 1)
+1 solution(s), 1 conditional (residual goals undischarged)
+##### anthill-final: check progs/p17b.anthill
+error: progs/p17b.anthill:8:16: a rule variable is typed `anthill.reflect.SortDomain`, a spec over its parameter `T`: a value whose sort provides it is the `T` of a `anthill.reflect.SortDomain`, not a `anthill.reflect.SortDomain`, so nothing matches. Write `anthill.reflect.SortDomain.T` to require `anthill.reflect.SortDomain` of the matched value's sort, or introduce a type variable and bound it — `r[A](?x: A, …) :- anthill.reflect.SortDomain[A]`
+##### anthill-before: check progs/p18.anthill
+loaded: 6172 facts, 459 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p18.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p18.anthill
+loaded: 6172 facts, 459 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p18.g()
+  ?r = 1
+1 solution(s)
+##### anthill-before: check progs/p18b.anthill
+loaded: 6178 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-before: query ?r <=> p18b.g()
+  ?r = 1
+1 solution(s)
+##### anthill-final: check progs/p18b.anthill
+loaded: 6178 facts, 457 rules
+summary: 134 pass, 0 failed, 0 stale, 0 skipped, 0 trusted, 134 total
+--- anthill-final: query ?r <=> p18b.g()
+  ?r = 1
+1 solution(s)

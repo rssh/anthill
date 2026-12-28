@@ -1,0 +1,20 @@
+namespace p4
+  import anthill.prelude.{Int64, Error}
+  import anthill.realization.runtime.Dictionary
+
+  sort Pickable
+    rule pick(?x)
+  end
+
+  sort A
+    entity a1
+    entity a2
+    rule pick(a1) :- true
+    provides Pickable
+  end
+
+  operation dict() -> Pickable = Dictionary.instance[Pickable]()
+  operation f(p: Pickable) -> Int64 = 1
+  operation g() -> Int64 = f(dict())
+  rule viaPick(?x) :- Pickable.pick(?x)
+end

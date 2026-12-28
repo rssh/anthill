@@ -9429,6 +9429,12 @@ impl SealedDeclarations {
         slot < self.rule_slots
     }
 
+    /// How many rule slots the KB held when a seal was last taken: the clauses stored since are
+    /// those from this slot on ([`Self::holds_rule_slot`]).
+    pub(crate) fn rule_slots(&self) -> usize {
+        self.rule_slots
+    }
+
     /// The provisions a later load's check does not read again, if a seal holds any.
     pub(crate) fn checked_provisions(&self) -> Option<CheckedProvisions> {
         self.checked

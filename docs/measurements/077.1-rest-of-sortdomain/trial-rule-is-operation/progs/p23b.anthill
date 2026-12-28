@@ -1,0 +1,15 @@
+namespace p23b
+  import anthill.prelude.{Int64, Bool}
+  import anthill.realization.runtime.Dictionary
+  sort Lawful
+    sort T = ?
+    constraint never_two: false :- two(?x), two(?y)
+  end
+  entity two(n: Int64)
+  sort Leaf
+    entity leaf(k: Int64)
+    provides Lawful[T = Leaf]
+  end
+  operation keep(x: Lawful[T = Leaf]) -> Int64 = 1
+  operation viaLeaf() -> Int64 = keep(leaf(k: 0))
+end

@@ -1,0 +1,11 @@
+namespace p25
+  import anthill.prelude.{Int64}
+  sort Pick[T]
+    rule pick(?x)
+    operation one() -> Int64 = 1
+  end
+  sort Van
+    entity van
+  end
+  operation f() -> Int64 = Pick[T = Van].one()
+end

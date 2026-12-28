@@ -1,0 +1,29 @@
+namespace p3
+  import anthill.prelude.{Int64, List, Bool, String}
+  import anthill.reflect.{SortDomain}
+  import anthill.realization.runtime.Dictionary
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where
+      rule fill(nobox) :- true
+      rule fill(box(v: ?v)) :- SortDomain[T = T].fill(?v)
+    end
+  end
+  sort Plain[T]
+    entity plain(v: T)
+  end
+
+  operation dList() -> SortDomain[List[Colour]] = Dictionary.instance[SortDomain[List[Colour]]]()
+  operation dInt() -> SortDomain[Int64] = Dictionary.instance[SortDomain[Int64]]()
+  operation dBool() -> SortDomain[Bool] = Dictionary.instance[SortDomain[Bool]]()
+  operation dBox() -> SortDomain[Box[Colour]] = Dictionary.instance[SortDomain[Box[Colour]]]()
+  operation dPlain() -> SortDomain[Plain[Colour]] = Dictionary.instance[SortDomain[Plain[Colour]]]()
+  operation dTuple() -> SortDomain[(Colour, Bool)] = Dictionary.instance[SortDomain[(Colour, Bool)]]()
+  operation dFn() -> SortDomain[(Int64) -> Int64] = Dictionary.instance[SortDomain[(Int64) -> Int64]]()
+end

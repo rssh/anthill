@@ -1,0 +1,712 @@
+diff --git a/rustland/anthill-core/src/kb/fill_derive.rs b/rustland/anthill-core/src/kb/fill_derive.rs
+index 4c0fd68aa..4e3b39f72 100644
+--- a/rustland/anthill-core/src/kb/fill_derive.rs
++++ b/rustland/anthill-core/src/kb/fill_derive.rs
+@@ -901,6 +901,11 @@ fn why_no_domain_with_no_constructors(kb: &KnowledgeBase, sort: Symbol) -> Optio
+     // `Classical`'s `excluded_middle`). Until then a sort's class read its `operation`s alone, and
+     // 6b kept a sort with rules and no type parameter at the test it had before
+     // (`sort Pickable rule pick(?x) end`), which 6b++ made the test at load alone.
++    //
++    // The class counts a rule too since 2026-12-27 (`typing::sort_class`). This check still stands
++    // before the class is read: a sort that declares a rule and provides a spec at itself has
++    // values of its own by its class, and the match below would give it the check made only at
++    // load (`typing::own_values_by_a_provision_alone`).
+     if crate::kb::typing::chain_declares_a_rule(kb, sort) {
+         return Some(
+             "it declares a rule, an operation that returns a `Relation`, which runs through its \
+diff --git a/rustland/anthill-core/src/kb/load.rs b/rustland/anthill-core/src/kb/load.rs
+index 69666206f..3126e475c 100644
+--- a/rustland/anthill-core/src/kb/load.rs
++++ b/rustland/anthill-core/src/kb/load.rs
+@@ -9429,6 +9429,12 @@ impl SealedDeclarations {
+         slot < self.rule_slots
+     }
+ 
++    /// How many rule slots the KB held when a seal was last taken: the clauses stored since are
++    /// those from this slot on ([`Self::holds_rule_slot`]).
++    pub(crate) fn rule_slots(&self) -> usize {
++        self.rule_slots
++    }
++
+     /// The provisions a later load's check does not read again, if a seal holds any.
+     pub(crate) fn checked_provisions(&self) -> Option<CheckedProvisions> {
+         self.checked
+diff --git a/rustland/anthill-core/src/kb/typing/provision.rs b/rustland/anthill-core/src/kb/typing/provision.rs
+index cee8d0edc..72858286b 100644
+--- a/rustland/anthill-core/src/kb/typing/provision.rs
++++ b/rustland/anthill-core/src/kb/typing/provision.rs
+@@ -366,6 +366,13 @@ pub(crate) fn param_a_provider_stands_at(kb: &KnowledgeBase, spec: Symbol, provi
+ /// (kernel-language §8.2). An ABSTRACT sort is one with no constructors; it has a dictionary
+ /// where its chain declares an operation and none receives on the sort, and values of its
+ /// own otherwise.
++///
++/// A RULE IS AN OPERATION, one that returns a `Relation` (kernel-language §5.3), so the rules
++/// that a sort declares are in its dictionary (decided with the user 2026-12-27): a rule in the
++/// chain gives the sort a dictionary as an operation in it does ([`chain_declares_a_rule`]).
++/// Until then the class read `operation`s alone, and `SortDomain`, whose members are the rules
++/// `fill` and `check`, was a sort with no dictionary: `f(red)` loaded for `f(x: SortDomain[T =
++/// Colour])`, and `Dictionary.instance[SortDomain[T = Colour]]()` was refused.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) enum SortClass {
+     /// A data sort: constructors — an entity, an enum, with or without operations. Its values
+@@ -378,26 +385,30 @@ pub(crate) enum SortClass {
+     /// through a `provides` that binds a spec's parameter to the sort itself (`Stream`,
+     /// `Symbol provides PartialEq[T = Symbol]`).
+     OwnValues,
+-    /// An abstract sort nothing in whose chain declares an operation (`sort KVStore { sort K
+-    /// = ?  sort V = ? }`, `Main`): it has values of its own, its providers', and a
++    /// An abstract sort nothing in whose chain declares an operation or a rule (`sort KVStore {
++    /// sort K = ?  sort V = ? }`, `Main`): it has values of its own, its providers', and a
+     /// requirement of it passes nothing at run time — with no operation, nothing could make it
+     /// a dictionary (decided with the user 2026-11-14: the existential returns of WI-391…488
+     /// type a provider's value so).
+     OperationFree,
+     /// An abstract sort with a dictionary: its chain declares operations — its own, those its
+     /// `requires` and its conversions reach — none receives on the sort itself and none returns
+-    /// it (`Additive`, `Default`, `Ord`, `Ticker`). A value typed at it is its dictionary, its
+-    /// provider.
++    /// it (`Additive`, `Default`, `Ord`, `Ticker`), or it declares rules (`SortDomain`, a
++    /// program's `sort Pick[T] rule pick(?x) end`, `anthill.logic.Classical`). A value typed at
++    /// it is its dictionary, its provider.
+     Dictionary,
+ }
+ 
+ /// The class of `sort` ([`SortClass`]).
+ ///
+ /// Memoized on `kb.sort_class_cache`, against the count of clauses the KB has stored: a class
+-/// reads the sort's provisions, its `requires` and its operations, each a stored fact, so a
+-/// clause stored since — a provision a later load writes, a secondary entry's operation —
+-/// starts the memo again, and a class asked early in a load is not kept past the clauses the
+-/// load stores after it. A layer snapshots the memo with the rules it discards.
++/// reads the sort's provisions, its `requires`, its operations and its rules, each a stored fact
++/// or clause, so a clause stored since — a provision a later load writes, a secondary entry's
++/// operation or rule — starts the memo again, and a class asked early in a load is not kept past
++/// the clauses the load stores after it. A layer snapshots the memo with the rules it discards.
++/// A rule DECLARED with no clause (`rule pick(?x)`) stores none; it is recorded while its sort's
++/// body is loaded, and a class asked before that in the same load reads the sort without it, as
++/// one asked before the sort's `SortInfo` is stored reads it without its operations.
+ pub(crate) fn sort_class(kb: &KnowledgeBase, sort: Symbol) -> SortClass {
+     let canon = kb.canonical_sort_sym(sort);
+     let stored = kb.rules.len();
+@@ -415,7 +426,7 @@ pub(crate) fn sort_class(kb: &KnowledgeBase, sort: Symbol) -> SortClass {
+         SortClass::Data
+     } else if has_values_by_declaration(kb, canon) {
+         SortClass::OwnValues
+-    } else if !chain_declares_an_operation(kb, canon) {
++    } else if !chain_declares_an_operation(kb, canon) && !sort_chain_declares_a_rule(kb, canon) {
+         SortClass::OperationFree
+     } else {
+         SortClass::Dictionary
+@@ -470,6 +481,12 @@ pub(crate) fn own_values_by_a_provision_alone(kb: &KnowledgeBase, sort: Symbol)
+ /// declares no operation: `Error provides Effect[T = Error[?]]` registers an effect kind and
+ /// `Cell provides Modifiable[T = Self]` admits a `Modify`, and neither says that an operation
+ /// receives a value of the sort.
++///
++/// An `operation`, and not a rule ([`chain_declares_a_rule`]), though the class counts both
++/// ([`sort_class`]): a sort with no constructors that writes its own `provides SortDomain[T =
++/// Self] where … end` keeps the class it had. Whether a provision of a spec of rules at the sort
++/// itself gives the sort values of its own is NOT DECIDED: the change that made the class count
++/// rules (2026-12-27) left this reader as it was.
+ fn provides_at_itself(kb: &KnowledgeBase, sort: Symbol) -> bool {
+     provides_rows_of_provider(kb, sort).any(|row| row_provides_at_itself(kb, sort, &row))
+ }
+@@ -512,7 +529,8 @@ pub(super) fn chain_declares_an_operation(kb: &KnowledgeBase, sort: Symbol) -> b
+ /// which the domain leaves out.
+ ///
+ /// Read where a sort with no constructors is given its domain
+-/// (`fill_derive::why_no_domain_with_no_constructors`), not by [`sort_class`], which reads `operation`s alone.
++/// (`fill_derive::why_no_domain_with_no_constructors`), and by [`sort_class`] through
++/// [`sort_chain_declares_a_rule`].
+ pub(crate) fn chain_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
+     let declares = |s: Symbol| -> bool {
+         let canon = kb.canonical_sort_sym(s);
+@@ -527,6 +545,17 @@ pub(crate) fn chain_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
+     declares(sort) || transitive_required_sorts(kb, sort).into_iter().any(declares)
+ }
+ 
++/// [`chain_declares_a_rule`], as [`sort_class`] asks it: of a SORT alone. The class is asked of a
++/// namespace too (the scope a call is written in, `check_apply_call`), and a namespace's rules
++/// give it no dictionary, as its operations give it none: [`chain_declares_an_operation`] reads a
++/// sort's `SortInfo`, which a namespace has none of, and this reader reads a scope, which a
++/// namespace has. MEASURED over the workspace's tests with the kind not asked: 620 names that
++/// are no sort, each a namespace that holds a rule or a fact, were classed
++/// [`SortClass::Dictionary`], beside the 12 sorts that declare rules and no operation.
++fn sort_chain_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
++    kb.has_kind(sort, crate::intern::SymbolKind::Sort) && chain_declares_a_rule(kb, sort)
++}
++
+ /// Has `sort` constructors of its own? Read off the sort → constructors index, which is
+ /// complete when the typer runs — `KnowledgeBase::sort_has_constructors` answers the same
+ /// during the load by a scan of the whole symbol table, which no per-call reader can
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index 5af2acb76..47d9506cc 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -990,13 +990,17 @@ pub(crate) fn domain_made_at_the_call(kb: &KnowledgeBase, sort: Symbol, spec: Sy
+ /// `None` where none is made.
+ ///
+ /// The readers that ask at which binding a sort provides a spec ([`provider_spec_view_bindings`])
+-/// and whether it provides it ([`sort_provides`]) read it where no row stands. So a value of a sort
+-/// with a domain is a `SortDomain` value, as it was: `SortDomain` has no dictionary, and a value
+-/// typed at it is a value of one of its providers. MEASURED without it: `f(red)` for `f(x:
+-/// SortDomain)`, at `SortDomain[T = Colour]`, at `SortDomain[T = Wrap[T = Colour]]` for
+-/// `wrap(v: red)`, an entity field, a list element, a rule head `?x: SortDomain` and an argument
+-/// of `Fillable` (a spec since removed) were each refused, "expected SortDomain, got Colour", where each loaded with the rows
+-/// stored.
++/// and whether it provides it ([`sort_provides`]) read it where no row stands. Until the class of
++/// a sort counted its rules (2026-12-27, [`sort_class`]) that made a value of a sort with a domain
++/// a `SortDomain` value: `SortDomain` had no dictionary, and a value typed at it was a value of
++/// one of its providers. MEASURED then, without this reader: `f(red)` for `f(x: SortDomain)`, at
++/// `SortDomain[T = Colour]`, at `SortDomain[T = Wrap[T = Colour]]` for `wrap(v: red)`, an entity
++/// field, a list element, a rule head `?x: SortDomain` and an argument of `Fillable` (a spec
++/// since removed) were each refused, "expected SortDomain, got Colour", where each loaded with
++/// the rows stored. `SortDomain` has a dictionary now, its members being rules, and each of
++/// those is refused with this reader too, as a provider's value is at any spec over its
++/// parameter; what the reader gives is the provider a position typed `SortDomain[T = Colour]`
++/// takes, `Dictionary.instance[SortDomain[T = Colour]]()`, which is `Colour`'s.
+ pub(crate) fn made_domain_view(
+     kb: &KnowledgeBase,
+     sort: Symbol,
+diff --git a/rustland/anthill-core/src/kb/typing/sealed.rs b/rustland/anthill-core/src/kb/typing/sealed.rs
+index b8d5a3e01..b0d572ef0 100644
+--- a/rustland/anthill-core/src/kb/typing/sealed.rs
++++ b/rustland/anthill-core/src/kb/typing/sealed.rs
+@@ -1144,8 +1144,16 @@ fn type_heads<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Symbol>) {
+ /// `requires` or a conversion gives an operation-free sort a dictionary (`namespace Marker
+ /// provides Show[T = T]`). Either is refused, naming both classes; one load of both reads the
+ /// one class. Only the sealed sorts a clause stored since the seal is about are asked again —
+-/// the provider of a provision, the sort of a `requires` or of a rewritten operation list —
+-/// so a later load pays for the sorts it touches.
++/// the provider of a provision, the sort of a `requires` or of a rewritten operation list, the
++/// sort a clause is written in — so a later load pays for the sorts it touches.
++///
++/// A RULE IS AN OPERATION (kernel-language §5.3): a rule that a later load writes in a secondary
++/// entry of a sealed sort with no operation gives it a dictionary too (`namespace
++/// anthill.prelude.Time.Clock rule extra(?x) :- true end`), and stores no fact of the sort — its
++/// operation list is not rewritten. It is read off the clause, whose domain is the sort.
++/// MEASURED before this reader, with the class counting rules: that entry loaded, and
++/// `Dictionary.instance[Clock]()` beside it gave `Dictionary(impl: Clock)`, where the same entry
++/// with an operation was refused.
+ pub(super) fn sorts_a_later_load_moves(
+     kb: &mut KnowledgeBase,
+     errors: &mut Vec<TypeError>,
+@@ -1178,6 +1186,16 @@ pub(super) fn sorts_a_later_load_moves(
+             }
+         }
+     }
++    for slot in kb.sealed.rule_slots()..kb.rules.len() {
++        if kb.rules[slot].retracted {
++            continue;
++        }
++        let rid = RuleId::from_index(slot);
++        let sort = kb.canonical_sort_sym(kb.rule_domain(rid));
++        if kb.sealed.class_at_seal(sort).is_some() && !touched.iter().any(|(s, _)| *s == sort) {
++            touched.push((sort, rid));
++        }
++    }
+     for (sort, rid) in touched {
+         let Some(before) = kb.sealed.class_at_seal(sort) else {
+             continue;
+diff --git a/rustland/anthill-core/src/kb/typing/synth.rs b/rustland/anthill-core/src/kb/typing/synth.rs
+index f888c2555..2807c4706 100644
+--- a/rustland/anthill-core/src/kb/typing/synth.rs
++++ b/rustland/anthill-core/src/kb/typing/synth.rs
+@@ -742,7 +742,14 @@ fn runs_for_an_argument(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> b
+ ///
+ /// A sort nothing provides one of whose operations has nothing to run — no body, host mapping,
+ /// builtin or clause — has no provider at all, and is refused naming the operation, where its
+-/// own dictionary would load and die when the operation ran. A MODULE's own dictionary is a
++/// own dictionary would load and die when the operation ran. A RULE IS AN OPERATION
++/// (kernel-language §5.3), and one that the sort declares with no clause of its own is a member
++/// that a provider's clauses answer (§8.7, `load::spec_rule_members`): it has nothing to run
++/// either, and the sort is refused naming the rule (`anthill.logic.Classical`, whose three
++/// rules no sort answers). So is `sort Pick[T] rule pick(?x) end` that nothing provides, named
++/// in `Dictionary.instance[Pick[T = Colour]]()`, where the caller keeps the search's refusal,
++/// "no impl provides `Pick`". A rule with clauses of its own runs them, and its sort is its own
++/// provider as a sort of operations with bodies is. A MODULE's own dictionary is a
+ /// leaf, as a module's requirement was answered before the stage: its operations are its own,
+ /// and its own `requires` are answered where they are called. Built with them as its
+ /// sub-dictionaries, two modules requiring each other built each other's dictionary without end
+@@ -781,6 +788,18 @@ fn own_dictionary_of_unprovided_sort(
+             ),
+         ));
+     }
++    if let Some((short, member)) = crate::kb::load::spec_rule_members(kb, spec).into_iter().next() {
++        let spec_qn = kb.qualified_name_of(spec).to_string();
++        return Some(refuse(
++            kb,
++            format!(
++                "nothing provides `{spec_qn}`, and its rule `{}` has no clause to run: declare a \
++                 sort that provides `{spec_qn}`, or write a clause of `{short}` in the sort that \
++                 declares it",
++                kb.qualified_name_of(member),
++            ),
++        ));
++    }
+     if is_parameterless_dictionary_sort(kb, spec) {
+         return Some(ResolutionResult::Resolved(ResolvedRequiresNode::Leaf {
+             impl_sort: spec,
+diff --git a/rustland/anthill-core/tests/include/wi_9bkz4_sealed_bodies_test.rs b/rustland/anthill-core/tests/include/wi_9bkz4_sealed_bodies_test.rs
+index 05f1331f5..a4c197b13 100644
+--- a/rustland/anthill-core/tests/include/wi_9bkz4_sealed_bodies_test.rs
++++ b/rustland/anthill-core/tests/include/wi_9bkz4_sealed_bodies_test.rs
+@@ -1805,12 +1805,23 @@ namespace test.lib074.Mark
+ end
+ "#;
+ 
++/// A RULE IS AN OPERATION (2026-12-27): a rule that a later load writes in a secondary entry of
++/// the operation-free `Mark` gives it a dictionary as the conversion above does, and stores no
++/// fact of the sort, so the refusal reads it off the clause.
++const MARK_GAINS_A_RULE: &str = r#"
++namespace test.lib074.Mark
++  rule extra(1) :- true
++end
++"#;
++
+ /// WI-20261113-2KSAA (proposal 074 §2) — a later load's secondary entry that moves a sealed
+ /// sort from one class to another is refused, in both directions; one call over both reads
+ /// the one class, and loads. A provision at the sort itself makes a sort with a dictionary one
+ /// with values of its own — `Ticker`, and `Coll`, whose dictionary is over `E`; a conversion
+-/// gives the operation-free `Mark` a dictionary. FAILS with the refusal backed out
+-/// (`sorts_a_later_load_moves`), where each second load is clean.
++/// gives the operation-free `Mark` a dictionary, and so does a rule ([`MARK_GAINS_A_RULE`]).
++/// FAILS with the refusal backed out (`sorts_a_later_load_moves`), where each second load is
++/// clean. The rule's row alone FAILS with the clauses stored since the seal not read there: its
++/// second load is refused for `Mark`'s domain, and not for its class.
+ #[test]
+ fn a_provision_that_moves_a_sealed_sort_to_another_class_is_refused() {
+     for (program, sort, from, to) in [
+@@ -1832,6 +1843,12 @@ fn a_provision_that_moves_a_sealed_sort_to_another_class_is_refused() {
+             "an abstract sort with no operation, whose values are its providers'",
+             "an abstract sort with a dictionary",
+         ),
++        (
++            MARK_GAINS_A_RULE,
++            "Mark",
++            "an abstract sort with no operation, whose values are its providers'",
++            "an abstract sort with a dictionary",
++        ),
+     ] {
+         loaded(one_call(LIB_TICKER, program), "one call");
+         let two = refused(two_calls(LIB_TICKER, program), "two calls");
+diff --git a/rustland/anthill-core/tests/wi_tests.rs b/rustland/anthill-core/tests/wi_tests.rs
+index 0c65d3ae3..f51ee16a1 100644
+--- a/rustland/anthill-core/tests/wi_tests.rs
++++ b/rustland/anthill-core/tests/wi_tests.rs
+@@ -2892,6 +2892,8 @@ mod wi_v69ps_s4_step6d_typing_test;
+ mod wi_v69ps_s4_sort_level_requirement_test;
+ #[path = "include/wi_v69ps_s5_three_refusals_test.rs"]
+ mod wi_v69ps_s5_three_refusals_test;
++#[path = "include/rule_is_operation_class_test.rs"]
++mod rule_is_operation_class_test;
+ #[path = "include/wi_dapcn_s35c_law_matched_one_way_test.rs"]
+ mod wi_dapcn_s35c_law_matched_one_way_test;
+ #[path = "include/wi_dapcn_s35c_query_typed_as_clause_test.rs"]
+diff --git a/rustland/anthill-core/tests/include/rule_is_operation_class_test.rs b/rustland/anthill-core/tests/include/rule_is_operation_class_test.rs
+new file mode 100644
+index 000000000..9448652c9
+--- /dev/null
++++ b/rustland/anthill-core/tests/include/rule_is_operation_class_test.rs
+@@ -0,0 +1,402 @@
++//! A RULE IS AN OPERATION, SO THE RULES THAT A SORT DECLARES ARE IN ITS DICTIONARY (decided with
++//! the user 2026-12-27; kernel-language §5.3 said the first half already).
++//!
++//! The class of a sort (`typing::sort_class`, proposal 074 §2) counts a rule as it counts an
++//! operation: a sort with no constructors that declares only rules has a dictionary. Until then
++//! the class read `operation`s alone, so `SortDomain`, whose members are the rules `fill` and
++//! `check`, had none: a position typed `SortDomain[T = Colour]` took a `Colour` value, and
++//! `Dictionary.instance[SortDomain[T = Colour]]()` was refused.
++//!
++//! The typed rules are the CONTROL: a `SortDomain` given to a rule with a type parameter, `fill`
++//! and `check`, a `where` block of a provision, and a goal through a spec at a type answer as
++//! they did ([`the_typed_rules_answer_as_before`], and the tests named `wi_v69ps`).
++//!
++//! ── WHICH TESTS FAIL WHEN EACH PART IS BACKED OUT ──────────────────────────────────
++//!
++//! MEASURED 2026-12-27 with a temporary switch per part in one optimized build, since removed,
++//! over the 381 tests of this file and of the files named `wi_v69ps`, `wi_2ksaa` and `wi_9bkz4`.
++//! With no part backed out 3 of them fail, each holding the answer of before on purpose:
++//! `wi_2ksaa_dictionary_instance_test`'s `dictionary_instance_refuses_what_has_no_dictionary` and
++//! `a_constant_is_refused_where_dictionary_instance_is` (the rows of `anthill.logic.Constructive`
++//! and `Classical`, refused now in another sentence), and
++//! `wi_v69ps_s3b_one_domain_per_sort_test`'s `a_value_of_a_sort_with_a_domain_is_a_sortdomain_value`.
++//!
++//! * The class reading `operation`s alone (`typing::sort_class`): 7 fail, and those 3 pass —
++//!   [`t1_the_provider_of_sortdomain_is_a_value_typed_at_it`],
++//!   [`t2_the_provider_of_a_spec_of_rules_is_a_value_typed_at_it`],
++//!   [`t3_a_providers_value_is_no_value_of_a_spec_of_rules`],
++//!   [`a_sort_whose_declared_rule_has_no_clause_is_no_provider_of_itself`] (by its text),
++//!   [`a_sort_of_rules_with_clauses_is_its_own_provider`],
++//!   [`not_decided_a_sort_of_its_providers_values_that_declares_a_rule`], and the rule's row of
++//!   `wi_9bkz4_sealed_bodies_test`'s `a_provision_that_moves_a_sealed_sort_to_another_class_is_refused`.
++//! * A rule read of a namespace as of a sort (`typing::sort_chain_declares_a_rule`'s kind): 1
++//!   more fails, [`a_namespace_that_holds_a_rule_has_no_dictionary`].
++//! * A rule declared with no clause not refused where nothing provides its sort
++//!   (`synth::own_dictionary_of_unprovided_sort`): 1 more fails,
++//!   [`a_sort_whose_declared_rule_has_no_clause_is_no_provider_of_itself`].
++//! * The clauses stored since a seal not read for the sort they are written in
++//!   (`sealed::sorts_a_later_load_moves`): 1 more fails, the rule's row of `wi_9bkz4`.
++//!
++//! Pass under every one, by design: [`the_typed_rules_answer_as_before`], the control; and under
++//! the first, [`a_namespace_that_holds_a_rule_has_no_dictionary`], a namespace having no
++//! dictionary there either.
++
++use anthill_core::eval::{HostValue, Interpreter, Value};
++
++use crate::common::{interp_for, load_errors_of, load_kb_with, show_value, shown_rows};
++
++fn shown(interp: &mut Interpreter, op: &str) -> String {
++    let v: Value = match interp.call(op, &HostValue::all(&[])).map(|h| h.value) {
++        Ok(v) => v,
++        Err(e) => panic!("`{op}`: {e:?}"),
++    };
++    show_value(interp.kb(), &v)
++}
++
++/// Every answer of the unary relation `qn`, rendered, each one definite.
++fn definite_rows(src: &str, qn: &str) -> Vec<String> {
++    let mut kb = load_kb_with(src);
++    shown_rows(&mut kb, qn)
++        .into_iter()
++        .map(|(row, definite)| {
++            assert!(definite, "`{qn}`: the answer `{row}` is conditional");
++            row
++        })
++        .collect()
++}
++
++fn refused(src: &str) -> Vec<String> {
++    let errors = load_errors_of(src);
++    assert!(!errors.is_empty(), "expected a refusal of:\n{src}");
++    errors
++}
++
++fn says(errors: &[String], text: &str) -> bool {
++    errors.iter().any(|e| e.contains(text))
++}
++
++// ── The target programs ──────────────────────────────────────────────────────────────
++
++const T1: &str = r#"
++namespace test.rio.t1
++  import anthill.prelude.{Int64}
++  import anthill.reflect.{SortDomain}
++  import anthill.realization.runtime.Dictionary
++
++  sort Colour
++    entity red
++    entity green
++  end
++
++  operation colourDomain() -> SortDomain[Colour] = Dictionary.instance[SortDomain[Colour]]()
++  operation f(x: SortDomain[Colour]) -> Int64 = 1
++  operation g() -> Int64 = f(colourDomain())
++end
++"#;
++
++/// T1 — THE PROVIDER OF `SortDomain[Colour]` IS A VALUE TYPED AT IT: `Dictionary.instance` builds
++/// it, an operation returns it, and a parameter typed `SortDomain[Colour]` takes it. FAILS with
++/// the class reading `operation`s alone: refused, "nothing in `SortDomain`'s chain declares an
++/// operation, so it has no dictionary".
++#[test]
++fn t1_the_provider_of_sortdomain_is_a_value_typed_at_it() {
++    let mut interp = interp_for(T1);
++    assert_eq!(shown(&mut interp, "test.rio.t1.g"), "1");
++    assert_eq!(shown(&mut interp, "test.rio.t1.colourDomain"), "Dictionary(impl: Colour)");
++}
++
++const T2: &str = r#"
++namespace test.rio.t2
++  import anthill.prelude.{Int64, Error, List}
++  import anthill.reflect.{SortDomain}
++  import anthill.realization.runtime.Dictionary
++
++  sort Pick[T]
++    rule pick(?x)
++  end
++
++  sort Colour
++    entity red
++    entity green
++
++    provides Pick[Colour] where
++      rule pick(red) :- true
++    end
++  end
++
++  sort Alt
++    provides Pick[Colour] where
++      rule pick(green) :- true
++    end
++  end
++
++  operation pickOfColour() -> Pick[Colour] = Dictionary.instance[Pick[Colour]]()
++  rule viaPick(?x) :- Pick[Colour].pick(?x)
++
++  rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
++  sort Driver
++    operation listPicks[X]() -> List[(x: X)] effects {Error} requires Pick[T = X], SortDomain[T = X] =
++      picks[A = X]().takeN(10).collect()
++    operation handed(d: Pick[Colour]) -> List[(x: Colour)] effects {Error} = listPicks[X = Colour]()
++    operation viaOwn() -> List[(x: Colour)] effects {Error} = handed(Dictionary.instance[Pick[Colour]]())
++    operation viaAlt() -> List[(x: Colour)] effects {Error} =
++      handed(Dictionary.instance[Pick[Colour], Pick = Alt]())
++  end
++end
++"#;
++
++/// T2 — THE SAME OF A PROGRAM'S SPEC OF RULES: `Dictionary.instance[Pick[Colour]]()` is
++/// `Colour`'s provider, and a parameter typed `Pick[Colour]` takes it, or the one a bracket names
++/// (`Pick = Alt`), whose clauses the rule then runs. The goal through the spec at a type,
++/// `Pick[Colour].pick(?x)`, answers `red` as it did (a control, by design). FAILS with the class
++/// reading `operation`s alone: the program is refused at each `Dictionary.instance`.
++#[test]
++fn t2_the_provider_of_a_spec_of_rules_is_a_value_typed_at_it() {
++    assert_eq!(definite_rows(T2, "test.rio.t2.viaPick"), ["red"]);
++    let mut interp = interp_for(T2);
++    assert_eq!(shown(&mut interp, "test.rio.t2.pickOfColour"), "Dictionary(impl: Colour)");
++    assert_eq!(shown(&mut interp, "test.rio.t2.Driver.viaOwn"), "[(x: red)]");
++    assert_eq!(shown(&mut interp, "test.rio.t2.Driver.viaAlt"), "[(x: green)]");
++}
++
++fn t3(ns: &str, body: &str) -> String {
++    format!(
++        r#"
++namespace test.rio.{ns}
++  import anthill.prelude.{{Int64, Additive}}
++  import anthill.reflect.{{SortDomain}}
++
++  sort Colour
++    entity red
++    entity green
++  end
++{body}
++end
++"#
++    )
++}
++
++/// T3 — A VALUE OF A SORT THAT PROVIDES A SPEC OF RULES IS NO VALUE OF THE SPEC: `f(red)` for
++/// `f(x: SortDomain[Colour])` is refused at load, with the sentence that refuses `h(3)` for
++/// `h(x: Additive[Int64])`. And a rule variable is typed at the spec's member, as at any spec:
++/// `?x: SortDomain` is refused, and `?x: SortDomain.T` loads. FAILS with the class reading
++/// `operation`s alone: `f(red)` loads and `g()` is 1, `?x: SortDomain` loads, and `?x:
++/// SortDomain.T` is refused ("is not a spec over a parameter"). The `Additive` row passes either
++/// way, by design: it is the sentence the first row is held to.
++#[test]
++fn t3_a_providers_value_is_no_value_of_a_spec_of_rules() {
++    const SENTENCE: &str = "is a spec over its parameter `T`";
++    let errors = refused(&t3(
++        "t3",
++        "  operation f(x: SortDomain[Colour]) -> Int64 = 1\n  operation g() -> Int64 = f(red)",
++    ));
++    assert!(says(&errors, "expected SortDomain[T = Colour], got Colour"), "{errors:#?}");
++    assert!(says(&errors, &format!("`anthill.reflect.SortDomain` {SENTENCE}")), "{errors:#?}");
++    let errors = refused(&t3(
++        "t3h",
++        "  operation h(x: Additive[Int64]) -> Int64 = 1\n  operation g() -> Int64 = h(3)",
++    ));
++    assert!(says(&errors, &format!("`anthill.prelude.Additive` {SENTENCE}")), "{errors:#?}");
++
++    let errors = refused(&t3("t3r", "  rule r(?x: SortDomain) :- true"));
++    assert!(
++        says(&errors, "a rule variable is typed `anthill.reflect.SortDomain`, a spec over its parameter `T`"),
++        "{errors:#?}"
++    );
++    let errors = load_errors_of(&t3("t3m", "  rule r(?x: SortDomain.T) :- true"));
++    assert!(errors.is_empty(), "`?x: SortDomain.T` requires `SortDomain` of the value's sort: {errors:#?}");
++}
++
++const T4: &str = r#"
++namespace test.rio.t4
++  import anthill.prelude.{Bool, List}
++
++  sort Colour
++    entity red
++    entity green
++  end
++
++  rule anyC(?c: Colour) :- true
++  rule dupT[E](?l: List[E]) :- ?l <=> [?x, ?x]
++  rule viaDupT(?l: List[Bool]) :- dupT(?l)
++end
++"#;
++
++/// CONTROL, PASSES EITHER WAY BY DESIGN — the typed rules answer as before: a typed column
++/// enumerates its sort, and a rule with a type parameter is given the `SortDomain` of the type
++/// its caller fixes.
++#[test]
++fn the_typed_rules_answer_as_before() {
++    assert_eq!(definite_rows(T4, "test.rio.t4.anyC"), ["red", "green"]);
++    assert_eq!(definite_rows(T4, "test.rio.t4.viaDupT"), ["[true, true]", "[false, false]"]);
++}
++
++// ── A sort of rules that nothing provides ────────────────────────────────────────────
++
++/// A SORT THAT NOTHING PROVIDES IS ITS OWN PROVIDER ONLY WHERE EACH OF ITS MEMBERS HAS SOMETHING
++/// TO RUN (kernel-language §8.2), and a rule declared with no clause of its own has not: a
++/// provider's clauses answer it (§8.7). `anthill.logic.Classical` declares three such rules and
++/// nothing provides it, so a sort that requires it cannot be built, as before the class counted
++/// rules, and `Dictionary.instance[Classical]()` is refused; so is `Dictionary.instance[Pick[T =
++/// Colour]]()` where nothing provides `Pick`. FAILS with the refusal backed out
++/// (`synth::own_dictionary_of_unprovided_sort`), where the three load: `mk()` is `tag(n: 1)`, and
++/// the two dictionaries are `Dictionary(impl: Classical)` and `Dictionary(impl: Pick)`. FAILS
++/// with the class reading `operation`s alone too, by the text: the three are refused there with
++/// other sentences ("no impl provides", "so it has no dictionary").
++#[test]
++fn a_sort_whose_declared_rule_has_no_clause_is_no_provider_of_itself() {
++    const NOTHING_TO_RUN: &str = "nothing provides `anthill.logic.Classical.Classical`, and its rule \
++                                  `anthill.logic.Classical.Classical.contradiction` has no clause to run";
++    let errors = refused(
++        r#"
++namespace test.rio.req
++  import anthill.prelude.{Int64}
++  import anthill.logic.Classical.{Classical}
++  sort Tag
++    requires Classical
++    entity tag(n: Int64)
++  end
++  operation mk() -> Tag = tag(n: 1)
++end
++"#,
++    );
++    assert!(says(&errors, NOTHING_TO_RUN), "{errors:#?}");
++    let errors = refused(
++        r#"
++namespace test.rio.inst
++  import anthill.logic.Classical.{Classical}
++  import anthill.realization.runtime.Dictionary
++  operation cl() -> Classical = Dictionary.instance[Classical]()
++end
++"#,
++    );
++    assert!(says(&errors, NOTHING_TO_RUN), "{errors:#?}");
++    let errors = refused(
++        r#"
++namespace test.rio.unprovided
++  import anthill.realization.runtime.Dictionary
++  sort Colour
++    entity red
++  end
++  sort Pick[T]
++    rule pick(?x)
++  end
++  operation d() -> Pick[Colour] = Dictionary.instance[Pick[Colour]]()
++end
++"#,
++    );
++    assert!(
++        says(&errors, "expected the dictionary of `Pick[T = Colour]`, got no impl provides test.rio.unprovided.Pick"),
++        "{errors:#?}"
++    );
++}
++
++const MODULE_OF_RULES: &str = r#"
++namespace test.rio.module
++  import anthill.prelude.{Int64}
++  import anthill.realization.runtime.Dictionary
++  sort Rules
++    rule good(1) :- true
++    rule good(2) :- true
++  end
++  sort Tag
++    requires Rules
++    entity tag(n: Int64)
++  end
++  operation mk() -> Tag = tag(n: 1)
++  operation d() -> Rules = Dictionary.instance[Rules]()
++  rule viaGood(?x) :- Rules.good(?x)
++end
++"#;
++
++/// A SORT OF RULES WITH CLAUSES OF THEIR OWN, THAT NOTHING PROVIDES, IS ITS OWN PROVIDER, as a
++/// sort of operations with bodies is (a module, kernel-language §8.2): a sort that requires it is
++/// built, and `Dictionary.instance[Rules]()` is `Dictionary(impl: Rules)`. FAILS with the class
++/// reading `operation`s alone: the construction is refused, "no impl provides
++/// test.rio.module.Rules", and so is the dictionary. The goal `Rules.good(?x)` answers 1 and 2
++/// either way, by design.
++#[test]
++fn a_sort_of_rules_with_clauses_is_its_own_provider() {
++    assert_eq!(definite_rows(MODULE_OF_RULES, "test.rio.module.viaGood"), ["1", "2"]);
++    let mut interp = interp_for(MODULE_OF_RULES);
++    assert_eq!(shown(&mut interp, "test.rio.module.mk"), "tag(n: 1)");
++    assert_eq!(shown(&mut interp, "test.rio.module.d"), "Dictionary(impl: Rules)");
++}
++
++// ── What is no sort ──────────────────────────────────────────────────────────────────
++
++/// A NAMESPACE'S RULES GIVE IT NO DICTIONARY, as its operations give it none: the class is asked
++/// of a namespace too, and reads a rule of a sort alone (`typing::sort_chain_declares_a_rule`). A
++/// namespace written where a type is expected is refused as one whatever its class; what the
++/// class decides is the sentence beside that refusal, held here as it was. FAILS with the kind
++/// not asked: the namespace is classed a sort with a dictionary that nothing provides, its own
++/// provider, and the second sentence is not printed. Passes with the class reading `operation`s
++/// alone, by design.
++#[test]
++fn a_namespace_that_holds_a_rule_has_no_dictionary() {
++    let errors = refused(
++        r#"
++namespace test.rio.lib
++  import anthill.prelude.{Int64}
++  rule r(1) :- true
++  operation one() -> Int64 = 1
++end
++
++namespace test.rio.user
++  import anthill.realization.runtime.Dictionary
++  operation d() -> test.rio.lib = Dictionary.instance[test.rio.lib]()
++end
++"#,
++    );
++    assert!(says(&errors, "`test.rio.lib` names no type here: it is a namespace"), "{errors:#?}");
++    assert!(
++        says(&errors, "nothing in `lib`'s chain declares an operation, so it has no dictionary"),
++        "{errors:#?}"
++    );
++}
++
++// ── NOT DECIDED: what the build answers ──────────────────────────────────────────────
++
++fn interface(ns: &str, member: &str, outside: &str) -> String {
++    format!(
++        r#"
++namespace test.rio.{ns}
++  import anthill.prelude.{{Int64}}
++  sort Shape
++{member}
++  end
++  sort Circle
++    entity circle(r: Int64)
++    provides Shape
++{provided}
++  end
++{outside}
++  operation f(x: Shape) -> Int64 = 1
++  operation g() -> Int64 = f(circle(r: 1))
++end
++"#,
++        provided = if member.contains("operation") { "    operation area(s: Circle) -> Int64 = 3" } else { "" },
++    )
++}
++
++/// NOT DECIDED — it holds what the build answers, for whoever decides. A sort with no
++/// constructors that its providers' values are typed at (`f(x: Shape)` given a `Circle`) and that
++/// DECLARES A RULE, and no operation: the rule gives it a dictionary, so a `Circle` is no `Shape`
++/// any more, and the program is refused; the rule's own column typed `Shape` is refused too. An
++/// operation that receives on the sort (`area(s: Shape)`) makes it a sort with values of its own,
++/// and the program loads; a rule column typed at the sort makes no such thing. The same rule
++/// written outside the sort loads. The first row FAILS with the class reading `operation`s alone
++/// (the program loads and `g()` is 1); the two others pass either way, by design.
++#[test]
++fn not_decided_a_sort_of_its_providers_values_that_declares_a_rule() {
++    let errors = refused(&interface("ifacerule", "    rule round(?s: Shape) :- false", ""));
++    assert!(says(&errors, "`test.rio.ifacerule.Shape` has a dictionary and no parameter"), "{errors:#?}");
++    assert!(
++        says(&errors, "a rule variable is typed `test.rio.ifacerule.Shape`, a sort with a dictionary and no parameter"),
++        "{errors:#?}"
++    );
++    let mut interp = interp_for(&interface("ifaceop", "    operation area(s: Shape) -> Int64", ""));
++    assert_eq!(shown(&mut interp, "test.rio.ifaceop.g"), "1");
++    let mut interp = interp_for(&interface("ifaceout", "", "  rule round(?s: Shape) :- false"));
++    assert_eq!(shown(&mut interp, "test.rio.ifaceout.g"), "1");
++}

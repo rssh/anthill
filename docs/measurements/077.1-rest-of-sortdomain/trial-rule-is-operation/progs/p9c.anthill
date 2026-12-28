@@ -1,0 +1,12 @@
+namespace p9c.lib
+  import anthill.prelude.{Int64}
+  rule r(1) :- true
+  operation one() -> Int64 = 1
+end
+
+namespace p9c.use
+  import anthill.prelude.{Int64}
+  operation viaQualified() -> Int64 = p9c.lib.one()
+  rule viaRule(?x) :- p9c.lib.r(?x)
+  rule typed(?x: p9c.lib) :- true
+end

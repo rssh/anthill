@@ -1,0 +1,4 @@
+namespace anthill.logic.Minimal.Minimal
+  import anthill.prelude.{Int64}
+  operation tick() -> Int64 = 1
+end

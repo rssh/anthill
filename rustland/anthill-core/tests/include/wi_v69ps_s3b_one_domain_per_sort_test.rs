@@ -32,8 +32,10 @@
 //! * The one-type refusal answering nothing for a binding at the sort itself: 2 fail —
 //!   [`a_domain_written_for_one_type_of_its_sort_is_refused`] (both programs load) and `wi_hwd8a
 //!   …a_written_sort_domain_at_a_tuple_is_refused` (`Inside[T = (Colour, Colour)]` loads).
-//! * The made binding not read where no row stands (`typing::made_domain_view`): 1 fails,
-//!   [`a_value_of_a_sort_with_a_domain_is_a_sortdomain_value`].
+//! * The made binding not read where no row stands (`typing::made_domain_view`): 1 failed, the
+//!   test that stood where [`a_value_of_a_sort_with_a_domain_is_no_sortdomain_value`] stands. It
+//!   held that a value of a sort with a domain was taken where a `SortDomain` is expected; such
+//!   a value is refused there since 2026-12-28, and this back-out is not measured again.
 //! * `SortDomain` not counted as provided where no row stands (`spec_has_any_providers`): none of
 //!   the 67 files calls so, and [`a_rule_passes_on_no_sortdomain_it_does_not_declare`] was written
 //!   for it: its program loads and answers 1.
@@ -244,33 +246,49 @@ namespace test.odps.value
 end
 "#;
 
-/// A VALUE OF A SORT WITH A DOMAIN IS A `SortDomain` VALUE, its domain made at the call as when it
-/// was stored: `SortDomain` has no dictionary, and a value typed at it is a value of one of its
-/// providers (`typing::made_domain_view`). `red` is passed at `SortDomain`, at `SortDomain[T =
-/// Colour]`, in an entity field and in a list; `wrap(v: red)` at `SortDomain[T = Wrap[T = Colour]]`
-/// and at `SortDomain` (it was at `Fillable`, until `Fillable` was removed, 2026-12-19); and the
-/// rule head `?x: SortDomain` takes `red` (the program loads). A result
-/// typed `SortDomain` is refused by the return rule, as with the rows stored. FAILS with the made
-/// binding backed out (`made_domain_view` answering nothing): each is refused, "expected
-/// SortDomain, got Colour", MEASURED, seven refusals and the return's.
+/// A VALUE OF A SORT WITH A DOMAIN IS NO `SortDomain` VALUE (decided with the user 2026-12-27: a
+/// rule counts as an operation, so `SortDomain`, whose members are the rules `fill` and `check`,
+/// is a sort with a dictionary). A value typed at it is its provider
+/// (`rule_is_operation_class_test`'s T1 passes one), and a value of a sort that provides it is
+/// refused there, as `3` is at `Additive[T = Int64]`: `red` at `SortDomain`, at `SortDomain[T =
+/// Colour]`, in an entity field and in a list; `wrap(v: red)` at `SortDomain[T = Wrap[T =
+/// Colour]]` and at `SortDomain`; a result typed `SortDomain`; and the rule head `?x:
+/// SortDomain`, refused as a rule variable typed at any spec over a parameter is. Until then
+/// each was taken, since `SortDomain` had no dictionary; that a sort with a domain PROVIDES
+/// `SortDomain`, its domain made at the call, stands as it did
+/// ([`a_sort_that_writes_no_domain_has_one_made_at_the_call`]).
+///
+/// FAILS with the class reading `operation`s alone (`typing::sort_class`): the program loads, and
+/// the result typed `SortDomain` is refused by the return rule, in another sentence.
 #[test]
-fn a_value_of_a_sort_with_a_domain_is_a_sortdomain_value() {
-    for (entry, want) in [
-        ("viaArg", 1),
-        ("viaColour", 2),
-        ("viaWrap", 3),
-        ("viaWrapAny", 4),
-        ("viaField", 5),
-        ("viaList", 6),
+fn a_value_of_a_sort_with_a_domain_is_no_sortdomain_value() {
+    const SPEC: &str = "`anthill.reflect.SortDomain` is a spec over its parameter `T`";
+    let errs = load_errors_of(VALUE);
+    for (position, expected, got) in [
+        ("f.x (op-arg)", "SortDomain", "Colour"),
+        ("fC.x (op-arg)", "SortDomain[T = Colour]", "Colour"),
+        ("fW.x (op-arg)", "SortDomain[T = Wrap[T = Colour]]", "Wrap[T = Colour]"),
+        ("fWAny.x (op-arg)", "SortDomain", "Wrap[T = Colour]"),
+        ("holder.d (entity-field)", "SortDomain", "Colour"),
+        ("list.element 1 (collection-element)", "SortDomain", "Colour"),
     ] {
-        assert_eq!(int_of(VALUE, &format!("test.odps.value.D.{entry}")), want, "{entry}");
+        let text = format!("type mismatch in {position}: expected {expected}, got {got} — {SPEC}");
+        assert!(errs.iter().any(|e| e.contains(&text)), "{position}: {errs:#?}");
     }
+    assert!(
+        errs.iter().any(|e| e.contains("a rule variable is typed `anthill.reflect.SortDomain`, a spec over its parameter `T`")),
+        "{errs:#?}"
+    );
+    assert_eq!(errs.len(), 7, "{errs:#?}");
     let errs = load_errors_of(
         "namespace test.odps.ret\n  import anthill.reflect.{SortDomain}\n  sort Colour\n    entity red\n  end\n  \
          sort D\n    operation g() -> SortDomain = red\n  end\nend\n",
     );
     assert_eq!(errs.len(), 1, "{errs:#?}");
-    assert!(errs[0].contains("got an abstracting return"), "{errs:#?}");
+    assert!(
+        errs[0].contains(&format!("type mismatch in g.return (op-return): expected SortDomain, got Colour — {SPEC}")),
+        "{errs:#?}"
+    );
 }
 
 const CARRIED: &str = r#"

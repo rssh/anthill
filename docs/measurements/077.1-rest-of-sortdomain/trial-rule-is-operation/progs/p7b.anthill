@@ -1,0 +1,17 @@
+namespace p7b
+  import anthill.prelude.{Int64, Error, List, Bool}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation direct() -> Int64 effects {Error} = countAt[X = Colour]()
+  end
+end

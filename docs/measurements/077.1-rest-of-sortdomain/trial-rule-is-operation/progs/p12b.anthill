@@ -1,0 +1,16 @@
+namespace p12b
+  import anthill.prelude.{Int64, Bool}
+  sort Show[T]
+    operation show(x: T) -> Int64
+  end
+  sort H
+    provides Show[H]
+    operation show(x: H) -> Int64 = 1
+  end
+  sort G
+    entity g
+    provides H
+  end
+  operation f(x: H) -> Int64 = 1
+  operation viaG() -> Int64 = f(g)
+end

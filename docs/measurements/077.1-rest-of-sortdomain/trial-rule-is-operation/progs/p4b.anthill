@@ -1,0 +1,19 @@
+namespace p4b
+  import anthill.prelude.{Int64, Error}
+
+  sort Pickable
+    rule pick(?x)
+  end
+
+  sort A
+    entity a1
+    entity a2
+    rule pick(a1) :- true
+    provides Pickable
+  end
+
+  operation f(p: Pickable) -> Int64 = 1
+  operation old() -> Int64 = f(a1)
+  rule viaPick(?x) :- Pickable.pick(?x)
+  rule typed(?x: Pickable) :- ?x = a1
+end

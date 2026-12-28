@@ -1,0 +1,10 @@
+-- Answer 1, the example of kernel-language §8.2: a sort of rules that no sort provides.
+-- Its one rule has a body, so the sort is its own provider, as a sort of operations with
+-- bodies is. MEASURED 2026-12-28: loads on the new build, and `mk()` gives `tag(n: 1)`.
+-- The build before the change refuses it, "no impl provides q1body.Rules".
+namespace q1body
+  import anthill.prelude.{Int64}
+  sort Rules { rule good(1) :- true }
+  sort Tag { requires Rules  entity tag(n: Int64) }
+  operation mk() -> Tag = tag(n: 1)
+end

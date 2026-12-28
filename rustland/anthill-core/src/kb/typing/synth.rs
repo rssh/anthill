@@ -742,7 +742,14 @@ fn runs_for_an_argument(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> b
 ///
 /// A sort nothing provides one of whose operations has nothing to run — no body, host mapping,
 /// builtin or clause — has no provider at all, and is refused naming the operation, where its
-/// own dictionary would load and die when the operation ran. A MODULE's own dictionary is a
+/// own dictionary would load and die when the operation ran. A RULE IS AN OPERATION
+/// (kernel-language §5.3), and one that the sort declares with no clause of its own is a member
+/// that a provider's clauses answer (§8.7, [`first_rule_with_no_clause`]): it has nothing to run
+/// either, and the sort is refused naming the rule (`anthill.logic.Classical`, whose three
+/// rules no sort answers). So is `sort Pick[T] rule pick(?x) end` that nothing provides, named
+/// in `Dictionary.instance[Pick[T = Colour]]()`, where the caller keeps the search's refusal,
+/// "no impl provides `Pick`". A rule with clauses of its own runs them, and its sort is its own
+/// provider as a sort of operations with bodies is. A MODULE's own dictionary is a
 /// leaf, as a module's requirement was answered before the stage: its operations are its own,
 /// and its own `requires` are answered where they are called. Built with them as its
 /// sub-dictionaries, two modules requiring each other built each other's dictionary without end
@@ -778,6 +785,19 @@ fn own_dictionary_of_unprovided_sort(
                  or builtin to run: declare a sort that provides `{spec_qn}`, or give `{}` a body",
                 kb.qualified_name_of(op),
                 short_name_of(kb.qualified_name_of(op)),
+            ),
+        ));
+    }
+    if let Some(member) = first_rule_with_no_clause(kb, spec) {
+        let spec_qn = kb.qualified_name_of(spec).to_string();
+        let short = short_name_of(kb.qualified_name_of(member));
+        return Some(refuse(
+            kb,
+            format!(
+                "nothing provides `{spec_qn}`, and its rule `{}` has no clause to run: declare a \
+                 sort that provides `{spec_qn}`, or write a clause of `{short}` in the sort that \
+                 declares it",
+                kb.qualified_name_of(member),
             ),
         ));
     }

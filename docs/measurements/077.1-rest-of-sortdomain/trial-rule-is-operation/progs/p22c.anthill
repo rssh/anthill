@@ -1,0 +1,15 @@
+namespace p22c
+  import anthill.prelude.{Int64}
+
+  sort Mark
+    sort T = ?
+  end
+
+  sort Holder
+    sort U = ?
+    requires Mark[T = U]
+    operation get(x: U) -> Int64 = 1
+  end
+
+  rule names(?x, ?n) :- ?n = Holder.get(?x)
+end

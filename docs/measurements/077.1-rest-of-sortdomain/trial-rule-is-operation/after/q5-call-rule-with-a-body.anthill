@@ -1,0 +1,10 @@
+-- Answer 5, the example of kernel-language §5.3, in the spelling of the text: the rule of
+-- the sort has a body, so nothing is left for a provider to write, and the call runs at any
+-- type. MEASURED 2026-12-28: loads, and `f()` gives 1, on the build before the change and on
+-- the new build alike.
+namespace q5body
+  import anthill.prelude.{Int64}
+  sort Pick[T] { rule pick(1) :- true  operation one() -> Int64 = 1 }
+  sort Van { entity van }
+  operation f() -> Int64 = Pick[Van].one()
+end

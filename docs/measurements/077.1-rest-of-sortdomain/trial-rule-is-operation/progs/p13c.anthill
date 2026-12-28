@@ -1,0 +1,13 @@
+namespace p13c
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.Dictionary
+  sort Limits
+    const max: Int64 = 10
+  end
+  sort Small
+    entity small(n: Int64)
+    provides Limits
+  end
+  operation f(x: Limits) -> Int64 = 1
+  operation g() -> Int64 = f(small(n: 1))
+end

@@ -1,0 +1,59 @@
+== none
+test result: ok(B. 390 passed; 0 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+== class
+test result: FAILED(B. 377 passed; 13 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: FAILED(B. 0 passed; 1 failed; 0 ignored; 0 measured; 736 filtered out
+  kb::typing::tests::class_memo_tests::storing_the_types_of_a_rule_head_forgets_the_class_memo(B
+  rule_is_operation_class_test::a_provision_of_a_spec_of_rules_at_the_sort_itself_gives_the_sort_its_values(B
+  rule_is_operation_class_test::a_rule_with_no_variable_typed_at_its_sort_gives_the_sort_no_values(B
+  rule_is_operation_class_test::a_sort_of_rules_with_clauses_is_its_own_provider(B
+  rule_is_operation_class_test::a_sort_whose_declared_rule_has_no_clause_is_no_provider_of_itself(B
+  rule_is_operation_class_test::t1_the_provider_of_sortdomain_is_a_value_typed_at_it(B
+  rule_is_operation_class_test::t2_the_provider_of_a_spec_of_rules_is_a_value_typed_at_it(B
+  rule_is_operation_class_test::t3_a_providers_value_is_no_value_of_a_spec_of_rules(B
+  wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is(B
+  wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary(B
+  wi_9bkz4_sealed_bodies_test::a_provision_that_moves_a_sealed_sort_to_another_class_is_refused(B
+  wi_v69ps_s3b6b_whole_type_test_test::a_sort_with_a_rule_is_a_spec_whatever_its_parameters(B
+  wi_v69ps_s3b6b_whole_type_test_test::a_spec_with_rule_members_is_no_marker(B
+  wi_v69ps_s3b_one_domain_per_sort_test::a_value_of_a_sort_with_a_domain_is_no_sortdomain_value(B
+== kind
+test result: FAILED(B. 389 passed; 1 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+  rule_is_operation_class_test::a_namespace_that_holds_a_rule_has_no_dictionary(B
+== nobody
+test result: FAILED(B. 387 passed; 3 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+  rule_is_operation_class_test::a_sort_whose_declared_rule_has_no_clause_is_no_provider_of_itself(B
+  wi_2ksaa_dictionary_instance_test::a_constant_is_refused_where_dictionary_instance_is(B
+  wi_2ksaa_dictionary_instance_test::dictionary_instance_refuses_what_has_no_dictionary(B
+== seal
+test result: FAILED(B. 389 passed; 1 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+  wi_9bkz4_sealed_bodies_test::a_provision_that_moves_a_sealed_sort_to_another_class_is_refused(B
+== receives
+test result: FAILED(B. 389 passed; 1 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: FAILED(B. 0 passed; 1 failed; 0 ignored; 0 measured; 736 filtered out
+  kb::typing::tests::class_memo_tests::storing_the_types_of_a_rule_head_forgets_the_class_memo(B
+  rule_is_operation_class_test::a_rule_with_a_variable_typed_at_its_sort_gives_the_sort_its_providers_values(B
+== itself
+test result: FAILED(B. 389 passed; 1 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+  rule_is_operation_class_test::a_provision_of_a_spec_of_rules_at_the_sort_itself_gives_the_sort_its_values(B
+== marker
+test result: FAILED(B. 389 passed; 1 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+  rule_is_operation_class_test::a_spec_that_declares_a_rule_is_no_marker(B
+== member
+test result: FAILED(B. 389 passed; 1 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+  rule_is_operation_class_test::a_call_into_a_sort_whose_rule_has_no_body_owes_a_provider(B
+== alone
+test result: FAILED(B. 389 passed; 1 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: ok(B. 1 passed; 0 failed; 0 ignored; 0 measured; 736 filtered out
+  rule_is_operation_class_test::a_sort_with_no_constructors_that_writes_its_own_sortdomain(B
+== memo
+test result: ok(B. 390 passed; 0 failed; 0 ignored; 0 measured; 10789 filtered out
+test result: FAILED(B. 0 passed; 1 failed; 0 ignored; 0 measured; 736 filtered out
+  kb::typing::tests::class_memo_tests::storing_the_types_of_a_rule_head_forgets_the_class_memo(B

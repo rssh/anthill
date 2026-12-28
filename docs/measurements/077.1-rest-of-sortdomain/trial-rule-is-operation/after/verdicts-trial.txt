@@ -1,0 +1,106 @@
+c6gk8req: loads
+p1: type mismatch in p1.Tag.tag.requires: expected a requirement suppliable at this construction, got requirement `anthill.logic.Classical.Classical` of `
+p11: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Pick[T = Colour]`, got no impl provides p11.Pick; declare `pro
+p11b: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Show[T = Colour]`, got no impl provides p11b.Show; declare `pr
+p11c: a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision'
+p11d: loads
+p11e: loads
+p11f: loads
+p12: type mismatch in f.x (op-arg): expected H, got G — `p12.H` has a dictionary and no parameter: `p12.G` provides it, so `p12.H`'s operations may run at 
+p12b: loads
+p13: `Mark[…]` heads a clause, which claims an instance of the sort `Mark`; an instance is a provision, `provides Mark[…]`, written in the carrier's declar
+p13b: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Outer[T = Int64]`: nothing in `Outer`'s chain declares a
+p13c: loads
+p13d: loads
+p14: provision at docs/measurements/077.1-rest-of-sortdomain/trial-rule-is-operation/progs/p14.anthill:9:5: `Pickable` has no type parameter, so no require
+p14b: provision at docs/measurements/077.1-rest-of-sortdomain/trial-rule-is-operation/progs/p14b.anthill:8:5: `Pickable` has no type parameter, so no requir
+p15: type mismatch in f.x (op-arg): expected Shape, got Circle — `p15.Shape` has a dictionary and no parameter: `p15.Circle` provides it, so `p15.Shape`'s 
+p15b: loads
+p15c: loads
+p15d: a rule variable is typed `p15d.Shape`, a sort with a dictionary and no parameter: a value typed at it is its provider, and a value whose sort provides
+p15e: type mismatch in f.x (op-arg): expected Shape, got Circle — `p15e.Shape` has a dictionary and no parameter: `p15e.Circle` provides it, so `p15e.Shape`
+p15f: type mismatch in f.x (op-arg): expected Shape, got Circle — `p15f.Shape` has a dictionary and no parameter: `p15f.Circle` provides it, so `p15f.Shape`
+p17: loads
+p17b: a rule variable is typed `anthill.reflect.SortDomain`, a spec over its parameter `T`: a value whose sort provides it is the `T` of a `anthill.reflect.
+p17c: a provision's `where` member block is admitted only in a sort or enum body — its operations are the carrier's (proposal 066), its rules the provision'
+p18: loads
+p18b: loads
+p19: type mismatch in c.value (const): expected SortDomain[T = Colour], got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `p19.Co
+p19b: loads
+p2: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Classical`, got nothing provides `anthill.logic.Classical.Clas
+p20: loads
+p20b: loads
+p20c: loads
+p20d: loads
+p20e: loads
+p21: loads
+p22: loads
+p22b: type mismatch in p22b.Holder.get.requires: expected a requirement suppliable at this call site, got requirement `p22b.Shown[T = p22b.Holder.U]` of `p2
+p22c: loads
+p23: loads
+p23b: loads
+p24: loads
+p25: loads
+p25b: type mismatch in p25b.Show.one.requires: expected a requirement suppliable at this call site, got requirement `p25b.Show[T = p25b.Van]` cannot be supp
+p26: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Ticker`, got nothing provides `p26.Ticker`, and its operation 
+p3: loads
+p4: provision at docs/measurements/077.1-rest-of-sortdomain/trial-rule-is-operation/progs/p4.anthill:13:5: `Pickable` has no type parameter, so no require
+p4b: provision at docs/measurements/077.1-rest-of-sortdomain/trial-rule-is-operation/progs/p4b.anthill:12:5: `Pickable` has no type parameter, so no requir
+p5: loads
+p5b: loads
+p6: loads
+p7: loads
+p7b: loads
+p8: domain is the check made only at load, derived when its chain declared no operation (proposal 077 question 9). A later load changes that: it declares 
+p8b: domain is the check made only at load, derived when its chain declared no operation (proposal 077 question 9). A later load changes that: a value type
+p8c: load moves 'anthill.prelude.Time.Clock', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an 
+p8d: load moves 'anthill.prelude.Concat', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abst
+p8e: load moves 'anthill.prelude.Time.Clock', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an 
+p8f: load moves 'anthill.prelude.Concat', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an abst
+p8g: load moves 'anthill.prelude.Suspension', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an 
+p8h: `rule` is not allowed in a secondary entry of sort 'anthill.prelude.Concat': a body-less `rule` DECLARES a predicate (061), and a declaration is what 
+p8i: load moves 'anthill.prelude.Time.Clock', which a sealed load declared, from an abstract sort with no operation, whose values are its providers' to an 
+p8j: type mismatch in Dictionary.instance (dictionary-instance): expected a spec application, got `Clock`: nothing in `Clock`'s chain declares an operation
+p9: `p9.lib` names no type here: it is a namespace
+p9b: `requires p9b.lib`: 'p9b.lib' is a declaration of kind Namespace, and a `requires` names a SPEC — only a sort (§5.2) has the operations a requiring so
+p9c: `p9c.lib` names no type here: it is a namespace
+ret: type mismatch in g.return (op-return): expected SortDomain, got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.ret
+t1: loads
+t2: loads
+t2b: loads
+t3: type mismatch in f.x (op-arg): expected SortDomain[T = Colour], got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `t3.Colour
+t3h: type mismatch in h.x (op-arg): expected Additive[T = Int64], got Int64 — `anthill.prelude.Additive` is a spec over its parameter `T`: `anthill.prelude
+t4: loads
+value: type mismatch in f.x (op-arg): expected SortDomain, got Colour — `anthill.reflect.SortDomain` is a spec over its parameter `T`: `test.odps.value.Colou
+q1-conversion-neither: loads
+q1-conversion-operation-with-no-body: loads
+q1-conversion-rule-with-no-body: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `Mid[T = Van]`, got no impl provides own1r.Mid; declare `provid
+q1-sort-of-rules-with-a-body: loads
+q1-sort-of-rules-with-no-body: type mismatch in q1nobody.Tag.tag.requires: expected a requirement suppliable at this construction, got requirement `q1nobody.Rules` of `q1nobody.Tag`
+q2-typed-at-a-list-of-the-sort: type mismatch in f.x (op-arg): expected Shape, got Circle — `q2c.Shape` has a dictionary and no parameter: `q2c.Circle` provides it, so `q2c.Shape`'s 
+q2-typed-at-another-sort: type mismatch in f.x (op-arg): expected Shape, got Circle — `q2e.Shape` has a dictionary and no parameter: `q2e.Circle` provides it, so `q2e.Shape`'s 
+q2-typed-rule-declared-with-no-body: the body-less rule `round` DECLARES the predicate and stores no clause (proposal 061). A typed column `?x: T` has exactly one enforcer, a rewrite's ty
+q2-typed-rule-with-a-parameter: type mismatch in f.x (op-arg): expected Shape[T = Int64], got Circle — `q2f.Shape` is a spec over its parameter `T`: `q2f.Circle` provides it, so its 
+q2-typed-variable-second: type mismatch in f.x (op-arg): expected Shape, got Circle — `q2b.Shape` has a dictionary and no parameter: `q2b.Circle` provides it, so `q2b.Shape`'s 
+q2-untyped-rule: type mismatch in f.x (op-arg): expected Shape, got Circle — `q2d.Shape` has a dictionary and no parameter: `q2d.Circle` provides it, so `q2d.Shape`'s 
+q3-no-provision-operation-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3g.H` has a dictionary and no parameter: `q3g.G` provides it, so `q3g.H`'s operations may run at 
+q3-no-provision-rule-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3f.H` has a dictionary and no parameter: `q3f.G` provides it, so `q3f.H`'s operations may run at 
+q3-operation-in-a-block: loads
+q3-operation-in-the-sort-body: loads
+q3-rule-in-a-block: loads
+q3-rule-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3c.H` has a dictionary and no parameter: `q3c.G` provides it, so `q3c.H`'s operations may run at 
+q3-sortdomain-written-by-a-sort-with-a-rule: writes its own `SortDomain` (at docs/measurements/077.1-rest-of-sortdomain/trial-rule-is-operation/after/q3-sortdomain-written-by-a-sort-with-a-rule.a
+q3-sortdomain-written-by-a-sort-with-a-typed-rule: writes its own `SortDomain` (at docs/measurements/077.1-rest-of-sortdomain/trial-rule-is-operation/after/q3-sortdomain-written-by-a-sort-with-a-typed-
+q3-sortdomain-written-by-a-sort-with-an-operation: writes its own `SortDomain` (at docs/measurements/077.1-rest-of-sortdomain/trial-rule-is-operation/after/q3-sortdomain-written-by-a-sort-with-an-opera
+q3-sortdomain-written-by-a-sort-with-no-member: loads
+q3-typed-rule-in-the-sort-body: type mismatch in f.x (op-arg): expected H, got G — `q3e.H` has a dictionary and no parameter: `q3e.G` provides it, so `q3e.H`'s operations may run at 
+q4-marker-eq: type mismatch in names.body (rule): expected a requirement of `Eq` the clause declares, at the type the call of `q4eq.Holder.get` is at, got the claus
+q4-marker-with-a-law: loads
+q5-call-rule-with-a-body: loads
+q5-call-rule-with-no-body: loads
+q5-conversion-neither: loads
+q5-conversion-operation-with-no-body: loads
+q5-conversion-rule-with-no-body: loads
+q5-laws-with-a-rule-with-no-body: loads
+q5-laws-with-an-operation-with-no-body: type mismatch in gte.body (rule): expected a requirement of `Measured` fixed where the call of `test.bvg8m.lawsop.Measured.weight` is written, got the
+q5-laws-with-neither: loads
