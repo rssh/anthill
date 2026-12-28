@@ -6,7 +6,7 @@
 
 ## Amends: [052](052-rules-as-stream-valued-operations.md) (a `Relation` applied in goal position runs its rule in place — open question 6), [060](060-clause-level-requirements-and-typed-heads.md) §2.3 of its text before the rewrite of 2026-12-23 ([060-before-the-rewrite.md](../design/060-before-the-rewrite.md); how `fill` is threaded. "060 §2.3" below is that text), [066](066-provision-member-blocks.md) §3 (a `where` block holds operations only), [067](067-fillable.md) §3 (`fill` found "through a map of the rule member's own"); `docs/kernel-language.md` §5.3 (*A closed sort defines its domain*; WI-742's `domain(?x, T)`, and C666A's admission through that guard — §9) and §8.7.
 
-## Relates to: WI-20260911-WT8WG (retires `<Sort>.domain`; its items 3 and 4 are this proposal), [060.1](060.1-written-rule-requirements.md) (a rule declares its requirements), [065](065-type-value-requirement.md) (`TypeValue`, derived for every sort, never written), WI-20260830-X9PB4 (the wildcard rule), WI-860 (a passed dictionary and a local row must agree), WI-20261115-YR3N7 (the head decides the mode), WI-20260911-09E6M (generation by size), WI-20261116-HWD8A (tuple domains), WI-20260911-5TK6B (`Bool`), WI-20261124-YFD7F (the trusted slot, and S4's check-only column — §9).
+## Relates to: WI-20260911-WT8WG (retires `<Sort>.domain`; its items 3 and 4 are this proposal), [060.1](060.1-written-rule-requirements.md) (a rule declares its requirements), [077.1](077.1-fill-for-every-type-check-where-a-value-can-be-tested.md) (`fill` moves to `SortDomainFill`; a type may provide no `SortDomain`), [065](065-type-value-requirement.md) (`TypeValue`, derived for every sort, never written), WI-20260830-X9PB4 (the wildcard rule), WI-860 (a passed dictionary and a local row must agree), WI-20261115-YR3N7 (the head decides the mode), WI-20260911-09E6M (generation by size), WI-20261116-HWD8A (tuple domains), WI-20260911-5TK6B (`Bool`), WI-20261124-YFD7F (the trusted slot, and S4's check-only column — §9).
 
 ## The problem
 
@@ -78,6 +78,14 @@ provision**, as it implements an operation member. `SortDomain.fill` is declared
 (`rule fill(?x)`, body-less, untyped). A goal at a spec's rule member through a dictionary is
 dispatched by the RESOLVER to the provider's clauses — in place, in the current search — handing
 the dictionary to the clauses' reads.
+
+*SUPERSEDED IN PART (proposal 077.1, 2026-12-27): `fill` is declared in a sort of its own,
+`SortDomainFill`. `SortDomain` declares `check` (§9), and requires `SortDomainFill`. Each block of
+this proposal that holds `fill` rules is a `SortDomainFill` block, and each `fill` goal reads
+`SortDomainFill`: the block of `Colour` begins `provides SortDomainFill[T = Colour] where`. The
+block of a primitive type is two blocks, one for `fill` and one for `check`. A block that a sort
+with a type parameter writes itself writes no `SortDomainFill` condition. The blocks below stand
+as they were written.*
 
 A sort's domain is then an ordinary provision. What the loader derives is exactly what an author
 could write:
@@ -441,7 +449,7 @@ end
 | today | under §9 |
 |---|---|
 | a written `anthill.kernel.domain(?x, T)` | `SortDomain[T = T].check(?x)`, `T` threaded: row 2's `isT(true)` answers 1 |
-| the whole check of a typed column with no fill | that type's `check`: a function type, a spec, an abstract sort and a tuple each get a `SortDomain` provision whose `check` is the outer-type test and whose `fill` waits (open questions 4 and 9, decided) |
+| the whole check of a typed column with no fill | that type's `check`, if the type provides `SortDomain`: a tuple gets one from its components (open question 4). A function type, an interface type and a sort with no constructors that writes none provide no `SortDomain`, and a test at such a type is refused at load (proposal 077.1; open question 9) |
 | a typed query variable `?x: T` | as a typed column |
 | an infinite primitive's `fill` | the rule that the type's declaration writes, `rule fill(?x) :- is_int64(?x)` for `Int64` (§1); its `check` has the same body |
 | the guard `__domain_guard` in front of a body | nothing in the callee: the caller proves each value it passes, and a value that nothing proves is refused at load, where the program narrows it (060, "The caller proves what it passes"; user, 2026-12-20 and 2026-12-21). The `check` runs where a typed variable takes a value that nothing proves, before the variable gets it: at an untyped column of a goal of the body, or at `<=>` with a value that has no proof (060, "The rule", item 1; user, 2026-12-21). Until that is built, open question 8's design is what runs |
@@ -684,6 +692,13 @@ load.*
    waits and generates nothing: a later load may add a provider, and two providers hold one set
    in two forms. Built in S3b. Today no `SortDomain` exists for `Set`, and a `Set[T = Int64]`
    column answers nothing for a `HashSet` value (WI-20261127-V69PS, 2026-12-05).
+   *SUPERSEDED (proposal 077.1, 2026-12-27): a type at which no value can be tested provides no
+   `SortDomain`. Such types are a function type, an interface type such as `Set`, and a sort with
+   no constructors that writes no `SortDomain` block. Each provides `SortDomainFill`, whose `fill`
+   gives no value, and a test at such a type is refused at load. So no `check` is the outer-type
+   test, and the deep test of 2026-12-05 is not built. A spec such as `Additive` is no type of a
+   rule's variable. What this decision was for stays true: a typed variable of any such type is
+   valid, and nothing asks, while the program runs, whether a type provides a `SortDomain`.*
 10. **The member's name (§9).** `check`, or another (`conforms`, `member`)? `fill` already checks a
     bound value; the new member is the one that never generates. The name collides with no sort's
     own rule (§2): it names a member of `SortDomain`, and `checkCase` a rule of each block.

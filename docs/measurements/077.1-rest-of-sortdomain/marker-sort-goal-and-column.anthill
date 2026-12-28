@@ -1,0 +1,8 @@
+namespace b8
+  import anthill.reflect.{SortDomain}
+
+  sort Base end
+
+  rule anyBase(?b: Base) :- true
+  rule isBase(?v) :- SortDomain[Base].check(?v)
+end

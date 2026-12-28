@@ -1,0 +1,6 @@
+namespace b9
+  import anthill.prelude.{Int64, Stream}
+  import anthill.reflect.{SortDomain}
+
+  rule isStream(?v) :- SortDomain[Stream[Int64]].check(?v)
+end

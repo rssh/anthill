@@ -1,0 +1,15 @@
+namespace c1
+  import anthill.prelude.{Int64, Bool}
+
+  rule anyBool(?b: Bool) :- true
+  rule firstBool(?b: Bool) :- anyBool(?b), !
+  fact candB(true)
+  fact candB(false)
+  rule laterB(?b: Bool) :- firstBool(?b), candB(?b)
+
+  rule anyInt(?n: Int64) :- true
+  rule firstInt(?n: Int64) :- anyInt(?n), !
+  fact cand(5)
+  fact cand(7)
+  rule later(?n: Int64) :- firstInt(?n), cand(?n)
+end

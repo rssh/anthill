@@ -1,0 +1,15 @@
+namespace b7
+  import anthill.prelude.{Bool}
+
+  sort Handle = ?
+
+  fact raw(true)
+  fact raw(7)
+
+  rule anyT[T](?x: T) :- true
+  rule fromRaw[T](?x: T) :- raw(?x)
+
+  rule h1(?h: Handle) :- anyT(?h)
+  rule h2(?h: Handle) :- fromRaw(?h)
+  rule b2(?b: Bool) :- fromRaw(?b)
+end

@@ -1,0 +1,13 @@
+namespace g2
+  import anthill.prelude.{List, Int64}
+  import anthill.prelude.List.{cons}
+
+  operation inc(n: Int64) -> Int64 = n + 1
+  operation dec(n: Int64) -> Int64 = n - 1
+
+  rule firstOf[E](?l: List[E], ?h: E) :- ?l <=> cons(?h, ?t)
+  rule firstFn(?f: (Int64) -> Int64) :- firstOf([inc, dec], ?f)
+
+  rule noRepeat[E](?w: List[E]) :- ?w <=> [?x, ?y, ?z], ?x !== ?y, ?y !== ?z
+  rule fnWords(?w: List[(Int64) -> Int64]) :- noRepeat(?w)
+end

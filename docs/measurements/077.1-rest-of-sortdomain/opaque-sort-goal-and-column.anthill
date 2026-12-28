@@ -1,0 +1,8 @@
+namespace b1
+  import anthill.reflect.{SortDomain}
+
+  sort Handle = ?
+
+  rule anyHandle(?h: Handle) :- true
+  rule isHandle(?v) :- SortDomain[Handle].check(?v)
+end

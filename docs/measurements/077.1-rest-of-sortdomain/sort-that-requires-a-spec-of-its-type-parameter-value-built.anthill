@@ -1,0 +1,19 @@
+namespace r1b
+  import anthill.prelude.{Int64}
+
+  sort Rank[T]
+    operation rank(x: T) -> Int64
+  end
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Ranked[E]
+    requires Rank[E]
+    entity ranked(v: E)
+  end
+
+  operation mk() -> Ranked[Colour] = ranked(v: red)
+end

@@ -1,0 +1,11 @@
+namespace p2a
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule bags(?bs: List[Bag]) :- true
+  rule oneKind() :- bags([bag([true]), bag([false])])
+  rule twoKinds() :- bags([bag([true]), bag([3])])
+end

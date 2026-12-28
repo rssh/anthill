@@ -1,0 +1,11 @@
+namespace b11
+  import anthill.reflect.{SortDomain}
+
+  sort Base end
+
+  fact raw(7)
+  fact raw(true)
+
+  rule baseByCheck(?v) :- raw(?v), SortDomain[Base].check(?v)
+  rule baseByColumn(?x: Base) :- raw(?x)
+end

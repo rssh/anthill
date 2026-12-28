@@ -1,0 +1,6 @@
+namespace b3
+  sort Handle = ?
+
+  rule anyT[T](?x: T) :- true
+  rule viaHandle(?h: Handle) :- anyT(?h)
+end

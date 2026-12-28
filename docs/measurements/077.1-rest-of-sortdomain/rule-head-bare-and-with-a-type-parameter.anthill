@@ -1,0 +1,9 @@
+namespace p3
+  import anthill.prelude.{Bool, List}
+
+  rule dup(?l: List) :- ?l <=> [?x, ?x]
+  rule dupT[E](?l: List[E]) :- ?l <=> [?x, ?x]
+
+  rule viaDup(?l: List[Bool]) :- dup(?l)
+  rule viaDupT(?l: List[Bool]) :- dupT(?l)
+end

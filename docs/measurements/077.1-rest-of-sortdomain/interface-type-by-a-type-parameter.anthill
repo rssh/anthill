@@ -1,0 +1,12 @@
+namespace b13
+  import anthill.prelude.{Bool, List, Stream}
+  import anthill.reflect.{SortDomain}
+
+  fact raw([true])
+  fact raw(7)
+
+  rule anyStream(?s: Stream[Bool]) :- true
+  rule fromRawS[S](?s: S) :- SortDomain[S], raw(?s)
+
+  rule viaS(?l: List[Bool]) :- fromRawS(?l), anyStream(?l)
+end

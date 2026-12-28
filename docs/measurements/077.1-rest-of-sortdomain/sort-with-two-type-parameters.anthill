@@ -1,0 +1,20 @@
+namespace g5
+  import anthill.prelude.{Bool}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Handle = ?
+
+  sort Pair[A, B]
+    entity pair(first: A, second: B)
+  end
+
+  rule colourBool(?p: Pair[Colour, Bool]) :- true
+  rule colourHandle(?p: Pair[Colour, Handle]) :- true
+
+  rule anyPair[A, B](?p: Pair[A, B]) :- true
+  rule viaAnyPair(?p: Pair[Colour, Handle]) :- anyPair(?p)
+end

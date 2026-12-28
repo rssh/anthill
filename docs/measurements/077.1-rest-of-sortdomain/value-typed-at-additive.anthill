@@ -1,0 +1,6 @@
+namespace c9
+  import anthill.prelude.{Int64, Additive}
+
+  operation h(x: Additive[Int64]) -> Int64 = 1
+  operation k() -> Int64 = h(3)
+end

@@ -1,0 +1,12 @@
+namespace c4
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.{SortDomain}
+  import anthill.realization.runtime.Dictionary
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  operation colourDomain() -> SortDomain[Colour] = Dictionary.instance[SortDomain[Colour]]()
+end

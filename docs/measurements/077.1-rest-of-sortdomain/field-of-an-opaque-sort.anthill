@@ -1,0 +1,21 @@
+namespace b4
+  import anthill.prelude.{Int64}
+
+  sort Handle = ?
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Slot
+    entity slot(c: Colour, h: Handle)
+  end
+
+  sort Tagged
+    entity tagged(c: Colour, n: Int64)
+  end
+
+  rule anySlot(?s: Slot) :- true
+  rule anyTagged(?t: Tagged) :- true
+end

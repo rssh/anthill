@@ -1,0 +1,17 @@
+namespace k1b
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Two[E]
+    entity two(lo: E, hi: E)
+    provides SortDomain[Two[E]] where
+      rule fill(two(?x, ?y)) :- SortDomain[E].fill(?x), SortDomain[E].fill(?y), ?x !== ?y
+    end
+  end
+
+  rule twoColours(?t: Two[Colour]) :- true
+end
