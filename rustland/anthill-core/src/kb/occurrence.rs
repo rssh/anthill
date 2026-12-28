@@ -50,7 +50,7 @@ pub(crate) const SET_LITERAL_PASS_NAME: &str = "anthill.kb.passes.set_literal";
 /// (`CallClass::EtaOpRef`). An operation body's name is one where it stands at a function type
 /// (`typing::member_as_function`), and so is a rule body's or a query's nullary name there
 /// (kernel-language §5.4; 077 S3b.6b++, decided with the user 2026-12-16, "Pass the function";
-/// `typing::goals_with_function_values`). The loader builds a nullary name as its call, which it
+/// `typing::goals_with_settled_values`). The loader builds a nullary name as its call, which it
 /// is anywhere else; the resolver evaluates this node where it stands, to the function value
 /// (`resolve::evaluate::evaluated_form`). `None` for any other node.
 pub(crate) fn function_value_operation(o: &crate::kb::node_occurrence::NodeOccurrence) -> Option<Symbol> {

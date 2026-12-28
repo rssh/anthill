@@ -65,7 +65,7 @@ use super::*;
 /// narrowing's own note predicted "two whole readings" split ~220/~150, and the retaken
 /// count is 28 subgoals against 295 reports from ONE producer, the loader's synthesized
 /// `<Sort>.induction`.
-pub(super) fn dispatch_calls_in_occ(
+fn walk_calls_in_occ(
     kb: &mut KnowledgeBase,
     env: &TypingEnv,
     // The `@[simp]` gate ([`simp_gate`]), read once for the pass: typing asserts no equation.
@@ -159,7 +159,7 @@ pub(super) fn dispatch_calls_in_occ(
                 .zip(child_expected)
                 .zip(child_declared)
                 .map(|(((c, p), e), d)| {
-                    dispatch_calls_in_occ(kb, child_env, simp, c, p, rule_sym, e, d, errors)
+                    walk_calls_in_occ(kb, child_env, simp, c, p, rule_sym, e, d, errors)
                 })
                 .collect();
             crate::kb::simp_rewrite::reassemble(occ, &new_children)
@@ -304,8 +304,7 @@ pub(super) fn dispatch_calls_in_occ(
             // accepts — inventing the asymmetry this ticket exists to remove, and
             // `control_a_non_callable_slot_hints_a_rule_body_lambda_with_nothing` is the
             // row that measures it (a lambda in a reflect `Term` slot, which a bare
-            // `types_compatible` would refuse). ACCEPTANCE ONLY: see the `WrapSome` arm
-            // below for the conversion whose REWRITE this site does not perform.
+            // `types_compatible` would refuse).
             //
             // ONLY WHERE THE CALLEE DECLARED SOMETHING — `declared`, NOT the hint, and
             // that is the wider of the two lists on purpose. Gating the check on the HINT
@@ -341,16 +340,8 @@ pub(super) fn dispatch_calls_in_occ(
                     Some(&result.node),
                 ) {
                     ArgValidation::Fail(e) => errors.push(e),
-                    // ACCEPTED, AND THE ACCEPT IS ALL THIS SITE CLAIMS — spelled out
-                    // rather than folded into the `Ok` arm, because /code-review read the
-                    // comment above as promising the some-INSERTION too. It does not: the
-                    // WI-408 rewrite wraps the ARGUMENT OCCURRENCE and belongs to
-                    // `check_apply_iter`, which is the pass a rule-body data term does not
-                    // get (WI-1058). So a rule body stores the bare value in an
-                    // `Option[T = …]` slot where an operation body stores `some(…)` — a
-                    // REWRITE asymmetry this check does not close and does not pretend to.
-                    // Not silently dropped: `Ok` and `WrapSome` are the same verdict for
-                    // the question asked here, which is only "does this conform".
+                    // The value is the slot's payload, and goes in as `some(…)` once the atom is
+                    // walked ([`settle_option_slots`]).
                     ArgValidation::Ok | ArgValidation::WrapSome { .. } => {}
                 }
             }
@@ -719,7 +710,7 @@ pub(super) fn child_body_positions(
 /// paid ONCE per data term instead of twice on the rule-body hot path, and the two lists
 /// cannot come to read a different signature or a different slot mapping, since there is
 /// only one of each.
-fn data_slot_arg_hints(
+pub(super) fn data_slot_arg_hints(
     kb: &mut KnowledgeBase,
     shape: Option<CallDispatch>,
     expr: &Expr,
@@ -1080,6 +1071,306 @@ pub(super) enum CallDispatch {
     /// stored rewritten (068-implementation §6.2, decision 4). Same policy as
     /// [`Self::Checked`].
     Fragment,
+}
+
+/// The top-level goal `goal` of a clause's body, a query or a guard, with its calls dispatched
+/// ([`walk_calls_in_occ`]) and what its `Option` slots hold settled ([`settle_option_slots`]).
+pub(super) fn dispatch_calls_in_occ(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    simp: &(bool, Vec<RuleId>),
+    goal: &Rc<NodeOccurrence>,
+    rule_sym: Option<Symbol>,
+    errors: &mut Vec<TypeError>,
+) -> Rc<NodeOccurrence> {
+    let mark = errors.len();
+    let pos = BodyPos::Goal(GoalCommit::Top);
+    // A top-level goal sits in no slot, so nothing hints or declares a type for it.
+    let walked = walk_calls_in_occ(kb, env, simp, goal, pos, rule_sym, None, None, errors);
+    if errors.len() > mark {
+        return walked;
+    }
+    settle_option_slots(kb, env, &walked, None, pos, rule_sym, errors)
+}
+
+/// WI-20261227-0H77H — THE `some`-COERCION OF A COMPUTED VALUE (kernel-language §4.4), over the
+/// atom `occ` as the dispatch walk leaves it: a value that is the payload of the `Option` slot it
+/// stands in — a construction's field, a call's parameter — goes in as `some(…)`, as in an
+/// operation body, and one that is an `Option` stays. A value whose type nothing gives is refused:
+/// it may be the payload, which stored bare no clause would meet, with no message.
+///
+/// ONE PASS OVER WHAT IS STORED, and not a step of each shape the walk decides. What the typer
+/// typed whole and the walk stored holds its `some(…)` already. The rest is stored as written — a
+/// fact pattern and a data term, whose typing is redex-free and would change what the clause means
+/// ([`CallDispatch::Call`]), and a call the typer has no reading of ([`undecidable_by_this_typer`])
+/// — and what a slot of it holds is asked here, at any depth. A slot of a relation's goal takes
+/// nothing: nothing types that goal as a call.
+///
+/// `payloads` is what the typing of the atom `occ` stands in found, where it types: the field a
+/// construction fills may be what says that its own field holds options ([`option_payload_hint`]),
+/// which its typing alone does not know.
+fn settle_option_slots(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    occ: &Rc<NodeOccurrence>,
+    payloads: Option<&OptionPayloads>,
+    pos: BodyPos,
+    rule_sym: Option<Symbol>,
+    errors: &mut Vec<TypeError>,
+) -> Rc<NodeOccurrence> {
+    let Some(expr) = occ.as_expr() else {
+        return Rc::clone(occ);
+    };
+    // Stamped, it is a typing's own node. A quote holds code as written.
+    let quote = expr_call_parts(expr).is_some_and(|(functor, ..)| kb.is_quote_functor(functor));
+    if quote
+        || pos == BodyPos::Untyped
+        || rule_body_type_term(kb, expr)
+        || occ.inferred_type().is_some()
+    {
+        return Rc::clone(occ);
+    }
+    let written = children_of(occ);
+    if written.is_empty() {
+        return Rc::clone(occ);
+    }
+    let relation = matches!(
+        call_dispatch_shape(kb, occ, pos),
+        None | Some(CallDispatch::Subgoal)
+    );
+    let own = (payloads.is_none()
+        && !relation
+        && written
+            .iter()
+            .any(|c| fills_an_option_field_with_a_computed_value(kb, c)))
+    .then(|| option_payloads_in(kb, env, occ))
+    .flatten();
+    let payloads = payloads.or(own.as_ref());
+    let mut children: Vec<Rc<NodeOccurrence>> = Vec::with_capacity(written.len());
+    for (i, pos) in child_body_positions(kb, expr, pos, written.len())
+        .into_iter()
+        .enumerate()
+    {
+        children.push(settle_option_slots(
+            kb,
+            env,
+            &written[i],
+            payloads,
+            pos,
+            rule_sym,
+            errors,
+        ));
+    }
+    if !relation {
+        put_computed_payloads_in_some(kb, env, occ, payloads, &mut children, rule_sym, errors);
+    }
+    if children.iter().zip(&written).all(|(a, b)| Rc::ptr_eq(a, b)) {
+        return Rc::clone(occ);
+    }
+    crate::kb::simp_rewrite::reassemble(occ, &children)
+}
+
+/// The children of `node`, in [`for_each_child`]'s order.
+pub(super) fn children_of(node: &Rc<NodeOccurrence>) -> Vec<Rc<NodeOccurrence>> {
+    let mut children = Vec::new();
+    if let Some(expr) = node.as_expr() {
+        for_each_child(expr, |c| children.push(Rc::clone(c)));
+    }
+    children
+}
+
+/// [`settle_option_slots`] of the application `occ`'s own slots, its arguments in `children`.
+/// Typed whole where it types (`payloads`, where what it stands in did): an argument beside the
+/// value may be what fixes the slot's type. Otherwise each value is asked for its own.
+fn put_computed_payloads_in_some(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    occ: &Rc<NodeOccurrence>,
+    payloads: Option<&OptionPayloads>,
+    children: &mut [Rc<NodeOccurrence>],
+    rule_sym: Option<Symbol>,
+    errors: &mut Vec<TypeError>,
+) {
+    let Some(functor) = head_of(occ) else { return };
+    if is_reflect_syntax(kb, functor) {
+        return;
+    }
+    let expr = occ.as_expr().expect("it has a functor");
+    let (_, declared) = data_slot_arg_hints(kb, Some(CallDispatch::DataTerm), expr, children.len());
+    let slots: Vec<(usize, Value)> = declared
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, slot)| Some((i, slot?)))
+        .filter(|(i, slot)| is_computed(kb, slot, &children[*i]))
+        .collect();
+    if slots.is_empty() {
+        return;
+    }
+    // What was typed: `occ` as written, or as its arguments are now.
+    let (typed, own) = match payloads {
+        Some(_) => (children_of(occ), None),
+        None => {
+            let whole = crate::kb::simp_rewrite::reassemble(occ, children);
+            (children_of(&whole), option_payloads_in(kb, env, &whole))
+        }
+    };
+    if let Some(payloads) = payloads.or(own.as_ref()) {
+        for (i, _) in slots {
+            if let Some(slot) = payloads.slot_of(&typed[i]) {
+                children[i] = synthesize_some_wrap(kb, &children[i], slot);
+            }
+        }
+        return;
+    }
+    let calls = env.as_fragment();
+    for (i, slot) in slots {
+        match computed_at_option(kb, calls.as_ref().unwrap_or(env), &slot, &children[i]) {
+            ComputedAtOption::Own => {}
+            ComputedAtOption::Payload(_) => {
+                children[i] = synthesize_some_wrap(kb, &children[i], &slot);
+            }
+            ComputedAtOption::Unknown => errors.push(TypeError::Other {
+                site: TypeError::here(),
+                span: Some(children[i].span.span),
+                context: TypeErrorContext::rule(rule_sym.unwrap_or(functor), RuleField::Body),
+                expected: type_display_name_value(kb, &slot),
+                actual: undecided_payload("a value", GIVEN_BY_A_GOAL),
+            }),
+        }
+    }
+}
+
+/// The functor `node` applies.
+pub(super) fn head_of(node: &Rc<NodeOccurrence>) -> Option<Symbol> {
+    node.as_expr()
+        .and_then(expr_call_parts)
+        .map(|parts| parts.0)
+}
+
+/// What the typing of `whole` in `env` puts in a `some(…)`, at any depth of it; `None` where it does
+/// not type.
+pub(super) fn option_payloads_in(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    whole: &Rc<NodeOccurrence>,
+) -> Option<OptionPayloads> {
+    let mut env = env.clone();
+    env.collect_option_payloads();
+    probed_typing(kb, &env, whole)?;
+    Some(env.take_option_payloads())
+}
+
+/// Is `value`, written at a slot declared `slot`, one whose type says whether it is the payload of
+/// an `Option` there? A variable is the slot's value, and so is an option written out
+/// ([`asked_at_option`]); what the loader knows for data it has put in its `some(…)`, and a literal
+/// it has not is held to the slot as it stands.
+pub(super) fn is_computed(kb: &KnowledgeBase, slot: &Value, value: &Rc<NodeOccurrence>) -> bool {
+    is_option_type(kb, slot)
+        && asked_at_option(kb, slot, &Value::Node(Rc::clone(value))).is_some_and(
+            |asked| match asked.value.head(kb) {
+                ViewHead::Var(_) => false,
+                ViewHead::Const(_) => asked.in_some && asked.holds_unknown,
+                _ => true,
+            },
+        )
+}
+
+/// What a computed value is in the `Option` slot it stands in.
+pub(super) enum ComputedAtOption {
+    /// The slot's own value.
+    Own,
+    /// What the slot's `Option` holds, of this type.
+    Payload(Value),
+    /// Nothing gives its type, and it may be either.
+    Unknown,
+}
+
+/// [`ComputedAtOption`] of `value` at `slot`, by its type in `env`; a call that does not type there
+/// — `kindo(1, Int64)`, whose type argument a contract holds as a name — by its operation's
+/// declared result.
+pub(super) fn computed_at_option(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    slot: &Value,
+    value: &Rc<NodeOccurrence>,
+) -> ComputedAtOption {
+    let gives = probed_typing(kb, env, value)
+        .map(|typed| typed.ty)
+        .or_else(|| declared_result(kb, value));
+    at_option(kb, &Substitution::new(), slot, gives, value)
+}
+
+/// What the operation `call` calls is declared to give, where the declaration says it: not a type
+/// that a type constructor computes from the call's arguments.
+fn declared_result(kb: &KnowledgeBase, call: &Rc<NodeOccurrence>) -> Option<Value> {
+    let result = lookup_operation_info_full(kb, head_of(call)?)?.return_type;
+    let computed = return_reducible_ctors(kb, &result).contains(&true);
+    (!computed).then_some(result)
+}
+
+/// [`ComputedAtOption`] of `value`, which `gives` this type, read under `subst`.
+fn at_option(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    slot: &Value,
+    gives: Option<Value>,
+    value: &Rc<NodeOccurrence>,
+) -> ComputedAtOption {
+    match gives {
+        Some(ty) if some_payload_slot(kb, subst, slot, &ty).is_some() => {
+            ComputedAtOption::Payload(ty)
+        }
+        Some(ty) if !payload_is_undecided(kb, subst, slot, &ty) => ComputedAtOption::Own,
+        _ => match payload_of_no_option(kb, subst, slot, value) {
+            Some(payload) => ComputedAtOption::Payload(payload),
+            None if written_for_the_slot(kb, subst, slot, value) => ComputedAtOption::Own,
+            None => ComputedAtOption::Unknown,
+        },
+    }
+}
+
+/// Is `value`, which nothing gives a type, written `some(…)` where nothing says under `subst` that
+/// `slot` holds options? It is read as written then, the slot's own: `some(ite(?c, 1, 2))` at the
+/// `v: Option[T = E]` of a `bx`, whether or not the clause fixes `E`.
+fn written_for_the_slot(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    slot: &Value,
+    value: &Rc<NodeOccurrence>,
+) -> bool {
+    let slot = walk_type_deep_value(kb, subst, slot);
+    asked_at_option(kb, &slot, &Value::Node(Rc::clone(value)))
+        .is_none_or(|asked| asked.in_some && asked.holds_unknown)
+}
+
+/// Is `functor` a compound expression's: a `lambda`, a `let`, a `match` or an `if`?
+fn is_compound_expression(kb: &KnowledgeBase, functor: Symbol) -> bool {
+    let name = kb.qualified_name_of(functor);
+    [dt::LAMBDA_EXPR, dt::LET_EXPR, dt::MATCH_EXPR, dt::IF_EXPR]
+        .iter()
+        .any(|form| name == dt::qualified(form))
+}
+
+/// `occ` typed in `env` for its typing alone: what that reports of a precondition, or parks or
+/// queues for a later pass, is taken back, as for a contract typed ahead of its body
+/// ([`type_contracts_ahead`]). The call `pos(n)`, whose `requires` the contract it is written in
+/// guarantees, is no error of that contract. `None` where it does not type.
+pub(super) fn probed_typing(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    occ: &Rc<NodeOccurrence>,
+) -> Option<TypeResult> {
+    let mut env = env.clone();
+    env.collect_deferred_preconditions();
+    let parked = kb.unsuppliable_requirements.len();
+    let waiting = kb.pending_citation_routes.len();
+    let noted = typer_only_run_mark(kb);
+    let typed = type_check_node(kb, &env, occ, None);
+    drop(env.take_deferred_preconditions());
+    kb.unsuppliable_requirements.truncate(parked);
+    kb.pending_citation_routes.truncate(waiting);
+    truncate_typer_only_run(kb, noted);
+    typed.ok()
 }
 
 /// The goal `f(args, ?r)` on an operation, stored as `?r <=> <the call rewritten>` when an
@@ -2243,6 +2534,7 @@ pub(super) fn finish_clause_typing(
     let mut disagreements = Vec::new();
     let rigids = settle_late_positions(kb, site, &mut st, &mut disagreements);
     judge_construction_instances(kb, &mut st);
+    judge_head_fields(kb, site.domain(kb), &mut st);
     // What the walk and the late positions found at a place of their own, once each.
     disagreements.extend(std::mem::take(&mut st.found));
     let disagreements: Vec<ClauseDisagreement> = found_once(disagreements)
@@ -2308,13 +2600,12 @@ pub(super) fn finish_clause_typing(
             GoalColumnTypes { goal, columns, refused }
         })
         .collect();
-    // 077 S3b.6b++ — each nullary name read as its function value, at its position's type in the
-    // terms `var_types` is in.
-    let lifted = std::mem::take(&mut st.lifted)
+    // Each value the typing settled, at its position's type in the terms `var_types` is in.
+    let settled = std::mem::take(&mut st.settled)
         .into_iter()
-        .map(|mut lifted| {
-            lifted.position = resolve(kb, &lifted.position);
-            lifted
+        .map(|mut settled| {
+            settled.position = resolve(kb, &settled.position);
+            settled
         })
         .collect();
     let extra = extra.iter().map(|ty| resolve(kb, ty)).collect();
@@ -2328,7 +2619,7 @@ pub(super) fn finish_clause_typing(
             some_typed,
             fact_keys,
             column_types,
-            lifted,
+            settled,
         },
         extra,
     )
@@ -2518,15 +2809,254 @@ fn stored_bracket_call_fits(
     }
 }
 
+/// A computed value in a clause's head, at the type of the slot it fills ([`judge_head_fields`]).
+pub(super) struct HeadField {
+    term: TermId,
+    slot: Value,
+    /// What names it in a refusal: its functor, or a dotted name's last segment.
+    name: Symbol,
+    /// Is it a dotted name (`K.seven`)? A stored term does not tell one from a call of the
+    /// projection it is stored as, so nothing is read of what it names.
+    dotted: bool,
+    /// What it gives where it is an operation's call; any other is typed as it is written.
+    call: Option<CallResult>,
+}
+
+/// Hold what `term` gives in a slot declared `position` — `call`, where it is an operation's call —
+/// for [`judge_head_fields`]: at a field that is an `Option`, whatever computes it; at a parameter
+/// of a call (`of_a_call`), a call or a value that equations define (`ite(…)`).
+pub(super) fn hold_head_field(
+    kb: &KnowledgeBase,
+    term: TermId,
+    position: Option<&Value>,
+    call: Option<CallResult>,
+    of_a_call: bool,
+    st: &mut ClauseConstraints,
+) {
+    let Some(slot) = position.filter(|slot| of_a_call || is_option_type(kb, *slot)) else {
+        return;
+    };
+    if st.in_code {
+        return;
+    }
+    let (functor, applied) = match kb.get_term(term) {
+        Term::Fn { functor, .. } => (*functor, true),
+        Term::Ref(name) | Term::Ident(name) => (*name, false),
+        _ => return,
+    };
+    if crate::kb::load::is_written_option(kb, &term) {
+        let asked = (!of_a_call).then(|| asked_at_option(kb, slot, &Value::term(term)));
+        let Some(asked) = asked.flatten() else { return };
+        let head = asked.value.head(kb);
+        let undeclared = |name| kb.symbol_declares_nothing(name);
+        if matches!(head, ViewHead::Var(_)) || head.functor_sym().is_some_and(undeclared) {
+            return;
+        }
+        st.head_fields.push(HeadField {
+            term,
+            slot: slot.clone(),
+            name: functor,
+            dotted: false,
+            call: None,
+        });
+        return;
+    }
+    let by_equations = kb.has_kind(functor, crate::intern::SymbolKind::EquationFunctor);
+    // A construction is held to its field where the clause's constructions are.
+    if of_a_call && call.is_none() && !by_equations
+        || is_construction_functor(kb, functor)
+        || applied && kb.symbol_declares_nothing(functor)
+    {
+        return;
+    }
+    let dotted = kb.qualified_name_of(functor) == dt::qualified(dt::FIELD_ACCESS);
+    let member = match kb.get_term(term) {
+        Term::Fn { pos_args, .. } if dotted => match pos_args.get(1).map(|m| kb.get_term(*m)) {
+            Some(Term::Ref(name) | Term::Ident(name)) => Some(*name),
+            _ => None,
+        },
+        _ => None,
+    };
+    let held = HeadField {
+        term,
+        slot: slot.clone(),
+        name: member.unwrap_or(functor),
+        dotted,
+        call: call.filter(|_| !dotted),
+    };
+    if of_a_call {
+        st.head_call_arguments.push(held);
+    } else {
+        st.head_fields.push(held);
+    }
+}
+
+/// WI-20261227-0H77H — a call in a clause's head that gives the PAYLOAD of the `Option` field it
+/// stands in is refused, naming the `some(…)` to write. A head is stored and matched as written
+/// (proposal 068 §1.3): a call there is a pattern over the operation, and no `some` is put around
+/// it, as one is around written data (the loader) and around a computed value in a body or a query
+/// ([`dispatch_calls_in_occ`]). A call that gives an `Option` is stored as it stands. One whose type
+/// the whole clause leaves open may be either and is refused, asking which: stored as the field's
+/// value, `rule bx(id: 5, v: idE(?x)) :- bx(id: 6, v: some(?x))`, over `v: Option[T = E]` and
+/// `idE(x: E) -> E`, held a bare payload that no goal met, with no message (MEASURED). In a body
+/// such a call types the variables it holds, and a value that does not fit them is refused there.
+///
+/// AN EQUATION'S SIDES TOO, tagged `@[simp]` or not. A proof uses an equation as it is stored, and
+/// its left side is matched as it is stored: `f(item(id: ?i, note: txt(?n))) <=> 0` would meet no
+/// body, each of which holds `some(txt(…))`. Only where the replacement is spliced into a body is
+/// it typed again, and the `some` put in there.
+///
+/// A VALUE THAT EQUATIONS DEFINE TOO (`ite(true, "x", "y")`), at the type of what they rewrite it
+/// to; one they do not rewrite as it is written is refused, its type unknown.
+///
+/// NOR OF WHAT A COMPOUND EXPRESSION HOLDS, a `lambda`, `let`, `match` or `if` of the head
+/// ([`is_compound_expression`]): no goal and no proof meets the form a head stores one in, a fact's
+/// `lambda` is not applied, and an equation puts the occurrence of its right side into a body,
+/// which is typed there and gets its `some(…)`: `renum(?i) <=> (match ?i case item(_, n) ->
+/// item(id: 2, note: n))` gives `item(id: 2, note: some("q"))` (MEASURED).
+///
+/// NOR OF WHAT A QUOTE HOLDS, which is code as written, and is met by the same code.
+///
+/// NOT ASKED of a call an operation is given (`g(txt(?n))` over `g(o: Option[T = String])`): there
+/// the loader puts no `some` around written data either, and a head holds `g("x")` for it.
+///
+/// Read once the clause is typed, whose body may be what types the call: `item(id: 5, note:
+/// idt(?n)) :- named(id: 1, name: ?n)`, over `idt[A](a: A) -> A`, gives a `String`. So may a call
+/// it holds, `idt(txt(1))`, each read here at the parameter it fills, on a copy: a head's call is
+/// not typed as a body's is, and one that does not fit its parameter says nothing.
+pub(super) fn judge_head_fields(
+    kb: &mut KnowledgeBase,
+    domain: Symbol,
+    st: &mut ClauseConstraints,
+) {
+    let fields = std::mem::take(&mut st.head_fields);
+    let arguments = std::mem::take(&mut st.head_call_arguments);
+    if fields.is_empty() {
+        return;
+    }
+    let mut typed = st.trial();
+    let env = clause_typing_env(kb, domain, &typed);
+    let gives = |kb: &mut KnowledgeBase, typed: &ClauseConstraints, held: &HeadField| {
+        let gives = match &held.call {
+            Some(call) => {
+                let at = kb.term_span(held.term).or(typed.at);
+                at.and_then(|at| computed_result_type(kb, domain, typed, call, at))
+                    .unwrap_or_else(|| call.ty.clone())
+            }
+            None => {
+                let written = head_occurrence(kb, held.term);
+                probed_typing(kb, &env, &written)?.ty
+            }
+        };
+        Some(walk_type_deep_value(kb, &typed.subst, &gives))
+    };
+    let meet =
+        |kb: &mut KnowledgeBase, typed: &mut ClauseConstraints, slot: &Value, gives: &Value| {
+            let mut met = typed.subst.clone();
+            if unify_types(kb, &mut met, slot, gives) {
+                typed.subst = met;
+            }
+        };
+    for held in arguments {
+        let Some(gives) = gives(kb, &typed, &held) else {
+            continue;
+        };
+        let slot = some_payload_slot(kb, &typed.subst, &held.slot, &gives).unwrap_or(held.slot);
+        meet(kb, &mut typed, &slot, &gives);
+    }
+    // The deepest in options first, as a body's are read ([`settle_in_rounds`]): `some(opt(1))`
+    // says that the `Option[T = E]` fields of `bk(v: opt(1), w: some(opt(1)))` hold options, and
+    // `opt(1)` is the payload of the other. Each judged alone, it was stored as the field's value
+    // beside an option of options, with no message (MEASURED).
+    let mut fields: Vec<_> = fields
+        .into_iter()
+        .map(|held| (gives(kb, &typed, &held), held))
+        .collect();
+    fields.sort_by_cached_key(|(gives, _)| {
+        std::cmp::Reverse(
+            gives
+                .as_ref()
+                .map_or(0, |ty| option_depth(kb, &typed.subst, ty)),
+        )
+    });
+    for (gives, held) in fields {
+        let written = head_occurrence(kb, held.term);
+        let slot = walk_type_deep_value(kb, &typed.subst, &held.slot);
+        let judged = at_option(kb, &typed.subst, &held.slot, gives.clone(), &written);
+        let (expected, actual) = match judged {
+            ComputedAtOption::Own => {
+                if let Some(gives) = gives {
+                    meet(kb, &mut typed, &held.slot, &gives);
+                }
+                continue;
+            }
+            ComputedAtOption::Unknown => {
+                let actual = if held.dotted {
+                    let name = kb.local_name_of(held.name);
+                    undecided_payload("a dotted name", &format!("import it and write `{name}`"))
+                } else {
+                    undecided_payload("a value", GIVEN_BY_A_GOAL)
+                };
+                (type_display_name_value(kb, &slot), actual)
+            }
+            ComputedAtOption::Payload(gives) => {
+                let applied = matches!(kb.get_term(held.term), Term::Fn { .. });
+                let args = if applied { "(…)" } else { "" };
+                let what = format!("{}{args}", kb.local_name_of(held.name));
+                (
+                    written_some(kb, &slot, &what, "a call in a clause's head"),
+                    type_display_name_value(kb, &gives),
+                )
+            }
+        };
+        st.found.push(ClauseDisagreement {
+            span: kb.term_span(held.term).or(st.at),
+            context: TypeErrorContext::OperationReturn {
+                op_name: held.name,
+                surface: None,
+            },
+            misfit: Misfit::Said { expected, actual },
+        });
+    }
+}
+
+/// The term `term` of a clause's head as an occurrence, for the typer to read.
+fn head_occurrence(kb: &mut KnowledgeBase, term: TermId) -> Rc<NodeOccurrence> {
+    crate::kb::node_occurrence::value_as_occurrence(kb, &Value::term(term))
+}
+
+/// `what`, a computed value at an `Option` slot that nothing gives a type, as a refusal says it;
+/// `own` is how to write it where it is the slot's own value.
+pub(super) fn undecided_payload(what: &str, own: &str) -> String {
+    format!(
+        "{what} whose type is not known here: write `some(…)` around it where it is what the \
+         option holds, and where it is an option itself {own}"
+    )
+}
+
+/// [`undecided_payload`]'s `own` in a clause.
+const GIVEN_BY_A_GOAL: &str =
+    "write a variable in its place, which a goal of the clause's body gives (`?v = …`)";
+
+/// What an `Option` field declared `slot` expects in place of `what`, its payload, where the clause
+/// holds `whose` as written.
+pub(super) fn written_some(kb: &KnowledgeBase, slot: &Value, what: &str, whose: &str) -> String {
+    format!(
+        "{}, written `some({what})` ({whose} is stored as written, so no `some` is put around it)",
+        type_display_name_value(kb, slot)
+    )
+}
+
 /// Collect type constraints from a term: for each variable in an operation/entity
 /// argument position, record the expected type. `position` is the declared type of the
-/// position `term` fills, as [`collect_occurrence_type_constraints`] takes it.
+/// position `term` fills, as [`collect_occurrence_type_constraints`] takes it. Answers what `term`
+/// gives where it is an operation's call, for [`judge_head_fields`].
 pub(super) fn collect_term_type_constraints(
     kb: &mut KnowledgeBase,
     term: TermId,
     position: Option<&Value>,
     st: &mut ClauseConstraints,
-) {
+) -> Option<CallResult> {
     match kb.get_term(term) {
         Term::Fn {
             functor,
@@ -2553,22 +3083,39 @@ pub(super) fn collect_term_type_constraints(
             let (nested, result) =
                 constrain_application(kb, functor, &pos_args, &named_args, instances, position, st);
 
+            let around = st.in_code;
+            st.in_code =
+                around || is_compound_expression(kb, functor) || kb.is_quote_functor(functor);
+
             // Recurse into subterms, positional then named — the order
             // [`NestedPositions`] counts in.
             let args = pos_args.iter().chain(named_args.iter().map(|(_, arg)| arg));
             for (index, &arg) in args.enumerate() {
                 let position = nested_position(&nested, index);
-                collect_term_type_constraints(kb, arg, position, st);
+                let call = collect_term_type_constraints(kb, arg, position, st);
+                hold_head_field(kb, arg, position, call, result.is_some(), st);
             }
+            st.in_code = around;
             // After the arguments: a parameter a nested call's result fixes is fixed by now.
             if bracket.is_some() {
                 stored_bracket_call_fits(kb, term, functor, position, result.as_ref(), st);
+                return None;
             }
+            result
         }
         Term::Ref(name) | Term::Ident(name) => {
             let name = *name;
             constrain_constant_constructor(kb, name, position, st);
+            // The name of an operation with no parameters is its call, and so is any operation's at
+            // an `Option` field, where the loader puts a function's name in its `some(…)`.
+            if !kb.has_kind(name, crate::intern::SymbolKind::Operation)
+                || !(operation_is_nullary(kb, name)
+                    || position.is_some_and(|slot| is_option_type(kb, slot)))
+            {
+                return None;
+            }
+            constrain_application::<TermId>(kb, name, &[], &[], &[], position, st).1
         }
-        _ => {}
+        _ => None,
     }
 }

@@ -3,9 +3,9 @@
 - id: WI-20261227-0H77H-the-some-coercion-of-a
 - created: 2026-12-27T08:36:42Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-27T08:36:42Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-27T10:08:17Z
 
 - acceptance: cargo-test
 

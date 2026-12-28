@@ -241,6 +241,14 @@ pub(super) fn declared_element_type(
     extract_type_param(kb, exp, "T")
 }
 
+/// The type of what a bounded quantifier (`forall ?x in xs: …`) binds, over a collection of type
+/// `collection`: a list's or a set's element. `None` where the type says neither.
+pub(super) fn quantified_element_type(kb: &KnowledgeBase, collection: &Value) -> Option<Value> {
+    [SeqLiteral::List, SeqLiteral::Set]
+        .into_iter()
+        .find_map(|kind| declared_element_type(kb, kind, Some(collection)))
+}
+
 /// Is `qn` one of [`SET_LITERAL_LADDER`]'s providers?
 fn is_set_literal_provider(qn: &str) -> bool {
     SET_LITERAL_LADDER.iter().any(|(_, p)| *p == qn)
@@ -1587,6 +1595,22 @@ fn receiver_param_projections(
     out
 }
 
+/// Unify what an argument of type `arg_ty` gives with `slot`, the type of the field `field` it
+/// fills, for what that says of the sort's parameters. A callback is met as the field's slot reads
+/// it, as a call reads one at a parameter's ([`callback_at_slot`]): the sort's row parameter takes a
+/// write to a cell in scope, and none to the callback's own parameter.
+fn meet_field_slot(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    subst: &mut Substitution,
+    field: Symbol,
+    slot: &Value,
+    arg_ty: &Value,
+) {
+    let at_slot = callback_at_slot(kb, env, subst, field, slot, arg_ty);
+    unify_types(kb, subst, at_slot.as_ref().unwrap_or(arg_ty), slot);
+}
+
 /// Non-recursive Constructor checker — peer of `check_apply_iter`.
 /// Reads per-arg `TypeResult`s from `pos_results` / `named_results`
 /// (pre-computed by the iterative typer) instead of calling
@@ -1807,10 +1831,13 @@ pub(super) fn check_constructor_iter(
     // joined (MEASURED). The same types the loops unify are the ones joined
     // ([`field_arg_type`]). Asked only where more than one field is supplied, of a sort that
     // has a parameter ([`sort_params_join`]).
-    if let Some(sort) = parent_sort
-        .filter(|s| pos_results.len() + named_results.len() > 1 && sort_params_join(kb, *s))
-    {
-        let mut supplied: Vec<(Symbol, Value, Value)> = Vec::new();
+    let joined_sort = parent_sort
+        .filter(|s| pos_results.len() + named_results.len() > 1 && sort_params_join(kb, *s));
+    let at_an_option = expected
+        .as_ref()
+        .filter(|exp| is_applied_over_an_option(kb, exp));
+    let mut supplied: Vec<(Symbol, Value, Value)> = Vec::new();
+    if joined_sort.is_some() || at_an_option.is_some() {
         for (i, (field_sym, declared_type)) in field_types.iter().enumerate() {
             let named = named_args
                 .iter()
@@ -1825,10 +1852,50 @@ pub(super) fn check_constructor_iter(
                 supplied.push((*field_sym, declared_type.clone(), arg_ty));
             }
         }
+    }
+    // WI-20261227-0H77H — AN OPTION THAT IS THE PAYLOAD WHERE THE CONSTRUCTION IS EXPECTED is read
+    // as one: `bx(v: opt(1))` over `bx(v: Option[T = E])`, expected at a `Bx[E = Option[T =
+    // String]]`, holds `some(opt(1))`. Left to the field alone, `E` was the `String` that `opt(1)`
+    // holds, and the construction was refused where it stands (MEASURED). The expected type says
+    // WHICH VALUES ARE PAYLOADS and nothing more: the field gives `E` as `v: some(opt(1))` does.
+    // Taken from the expected type, `E` and the parameters beside it stood at what a callee had
+    // yet to fix, and what the fields say of them was lost: `g(tw(v: opt(1), g: 3), "s")` over
+    // `g[A, B](x: Tw[E = A, G = B], y: B)` loaded (MEASURED).
+    let mut payloads: Vec<usize> = Vec::new();
+    if let Some(exp) = at_an_option {
+        let own = own_application(kb, parent_sort.unwrap_or(ctor_sym));
+        let mut at_expected = subst.clone();
+        if unify_types(kb, &mut at_expected, &TermIdView(own), exp) {
+            for (i, (_, declared, arg_ty)) in supplied.iter_mut().enumerate() {
+                if slot_may_hold_options(kb, &subst, declared, arg_ty)
+                    && some_payload_slot(kb, &at_expected, declared, arg_ty).is_some()
+                {
+                    *arg_ty = option_of(kb, declared, arg_ty.clone());
+                    payloads.push(i);
+                }
+            }
+        }
+    }
+    if let Some(sort) = joined_sort {
         let refs: Vec<(Symbol, &Value, &Value)> =
             supplied.iter().map(|(f, d, a)| (*f, d, a)).collect();
         join_repeated_sort_params(kb, &mut subst, sort, &refs);
     }
+    for i in payloads {
+        let (_, declared, some_ty) = &supplied[i];
+        if slot_may_hold_options(kb, &subst, declared, some_ty) {
+            unify_types(kb, &mut subst, some_ty, declared);
+        }
+    }
+
+    // WI-20261227-0H77H — AN OPTION AT AN `Option[T = E]` FIELD IS READ AFTER THE OTHERS, where
+    // nothing has fixed `E` yet: it is the field's own value or its payload, as they say. Over
+    // `back(v: Option[T = E], k: E)`, `back(v: opt(1), k: opt(1))` was refused at `k` (MEASURED),
+    // `v` read first having fixed `E` to what `opt(1)` holds; declared the other way round, the
+    // same construction loaded. Of those read last, the one deepest in options is read first: only
+    // it can say that the field holds options. `bk(v: opt(1), w: some(opt(1)))`, both fields an
+    // `Option[T = E]`, was refused at `w`, `v` read first having fixed `E` to a `String` (MEASURED).
+    let mut read_last: Vec<(Symbol, &Value, Value)> = Vec::new();
 
     // WI-342: `declared_type` is a carrier-agnostic `Value` (a value-in-type
     // field rides as `Value::Node`); pass it directly to `unify_types`.
@@ -1840,16 +1907,16 @@ pub(super) fn check_constructor_iter(
         {
             if let Ok(ref r) = named_results[idx] {
                 let arg_ty = field_arg_type(kb, declared_type, r);
-                // A value the `some` coercion wraps meets the option's payload, as its
-                // wrapped twin does ([`some_coerced_slot`]).
-                let coerced = some_coerced_slot(kb, &subst, declared_type, &arg_ty);
-                let slot = coerced.as_ref().unwrap_or(declared_type);
-                // A callback as the field's slot reads it, as a call reads one at a
-                // parameter's ([`callback_at_slot`]): the sort's row parameter takes a write
-                // to a cell in scope, and none to the callback's own parameter.
-                let at_slot = callback_at_slot(kb, env, &mut subst, *field_sym, slot, &arg_ty);
-                unify_types(kb, &mut subst, at_slot.as_ref().unwrap_or(&arg_ty), slot);
                 merge_effects_into(kb, &mut effects, &r.effects);
+                if slot_may_hold_options(kb, &subst, declared_type, &arg_ty) {
+                    read_last.push((*field_sym, declared_type, arg_ty));
+                    continue;
+                }
+                // A value the `some` coercion wraps meets the option's payload, as its
+                // wrapped twin does ([`inferred_payload_slot`]).
+                let coerced = inferred_payload_slot(kb, &subst, declared_type, &arg_ty, &r.node);
+                let slot = coerced.as_ref().unwrap_or(declared_type);
+                meet_field_slot(kb, env, &mut subst, *field_sym, slot, &arg_ty);
             }
         }
     }
@@ -1858,16 +1925,23 @@ pub(super) fn check_constructor_iter(
         if let Some((field_sym, declared_type)) = pos_fields[i].and_then(|f| field_types.get(f)) {
             if let Ok(r) = r_opt {
                 let arg_ty = field_arg_type(kb, declared_type, r);
-                // See the named loop.
-                let coerced = some_coerced_slot(kb, &subst, declared_type, &arg_ty);
-                let slot = coerced.as_ref().unwrap_or(declared_type);
-                let at_slot = pos_args
-                    .get(i)
-                    .and_then(|_| callback_at_slot(kb, env, &mut subst, *field_sym, slot, &arg_ty));
-                unify_types(kb, &mut subst, at_slot.as_ref().unwrap_or(&arg_ty), slot);
                 merge_effects_into(kb, &mut effects, &r.effects);
+                if slot_may_hold_options(kb, &subst, declared_type, &arg_ty) {
+                    read_last.push((*field_sym, declared_type, arg_ty));
+                    continue;
+                }
+                // See the named loop.
+                let coerced = inferred_payload_slot(kb, &subst, declared_type, &arg_ty, &r.node);
+                let slot = coerced.as_ref().unwrap_or(declared_type);
+                meet_field_slot(kb, env, &mut subst, *field_sym, slot, &arg_ty);
             }
         }
+    }
+    read_last.sort_by_key(|(_, _, arg_ty)| std::cmp::Reverse(option_depth(kb, &subst, arg_ty)));
+    for (field_sym, declared_type, arg_ty) in read_last {
+        let coerced = some_payload_slot(kb, &subst, declared_type, &arg_ty);
+        let slot = coerced.as_ref().unwrap_or(declared_type);
+        meet_field_slot(kb, env, &mut subst, field_sym, slot, &arg_ty);
     }
 
     // WI-385: VALIDATE each supplied field value against its declared field type
@@ -1961,6 +2035,25 @@ pub(super) fn check_constructor_iter(
     let occ = if some_wraps.is_empty() {
         occ
     } else {
+        // Each payload by the place it is WRITTEN at, for the operation's equation: its typed node
+        // may be what a `@[simp]` equation put there, at the equation's place or at a place inside
+        // the argument.
+        // And what a payload written `some(…)` holds, by its own: `some(txt(n))` with a `some` put
+        // around it is `txt(n)` with one, which is where the loader holds it.
+        let written = pos_args.iter().chain(named_args.iter().map(|(_, arg)| arg));
+        let written: Vec<_> = written.map(Rc::clone).collect();
+        for (idx, _) in &some_wraps {
+            let mut payload = Rc::clone(&written[*idx]);
+            loop {
+                kb.note_option_payload(payload.span);
+                let in_some = crate::kb::load::is_written_option(kb, &payload);
+                match in_some.then(|| held_in_some(kb, &payload)).flatten() {
+                    Some(Value::Node(held)) => payload = held,
+                    _ => break,
+                }
+            }
+        }
+        env.note_option_payloads(&some_wraps, pos_args, named_args);
         rebuilt_occ = wrap_some_children(kb, occ, &some_wraps, pos_results, named_results);
         &rebuilt_occ
     };

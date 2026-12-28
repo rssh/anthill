@@ -1249,6 +1249,8 @@ impl KnowledgeBase {
             head_name_sites: plain(&self.head_name_sites),
             refused_replacements: plain(&self.refused_replacements),
             effect_guard_sites: plain(&self.effect_guard_sites),
+            pending_equations: plain(&self.pending_equations),
+            option_payloads: plain(&self.option_payloads),
             refused_bracket_sites: plain(&self.refused_bracket_sites),
             sort_goal_declarations: plain(&self.sort_goal_declarations),
             next_var: plain(&self.next_var),

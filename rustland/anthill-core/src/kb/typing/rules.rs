@@ -49,7 +49,7 @@ fn rule_held_specs(
 }
 
 /// The environment a body of rule `rid` is typed in by the dispatch walk, and its function values
-/// are made in ([`goals_with_function_values`]): its variables at `var_types`, the scope it was
+/// are made in ([`goals_with_settled_values`]): its variables at `var_types`, the scope it was
 /// written in, the requirements it holds.
 fn rule_body_env(kb: &mut KnowledgeBase, rid: RuleId, var_types: &Rc<HashMap<u32, Value>>) -> TypingEnv {
     let mut env = TypingEnv::empty();
@@ -503,18 +503,20 @@ pub(super) fn type_rule_bodies(
         let var_types = Rc::new(var_types);
         // 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — a nullary
         // operation's name the typing read as its function value (§5.4) is that value in the
-        // stored body, built before the dispatch walk, which reads the body as it runs.
-        let body_nodes = if typing.lifted.is_empty() {
+        // stored body, built before the dispatch walk, which reads the body as it runs; and a
+        // payload it read is in its `some(…)` (WI-20261227-0H77H).
+        let body_nodes = if typing.settled.is_empty() {
             body_nodes
         } else {
             let env = rule_body_env(kb, rid, &var_types);
-            let (lifted, refused) = goals_with_function_values(kb, &env, &body_nodes, &typing.lifted);
+            let (settled, refused) =
+                goals_with_settled_values(kb, &env, &body_nodes, &typing.settled);
             for (e, source) in refused {
                 errors.push(e);
                 sources.push(source);
             }
-            kb.set_rule_body_nodes(rid, lifted.clone());
-            lifted
+            kb.set_rule_body_nodes(rid, settled.clone());
+            settled
         };
 
         // WI-282: dispatch dots — only a body that contains one pays the walk.
@@ -549,19 +551,7 @@ pub(super) fn type_rule_bodies(
                     let before = errors.len();
                     // WI-1058: a rule's top-level body atoms ARE its goals — the seed of
                     // the position walk.
-                    let rewritten = dispatch_calls_in_occ(
-                        kb,
-                        &env,
-                        &simp,
-                        n,
-                        BodyPos::Goal(GoalCommit::Top),
-                        rule_sym,
-                        // A rule's top-level atom sits in no slot, so nothing hints or
-                        // declares a type for it (WI-20260904-50B2K part (b)).
-                        None,
-                        None,
-                        errors,
-                    );
+                    let rewritten = dispatch_calls_in_occ(kb, &env, &simp, n, rule_sym, errors);
                     debug_assert_eq!(
                         sources.len(),
                         before,

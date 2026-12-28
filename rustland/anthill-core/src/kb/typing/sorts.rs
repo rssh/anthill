@@ -442,6 +442,8 @@ pub(super) fn type_check_sorts_collect(
     // Proposal 077 S3b.6b++ — every body of the run typed: each operation it typed relies on
     // what its body says, and each call is held to what its callee relies on.
     settle_typer_only_calls(kb, outer_typer_only, &run_ops, &mut errors, &mut sources);
+    // …and the equation of each operation whose body waited for its typing can be stored.
+    crate::kb::load::store_pending_equations(kb);
 
     // WI-745: `sources` stays parallel to `errors` — the sealed-code passes below push in
     // pairs, and the caller zips the two, so a refusal pushed above without its source would
@@ -2072,6 +2074,24 @@ fn check_value_against_parameterized(
     let val_functor = match kb.get_term(value) {
         Term::Fn { functor, .. } => *functor,
         Term::Ref(s) if kb.is_constructor_symbol(*s) => *s,
+        // A literal stands bare at an `Option` only where that holds options, and is none.
+        Term::Const(lit) if is_option_type(kb, declared_type) => {
+            let lit = lit.clone();
+            let actual = literal_sort(kb, &lit);
+            if value_type_fits_field(kb, &Substitution::new(), declared_type, &actual) {
+                return None;
+            }
+            return Some(TypeError::Other {
+                site: TypeError::here(),
+                span,
+                context: TypeErrorContext::EntityField {
+                    entity: entity_sym,
+                    field: field_sym,
+                },
+                expected: declared_type_display(kb, declared_type),
+                actual: type_display_name_value(kb, &actual),
+            });
+        }
         _ => return None,
     };
 
@@ -2247,7 +2267,7 @@ pub(super) fn spec_goal_at(kb: &mut KnowledgeBase, spec: Symbol, ty: &Value) -> 
 }
 
 /// WI-841: no call site, hence no selection — a DECLARATION is being validated.
-fn resolve_at_declaration(kb: &mut KnowledgeBase, goal: &SortGoal) -> ResolutionResult {
+pub(super) fn resolve_at_declaration(kb: &mut KnowledgeBase, goal: &SortGoal) -> ResolutionResult {
     let scope = ResolutionScope {
         available_requires: &[],
         sigma: None,

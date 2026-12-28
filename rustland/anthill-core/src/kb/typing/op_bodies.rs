@@ -1424,6 +1424,7 @@ fn type_contract_comparisons(
         }
     }
     for (part, conj) in conjuncts {
+        refuse_payloads_in_a_stored_goal(kb, &cenv, &conj, "a goal of a contract", site, errors);
         let mut refused = Vec::new();
         // An `ensures` is proved over the operation's parameters and has no call to be typed
         // at; a `requires` and a guard are decided at each call, typed at its arguments
@@ -1449,6 +1450,279 @@ fn type_contract_comparisons(
             type_conjunct_comparisons(kb, &cenv, op_sym, &Value::term(negated), site, false, &mut Vec::new());
         }
     }
+}
+
+/// WI-20261227-0H77H — a computed value in `goal`, a conjunct of an operation's contract or a goal
+/// a sort declares (`whose`), that is the PAYLOAD of the `Option` field it stands in is refused,
+/// naming the `some(…)` to write, as one in a clause's head is ([`judge_head_fields`]). Such a goal
+/// is stored as written, and what reads it — a proof at a call, the body's own assumptions, a
+/// guard's refutation, an instance of the sort — reads that; the loader puts a `some` around
+/// written data in it, and the typing of a clause's body, which puts one around a computed value,
+/// is not made of it. Left bare, the goal met no fact, with no message: a guard that holds was
+/// dropped, and a `requires` that holds was refused, at the call or at the sort. A value this
+/// typing gives no type — `same(?k)`, whose variable the contract's other goals would type — may be
+/// the payload, and is refused as one.
+///
+/// WHAT ANOTHER GOAL SAYS IS NOT READ: a contract's goals are typed one by one, here as for their
+/// comparisons ([`type_conjunct_comparisons`]). In `requires kept(?k), same(?k, bx(v: opt(1)))` over
+/// `kept(?b: Bx[E = Option[T = String]])` nothing says here that `?k` holds options, and `opt(1)`,
+/// its payload, is stored bare, as it was before.
+pub(super) fn refuse_payloads_in_a_stored_goal(
+    kb: &mut KnowledgeBase,
+    cenv: &TypingEnv,
+    goal: &Value,
+    whose: &str,
+    site: crate::span::SourceSpan,
+    errors: &mut Vec<TypeError>,
+) {
+    // Each node with what the typing of what it stands in found: what a slot holds may be said
+    // beside it (`opt(1)` at the `v: Option[T = E]` of `pair(k: opt(1), v: opt(1))`) or by the field
+    // the construction fills, at any depth (`bx(v: opt(1))` at a field `b: Bx[E = Option[T =
+    // String]]`). MEASURED, each construction typed alone: the second loaded, and the goal met no
+    // fact.
+    let goal = crate::kb::node_occurrence::value_as_occurrence(kb, goal);
+    if !fills_an_option_field_with_a_computed_value(kb, &goal) {
+        return;
+    }
+    // And whether something it stands in has no typing, which then may say what is not known here;
+    // and what is in scope, a quantifier's variable with it.
+    struct Asked {
+        node: Rc<NodeOccurrence>,
+        pos: BodyPos,
+        payloads: Option<Rc<OptionPayloads>>,
+        untyped_around: bool,
+        env: Rc<TypingEnv>,
+    }
+    let mut stack = vec![Asked {
+        node: goal,
+        pos: BodyPos::Goal(GoalCommit::Top),
+        payloads: None,
+        untyped_around: false,
+        env: Rc::new(cenv.clone()),
+    }];
+    while let Some(asked) = stack.pop() {
+        let Asked {
+            mut node,
+            pos,
+            mut payloads,
+            mut untyped_around,
+            mut env,
+        } = asked;
+        // What a goal stands in, a quantifier or a connective, says nothing of its slots: read as if
+        // it did, `forall ?x in xs: same(b, bx(v: ?x.alt))` was refused, whose goal loads alone.
+        if matches!(pos, BodyPos::Goal(_)) {
+            untyped_around = false;
+        }
+        if payloads.is_none() {
+            // Its typing is that of a copy, which is what is read from here on; a result column,
+            // which the copy leaves out, on its own.
+            let typed = typable_comparison(kb, &node, site)
+                .ok()
+                .and_then(|copy| Some((option_payloads_in(kb, &env, &copy)?, copy)));
+            if let Some((found, copy)) = typed {
+                let kept = children_of(&copy).len();
+                let column = children_of(&node).into_iter().skip(kept);
+                stack.extend(column.map(|column| Asked {
+                    node: column,
+                    pos: BodyPos::Value,
+                    payloads: None,
+                    untyped_around: true,
+                    env: Rc::clone(&env),
+                }));
+                payloads = Some(Rc::new(found));
+                node = copy;
+            }
+        }
+        let Some(expr) = node.as_expr() else { continue };
+        // A quote holds code as written.
+        if expr_call_parts(expr).is_some_and(|(functor, ..)| kb.is_quote_functor(functor)) {
+            continue;
+        }
+        if let Some(under) = env_under_a_quantifier(kb, &env, &node, site) {
+            env = Rc::new(under);
+        }
+        // A quantifier has no typing and says nothing of its collection, nor of its goal.
+        let quantifier = head_of(&node).is_some_and(|f| is_bounded_quantifier(kb, f));
+        let untyped = !quantifier && (untyped_around || payloads.is_none());
+        let children = children_of(&node);
+        // A slot declared with nothing left open says all there is of what fills it, whatever does
+        // not type further out: `bx(v: i.alt)` at a `b: Bx[E = String]`, under a `forall`. Refused
+        // as undecided, the advice was a `some(…)` that the field does not take (MEASURED).
+        let decided: SmallVec<[bool; 8]> = match untyped && payloads.is_some() {
+            false => smallvec::smallvec![false; children.len()],
+            true => data_slot_arg_hints(kb, Some(CallDispatch::DataTerm), expr, children.len())
+                .1
+                .iter()
+                .map(|slot| {
+                    slot.as_ref()
+                        .is_some_and(|slot| !type_holds_open_part(kb, slot))
+                })
+                .collect(),
+        };
+        let positions = child_body_positions(kb, expr, pos, children.len());
+        for ((child, pos), decided) in children.into_iter().zip(positions).zip(decided) {
+            stack.push(Asked {
+                node: child,
+                pos,
+                payloads: payloads.clone(),
+                untyped_around: untyped && !decided,
+                env: Rc::clone(&env),
+            });
+        }
+        // A construction is stored with every field named.
+        let Some((entity, _, named)) = expr_call_parts(expr) else {
+            continue;
+        };
+        let Some(fields) = kb.entity_field_types(entity).map(|fields| fields.to_vec()) else {
+            continue;
+        };
+        for (field, slot) in &fields {
+            let Some((_, value)) = named.iter().find(|(label, _)| label == field) else {
+                continue;
+            };
+            if !is_computed(kb, slot, value) {
+                continue;
+            }
+            let gives = match typable_comparison(kb, value, site) {
+                Ok(copy) => computed_at_option(kb, &env, slot, &copy),
+                Err(_) => ComputedAtOption::Unknown,
+            };
+            // An option at a slot that may hold options, where what it stands in does not type.
+            let mut an_option = false;
+            let (slot, gives) = match gives {
+                // The slot's own, unless an argument beside it says that the slot holds options:
+                // `opt(1)` at the `v: Option[T = E]` of `pair(k: opt(1), v: opt(1))`. A bare
+                // `Option` takes any option as its own.
+                ComputedAtOption::Own
+                    if holds_a_type_unknown(kb, slot) && !is_bare_option(kb, slot) =>
+                {
+                    match payloads
+                        .as_ref()
+                        .and_then(|payloads| payloads.slot_of(value))
+                    {
+                        Some(slot) => {
+                            let gives = extract_type_param(kb, slot, "T")
+                                .expect("a payload's slot is an option of it");
+                            (slot.clone(), ComputedAtOption::Payload(gives))
+                        }
+                        // Written `some(…)`, it is the slot's own.
+                        None if untyped && !crate::kb::load::is_written_option(kb, value) => {
+                            an_option = true;
+                            (slot.clone(), ComputedAtOption::Unknown)
+                        }
+                        None => continue,
+                    }
+                }
+                gives => (slot.clone(), gives),
+            };
+            let (expected, actual) = match gives {
+                ComputedAtOption::Own => continue,
+                ComputedAtOption::Payload(gives) => (
+                    written_some(kb, &slot, "…", whose),
+                    type_display_name_value(kb, &gives),
+                ),
+                ComputedAtOption::Unknown => (
+                    type_display_name_value(kb, &slot),
+                    match kb.undefined_functor(value) {
+                        // A method call: the name `k.noteOf`, which no declaration carries, as
+                        // `requires k.big()` is refused for.
+                        Some(method) => format!(
+                            "a call of `{}`, which is declared nowhere ({whose} reads no method \
+                             call: write the operation, with the receiver as its first argument)",
+                            kb.qualified_name_of(method)
+                        ),
+                        None if an_option => {
+                            "an option that may be the field's own value or what \
+                             it holds, as the goal it stands in would say, which does not type as \
+                             it is written: write `some(…)` around it where the field holds options"
+                                .to_string()
+                        }
+                        None => undecided_payload(
+                            "a value",
+                            "write a call of an operation declared to give one",
+                        ),
+                    },
+                ),
+            };
+            errors.push(TypeError::Other {
+                site: TypeError::here(),
+                span: Some(site.span),
+                context: TypeErrorContext::EntityField {
+                    entity,
+                    field: *field,
+                },
+                expected,
+                actual,
+            });
+        }
+    }
+}
+
+/// Is `functor` a bounded quantifier's, `forall ?x in xs: …` or `some ?x in xs: …`?
+fn is_bounded_quantifier(kb: &KnowledgeBase, functor: Symbol) -> bool {
+    use crate::kb::resolve::BuiltinTag;
+    matches!(
+        kb.builtin_of(functor),
+        Some(BuiltinTag::ForallIn | BuiltinTag::SomeIn)
+    )
+}
+
+/// `env` under the bounded quantifier `goal` (`forall ?x in xs: …`), whose variable is an element of
+/// its collection, as in a rule's body: untyped, the `?x.alt` of `forall ?x in xs: item(id: 1, note:
+/// ?x.alt)` was refused as a value of unknown type. `None` for any other goal, and over a collection
+/// whose element no type says.
+fn env_under_a_quantifier(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    goal: &Rc<NodeOccurrence>,
+    site: crate::span::SourceSpan,
+) -> Option<TypingEnv> {
+    let (functor, pos_args, _) = goal.as_expr().and_then(expr_call_parts)?;
+    let [binder, collection, _] = pos_args else {
+        return None;
+    };
+    if !is_bounded_quantifier(kb, functor) {
+        return None;
+    }
+    let Some(Expr::Var(Var::Global(var))) = binder.as_expr() else {
+        return None;
+    };
+    let collection = typable_comparison(kb, collection, site).ok()?;
+    let of = probed_typing(kb, env, &collection)?.ty;
+    let element = quantified_element_type(kb, &of)?;
+    let mut under = env.clone();
+    under.bind_var(var.name(), element);
+    Some(under)
+}
+
+/// Does a construction in `goal`, at any depth, hold a value at an `Option` field that only its type
+/// can place ([`is_computed`])? Few do, and the goal is typed for the ones that do.
+pub(super) fn fills_an_option_field_with_a_computed_value(
+    kb: &KnowledgeBase,
+    goal: &Rc<NodeOccurrence>,
+) -> bool {
+    let mut stack = vec![Rc::clone(goal)];
+    while let Some(node) = stack.pop() {
+        if let Some((entity, pos, named)) = node.as_expr().and_then(expr_call_parts) {
+            let fields = kb.entity_field_types(entity).unwrap_or_default();
+            let pos_fields = positional_param_indices(kb, fields, pos.len(), named);
+            let at_index = pos
+                .iter()
+                .zip(pos_fields)
+                .filter_map(|(value, field)| Some((value, fields.get(field?)?)));
+            let at_label = named.iter().filter_map(|(label, value)| {
+                Some((value, fields.iter().find(|(f, _)| f == label)?))
+            });
+            if at_index
+                .chain(at_label)
+                .any(|(value, (_, slot))| is_computed(kb, slot, value))
+            {
+                return true;
+            }
+        }
+        stack.extend(children_of(&node));
+    }
+    false
 }
 
 /// Does `op_sym` declare something [`type_contract_comparisons`] types: a value precondition
@@ -1627,13 +1901,25 @@ pub(super) fn typable_comparison(
             .iter()
             .map(|(k, a)| copy(kb, a, site, field_access).map(|c| (*k, c)))
             .collect::<Result<_, _>>()?;
+        // A copy may be copied again ([`refuse_payloads_in_a_stored_goal`]), and the projection
+        // [`synthesize_field_access`] writes says in its type arguments which field it reads:
+        // without them its result had no type, and `requires item(id: 1, note: i.alt)` was refused
+        // over the declared `alt: Option[T = String]` (MEASURED).
+        let (recv_type, type_args) = match expr {
+            Expr::Apply {
+                recv_type,
+                type_args,
+                ..
+            } => (recv_type.clone(), type_args.clone()),
+            _ => (None, Vec::new()),
+        };
         Ok(NodeOccurrence::new_expr(
             Expr::Apply {
-                recv_type: None,
+                recv_type,
                 functor,
                 pos_args: pos,
                 named_args: named,
-                type_args: Vec::new(),
+                type_args,
             },
             site,
             node.owner,

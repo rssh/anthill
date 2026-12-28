@@ -585,6 +585,11 @@ pub(crate) fn reflect_slot_admits<V: TermView>(kb: &KnowledgeBase, ty: &V, is_na
     }
 }
 
+/// Is `ty` the reflect sort `Symbol`, whose clause slot takes a name ([`reflect_slot_admits`])?
+pub(crate) fn is_reflect_symbol_type<V: TermView>(kb: &KnowledgeBase, ty: &V) -> bool {
+    reflect_slot_admits(kb, ty, true) && !reflect_slot_admits(kb, ty, false)
+}
+
 /// Proposal 055 §2 — whether `value`, a term a clause stores, is a TYPE written as data, a
 /// value of `Type` wherever it stands: headed by a name that denotes only a type
 /// ([`KnowledgeBase::is_type_value_head`]: a sort with no data reading of its name, a

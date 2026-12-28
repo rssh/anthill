@@ -876,6 +876,11 @@ pub(super) fn one_arg_hint(
     let seq_pt = pt_eliminated
         .as_ref()
         .filter(|t| !value_contains_projection(kb, t));
+    // First what the slot says of a payload held in the argument, which no hint below says: with a
+    // projection unread, in the callee's names, nothing, as of a literal.
+    if let Some(slot) = seq_pt.and_then(|slot| option_payload_hint(kb, arg, slot)) {
+        return Some(slot);
+    }
     // WI-20261103-95S43 — A NESTED CALL IS NOT HINTED WITH A PROJECTION. The call reads a
     // parameter's projections (its elimination, after the args are typed) and checks the argument
     // against that reading, so a hint carrying one UNREAD pins the nested call's variable to a type
@@ -1393,7 +1398,12 @@ pub(super) fn nested_call_arg_hint(
         } => kb.cites_a_relation(*sym),
         _ => false,
     };
-    let pins_by_equality = resolved_type_is_ground(kb, pt) && !type_mentions_type_var(kb, pt);
+    // A bare `Option` takes a value of any type, an option or its payload, and pins nothing: told
+    // that it gives an `Option`, the `?a - ?b` of `held(?a - ?b)` over `held(o: Option)` was read as
+    // one, and reached `held` bare (MEASURED, WI-20261227-0H77H).
+    let pins_by_equality = resolved_type_is_ground(kb, pt)
+        && !type_mentions_type_var(kb, pt)
+        && !is_bare_option(kb, pt);
     if is_call_arg && pins_by_equality {
         Some(pt.clone())
     } else {
@@ -2020,54 +2030,275 @@ fn slot_types_a_function_value_in(
     if !arg_holds_function_value(kb, arg) {
         return false;
     }
+    held_at_slots(kb, arg, Some(at)).iter().any(|held| {
+        let at = held.at.as_ref();
+        at.is_some_and(|at| slot_types_a_function_value_in(kb, &held.value, at))
+    })
+}
+
+/// A value that a construction, a tuple or a literal holds, and the type of the slot it is held at.
+struct HeldAt {
+    /// Its place among what holds it, positional before named.
+    index: usize,
+    value: Rc<NodeOccurrence>,
+    /// As the construction's field declares it: `None` for a component or an element.
+    declared: Option<Value>,
+    /// At the instance the whole stands at, where that says one.
+    at: Option<Value>,
+}
+
+/// What `arg` holds where it stands at a slot of type `at`: the fields of a construction, the
+/// components of a tuple, the elements of a literal. Empty for anything else.
+fn held_at_slots(
+    kb: &mut KnowledgeBase,
+    arg: &Rc<NodeOccurrence>,
+    at: Option<&Value>,
+) -> Vec<HeldAt> {
     // A `[…]` / `{…}` declares no element fields; a `cons` / `nil` spine declares `head` and
     // `tail`, and is read below as the construction it is.
     let elements: Option<&[Rc<NodeOccurrence>]> = match arg.as_expr() {
         Some(Expr::ListLit(es) | Expr::SetLit(es)) => Some(es),
-        Some(Expr::Constructor { name, pos_args, .. })
-            if SeqLiteral::of_constructor(kb, *name).is_some() =>
-        {
-            Some(pos_args)
-        }
+        Some(
+            Expr::Constructor { name, pos_args, .. }
+            | Expr::Apply {
+                functor: name,
+                pos_args,
+                ..
+            },
+        ) if SeqLiteral::of_constructor(kb, *name).is_some() => Some(pos_args),
         _ => None,
     };
     if let Some(elements) = elements {
-        let element =
-            seq_literal_kind(kb, arg).and_then(|k| declared_element_type(kb, k, Some(at)));
-        return element
-            .is_some_and(|t| elements.iter().any(|e| slot_types_a_function_value_in(kb, e, &t)));
+        let element = seq_literal_kind(kb, arg).and_then(|k| declared_element_type(kb, k, at));
+        return elements
+            .iter()
+            .enumerate()
+            .map(|(index, e)| HeldAt {
+                index,
+                value: Rc::clone(e),
+                declared: None,
+                at: element.clone(),
+            })
+            .collect();
     }
     let Some((ctor, pos_args, named_args)) = construction_parts(kb, arg) else {
-        return false;
+        return Vec::new();
     };
     let Some(ctor) = ctor else {
-        return pos_args
+        let labelled = pos_args
             .iter()
             .enumerate()
             .map(|(i, a)| (positional_label(i), a))
-            .chain(named_args.iter().map(|(l, a)| (kb.local_name_of(*l).to_string(), a)))
-            .collect::<Vec<_>>()
+            .chain(
+                named_args
+                    .iter()
+                    .map(|(l, a)| (kb.local_name_of(*l).to_string(), a)),
+            );
+        let labelled: Vec<_> = labelled.collect();
+        return labelled
             .into_iter()
-            .any(|(label, a)| {
-                tuple_component_type(kb, at, &label)
-                    .is_some_and(|t| slot_types_a_function_value_in(kb, a, &t))
-            });
+            .enumerate()
+            .map(|(index, (label, a))| HeldAt {
+                index,
+                value: Rc::clone(a),
+                declared: None,
+                at: at.and_then(|at| tuple_component_type(kb, at, &label)),
+            })
+            .collect();
     };
     let Some(fields) = kb.entity_field_types(ctor).map(|f| f.to_vec()) else {
-        return false;
+        return Vec::new();
     };
-    let at = Some(at.clone());
+    let at = at.cloned();
     let pos_fields = positional_param_indices(kb, &fields, pos_args.len(), named_args);
-    pos_args
+    let positional = pos_args
         .iter()
         .zip(pos_fields)
-        .filter_map(|(a, slot)| Some((fields.get(slot?)?.0, a)))
-        .chain(named_args.iter().map(|(label, a)| (*label, a)))
-        .any(|(field, a)| {
-            arg_holds_function_value(kb, a)
-                && ctor_field_expected(kb, ctor, field, &at)
-                    .is_some_and(|t| slot_types_a_function_value_in(kb, a, &t))
+        .map(|(a, field)| Some((a, fields.get(field?)?)));
+    let named = named_args
+        .iter()
+        .map(|(label, a)| Some((a, fields.iter().find(|(f, _)| f == label)?)));
+    let slots = positional.chain(named).enumerate();
+    slots
+        .filter_map(|(index, slot)| {
+            let (a, (field, declared)) = slot?;
+            Some(HeldAt {
+                index,
+                value: Rc::clone(a),
+                declared: Some(declared.clone()),
+                at: ctor_field_expected(kb, ctor, *field, &at),
+            })
         })
+        .collect()
+}
+
+/// What the call `call` is given, each argument at the type its parameter has where the call's
+/// result is a value of type `at`: at a `Bk[E = Option[T = String]]`, the `a: A` of `same[A](a: A)
+/// -> A` is one. Empty where the result says nothing of the parameters.
+fn given_for_result(kb: &mut KnowledgeBase, call: &Rc<NodeOccurrence>, at: &Value) -> Vec<HeldAt> {
+    let Some(Expr::Apply {
+        functor,
+        pos_args,
+        named_args,
+        ..
+    }) = call.as_expr()
+    else {
+        return Vec::new();
+    };
+    let Some(op) = lookup_operation_info_full(kb, *functor) else {
+        return Vec::new();
+    };
+    let mut fixed = Substitution::new();
+    if !unify_types(kb, &mut fixed, &op.return_type, at) || fixed.is_empty() {
+        return Vec::new();
+    }
+    arguments_at_their_parameters(kb, &op.params, pos_args, named_args)
+        .into_iter()
+        .map(|(index, argument, (_, declared))| HeldAt {
+            index,
+            value: Rc::clone(argument),
+            declared: Some(declared.clone()),
+            at: Some(resolve_type_deep_value(kb, &fixed, declared)),
+        })
+        .collect()
+}
+
+/// [`held_at_slots`], and what a call is given ([`given_for_result`]): the slots that the type `at`
+/// of the slot `node` fills says the types of.
+fn slots_within(
+    kb: &mut KnowledgeBase,
+    node: &Rc<NodeOccurrence>,
+    at: Option<&Value>,
+) -> Vec<HeldAt> {
+    let held = held_at_slots(kb, node, at);
+    match at {
+        Some(at) if held.is_empty() => given_for_result(kb, node, at),
+        _ => held,
+    }
+}
+
+/// WI-20261227-0H77H — `slot`, the type of the slot that the construction, literal or call `arg`
+/// fills, where it says that a value `arg` holds, at any depth, is the payload of its `Option`
+/// field: `opt(1)` in `bx(v: opt(1))`, over `bx(v: Option[T = E])`, at a `Bx[E = Option[T =
+/// String]]`. Read by its fields alone, that construction was a `Bx[E = String]`, refused where it
+/// stands (MEASURED). `None` for any other: a construction handed a type it does not need is read by it
+/// in ways its fields decide ([`ctor_arg_unlocks_a_field_hint`]).
+pub(super) fn option_payload_hint(
+    kb: &mut KnowledgeBase,
+    arg: &Rc<NodeOccurrence>,
+    slot: &Value,
+) -> Option<Value> {
+    let slot = option_payload_slot(kb, arg, slot)?;
+    Some(unfixed_as_not_known(kb, slot))
+}
+
+/// `ty` with WHAT NOTHING HAS FIXED YET SAID AS NOT KNOWN (`?_`), and not as the variable it is: that
+/// is the callee's, for the argument to fix. Over `phf[A, B](x: Ph[E = A, G = B])` and a `G` that no
+/// field mentions, `phf(ph(v: opt(1)))` came out at the callee's own `B`, which then fixed nothing:
+/// refused "expected a type for 'B', got unconstrained", where a `ph(…)` handed no hint loads
+/// (MEASURED).
+///
+/// A FUNCTION'S TYPE IS LEFT AS IT IS: a lambda takes its parameter's type from it, and one not known
+/// passes for one the lambda gives. Over `he[A, B](x: Tw[E = A, G = (x: B) -> B])`, `he(tw(v: opt(1),
+/// g: lambda z -> z))` loaded, where nothing says what `B` is, and the `+` of `lambda z -> z + 1` was
+/// refused; and both at a `G = Function[A = B, B = B]` (MEASURED).
+fn unfixed_as_not_known(kb: &mut KnowledgeBase, ty: Value) -> Value {
+    rewrite_type_leaves(kb, &ty, &|kb, leaf| match type_head(kb, leaf) {
+        TypeHead::FlexVar(_) => Some(fresh_type_var(kb)),
+        TypeHead::PolyType => Some(leaf.clone()),
+        _ => type_head_is_callable(kb, leaf).then(|| leaf.clone()),
+    })
+    .unwrap_or(ty)
+}
+
+/// [`option_payload_hint`], with the variables nothing has fixed as they are.
+fn option_payload_slot(
+    kb: &mut KnowledgeBase,
+    arg: &Rc<NodeOccurrence>,
+    slot: &Value,
+) -> Option<Value> {
+    // Few slots do, and the walk is made for those.
+    if !is_applied_over_an_option(kb, slot) {
+        return None;
+    }
+    // What is given without its `some(…)` stands at what the option holds.
+    let written_option = crate::kb::load::is_written_option(kb, &Value::Node(Rc::clone(arg)));
+    let slot = match is_option_type(kb, slot) && !written_option {
+        true => extract_type_param(kb, slot, "T")?,
+        false => slot.clone(),
+    };
+    let says = slots_within(kb, arg, Some(&slot)).into_iter().any(|held| {
+        let Some(at) = held.at else { return false };
+        let fixed_here = held.declared.as_ref().is_some_and(|declared| {
+            is_option_type(kb, declared) && !holds_options_of_options(kb, declared)
+        });
+        fixed_here && holds_options_of_options(kb, &at)
+            || option_payload_slot(kb, &held.value, &at).is_some()
+    });
+    says.then_some(slot)
+}
+
+/// [`option_payload_slot`] for each argument, component or element of `node`, with its place,
+/// positional before named. `node` is typed where a value of type `expected` stands, and each is
+/// asked at the type its slot has there, or as a construction's field is declared where that says
+/// nothing.
+pub(super) fn option_payload_slots(
+    kb: &mut KnowledgeBase,
+    node: &Rc<NodeOccurrence>,
+    expected: Option<&Value>,
+) -> Vec<(usize, Value)> {
+    // Asked of every application, and few have such a slot.
+    let expected = expected.filter(|at| is_applied_over_an_option(kb, at));
+    let declares_one = || {
+        let ctor = construction_parts(kb, node).and_then(|(ctor, ..)| ctor)?;
+        let fields = kb.entity_field_types(ctor)?;
+        fields
+            .iter()
+            .find(|(_, ty)| is_applied_over_an_option(kb, ty))
+            .map(drop)
+    };
+    if expected.is_none() && declares_one().is_none() {
+        return Vec::new();
+    }
+    slots_within(kb, node, expected)
+        .into_iter()
+        .filter_map(|held| {
+            let slot = held.at.or(held.declared)?;
+            Some((held.index, option_payload_slot(kb, &held.value, &slot)?))
+        })
+        .collect()
+}
+
+/// The slot of a payload an argument holds ([`option_payload_slots`]), put in the argument's hint.
+/// WHAT THE CALL'S OTHER ARGUMENTS FIXED IS IN THAT HINT AND STAYS: `h(3, tw(v: some(opt(1)), g:
+/// lambda z -> z + 1))` over `h[A, B](y: B, x: Tw[E = A, G = (B) -> B])` was refused at the `+`,
+/// `z` having lost the `Int64` that `3` says (MEASURED).
+pub(super) fn put_payload_slot(kb: &mut KnowledgeBase, hint: &mut Option<Value>, slot: Value) {
+    let both = hint.as_ref().and_then(|hint| {
+        // What either says as not known, the other may say.
+        let hint = open_literal_type_vars(kb, hint);
+        let slot = open_literal_type_vars(kb, &slot);
+        let mut said = Substitution::new();
+        unify_types(kb, &mut said, &hint, &slot).then(|| resolve_type_deep_value(kb, &said, &slot))
+    });
+    *hint = Some(unfixed_as_not_known(kb, both.unwrap_or(slot)));
+}
+
+/// [`option_payload_slots`], each put in its argument's hint ([`put_payload_slot`]).
+pub(super) fn put_option_payload_hints(
+    kb: &mut KnowledgeBase,
+    node: &Rc<NodeOccurrence>,
+    expected: Option<&Value>,
+    pos_hints: &mut [Option<Value>],
+    named_hints: &mut [Option<Value>],
+) {
+    for (index, slot) in option_payload_slots(kb, node, expected) {
+        let hint = match index.checked_sub(pos_hints.len()) {
+            None => &mut pos_hints[index],
+            Some(named) => &mut named_hints[named],
+        };
+        put_payload_slot(kb, hint, slot);
+    }
 }
 
 /// WI-20261020-JV9J6 — [`ctor_arg_unlocks_a_field_hint`] for the function values written

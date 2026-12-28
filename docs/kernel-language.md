@@ -264,21 +264,30 @@ sort anthill.prelude.Option
 end
 ```
 
-**`some`-coercion (WI-408).** A value of type `T` supplied for an
-`Option[T]` slot — an entity field or an operation argument — is implicitly
-wrapped in `some(...)`, so the value is properly `Option`-typed at runtime
-(the first slice of the implicit-conversion framework; the general framework
-is deferred). The insertion happens once per boundary: in the typer for
-operation-body constructors and calls (a synthesized `some(...)` node), and
-in the loader for term-world content asserted before the typing pass —
-fact fields and rule-body entity atoms, so a bare pattern (`depends_on:
-cons(...)`) matches the wrapped facts. A variable in the slot binds the
-whole `Option` value and is never wrapped; a value already headed by
-`some`/`none` is left alone; a bare value under a *nested*
-`Option[Option[T]]` is rejected (one wrap is inserted, never a guessed
-double-wrap). The canonical in-KB term form of `some` is the named
-`some(value: v)`; a source-written positional `some(v)` is canonicalized at
-load.
+**`some`-coercion (WI-408).** A value of type `T` given for an `Option[T]`
+slot — an entity field or an operation argument — is wrapped in `some(...)`, so
+the value is an `Option` at run time (the first slice of the implicit-conversion
+framework; the general framework is deferred). One `some` is put, never two: a
+bare `T` at an `Option[Option[T]]` slot is refused.
+
+In an operation body, a rule body, a guard and a query the value's type decides.
+At a field `note: Option[T = String]`, a call that gives a `String` is wrapped,
+and a call that gives an `Option[T = String]` is the field's value as it stands. A
+value whose type is not known is refused there in a rule body, a guard and a
+query.
+
+A fact, a rule's head, a side of an equation and a goal of a contract (an
+operation's `requires` and `ensures`, a sort's `requires`) are stored as they are
+written. Written data in a field — a literal, a construction — is wrapped there
+too, so `item(id: 1, note: "x")` in a rule body meets the fact written the same
+way. A computed value that would need a `some` is refused, and the message shows
+the `some(…)` to write.
+
+A variable in the slot of a rule or a query stands for the whole `Option` and is
+never wrapped. A written `none` is the slot's own value. So is a written
+`some(v)`, except at an `Option[Option[T]]` slot, where it is what the slot holds
+if `v` is a `T`. The canonical in-KB term form of `some` is the named
+`some(value: v)`; a source-written positional `some(v)` is canonicalized at load.
 
 ```
 -- PartialEq: equality

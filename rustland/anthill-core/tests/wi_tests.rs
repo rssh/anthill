@@ -2916,3 +2916,5 @@ mod wi_zjndg_body_typed_again_test;
 mod wi_zjndg_default_body_own_instance_test;
 #[path = "include/wi_jv9j6_function_value_in_a_construction_test.rs"]
 mod wi_jv9j6_function_value_in_a_construction_test;
+#[path = "include/wi_0h77h_some_coercion_by_type_test.rs"]
+mod wi_0h77h_some_coercion_by_type_test;

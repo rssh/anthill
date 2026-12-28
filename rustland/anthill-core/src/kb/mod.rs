@@ -1883,6 +1883,12 @@ pub struct KnowledgeBase {
     /// One per goal of an effect guard the loader lowered, drained by the post-load
     /// undefined-name check. See [`Self::record_effect_guard_site`].
     effect_guard_sites: Vec<EffectGuardSite>,
+    /// WI-20261227-0H77H — the equations of operations whose bodies give an `Option` field a
+    /// computed value, held until the typer has typed those bodies
+    /// ([`load::store_pending_equations`]).
+    pending_equations: Vec<load::PendingEquation>,
+    /// Where the typer put a value in `some(…)` ([`Self::note_option_payload`]).
+    option_payloads: HashSet<crate::span::SourceSpan>,
     /// WI-20261117-8J8NG — where the loader refused a bracket written alone on a relation or an
     /// operation (`LoadError::BracketOnCallable`), which it leaves as the bare name: the typer
     /// routes no citation there, whose refusal would say again that the bracket is not read
@@ -3816,6 +3822,8 @@ impl KnowledgeBase {
             head_name_sites: Vec::new(),
             refused_replacements: HashSet::new(),
             effect_guard_sites: Vec::new(),
+            pending_equations: Vec::new(),
+            option_payloads: HashSet::new(),
             refused_bracket_sites: HashSet::new(),
             sort_goal_declarations: Vec::new(),
             next_var: 0,
@@ -15326,6 +15334,28 @@ impl KnowledgeBase {
     /// ownership, as [`Self::record_parameterized_type_site`] just above.
     pub(crate) fn record_head_name_site(&mut self, site: HeadNameSite) {
         self.head_name_sites.push(site);
+    }
+
+    /// Hold an operation's equation until its body is typed ([`load::PendingEquation`]).
+    pub(crate) fn hold_equation(&mut self, equation: load::PendingEquation) {
+        self.pending_equations.push(equation);
+    }
+
+    /// Take the held equations, leaving none: a later load stores its own.
+    pub(crate) fn take_pending_equations(&mut self) -> Vec<load::PendingEquation> {
+        std::mem::take(&mut self.pending_equations)
+    }
+
+    /// The typer put the value written at `at` in `some(…)`, the payload of the `Option` slot it
+    /// stands in (kernel-language §4.4). Recorded where it is done, since the typed body may no
+    /// longer hold the place: a `@[simp]` equation can rewrite the construction around it.
+    pub(crate) fn note_option_payload(&mut self, at: crate::span::SourceSpan) {
+        self.option_payloads.insert(at);
+    }
+
+    /// Take the places [`Self::note_option_payload`] recorded, leaving none.
+    pub(crate) fn take_option_payloads(&mut self) -> HashSet<crate::span::SourceSpan> {
+        std::mem::take(&mut self.option_payloads)
     }
 
     /// WI-20260904-B8ESG — take the recorded head-name sites, leaving the registry
