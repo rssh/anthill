@@ -932,10 +932,9 @@ impl Copier {
                 impl_sort: plain(impl_sort),
                 spec_sort: plain(spec_sort),
                 bindings: self.keyed_values(bindings),
-                sub_resolutions: sub_resolutions
-                    .iter()
-                    .map(|sub| self.resolved_requires(sub))
-                    .collect(),
+                sub_resolutions: self.shared(sub_resolutions, |this, subs| {
+                    subs.iter().map(|sub| this.resolved_requires(sub)).collect()
+                }),
                 labels: labels.as_deref().map(std::rc::Rc::from),
             },
             ResolvedRequiresNode::FromScope {
@@ -1288,6 +1287,8 @@ impl KnowledgeBase {
             run_time_pattern_slot: plain(&self.run_time_pattern_slot),
             domain_params: plain(&self.domain_params),
             made_domains: plain(&self.made_domains),
+            made_checks: plain(&self.made_checks),
+            made_fill_checks: plain(&self.made_fill_checks),
             typer_only_reliance: plain(&self.typer_only_reliance),
             typer_only_reliance_routed: plain(&self.typer_only_reliance_routed),
             typer_only_op_reliance: plain(&self.typer_only_op_reliance),

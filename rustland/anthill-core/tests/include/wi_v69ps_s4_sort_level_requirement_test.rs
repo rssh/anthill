@@ -7,7 +7,7 @@
 //!   requires SortDomain[E]
 //!   entity lbox(v: E)
 //!   rule anyE(?x: E) :- true
-//!   provides SortDomain[LBox[E]] where
+//!   provides SortDomainFill[LBox[E]] where
 //!     rule fill(lbox(?v)) :- anyE(?v)
 //!   end
 //! end
@@ -19,8 +19,8 @@
 //! `LBox.fill#SortDomain` has no sub-dictionary 0, where its provision's `SortDomain` condition is
 //! laid out". A bound value was refused at such a column: `typed(?n, ?v)` over `lbox(red)`
 //! answered nothing. The same with the condition written on the provision too. A goal at the
-//! type, `SortDomain[LBox[Colour]].fill(?x)`, gave the two boxes. A block whose rule writes the
-//! goal `SortDomain[E].fill(?v)` was refused at load: "a parameter's `SortDomain` is read in its
+//! type, `SortDomainFill[LBox[Colour]].fill(?x)`, gave the two boxes. A block whose rule writes the
+//! goal `SortDomainFill[E].fill(?v)` was refused at load: "a parameter's `SortDomain` is read in its
 //! sort's `SortDomain` block, through a condition of the provision".
 //!
 //! THE CAUSE: a provider of `SortDomain` is built two ways. The dispatch at a goal fills every
@@ -83,7 +83,7 @@ fn boxes(block: &str, rest: &str) -> String {
     format!(
         "namespace slr
   import anthill.prelude.{{Int64, List, Set}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
     entity red
@@ -105,18 +105,18 @@ fn boxes(block: &str, rest: &str) -> String {
 /// No `SortDomain` written: the load makes the block.
 const MADE: &str = "";
 /// The block, with no condition on the provision.
-const BARE: &str = "    provides SortDomain[LBox[E]] where
+const BARE: &str = "    provides SortDomainFill[LBox[E]] where
       rule fill(lbox(?v)) :- anyE(?v)
     end
 ";
 /// The block, with the condition written on the provision too.
-const COND: &str = "    provides SortDomain[LBox[E]] :- SortDomain[E] where
+const COND: &str = "    provides SortDomainFill[LBox[E]] :- SortDomain[E] where
       rule fill(lbox(?v)) :- anyE(?v)
     end
 ";
 /// The block whose rule writes the goal at the parameter, with no condition on the provision.
-const GOAL: &str = "    provides SortDomain[LBox[E]] where
-      rule fill(lbox(?v)) :- SortDomain[E].fill(?v)
+const GOAL: &str = "    provides SortDomainFill[LBox[E]] where
+      rule fill(lbox(?v)) :- SortDomainFill[E].fill(?v)
     end
 ";
 /// A `provides` line, with no condition, which takes the sort's own `fill`. The sort declares
@@ -124,7 +124,7 @@ const GOAL: &str = "    provides SortDomain[LBox[E]] where
 /// rule of the sort is refused at load (`LoadError::UnguardedNonEnclosingPredicateJoin`).
 const LINE: &str = "    rule fill(?x)
     rule fill(lbox(?v)) :- anyE(?v)
-    provides SortDomain[LBox[E]]
+    provides SortDomainFill[LBox[E]]
 ";
 
 /// Three values at the column's place: a box of a colour, a box of a number, and a colour.
@@ -147,7 +147,7 @@ fn answers(source: &str, pattern: &str) -> Vec<String> {
 #[test]
 fn a_block_of_another_spec_reads_the_requirement_as_before() {
     let source = "namespace slr.other
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -277,7 +277,7 @@ fn the_type_is_read_back_off_the_provider() {
 /// alone: the block is refused at load.
 #[test]
 fn a_goal_at_the_type_answers_as_before() {
-    let rest = "  rule viaGoal(?x) :- SortDomain[LBox[Colour]].fill(?x)\n";
+    let rest = "  rule viaGoal(?x) :- SortDomainFill[LBox[Colour]].fill(?x)\n";
     assert_eq!(answers(&boxes(BARE, rest), "slr.viaGoal(?x)"), TWO_BOXES);
 }
 
@@ -313,13 +313,13 @@ fn a_block_that_reads_no_domain_holds_where_the_requirement_does() {
         ("the block that the load makes", ""),
         (
             "the written block",
-            "    provides SortDomain[Tag[E]] where\n      rule fill(tag) :- true\n    end\n",
+            "    provides SortDomainFill[Tag[E]] where\n      rule fill(tag) :- true\n    end\n",
         ),
     ] {
         let source = format!(
             "namespace slr.tag
   import anthill.prelude.{{Int64, Set}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Tag[E]
     requires SortDomain[E]
     entity tag
@@ -345,7 +345,7 @@ end
 fn two(requires_before: &str, provision: &str, requires_after: &str) -> String {
     format!(
         "namespace slr.pairs
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Colour
     entity red
     entity green
@@ -388,17 +388,17 @@ fn two_parameters_each_from_its_own_place() {
     for (form, source) in [
         (
             "the requirement at B, the condition at A",
-            two("    requires SortDomain[B]\n", "provides SortDomain[Two[A, B]] :- SortDomain[A]", ""),
+            two("    requires SortDomain[B]\n", "provides SortDomainFill[Two[A, B]] :- SortDomain[A]", ""),
         ),
         (
             "the requirement at A, the condition at B",
-            two("    requires SortDomain[A]\n", "provides SortDomain[Two[A, B]] :- SortDomain[B]", ""),
+            two("    requires SortDomain[A]\n", "provides SortDomainFill[Two[A, B]] :- SortDomain[B]", ""),
         ),
         (
             "both requirements, after the block",
             two(
                 "",
-                "provides SortDomain[Two[A, B]]",
+                "provides SortDomainFill[Two[A, B]]",
                 "    requires SortDomain[B]\n    requires SortDomain[A]\n",
             ),
         ),
@@ -413,7 +413,7 @@ fn two_parameters_each_from_its_own_place() {
 /// passes under [L] and [B]. FAILS under [P] alone: a second refusal, at `A`.
 #[test]
 fn a_parameter_with_neither_is_refused_as_before() {
-    let source = two("    requires SortDomain[A]\n", "provides SortDomain[Two[A, B]]", "");
+    let source = two("    requires SortDomain[A]\n", "provides SortDomainFill[Two[A, B]]", "");
     let errors = load_errors_of(&source);
     assert!(
         errors.len() == 1 && errors[0].contains("write `:- SortDomain[T = B]` on the provision"),

@@ -1107,9 +1107,9 @@ object Loader:
           // Proposal 077 — THE RULES OF A PROVISION'S `where` BLOCK (`pc.rules`) ARE READ PAST:
           // they parse, and nothing here or in a later pass stores a clause for one (decided
           // with the user, 2026-12-23, 077 stage S4; `docs/design/077-s4-plan.md`, question 5).
-          // Rustland loads such a rule as a rule of the block's own sort, and a `SortDomain`
+          // Rustland loads such a rule as a rule of the block's own sort, and a `SortDomainFill`
           // block's `fill` is the carrier's domain. A domain acts through a typed column and
-          // through a call by name (`SortDomain[T = Bool].fill(?x)`), and scaland has neither:
+          // through a call by name (`SortDomainFill[T = Bool].fill(?x)`), and scaland has neither:
           // it has no typer, and reads the type of a typed column past in the same way
           // (`reallocTerm`, at `isTypedVarMarker`). So a program that writes a domain loads
           // here, and its domain does nothing here. Until S4 the first such rule was REFUSED by

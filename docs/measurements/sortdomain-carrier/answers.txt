@@ -1,0 +1,88 @@
+a1-the-sort-and-one-provider: loads
+    g(): ?r = 1
+c1-rule-runs-check-by-a-dot: type mismatch in anthill.reflect.SortDomain.check: expected operation declared on the receiver's sort, got no such member (dot dispatch)
+c2-rule-variable-typed-sortdomain: a rule variable is typed `anthill.reflect.SortDomain`, a spec over its parameter `T`: a value whose sort provides it is the `T` of a `anthill.reflect.SortDomain`, not a `anthill.reflect.SortDomain`, so nothing matches. Write `anthill.reflect.SortDomain.T` to require `anthill.reflect.SortDomain` of t
+c4-operation-hands-the-provider-to-a-rule: loads
+    atColour(): ?r = 2
+    atTri(): ?r = 1
+e1-interface-sort-requires-a-carrier-that-takes-a-value: type mismatch in sortDomain.s (op-arg): expected one instance for a value used at an abstract type, got `e1.Shape` used at `e1.SortDomainCarrier`: no impl provides e1.SortDomainCarrier; declare `provides e1.SortDomainCarrier[…]` on the carrier or on a witness sort
+f1-spec-requires-the-carrier: loads
+    atColour(): ?r = 2
+    atTri(): ?r = 1
+f2-provider-of-the-spec-without-the-carrier: type mismatch in f2.rawOf.requires: expected a requirement suppliable at this call site, got requirement `f2.Named[T = f2.Tri]` cannot be supplied for call to `f2.rawOf`; a provision answers it, but `f2.SortDomainCarrier[T = f2.Tri]` beneath it does not hold: no impl provides f2.SortDomainCarrier; d
+g1-interface-sort-requires-the-carrier-at-self: 'g1.Circle' provides 'g1.Shape', which requires 'g1.SortDomainCarrier', but nothing provides `g1.SortDomainCarrier[T = g1.Shape]` (declare a provision of `g1.SortDomainCarrier` at those bindings, or make this provision conditional on it)
+h2-interface-sort-declares-the-operation: loads
+    atCircle(): ?r = 2
+    atSquare(): ?r = 1
+h3-interface-sort-provides-the-carrier: loads
+    atCircle(): ?r = 2
+    atSquare(): ?r = 1
+h4-claimed-type-argument: type mismatch in claimed.return (op-return): expected SortDomain[T = Int64], got SortDomain[T = ?T]
+k1-spec-requires-sortdomain-itself: loads
+    atColour(): ?r = 2
+    atTri(): ?r = 1
+m1-result-type-sortdomain-self: 'm1.Shape' provides 'm1.SortDomainCarrier' but its own member 'sortDomain' does not fit 'm1.SortDomainCarrier.sortDomain': the member returns `SortDomain[T = Shape]`, which is not a subtype of the spec's `SortDomain[T = SortDomainCarrier]`, each read as a call reads it at the spec's arguments — The 
+m4-requirement-sortdomain-at-the-interface-sort: type mismatch in m4.countAt.requires: expected a requirement suppliable at this call site, got requirement `anthill.reflect.SortDomain[T = m4.Shape]` cannot be supplied for call to `m4.countAt`; `m4.Shape` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no const
+m5-dictionary-instance-at-the-interface-sort: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `SortDomain[T = Shape]`, got `m5.Shape` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when its values are its own (an operation or a rule of it
+q1-interface-sort-requires-sortdomain-at-self: type mismatch in rawLike.s (op-arg): expected one instance for a value used at an abstract type, got `q1.Circle` used at `q1.Shape`: a provision answers it, but `anthill.reflect.SortDomain[T = q1.Shape]` beneath it does not hold: `q1.Shape` has no domain, so no provider answers `anthill.reflect.Sort
+r1-one-operation-for-every-carrier: loads
+    anyAtCircle(): ?r = 2
+    anyAtSquare(): ?r = 1
+    atCircle(): ?r = 2
+    atSquare(): ?r = 1
+s1-provider-with-a-type-parameter-and-no-condition: type mismatch in Dictionary.instance (dictionary-instance): expected the dictionary of `SortDomain[T = Box[T = ?T]]`, got a provision answers it, but `anthill.reflect.SortDomain[T = ?T]` beneath it does not hold: no impl provides anthill.reflect.SortDomain; declare `provides anthill.reflect.SortDoma
+s2-provider-operation-writes-the-requirement: 's2.Box' overrides 's2.Shape.sortDomain' but does not refine it: it strengthens the precondition — the override `requires` a condition the spec operation does not
+s3-provision-with-a-condition-and-no-block: 's3.Box' overrides 's3.Shape.sortDomain' but does not refine it: it strengthens the precondition — the override `requires` a condition the spec operation does not
+s4-provider-with-a-field-of-a-function-type: loads
+    atCircle(): ?r = 2
+    atSquare(): ?r = 1
+s5-provider-sort-requires-sortdomain: loads
+    atCircle(): ?r = 2
+    atSquare(): ?r = 1
+    atBox(): ?r = 1
+s6-provision-with-a-condition-and-a-block: loads
+    atCircle(): ?r = 2
+    atSquare(): ?r = 1
+    atBox(): ?r = 1
+t1-box-of-circle-is-a-shape: loads
+    boxOfCircle(): ?r = 1
+t2-box-of-shape-is-no-shape: type mismatch in f.s (op-arg): expected one instance for a value used at an abstract type, got `t2.Box` used at `t2.Shape`: a provision answers it, but `anthill.reflect.SortDomain[T = t2.Shape]` beneath it does not hold: `t2.Shape` has no domain, so no provider answers `anthill.reflect.SortDomain` a
+u3-the-short-program-of-the-proposal: loads
+    atCircle(): ?r = 2
+    atBox(): ?r = 1
+u4-the-short-program-with-a-box-of-a-shape: type mismatch in f.s (op-arg): expected one instance for a value used at an abstract type, got `u4.Box` used at `u4.Shape`: a provision answers it, but `anthill.reflect.SortDomain[T = u4.Shape]` beneath it does not hold: `u4.Shape` has no domain, so no provider answers `anthill.reflect.SortDomain` a
+v1-a-block-holds-an-operation-the-interface-sort-does-not-declare: docs/measurements/sortdomain-carrier/v1-a-block-holds-an-operation-the-interface-sort-does-not-declare.anthill: operation `v1.Box.sortDomain` is written in the `where` block of `provides v1.Shape[…]`, but `v1.Shape` declares no operation `sortDomain`. A provision's block holds that spec's own member
+v1b-interface-sort-does-not-declare-the-operation-again: loads
+    atCircle(): ?r = 2
+    atSquare(): ?r = 1
+v2-call-written-with-a-dot: loads
+    atCircle(): ?r = 2
+    atBox(): ?r = 1
+v3-call-written-with-the-interface-sort: loads
+    atCircle(): ?r = 2
+    atBox(): ?r = 1
+w1-typeclass-required-by-the-interface-sort-at-self: type mismatch in w1.SortDomainCarrier.sortDomain.requires: expected a requirement suppliable at this call site, got requirement `w1.SortDomainCarrier[T = w1.Shape]` cannot be supplied for call to `w1.SortDomainCarrier.sortDomain`; `w1.Shape` provides no `w1.SortDomainCarrier` — declare `provides w1.
+w2-typeclass-called-at-an-interface-type-that-provides-none: type mismatch in w2.SortDomainCarrier.sortDomain.requires: expected a requirement suppliable at this call site, got requirement `w2.SortDomainCarrier[T = w2.Shape]` cannot be supplied for call to `w2.SortDomainCarrier.sortDomain`; `w2.Shape` provides no `w2.SortDomainCarrier` — declare `provides w2.
+w3-typeclass-at-a-type-parameter-gives-what-sortdomain-gives: loads
+    carrierAtCircle(): ?r = 2
+    domainAtCircle(): ?r = 2
+w4-typeclass-provided-by-the-interface-sort-at-itself: loads
+    atCircle(): ?r = 2
+w5-typeclass-member-is-the-interface-sorts-operation-with-no-body: loads
+    atCircle(): no answer
+w6-typeclass-one-provision-for-every-type: loads
+    atCircle(): ?r = 2
+    atColour(): ?r = 1
+w8-typeclass-the-whole-program: loads
+    atCircleAsShape(): ?r = 2
+    atCircle(): ?r = 2
+    atColour(): ?r = 1
+w9-typeclass-provider-with-a-type-parameter: loads
+    atCircleAsShape(): ?r = 2
+    atCircle(): ?r = 2
+    atColour(): ?r = 1
+    atBox(): ?r = 1
+x2-first-form-a-plain-sort-provides-the-carrier: loads
+    atCircle(): ?r = 2
+    atBox(): ?r = 1
+    atColour(): ?r = 1

@@ -1,0 +1,23 @@
+namespace z2
+  import anthill.prelude.{Int64}
+
+  sort Rank[T]
+    operation rank(x: T) -> Int64
+  end
+
+  sort Size
+    entity small
+    entity big
+    provides Rank[Size] where
+      operation rank(x: Size) -> Int64 = 1
+    end
+  end
+
+  sort Ranked[E]
+    requires Rank[E]
+    entity ranked(v: E)
+  end
+
+  rule rankedOf[E](?r: Ranked[E]) :- Rank[E], true
+  rule sizes(?r: Ranked[Size]) :- rankedOf(?r)
+end

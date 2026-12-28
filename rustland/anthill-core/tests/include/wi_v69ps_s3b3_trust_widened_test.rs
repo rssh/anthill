@@ -24,7 +24,7 @@ namespace s3b3
   import anthill.prelude.{List, Int64, Bool, Error}
   import anthill.prelude.List.{cons, nil}
   import anthill.prelude.PartialEq.{eq}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -85,7 +85,7 @@ namespace s3b3
     entity hr
     entity hg
     entity hb
-    provides SortDomain[T = Hue] where
+    provides SortDomainFill[T = Hue] where
       rule fill(hr) :- true
       rule fill(hg) :- true
     end
@@ -110,8 +110,11 @@ namespace s3b3
   -- lists `circle(r: 1)`, and `circle(r: 2)` is a `Circle`. `Figure` has no constructors and no
   -- operation: it is checked only at load (077 S3b.6b++), and a column there runs no test.
   sort Shape
-    provides SortDomain[T = Shape] where
+    provides SortDomainFill[T = Shape] where
       rule fill(circle(r: 1)) :- true
+    end
+    provides SortDomain[T = Shape] where
+      rule check(circle(r: 1)) :- true
     end
   end
   enum Circle requires Shape

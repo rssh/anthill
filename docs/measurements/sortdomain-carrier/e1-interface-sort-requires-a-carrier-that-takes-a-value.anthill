@@ -1,0 +1,45 @@
+namespace e1
+  import anthill.prelude.{Int64, Bool, List, Error}
+  import anthill.reflect.{SortDomain}
+  import anthill.realization.runtime.Dictionary
+
+  sort SortDomainCarrier
+    operation sortDomain(s: Self) -> SortDomain
+  end
+
+  fact raw(circle(r: 1))
+  fact raw(circle(r: 2))
+  fact raw(square(a: 5))
+  fact raw(7)
+
+  sort RawAt[X]
+    rule at(?x: X) :- raw(?x)
+  end
+  operation countAt[X]() -> Int64 effects {Error} requires SortDomain[X] = RawAt[X].at.takeN(9).length()
+  operation countBy(d: SortDomain) -> Int64 effects {Error} = countAt[X = d.T]()
+
+  sort Shape
+    requires SortDomainCarrier
+    operation area(s: Self) -> Int64
+  end
+
+  sort Circle
+    entity circle(r: Int64)
+    provides SortDomainCarrier
+    operation sortDomain(s: Circle) -> SortDomain = Dictionary.instance[SortDomain[Circle]]()
+    provides Shape
+    operation area(s: Circle) -> Int64 = s.r
+  end
+
+  sort Square
+    entity square(a: Int64)
+    provides SortDomainCarrier
+    operation sortDomain(s: Square) -> SortDomain = Dictionary.instance[SortDomain[Square]]()
+    provides Shape
+    operation area(s: Square) -> Int64 = s.a
+  end
+
+  operation rawLike(s: Shape) -> Int64 effects {Error} = countBy(SortDomainCarrier.sortDomain(s))
+  operation atCircle() -> Int64 effects {Error} = rawLike(circle(r: 9))
+  operation atSquare() -> Int64 effects {Error} = rawLike(square(a: 9))
+end

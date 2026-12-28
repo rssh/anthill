@@ -1,0 +1,30 @@
+namespace t1
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  import anthill.realization.runtime.Dictionary
+
+  sort SortDomainCarrier
+    operation sortDomain(s: Self) -> SortDomain
+  end
+
+  sort Shape
+    provides SortDomainCarrier
+    operation sortDomain(s: Self) -> SortDomain
+  end
+
+  sort Circle
+    entity circle(r: Int64)
+    provides Shape
+    operation sortDomain(s: Circle) -> SortDomain = Dictionary.instance[SortDomain[Circle]]()
+  end
+
+  sort Box[T]
+    entity box(v: T)
+    provides Shape :- SortDomain[T] where
+      operation sortDomain(s: Box[T]) -> SortDomain = Dictionary.instance[SortDomain[Box[T]]]()
+    end
+  end
+
+  operation f(s: Shape) -> Int64 = 1
+  operation boxOfCircle() -> Int64 = f(box(v: circle(r: 1)))
+end

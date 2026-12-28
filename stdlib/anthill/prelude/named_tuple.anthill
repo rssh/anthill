@@ -13,10 +13,12 @@
 -- dictionary holds one sub-dictionary per component, in the type's own order, and the
 -- labels beside them (`labels: (a, b)`), which `type_value` reads the type back from.
 --
--- Its `SortDomain` is derived where every component's type has one: its domain is the tuples
--- of the components' domains, in the type's order, and none may be written at a tuple type.
--- Its `SortDomain` dictionary holds each component's `SortDomain` and the labels, which the
--- fill builds the tuple with.
+-- Its `SortDomainFill` and its `SortDomain` are derived where every component's type has one:
+-- its domain is the tuples of the components' domains, in the type's order, and neither may be
+-- written at a tuple type. Its `SortDomainFill` dictionary holds each component's and the labels,
+-- which the fill builds the tuple with. Its `SortDomain` dictionary holds that one first, as every
+-- `SortDomain` dictionary does, and then one that holds each component's `SortDomain` and the
+-- labels.
 sort anthill.prelude.NamedTuple
   operation namedTupleEq(a: NamedTuple, b: NamedTuple) -> Bool @[host_implemented]
   provides anthill.prelude.PartialEq[T = NamedTuple, eq = namedTupleEq]

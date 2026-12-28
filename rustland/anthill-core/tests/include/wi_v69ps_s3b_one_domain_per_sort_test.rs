@@ -68,14 +68,14 @@ fn int_of(src: &str, entry: &str) -> i64 {
 
 const ONE_TYPE: &str = r#"
 namespace test.odps.one
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
   end
   sort Inside[T]
     entity inside(v: T)
-    provides SortDomain[T = Inside[T = Colour]] where
+    provides SortDomainFill[T = Inside[T = Colour]] where
       rule fill(inside(v: red)) :- true
     end
   end
@@ -84,11 +84,11 @@ end
 
 const PAIR_OF_ONE: &str = r#"
 namespace test.odps.pair
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Duo[A, B]
     entity duo(a: A, b: B)
-    provides SortDomain[T = Duo[A = A, B = A]] :- SortDomain[T = A] where
-      rule fill(duo(a: ?x, b: ?y)) :- SortDomain[T = A].fill(?x), SortDomain[T = A].fill(?y)
+    provides SortDomainFill[T = Duo[A = A, B = A]] :- SortDomainFill[T = A] where
+      rule fill(duo(a: ?x, b: ?y)) :- SortDomainFill[T = A].fill(?x), SortDomainFill[T = A].fill(?y)
     end
   end
 end
@@ -102,7 +102,7 @@ fn a_domain_written_for_one_type_of_its_sort_is_refused() {
     let errs = load_errors_of(ONE_TYPE);
     assert_eq!(errs.len(), 1, "{errs:#?}");
     for token in [
-        "'test.odps.one.Inside' writes `provides anthill.reflect.SortDomain[T = Inside[T = Colour]]`, \
+        "'test.odps.one.Inside' writes `provides anthill.reflect.SortDomainFill[T = Inside[T = Colour]]`, \
          but a sort has one domain, for every type of it",
         "This clause writes it for `Inside[T = Colour]` only, and the sort's other types would have none",
         "Write it for `Inside[T = T]`",
@@ -111,10 +111,56 @@ fn a_domain_written_for_one_type_of_its_sort_is_refused() {
     }
     let errs = load_errors_of(PAIR_OF_ONE);
     assert!(
-        errs.iter().any(|e| e.contains("'test.odps.pair.Duo' writes `provides anthill.reflect.SortDomain[T = Duo[A = A, B = A]]`")
+        errs.iter().any(|e| e.contains("'test.odps.pair.Duo' writes `provides anthill.reflect.SortDomainFill[T = Duo[A = A, B = A]]`")
             && e.contains("Write it for `Duo[A = A, B = B]`")),
         "{errs:#?}"
     );
+}
+
+/// `sort Inside[T, U]` whose block of the domain's `spec` stands at `at`, under a condition on `of`;
+/// where `spec` is `SortDomain`, beside a `fill` written for the sort's own type.
+fn under_a_condition(spec: &str, at: &str, of: &str) -> String {
+    let own = "    provides SortDomainFill[Inside[T, U]] :- SortDomainFill[T] where\n      \
+               rule fill(inside(?x)) :- SortDomainFill[T].fill(?x)\n    end\n";
+    let (beside, rule) = if spec == "SortDomain" { (own, "check") } else { ("", "fill") };
+    format!(
+        "namespace test.odps.cond\n  import anthill.prelude.{{Bool}}\n  \
+         import anthill.reflect.{{SortDomain, SortDomainFill}}\n  sort Inside[T, U]\n    entity inside(v: {of})\n\
+         {beside}    provides {spec}[{at}] :- {spec}[{of}] where\n      \
+         rule {rule}(inside(?x)) :- {spec}[{of}].{rule}(?x)\n    end\n  end\n  \
+         rule all(?x: Inside[Bool, Bool]) :- true\nend\n"
+    )
+}
+
+/// A DOMAIN WHOSE CONDITION READS A PARAMETER THAT ITS TYPE LEAVES OUT IS REFUSED, with one error:
+/// the parameter left out of `Inside` is another variable than `T` (kernel-language §5.3, "A sort
+/// has one domain"; decided with the user 2026-12-18). It is refused at the declaration, with no
+/// call that needs it: until 2026-12-28 the declaration loaded, and `all(?x)` answered. FAILS with
+/// `typing::sort_domain_condition_off_its_type` answering `None`: each program loads.
+///
+/// Controls, which pass either way: the sort's own type, and a type that leaves out the parameter
+/// that no condition reads.
+#[test]
+fn a_domain_whose_condition_reads_a_parameter_left_out_is_refused() {
+    for (spec, at, of) in [
+        ("SortDomainFill", "Inside", "T"),
+        ("SortDomainFill", "Inside[T = T]", "U"),
+        ("SortDomain", "Inside", "T"),
+    ] {
+        let errs = load_errors_of(&under_a_condition(spec, at, of));
+        assert_eq!(errs.len(), 1, "{spec} at {at}: {errs:#?}");
+        for token in [
+            format!("'test.odps.cond.Inside' writes `provides anthill.reflect.{spec}[T = {at}]`"),
+            format!("with a condition that reads `{of}`, but `{at}` leaves `{of}` out"),
+            "Write the domain for `Inside[T = T, U = U]`".to_string(),
+        ] {
+            assert!(errs[0].contains(&token), "`{token}`: {errs:#?}");
+        }
+    }
+    for (at, of) in [("Inside[T, U]", "T"), ("Inside[T = T]", "T"), ("Inside[U = U]", "U")] {
+        let mut kb = load_kb_with(&under_a_condition("SortDomainFill", at, of));
+        assert_eq!(definite_unary(&mut kb, "test.odps.cond.all").len(), 2, "at {at}");
+    }
 }
 
 fn own_type(provided: &str) -> String {
@@ -122,15 +168,15 @@ fn own_type(provided: &str) -> String {
         r#"
 namespace test.odps.own
   import anthill.prelude.{{Int64, Error, Bool}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Colour
     entity red
     entity green
   end
   sort Inside[T]
     entity inside(v: T)
-    provides SortDomain[T = {provided}] :- SortDomain[T = T] where
-      rule fill(inside(v: ?x)) :- SortDomain[T = T].fill(?x)
+    provides SortDomainFill[T = {provided}] :- SortDomainFill[T = T] where
+      rule fill(inside(v: ?x)) :- SortDomainFill[T = T].fill(?x)
     end
   end
   sort Wrap[T]
@@ -167,7 +213,7 @@ fn a_domain_written_for_its_own_type_answers_at_every_type() {
 const MADE: &str = r#"
 namespace test.odps.made
   import anthill.prelude.{Int64, Error}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -189,7 +235,7 @@ namespace test.odps.made
     operation sdAt[X](x: X) -> Int64 requires SortDomain[T = X] = 1
     operation sdOf() -> Int64 = sdAt(plain(v: Colour.red))
   end
-  rule plains(?x) :- SortDomain[T = Plain[T = Colour]].fill(?x)
+  rule plains(?x) :- SortDomainFill[T = Plain[T = Colour]].fill(?x)
 end
 "#;
 
@@ -218,7 +264,7 @@ fn a_sort_that_writes_no_domain_has_one_made_at_the_call() {
 const VALUE: &str = r#"
 namespace test.odps.value
   import anthill.prelude.{Int64, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
   end
@@ -281,7 +327,7 @@ fn a_value_of_a_sort_with_a_domain_is_no_sortdomain_value() {
     );
     assert_eq!(errs.len(), 7, "{errs:#?}");
     let errs = load_errors_of(
-        "namespace test.odps.ret\n  import anthill.reflect.{SortDomain}\n  sort Colour\n    entity red\n  end\n  \
+        "namespace test.odps.ret\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  sort Colour\n    entity red\n  end\n  \
          sort D\n    operation g() -> SortDomain = red\n  end\nend\n",
     );
     assert_eq!(errs.len(), 1, "{errs:#?}");
@@ -294,7 +340,7 @@ fn a_value_of_a_sort_with_a_domain_is_no_sortdomain_value() {
 const CARRIED: &str = r#"
 namespace test.odps.carried
   import anthill.prelude.{Int64}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -337,7 +383,7 @@ fn requiring(provider: &str) -> String {
         r#"
 namespace test.odps.req
   import anthill.prelude.{{Int64, Error}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Base2 end
 {provider}
   sort Hue

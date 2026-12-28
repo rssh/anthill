@@ -22,7 +22,7 @@
 //!    `Fillable` beside the sort's own `fill` is refused as read by nothing, and a goal of its
 //!    `fill` as not dispatched yet.
 //!
-//! PASSING EITHER WAY, BY DESIGN: `SortDomain[T = Colour].fill(?x)` answers the three colours on
+//! PASSING EITHER WAY, BY DESIGN: `SortDomainFill[T = Colour].fill(?x)` answers the three colours on
 //! both builds: the step moves no answer of a program that names `SortDomain`. Every route of a
 //! tuple's domain (`wi_hwd8a_tuple_domain_and_pattern_test`) answers alike on both builds too
 //! (MEASURED, the measurement directory's `tuples*.anthill`).
@@ -34,7 +34,7 @@ fn program(ns: &str, body: &str) -> String {
     format!(
         "namespace v69ps.nofill.{ns}
   import anthill.prelude.{{Int64}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Colour
     entity red
     entity green
@@ -76,18 +76,18 @@ fn fillable_is_declared_nowhere() {
     }
 }
 
-/// `SortDomain` DECLARES ITS OWN `fill`: the member is `anthill.reflect.SortDomain.fill`, and
+/// `SortDomain` DECLARES ITS OWN `fill`: the member is `anthill.reflect.SortDomainFill.fill`, and
 /// `anthill.reflect.Fillable` names nothing. FAILS under [S] (`Fillable` resolves, as it did
-/// before the step). The answer of `SortDomain[T = Colour].fill(?x)`, the three colours, passes
+/// before the step). The answer of `SortDomainFill[T = Colour].fill(?x)`, the three colours, passes
 /// either way by design (`nofill-own.anthill` answers them on both builds).
 #[test]
 fn sort_domain_declares_its_own_fill() {
     let mut kb = load_kb_with(&program(
         "own",
-        "  rule colours(?x) :- SortDomain[T = Colour].fill(?x)\n",
+        "  rule colours(?x) :- SortDomainFill[T = Colour].fill(?x)\n",
     ));
     assert!(
-        kb.try_resolve_symbol("anthill.reflect.SortDomain.fill").is_some(),
+        kb.try_resolve_symbol("anthill.reflect.SortDomainFill.fill").is_some(),
         "`SortDomain` declares `fill`",
     );
     assert!(

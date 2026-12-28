@@ -69,7 +69,7 @@ use anthill_core::kb::KnowledgeBase;
 const NAMED_REQUIREMENT: &str = r#"
 namespace s6n
   import anthill.prelude.{Int64, WeakOrd}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -88,7 +88,7 @@ namespace s6n
 
   rule anyKeyed(?k: Keyed) :- true
   rule keyedBy(?k: Keyed[O = ByName]) :- true
-  rule keyedGoal(?k) :- SortDomain[Keyed[O = ByName]].fill(?k)
+  rule keyedGoal(?k) :- SortDomainFill[Keyed[O = ByName]].fill(?k)
   fact cand(1, keyed(red))
   fact cand(2, 7)
   rule isKeyed(?n) :- cand(?n, ?v), SortDomain[Keyed[O = ByName]].check(?v)
@@ -151,13 +151,16 @@ fn home_made(written: &str) -> String {
     format!(
         r#"
 namespace anthill.reflect
+  sort SortDomainFill
+    sort T = ?
+  end
   sort SortDomain
     sort T = ?
   end
 end
 
 namespace s6m
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort C
     entity red
     entity green
@@ -187,8 +190,8 @@ end
 #[test]
 fn a_domain_written_where_sort_domain_declares_no_rule_is_declined() {
     let forms = [
-        ("the sort's own rule", "    rule fill(red) :- true\n    provides SortDomain[C]"),
-        ("a block", "    provides SortDomain[C]\n    where\n      rule fill(red) :- true\n    end"),
+        ("the sort's own rule", "    rule fill(red) :- true\n    provides SortDomainFill[C]"),
+        ("a block", "    provides SortDomainFill[C]\n    where\n      rule fill(red) :- true\n    end"),
     ];
     for (form, written) in forms {
         let program = home_made(written);
@@ -214,20 +217,20 @@ namespace s6o
     entity green
   end
 
-  sort SortDomain
+  sort SortDomainFill
     sort T = ?
     rule fill(?x)
   end
 
   sort Box
     entity box(v: Colour)
-    provides SortDomain[Box] where
+    provides SortDomainFill[Box] where
       rule fill(box(red)) :- true
     end
   end
 
   rule anyBox(?b: Box) :- true
-  rule viaOwn[A](?x: A) :- SortDomain[A], SortDomain.fill(?x)
+  rule viaOwn[A](?x: A) :- SortDomainFill[A], SortDomainFill.fill(?x)
   rule ownBox(?b: Box) :- viaOwn(?b)
 end
 "#;
@@ -254,7 +257,7 @@ fn a_block_of_a_programs_own_spec_named_sort_domain_is_no_domain_of_the_sort() {
 /// `Box` writes a `SortDomain` for one type of it only, which is refused.
 const A_DOMAIN_FOR_ONE_TYPE: &str = r#"
 namespace s6r
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -263,7 +266,7 @@ namespace s6r
   sort Box
     sort T = ?
     entity box(v: T)
-    provides SortDomain[Box[Colour]] where
+    provides SortDomainFill[Box[Colour]] where
       rule fill(box(red)) :- true
     end
   end
@@ -298,7 +301,7 @@ fn the_block_of_a_refused_clause_is_no_domain_of_the_sort() {
 
     // A refused block loads nothing: its rule has no clause left.
     let block_fill = kb
-        .try_resolve_symbol("s6r.Box.fill#SortDomain")
+        .try_resolve_symbol("s6r.Box.fill#SortDomainFill")
         .expect("the block's rule was named before its clause was refused");
     assert!(kb.rules_by_functor(block_fill).is_empty(), "the refused block's `fill` is taken out");
 
@@ -321,7 +324,7 @@ namespace s6k
     entity green
   end
 
-  sort SortDomain
+  sort SortDomainFill
     sort T = ?
     rule fill(?x)
   end
@@ -333,12 +336,12 @@ namespace s6k
 
   sort Box
     entity box(w: Wrap)
-    provides SortDomain[Box] where
+    provides SortDomainFill[Box] where
       rule fill(box(wrap(red))) :- true
     end
   end
 
-  rule ownBox(?b) :- SortDomain[Box].fill(?b)
+  rule ownBox(?b) :- SortDomainFill[Box].fill(?b)
 end
 "#;
 
@@ -493,7 +496,7 @@ fn a_parameter_written_outside_the_declaration_is_refused_and_the_load_goes_on()
 /// cases behind the sort's `check`.
 const CASES: &str = r#"
 namespace s6c
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -506,9 +509,9 @@ namespace s6c
 
   sort WBox
     entity wbox(v: Colour)
-    provides SortDomain[WBox]
+    provides SortDomainFill[WBox]
     where
-      rule fill(wbox(?x)) :- SortDomain[Colour].fill(?x)
+      rule fill(wbox(?x)) :- SortDomainFill[Colour].fill(?x)
     end
   end
 
@@ -524,7 +527,7 @@ end
 /// that a program can write.
 const A_GOAL_AT_THE_CASES: &str = r#"
 namespace s6k
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -555,7 +558,7 @@ fn the_cases_of_a_check_are_filed_where_no_program_can_name() {
 
 const LATER_HEAD: &str = r#"
 namespace s6l
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -567,9 +570,9 @@ const BOX_WITH_A_CONDITION: &str = r#"
   sort Box
     sort T = ?
     entity box(v: T)
-    provides SortDomain[Box[T]] :- SortDomain[T]
+    provides SortDomainFill[Box[T]] :- SortDomainFill[T]
     where
-      rule fill(box(?x)) :- SortDomain[T].fill(?x)
+      rule fill(box(?x)) :- SortDomainFill[T].fill(?x)
     end
   end
 "#;
@@ -579,7 +582,7 @@ const BOX_WITH_NO_CONDITION: &str = r#"
   sort Box
     sort T = ?
     entity box(v: T)
-    provides SortDomain[Box[T]]
+    provides SortDomainFill[Box[T]]
     where
       rule fill(box(red)) :- true
     end
@@ -597,7 +600,7 @@ const BOX_THAT_WRITES_NONE: &str = r#"
 /// A later load: a second clause of `SortDomain` for `Box`, with no condition.
 const LATER_CLAUSE_WITH_NO_CONDITION: &str = r#"
 namespace s6l.Box
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   provides SortDomain[s6l.Box[T]]
 end
 "#;
@@ -605,7 +608,7 @@ end
 /// A later load: a second clause of `SortDomain` for `Box`, with one condition.
 const LATER_CLAUSE_WITH_A_CONDITION: &str = r#"
 namespace s6l.Box
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   provides SortDomain[s6l.Box[T]] :- SortDomain[T]
 end
 "#;
@@ -619,8 +622,8 @@ fn loaded_then(first: &str, later: &str) -> (KnowledgeBase, Vec<String>) {
     (kb, errs)
 }
 
-const LAYOUTS_DISAGREE: &str = "`s6l.Box`'s `SortDomain` dictionary is laid out with Some(0) subs by the typer, \
-                                where its `fill` reads 1";
+const LAYOUTS_DISAGREE: &str = "`s6l.Box`'s `SortDomain` dictionary is laid out with Some(1) subs by the typer, \
+                                where its `check` reads 2";
 
 /// A LATER CLAUSE THAT MOVES THE LAYOUT OF A DOMAIN'S PROVIDER IS REFUSED. The rules of `Box`
 /// read the provider of `T` at one place of `Box`'s provider. Two clauses of `SortDomain` with

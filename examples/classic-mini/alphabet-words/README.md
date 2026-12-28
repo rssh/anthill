@@ -14,27 +14,30 @@ A word is a list of letters. "Every word of length three" is a search over
 **A letter is a sort.** `sort Letter { entity a, entity b, entity c }`.
 
 **The domain is a sort's `fill`.** A sort with constructors has a
-`SortDomain` provision, and its `fill` is the domain. It is not written here:
+`SortDomainFill` provision, and its `fill` is the domain. It is not written here:
 the loader DERIVES it, one clause per constructor, the constructor in the head
 and each field's own domain filled in the body (WI-743, WI-20260925-SHED7;
 kernel-language §5.3). What it derives for the two sorts this example uses is
 exactly:
 
 ```anthill
-Letter provides SortDomain[T = Letter]                            -- derived
-  rule fill(a)
-  rule fill(b)
-  rule fill(c)
-List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]    -- derived
-  rule fill(nil)
-  rule fill(cons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T].fill(?h)
+provides SortDomainFill[Letter] where
+  rule fill(a) :- true
+  rule fill(b) :- true
+  rule fill(c) :- true
+end
+
+provides SortDomainFill[List[T]] :- SortDomainFill[T] where
+  rule fill(nil) :- true
+  rule fill(cons(?h, ?t)) :- SortDomainFill[List[T]].fill(?t), SortDomainFill[T].fill(?h)
+end
 ```
 
 That is the inductive definition of a type's inhabitants, read as a generator.
 Three things about it carry the example:
 
 - **The element's domain travels as a dictionary.** The `List` provision's
-  condition, `SortDomain[T = T]`, is the element's domain. A caller at
+  condition, `SortDomainFill[T]`, is the element's domain. A caller at
   `List[T = Letter]` hands it `Letter`'s, and the `cons` clause fills the head
   through it. The same clauses serve `tiny-sat`'s `List[T = Bit]`.
 - **Clause order is enumeration order.** Base constructors first, and in the
@@ -46,8 +49,8 @@ Three things about it carry the example:
   whether the stream ends.
 - **Mode does the rest.** Bound, `fill` checks membership: the value's
   constructor selects the one clause it heads. Partly bound — a spine with free
-  cells — it fills the cells. Unbound, it enumerates. `SortDomain`'s other
-  member, `check`, tests and never generates: it waits on a free cell.
+  cells — it fills the cells. Unbound, it enumerates. `check`, the rule of
+  `SortDomain`, tests and never generates: it waits on a free cell.
 
 **The rule binds the spine first.**
 

@@ -274,7 +274,10 @@ pub enum ResolvedRequiresNode {
         impl_sort: Symbol,
         spec_sort: Symbol,
         bindings: SmallVec<[(Symbol, Value); 2]>,
-        sub_resolutions: Vec<ResolvedRequiresNode>,
+        /// Shared: one condition's answer stands in the tree at every place that asks it
+        /// ([`GoalStack`]), and a copy of the tree is a copy of the pointer. A walk over a tree
+        /// does each part once ([`ResolvedRequiresNode::part_key`]).
+        sub_resolutions: Rc<[ResolvedRequiresNode]>,
         /// A tuple's `TypeValue` or `SortDomain` instance's labels, in the tuple type's order, or
         /// its `PartialEq` instance's, in its components' order — one per sub-resolution
         /// ([`tuple_instance`]); `None` for every other instance.
@@ -322,6 +325,20 @@ impl ResolvedRequiresNode {
                 labels,
             },
             from_scope @ ResolvedRequiresNode::FromScope { .. } => from_scope,
+        }
+    }
+
+    /// What a walk over a tree knows a node with parts by, so that it does each once: a
+    /// condition asked at two places is one answer that both hold ([`GoalStack`]), and one
+    /// that holds two such answers at each level of a nested type would be walked twice as
+    /// often for every level. `None` for a node with no parts, which there is nothing to save
+    /// on. Compared while the tree is borrowed only: it is an address.
+    pub(crate) fn part_key(&self) -> Option<(Symbol, *const ResolvedRequiresNode)> {
+        match self {
+            ResolvedRequiresNode::Conditional { spec_sort, sub_resolutions, .. } => {
+                Some((*spec_sort, sub_resolutions.as_ptr()))
+            }
+            _ => None,
         }
     }
 
@@ -758,7 +775,7 @@ fn own_dictionary_of_unprovided_sort(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     rung: DefaultRung,
     named_as_its_own: bool,
 ) -> Option<ResolutionResult> {
@@ -844,7 +861,7 @@ fn own_dictionary_of_unprovided_sort(
             impl_sort: spec,
             spec_sort: goal.spec_sort,
             bindings: goal.bindings.clone(),
-            sub_resolutions,
+            sub_resolutions: sub_resolutions.into(),
             labels: None,
         }
     }))
@@ -859,7 +876,7 @@ pub fn resolve_with_rung(
     scope: &ResolutionScope,
     rung: DefaultRung,
 ) -> ResolutionResult {
-    let mut stack: Vec<SortGoal> = Vec::new();
+    let mut stack = GoalStack::default();
     resolve_inner(kb, goal, scope, &mut stack, None, None, rung, &mut None)
 }
 
@@ -1144,7 +1161,7 @@ pub(super) fn resolve_within_provider(
     scope: &ResolutionScope,
     provider: Symbol,
 ) -> (ResolutionResult, Option<TopFailure>) {
-    let mut stack: Vec<SortGoal> = Vec::new();
+    let mut stack = GoalStack::default();
     let local = LocalProvider {
         sort: provider,
         slots: &[],
@@ -1299,20 +1316,18 @@ fn unwritten_parameter_of_a_type(
     // beneath a goal of its own spec ([`sort_domain_instance`]): `SortDomain[T = HK[F = Option]]` holds `Option`'s provider,
     // its `T` unwritten, and the type read off it is `Option` (decided with the user 2026-12-13,
     // "Hold F's provider").
+    // Proposal 077.1 — of either spec of a domain, beneath a goal of either: a `SortDomain`
+    // goal's first part is the `SortDomainFill` of the same type.
     let type_value = type_value_spec_sym(kb)?;
-    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC);
-    let is = |kb: &KnowledgeBase, s: Symbol, spec: Option<Symbol>| spec.is_some_and(|x| same_sort_canonical(kb, s, x));
-    let parents: &[Option<Symbol>] = if same_sort_canonical(kb, goal.spec_sort, type_value) {
-        &[Some(type_value)]
-    } else if is(kb, goal.spec_sort, sort_domain) {
-        &[sort_domain]
-    } else {
+    let of_type_value = same_sort_canonical(kb, goal.spec_sort, type_value);
+    if !of_type_value && !is_domain_spec(kb, goal.spec_sort) {
         return None;
-    };
+    }
     // The sort whose derived instance asks: the goal beneath which this one is its condition.
-    let parent = stack
-        .last()
-        .filter(|g| parents.iter().any(|&p| is(kb, g.spec_sort, p)))?;
+    let parent = stack.last().filter(|g| match of_type_value {
+        true => same_sort_canonical(kb, g.spec_sort, type_value),
+        false => is_domain_spec(kb, g.spec_sort),
+    })?;
     let [(_, of)] = parent.bindings.as_slice() else {
         return None;
     };
@@ -1355,8 +1370,8 @@ fn one_value_instance(kb: &mut KnowledgeBase, goal: &SortGoal) -> Option<Resolut
     let [(_, t)] = goal.bindings.as_slice() else {
         return None;
     };
-    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
-    if !same_sort_canonical(kb, goal.spec_sort, sort_domain) || !is_denoted_type(kb, t) {
+    // Of either spec of a domain (proposal 077.1): the one-value provider answers both.
+    if !is_domain_spec(kb, goal.spec_sort) || !is_denoted_type(kb, t) {
         return None;
     }
     Some(ResolutionResult::Resolved(ResolvedRequiresNode::Leaf {
@@ -1396,6 +1411,9 @@ pub(super) fn tuple_spec_of(kb: &KnowledgeBase, spec: Symbol) -> Option<TupleSpe
         "Hash" => (TupleSpec::Hash, "anthill.prelude.Hash"),
         "TypeValue" => (TupleSpec::TypeValue, "anthill.reflect.TypeValue"),
         "SortDomain" => (TupleSpec::SortDomain, SORT_DOMAIN_SPEC),
+        // Proposal 077.1 — a tuple provides `SortDomainFill` as it provides `SortDomain`: one
+        // part per component, each of the spec asked.
+        "SortDomainFill" => (TupleSpec::SortDomain, SORT_DOMAIN_FILL_SPEC),
         _ => return None,
     };
     kb.try_resolve_symbol(name)
@@ -1413,12 +1431,12 @@ fn tuple_instance(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     rung: DefaultRung,
 ) -> Option<ResolutionResult> {
     let named_tuple = kb.named_tuple_sort()?;
     let (tuple_spec, fields) = tuple_instance_goal(kb, goal)?;
-    if stack.iter().any(|g| goals_equal(kb, g, goal)) {
+    if stack.meets(kb, goal) {
         let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
         path.push(format_goal(kb, goal));
         return Some(ResolutionResult::Cyclic {
@@ -1492,14 +1510,14 @@ fn tuple_instance(
             impl_sort: named_tuple,
             spec_sort: goal.spec_sort,
             bindings: goal.bindings.clone(),
-            sub_resolutions,
+            sub_resolutions: sub_resolutions.into(),
             labels: Some(fields.iter().map(|(label, _)| *label).collect()),
         };
         return Some(ResolutionResult::Resolved(ResolvedRequiresNode::Conditional {
             impl_sort: named_tuple,
             spec_sort: goal.spec_sort,
             bindings: goal.bindings.clone(),
-            sub_resolutions: vec![eq_node, components],
+            sub_resolutions: Rc::from([eq_node, components]),
             labels: None,
         }));
     }
@@ -1559,7 +1577,7 @@ fn tuple_instance(
         impl_sort: named_tuple,
         spec_sort: partial_eq,
         bindings: spec_goal_at(kb, partial_eq, &ty)?.bindings,
-        sub_resolutions,
+        sub_resolutions: sub_resolutions.into(),
         labels: Some(labels),
     };
     if !asks_eq {
@@ -1574,7 +1592,7 @@ fn tuple_instance(
         impl_sort: named_tuple,
         spec_sort: goal.spec_sort,
         bindings: goal.bindings.clone(),
-        sub_resolutions: vec![partial],
+        sub_resolutions: Rc::from([partial]),
         labels: None,
     }))
 }
@@ -1591,7 +1609,7 @@ fn labelled_tuple_instance(
     component_spec: Symbol,
     fields: &[(Symbol, Value)],
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     rung: DefaultRung,
 ) -> ResolutionResult {
     let mut sub_resolutions = Vec::with_capacity(fields.len());
@@ -1606,13 +1624,59 @@ fn labelled_tuple_instance(
     }
     // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
     kb.intern_positional_labels(fields.len());
+    let components = ResolvedRequiresNode::Conditional {
+        impl_sort: named_tuple,
+        spec_sort: goal.spec_sort,
+        bindings: goal.bindings.clone(),
+        sub_resolutions: sub_resolutions.into(),
+        labels: Some(fields.iter().map(|(label, _)| *label).collect()),
+    };
+    // Proposal 077.1 — `SortDomain`'s own chain first, the tuple's `SortDomainFill`, and the
+    // labelled dictionary of the components after it (`relation::tuple_domain_dictionary_term`,
+    // the layout a route from the type builds), as `Hash`'s above.
+    let mut subs = match domain_chain_nodes(kb, goal, scope, stack, rung) {
+        Ok(subs) => subs,
+        Err(failure) => return failure,
+    };
+    if subs.is_empty() {
+        return ResolutionResult::Resolved(components);
+    }
+    subs.push(components);
     ResolutionResult::Resolved(ResolvedRequiresNode::Conditional {
         impl_sort: named_tuple,
         spec_sort: goal.spec_sort,
         bindings: goal.bindings.clone(),
-        sub_resolutions,
-        labels: Some(fields.iter().map(|(label, _)| *label).collect()),
+        sub_resolutions: subs.into(),
+        labels: None,
     })
+}
+
+/// Proposal 077.1 — what the chain of `goal`'s spec puts first in a dictionary of it at a tuple
+/// or at an effect row ([`relation::domain_chain_slots`]'s, found as goals are): the type's
+/// `SortDomainFill` for a goal of `SortDomain`, and nothing for any other spec.
+fn domain_chain_nodes(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut GoalStack,
+    rung: DefaultRung,
+) -> Result<Vec<ResolvedRequiresNode>, ResolutionResult> {
+    use crate::kb::fill_derive::DomainMember;
+    let slots = match DomainMember::of_spec(kb, goal.spec_sort) {
+        Some(member) => domain_spec_half(kb, member),
+        None => 0,
+    };
+    let (Some(fill_spec), [(_, ty)], 1..) = (DomainMember::Fill.spec(kb), goal.bindings.as_slice(), slots) else {
+        return Ok(Vec::new());
+    };
+    let ty = ty.clone();
+    let Some(at_fill) = spec_goal_at(kb, fill_spec, &ty) else {
+        return Err(component_goal_unbuilt(kb, goal, fill_spec, &ty));
+    };
+    match resolve_inner(kb, &at_fill, scope, stack, None, None, rung, &mut None) {
+        ResolutionResult::Resolved(node) => Ok(vec![node; slots]),
+        failure => Err(failure),
+    }
 }
 
 /// 077 S3b step 6b — `TypeValue` at an effect row: a closed row names one type, and its instance
@@ -1627,15 +1691,14 @@ fn row_type_value_instance(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     rung: DefaultRung,
 ) -> Option<ResolutionResult> {
     // 077 S3b.6b++ — and `SortDomain`, a closed row's provider holding one provider per label
     // (`relation::sort_domain_route`), which `Function`'s holds at its `E`.
     let type_value = kb.try_resolve_symbol("anthill.reflect.TypeValue")?;
-    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC);
     let spec = kb.canonical_sort_sym(goal.spec_sort);
-    if spec != kb.canonical_sort_sym(type_value) && sort_domain.is_none_or(|sd| spec != kb.canonical_sort_sym(sd)) {
+    if spec != kb.canonical_sort_sym(type_value) && !is_domain_spec(kb, spec) {
         return None;
     }
     let [(_, ty)] = goal.bindings.as_slice() else {
@@ -1662,7 +1725,10 @@ fn row_type_value_instance(
         );
         return Some(refused(kb, &why));
     }
-    let mut sub_resolutions = Vec::with_capacity(present.len());
+    let mut sub_resolutions = match domain_chain_nodes(kb, goal, scope, stack, rung) {
+        Ok(subs) => subs,
+        Err(failure) => return Some(failure),
+    };
     for label in &present {
         let Some(sub) = spec_goal_at(kb, goal.spec_sort, label) else {
             return Some(component_goal_unbuilt(kb, goal, goal.spec_sort, label));
@@ -1676,7 +1742,7 @@ fn row_type_value_instance(
         impl_sort: rows,
         spec_sort: goal.spec_sort,
         bindings: goal.bindings.clone(),
-        sub_resolutions,
+        sub_resolutions: sub_resolutions.into(),
         labels: None,
     }))
 }
@@ -1702,13 +1768,13 @@ fn sort_type_value_instance(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     rung: DefaultRung,
     report: &mut Option<TopFailure>,
 ) -> Option<ResolutionResult> {
     let (sort, ty) = type_value_sort_of(kb, goal)?;
     let at_call_goal = stack.is_empty();
-    if stack.iter().any(|g| goals_equal(kb, g, goal)) {
+    if stack.meets(kb, goal) {
         let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
         path.push(format_goal(kb, goal));
         return Some(ResolutionResult::Cyclic {
@@ -1773,7 +1839,7 @@ fn sort_type_value_instance(
         impl_sort: sort,
         spec_sort: goal.spec_sort,
         bindings: goal.bindings.clone(),
-        sub_resolutions,
+        sub_resolutions: sub_resolutions.into(),
         labels: None,
     }))
 }
@@ -1782,7 +1848,7 @@ fn sort_type_value_instance(
 /// domain ([`KnowledgeBase::sort_domain_decline_reason`]); `None` for another spec, a binding
 /// that names no sort, or a sort that was not declined.
 fn declined_domain_of<'k>(kb: &'k KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, &'k str)> {
-    if !is_sort_domain_spec(kb, goal.spec_sort) {
+    if !is_domain_spec(kb, goal.spec_sort) {
         return None;
     }
     let [(_, written)] = goal.bindings.as_slice() else {
@@ -1801,7 +1867,7 @@ fn declined_domain_of<'k>(kb: &'k KnowledgeBase, goal: &SortGoal) -> Option<(Sym
 /// for any other goal — a type parameter's, which has no domain of its own, and a sort's that
 /// writes its domain, which a provision answers.
 fn domain_sort_of(kb: &KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, Value)> {
-    if !is_sort_domain_spec(kb, goal.spec_sort) {
+    if !is_domain_spec(kb, goal.spec_sort) {
         return None;
     }
     let [(_, written)] = goal.bindings.as_slice() else {
@@ -1835,13 +1901,13 @@ fn sort_domain_instance(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     rung: DefaultRung,
     report: &mut Option<TopFailure>,
 ) -> Option<ResolutionResult> {
     let (sort, ty) = domain_sort_of(kb, goal)?;
     let at_call_goal = stack.is_empty();
-    if stack.iter().any(|g| goals_equal(kb, g, goal)) {
+    if stack.meets(kb, goal) {
         let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
         path.push(format_goal(kb, goal));
         return Some(ResolutionResult::Cyclic {
@@ -1878,10 +1944,17 @@ fn sort_domain_instance(
         written_slots: &[],
         written_source: SlotPinSource::Bracket,
     };
-    let mut sub_resolutions: Vec<ResolvedRequiresNode> = Vec::with_capacity(sub_goals.goals.len());
-    for i in 0..sub_goals.goals.len() {
+    // Proposal 077.1 — THE SLOTS IN THE LAYOUT'S ORDER, THE FIRST ONE ASKED LAST. A `SortDomain`
+    // dictionary holds its `SortDomainFill` dictionary first (`fill_derive::DomainLayout`), and
+    // where a type inside has neither, both are missing: the refusal then names the `SortDomain`
+    // that the program asked for, not the `SortDomainFill` beneath it.
+    let count = sub_goals.goals.len();
+    let first_last = is_sort_domain_spec(kb, goal.spec_sort) && count > 1;
+    let mut slots: Vec<Option<ResolvedRequiresNode>> = vec![None; count];
+    for turn in 0..count {
+        let i = if first_last { (turn + 1) % count } else { turn };
         match resolve_dictionary_slot(kb, scope, stack, &at, i, rung) {
-            Ok(node) => sub_resolutions.push(node),
+            Ok(node) => slots[i] = Some(node),
             Err(failure) => {
                 stack.pop();
                 let (result, failed_at) = failure.refusal(kb, goal, &sub_goals, i);
@@ -1895,6 +1968,8 @@ fn sort_domain_instance(
             }
         }
     }
+    let sub_resolutions: Vec<ResolvedRequiresNode> =
+        slots.into_iter().map(|slot| slot.expect("each slot was asked, and one that failed returned")).collect();
     stack.pop();
     Some(ResolutionResult::Resolved(if sub_resolutions.is_empty() {
         ResolvedRequiresNode::Leaf {
@@ -1907,7 +1982,7 @@ fn sort_domain_instance(
             impl_sort: sort,
             spec_sort: goal.spec_sort,
             bindings,
-            sub_resolutions,
+            sub_resolutions: sub_resolutions.into(),
             labels: None,
         }
     }))
@@ -2008,7 +2083,7 @@ fn unmet_requirement_of_a_named_type(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
 ) -> Option<(ResolutionResult, TopFailure)> {
     if super::dict::library_instances(kb, goal.spec_sort).is_some() {
         return None;
@@ -2046,6 +2121,7 @@ fn unmet_requirement_of_a_named_type(
             (in_progress, grown_from)
         });
         if in_progress {
+            stack.read_path();
             continue;
         }
         if let Some(earlier) = grown_from {
@@ -2075,7 +2151,7 @@ fn unmet_requirement_of_a_named_type(
             .filter_map(|p| ty.named_field(kb, kb.local_name_of(p)).map(|a| (p, a.to_value())))
             .collect();
         for required in super::candidates::instantiate_provider_entries(kb, &chain, &at) {
-            if stack.iter().any(|g| goals_equal(kb, g, &required))
+            if stack.meets(kb, &required)
                 || goal_holds_open_part(kb, &required)
             {
                 continue;
@@ -2232,7 +2308,11 @@ pub(crate) fn written_tuple_provisions(kb: &KnowledgeBase) -> Vec<LoadError> {
         .into_iter()
         .map(|provider| LoadError::ProvidesNamedTuple { provider })
         .collect();
-    if let Some(sort_domain) = kb.try_resolve_symbol(SORT_DOMAIN_SPEC) {
+    // Of either spec of a domain (proposal 077.1).
+    for member in crate::kb::fill_derive::DomainMember::BOTH {
+        let Some(sort_domain) = member.spec(kb) else {
+            continue;
+        };
         let mut at_tuples: Vec<(String, String)> = provides_rows_of_spec(kb, sort_domain)
             .filter_map(|row| {
                 let tuple = row
@@ -2251,7 +2331,11 @@ pub(crate) fn written_tuple_provisions(kb: &KnowledgeBase) -> Vec<LoadError> {
         errors.extend(
             at_tuples
                 .into_iter()
-                .map(|(provider, tuple)| LoadError::SortDomainWrittenAtTuple { provider, tuple }),
+                .map(|(provider, tuple)| LoadError::SortDomainWrittenAtTuple {
+                    provider,
+                    spec: member.spec_name(),
+                    tuple,
+                }),
         );
     }
     errors
@@ -2302,11 +2386,127 @@ fn component_goal_unbuilt(
     )
 }
 
+/// The goals being resolved, the call's own first, and what one call's resolution has already
+/// answered beneath it.
+///
+/// ONE GOAL IS RESOLVED ONCE. Where a spec requires another and one sort provides both on one
+/// condition (`sort High requires Low`; `Box` provides `High[Box[E]] :- High[E]` and
+/// `Low[Box[E]] :- High[E]`), `High` at a box asks `High` of what is in it twice: for itself
+/// and for its `Low`. Asked anew each time, a type nested n deep was 2ⁿ goals, and the same in
+/// every walk over the tree (MEASURED 2026-12-28, any two such specs, an optimized build: a load
+/// and a query took twice as long for each level from 14 on, and take 0.7 s at 17 and at 40).
+///
+/// WHAT IS KEPT is a sub-goal's instance ([`resolve_inner`]), where nothing but the goal, its
+/// provider's locality and the rung decided it: no selection written for its slot, and no goal
+/// above it met on the way ([`Self::meets`]) — such an answer holds beneath that goal only. A
+/// refusal is not kept: it ends the resolution or a candidate's admission.
+#[derive(Default)]
+pub(super) struct GoalStack {
+    goals: Vec<SortGoal>,
+    answered: Vec<AnsweredGoal>,
+    /// The lowest goal of the stack that an answer in progress has read; `None` where it has
+    /// read none.
+    read_from: Option<usize>,
+}
+
+struct AnsweredGoal {
+    goal: SortGoal,
+    /// The provider whose dictionary the goal is part of ([`LocalProvider::sort`]).
+    within: Option<Symbol>,
+    rung: DefaultRung,
+    for_an_argument: bool,
+    node: ResolvedRequiresNode,
+}
+
+impl std::ops::Deref for GoalStack {
+    type Target = Vec<SortGoal>;
+    fn deref(&self) -> &Vec<SortGoal> {
+        &self.goals
+    }
+}
+
+impl std::ops::DerefMut for GoalStack {
+    fn deref_mut(&mut self) -> &mut Vec<SortGoal> {
+        &mut self.goals
+    }
+}
+
+impl GoalStack {
+    /// Is `goal` being resolved already? The answer in progress then depends on the stack
+    /// down to it.
+    fn meets(&mut self, kb: &KnowledgeBase, goal: &SortGoal) -> bool {
+        let at = self.goals.iter().position(|g| goals_equal(kb, g, goal));
+        if let Some(at) = at {
+            self.reads(at);
+        }
+        at.is_some()
+    }
+
+    /// The answer in progress depends on what is above it, whatever it is.
+    fn read_path(&mut self) {
+        self.reads(0);
+    }
+
+    fn reads(&mut self, at: usize) {
+        self.read_from = Some(self.read_from.map_or(at, |lowest| lowest.min(at)));
+    }
+}
+
+/// `goal` resolved in `scope`: [`resolve_goal_anew`], or the answer this call's resolution
+/// already has for it ([`GoalStack`]).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_inner<'a>(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'a>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
+    local_provider: Option<LocalProvider<'_>>,
+    slot_pin: Option<(&SlotSelection, SlotPinSource)>,
+    rung: DefaultRung,
+    report: &mut Option<TopFailure>,
+) -> ResolutionResult {
+    let shared = !stack.is_empty() && slot_pin.is_none() && local_provider.is_none_or(|p| p.slots.is_empty());
+    if !shared {
+        return resolve_goal_anew(kb, goal, scope, stack, local_provider, slot_pin, rung, report);
+    }
+    let within = local_provider.map(|p| kb.canonical_sort_sym(p.sort));
+    let for_an_argument = typing_a_call_for_an_argument();
+    let known = stack.answered.iter().find(|a| {
+        a.within == within
+            && a.rung == rung
+            && a.for_an_argument == for_an_argument
+            && goals_equal(kb, &a.goal, goal)
+    });
+    if let Some(known) = known {
+        return ResolutionResult::Resolved(known.node.clone());
+    }
+    let depth = stack.len();
+    let above = stack.read_from.take();
+    let result = resolve_goal_anew(kb, goal, scope, stack, local_provider, slot_pin, rung, report);
+    // A goal met at `depth` or deeper is this one or one beneath it.
+    let read = stack.read_from.filter(|&at| at < depth);
+    if let (ResolutionResult::Resolved(node @ ResolvedRequiresNode::Conditional { .. }), None) = (&result, read) {
+        stack.answered.push(AnsweredGoal {
+            goal: goal.clone(),
+            within,
+            rung,
+            for_an_argument,
+            node: node.clone(),
+        });
+    }
+    stack.read_from = above;
+    if let Some(at) = read {
+        stack.reads(at);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_goal_anew<'a>(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'a>,
+    stack: &mut GoalStack,
     // WI-857 — the provider whose dictionary this goal is a sub-requirement OF, when
     // it is one (`None` at the goal the call made). The LOCALITY rule: a sub-goal
     // that provider itself provides resolves to its OWN provision before any global
@@ -2391,6 +2591,8 @@ pub(super) fn resolve_inner<'a>(
         return open;
     }
     if let Some(unwritten) = unwritten_parameter_of_a_type(kb, goal, stack) {
+        // Read off the goal above it.
+        stack.read_path();
         return unwritten;
     }
     if let Some(one_value) = one_value_instance(kb, goal) {
@@ -2582,7 +2784,7 @@ pub(super) fn resolve_inner<'a>(
             ),
         );
     }
-    if stack.iter().any(|g| goals_equal(kb, g, goal)) {
+    if stack.meets(kb, goal) {
         let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
         path.push(format_goal(kb, goal));
         return ResolutionResult::Cyclic {
@@ -2632,7 +2834,7 @@ pub(super) fn resolve_inner<'a>(
                 // The goal it is read as stands on the stack in its place, held to the same
                 // cycle check against the goals beneath it.
                 stack.pop();
-                if stack.iter().any(|g| goals_equal(kb, g, &narrowed)) {
+                if stack.meets(kb, &narrowed) {
                     let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
                     path.push(format_goal(kb, &narrowed));
                     return ResolutionResult::Cyclic {
@@ -3176,7 +3378,7 @@ pub(super) fn resolve_inner<'a>(
             impl_sort: chosen_impl_sort,
             spec_sort: goal.spec_sort,
             bindings: chosen_bindings,
-            sub_resolutions,
+            sub_resolutions: sub_resolutions.into(),
             labels: None,
         }
     };
@@ -3339,7 +3541,7 @@ fn admit_candidates<'w>(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     asking: Asking<'w>,
     candidates: Vec<Candidate>,
 ) -> Result<(Vec<Candidate>, Vec<Admission<'w>>, Vec<Vec<bool>>), AdmissionRefusal> {
@@ -3471,7 +3673,7 @@ impl<'w> TierWalk<'_, 'w> {
         kb: &mut KnowledgeBase,
         goal: &SortGoal,
         scope: &ResolutionScope<'_>,
-        stack: &mut Vec<SortGoal>,
+        stack: &mut GoalStack,
         asking: Asking<'w>,
         within: &[bool],
     ) -> Result<(), AdmissionRefusal> {
@@ -3714,7 +3916,7 @@ fn admit_one<'w>(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     asking: Asking<'w>,
     c: &Candidate,
 ) -> Verdict<'w> {
@@ -4009,7 +4211,7 @@ fn fill_silent_slots(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     rung: DefaultRung,
     pin: Option<&InstanceSelection>,
     c: &Candidate,
@@ -4170,7 +4372,7 @@ fn provider_of_all(
     kb: &mut KnowledgeBase,
     bearing: &[SortGoal],
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     owner: Symbol,
     slot: crate::kb::NamedRequirementSlot,
 ) -> Result<Symbol, ResolutionResult> {
@@ -4320,7 +4522,7 @@ impl SlotFailure {
 fn resolve_dictionary_slot(
     kb: &mut KnowledgeBase,
     scope: &ResolutionScope<'_>,
-    stack: &mut Vec<SortGoal>,
+    stack: &mut GoalStack,
     at: &DictionaryAt<'_, '_>,
     i: usize,
     rung: DefaultRung,

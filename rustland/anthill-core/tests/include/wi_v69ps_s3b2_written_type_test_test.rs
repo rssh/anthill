@@ -102,7 +102,7 @@ fn the_kernels_type_test_written_in_a_clause_is_refused_naming_its_check() {
         "each refusal at its goal, naming its `check` or why there is none: {errors:#?}"
     );
     let checked = WRITTEN
-        .replace("import anthill.kernel.{domain, __domain_guard}", "import anthill.reflect.{SortDomain}")
+        .replace("import anthill.kernel.{domain, __domain_guard}", "import anthill.reflect.{SortDomain, SortDomainFill}")
         .replace("__domain_guard(?v, Int64)", "SortDomain[T = Int64].check(?v)")
         .replace("anthill.kernel.domain(?v, Int64)", "SortDomain[T = Int64].check(?v)")
         .replace("  rule atArrow(?f) :- domain(?f, (Int64) -> Int64)\n", "")
@@ -145,7 +145,7 @@ fn the_kernels_type_test_in_a_query_is_refused_naming_its_check() {
 const NARROW: &str = r#"
 namespace s3b2.n
   import anthill.prelude.{Int64, String}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   entity pt(x: Int64, y: Int64)
   sort U
     operation ilen(n: Int64) -> Int64 = n
@@ -190,7 +190,7 @@ fn check_narrows_as_domain_did() {
 const ROW2: &str = r#"
 namespace s3b2.r2
   import anthill.prelude.{Bool, Int64}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Wrap[T]
     entity wrap(v: T)
@@ -251,7 +251,7 @@ fn a_check_at_the_sorts_parameter_reads_the_citations_dictionary() {
 fn fill_at_the_sorts_parameter_names_the_typed_column() {
     let errors = load_errors_of(&ROW2.replace(
         "    rule isT(?x) :- SortDomain[T = T].check(?x)\n",
-        "    rule isT(?x) :- SortDomain[T = T].check(?x)\n    rule fl(?x) :- SortDomain[T = T].fill(?x)\n",
+        "    rule isT(?x) :- SortDomain[T = T].check(?x)\n    rule fl(?x) :- SortDomainFill[T = T].fill(?x)\n",
     ));
     assert_refused_naming(
         &errors,
@@ -267,10 +267,10 @@ fn fill_at_the_sorts_parameter_names_the_typed_column() {
 const BLOCK_AT_PARAMETER: &str = r#"
 namespace s3b2.bp
   import anthill.prelude.{Int64, Bool}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Box[T]
     entity box(v: T)
-    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where
+    provides SortDomainFill[T = Box[T = T]] :- SortDomain[T = T] where
       rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T = T].check(?v)
     end
   end
@@ -301,7 +301,7 @@ fn a_blocks_check_at_the_parameter_reads_the_provisions_condition() {
 const QUERIED: &str = r#"
 namespace s3b2.q
   import anthill.prelude.{Bool, Int64}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Wrap[T]
     entity wrap(v: T)

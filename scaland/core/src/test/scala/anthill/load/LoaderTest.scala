@@ -104,7 +104,7 @@ class LoaderTest extends munit.FunSuite:
   /** Proposal 077 (WI-20261127-V69PS), stage S4 — scaland READS PAST the rules of a provision's
     * `where` block: it stores no clause for one, and says nothing (decided with the user,
     * 2026-12-23). Rustland loads such a rule as a rule of the block's own sort, and a
-    * `SortDomain` block's `fill` is the carrier's domain. A domain acts through a typed column
+    * `SortDomainFill` block's `fill` is the carrier's domain. A domain acts through a typed column
     * and through a call by name, and scaland has neither: the last row shows the typed column,
     * whose type it reads past too. Until S4 scaland REFUSED the rule by name; since S4 the
     * standard library's `Bool` writes its domain in such a block, and the refusal refused the
@@ -117,12 +117,12 @@ class LoaderTest extends munit.FunSuite:
   test("proposal 077: scaland reads past the rules of a provision's `where` block") {
     val kb = anthill.codegen.scala.StdlibFixture.kbWith(anthill.kb.LoadFixture.parsed(
       """namespace v69ps
-        |  import anthill.reflect.{SortDomain}
+        |  import anthill.reflect.{SortDomainFill}
         |  sort Colour
         |    entity red
         |    entity green
         |    rule pick(red) :- true
-        |    provides SortDomain[T = Colour] where
+        |    provides SortDomainFill[T = Colour] where
         |      rule fill(red) :- true
         |    end
         |  end
@@ -144,7 +144,7 @@ class LoaderTest extends munit.FunSuite:
     assertEquals(valuesOf("v69ps.Colour.pick"), Seq(true))
     // The block's rule is no clause: no relation was made for it, under either name.
     assertEquals(kb.tryResolveSymbol("v69ps.Colour.fill"), None)
-    assertEquals(kb.tryResolveSymbol("v69ps.Colour.fill#SortDomain"), None)
+    assertEquals(kb.tryResolveSymbol("v69ps.Colour.fill#SortDomainFill"), None)
     // What that leaves a program with: the written domain does nothing here. A column typed at
     // the sort has one answer, and its variable has no value (rustland answers `red`).
     assertEquals(valuesOf("v69ps.anyColour"), Seq(false))

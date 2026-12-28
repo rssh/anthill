@@ -10,7 +10,7 @@
 //! SINCE 077 S3b.6b++ `Base` IS CHECKED ONLY AT LOAD (decided with the user 2026-12-14: "No, typer
 //! only", "WE HAVE NO DOMAIN, IT SHOULD BE ELIMINATED !!!"). Its `fill` and `check` hold of any
 //! value, bound or not, and a column at `Base` runs no test: the typer refuses at load a value
-//! whose sort does not require `Base` (`?x <=> 1` before `SortDomain[T = Base].fill(?x)`, "expected
+//! whose sort does not require `Base` (`?x <=> 1` before `SortDomainFill[T = Base].fill(?x)`, "expected
 //! Base, got Int64"). The rows below say where their assertions moved with it.
 //!
 //! Until then `Base` had none, and a citation at it was refused at load (S3.5d): `wi_atvc1`'s two
@@ -51,7 +51,7 @@ use anthill_core::kb::KnowledgeBase;
 const PROGRAM: &str = r#"
 namespace q9
   import anthill.prelude.{Int64, String, Error}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Base
   end
   -- A provider of `Base`: a `requires` searches for one (077 S3b.6b++, one search).
@@ -158,14 +158,14 @@ fn a_generic_operation_is_callable_at_a_sort_with_no_constructors() {
 #[test]
 fn its_fill_holds_of_a_value_the_typer_took() {
     let mut kb = crate::common::load_kb_with(&program(
-        "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomain[T = Base].fill(?x)\n  \
-         rule waits(?x) :- SortDomain[T = Base].fill(?x), ?x <=> other(1)\n",
+        "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomainFill[T = Base].fill(?x)\n  \
+         rule waits(?x) :- SortDomainFill[T = Base].fill(?x), ?x <=> other(1)\n",
         "",
     ));
     assert_eq!(answers(&mut kb, "q9.checked"), vec![("boom(why: \"b\")".to_string(), vec![])]);
     assert_eq!(answers(&mut kb, "q9.waits"), vec![("other(n: 1)".to_string(), vec![])]);
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&program("  rule lit(?x) :- ?x <=> 1, SortDomain[T = Base].fill(?x)\n", "")),
+        &crate::common::load_errors_of(&program("  rule lit(?x) :- ?x <=> 1, SortDomainFill[T = Base].fill(?x)\n", "")),
         &["expected Base, got Int64"],
         "an `Int64` at `Base`",
     );
@@ -190,8 +190,8 @@ fn its_fill_holds_of_a_value_the_typer_took() {
 #[test]
 fn its_fill_generates_nothing_and_tests_nothing() {
     let src = program(
-        "  rule generated(?x) :- SortDomain[T = Base].fill(?x)\n  \
-         rule generatedInt(?x) :- SortDomain[T = Int64].fill(?x)\n",
+        "  rule generated(?x) :- SortDomainFill[T = Base].fill(?x)\n  \
+         rule generatedInt(?x) :- SortDomainFill[T = Int64].fill(?x)\n",
         "    operation generatedAtBase() -> Int64 effects {Error} = countAt[X = Base]()\n    \
          operation generatedAtInt() -> Int64 effects {Error} = countAt[X = Int64]()\n",
     );
@@ -304,7 +304,7 @@ fn a_sort_that_provides_a_spec_at_itself_has_the_check_in_one_load() {
     );
     let src = program_of(
         &base,
-        "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomain[T = Base].fill(?x)\n",
+        "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomainFill[T = Base].fill(?x)\n",
         "    operation boomAtBase() -> Int64 effects {Error} = countIn[X = Base](boom(\"b\"))\n",
     );
     assert_eq!(crate::common::run_int64(&src, "q9.Driver.boomAtBase"), Ok(1));
@@ -322,7 +322,7 @@ fn a_sort_that_provides_a_spec_at_itself_has_the_check_in_one_load() {
 #[test]
 fn a_later_provision_at_the_sort_loads_and_its_fill_still_checks() {
     let mut kb = crate::common::load_kb_with(&program(
-        "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomain[T = Base].fill(?x)\n",
+        "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomainFill[T = Base].fill(?x)\n",
         "",
     ));
     let later = "namespace q9.Base\n  import anthill.prelude.{Eq, PartialEq}\n  provides PartialEq[T = Base]\n  \

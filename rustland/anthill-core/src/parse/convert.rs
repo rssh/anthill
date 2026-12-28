@@ -350,7 +350,7 @@ pub(super) struct Converter<'a> {
     quantifier_binders: HashMap<Symbol, BinderScope>,
     /// Proposal 077 §2 (WI-20261127-V69PS S2b) — while a provision's `where` block's rules are
     /// converted, each name a rule of the block has, with the name the block's rule takes
-    /// (`fill` → `fill#SortDomain`): an application of the name in those rules names the
+    /// (`fill` → `fill#SortDomainFill`): an application of the name in those rules names the
     /// block's own rule ([`Self::block_rule_name`]). Empty everywhere else.
     block_rule_names: Vec<(Symbol, Symbol)>,
     /// Each named variable of the item written outside every quantifier that binds it,
@@ -6426,7 +6426,7 @@ impl<'a> Converter<'a> {
     }
 
     /// Proposal 077 §2 — the names the rules of a provision's `where` block (`members`) have,
-    /// each with the name its rule takes there: `fill#SortDomain` for `fill` in a block of
+    /// each with the name its rule takes there: `fill#SortDomainFill` for `fill` in a block of
     /// `SortDomain`. Read off each rule's written heads, before any is converted, so a body can
     /// name a rule written after it. A dotted head names no rule of the block.
     fn block_rule_names_of(&mut self, members: Node, spec: &TypeExpr) -> Vec<(Symbol, Symbol)> {

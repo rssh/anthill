@@ -41,7 +41,7 @@ const BASE: &str = r#"
 namespace s3b6t
   import anthill.prelude.{Int64, String, Error, EmptyStream, List}
   import anthill.prelude.List.{cons, nil}
-  import anthill.reflect.{SortDomain, Term}
+  import anthill.reflect.{SortDomain, SortDomainFill, Term}
   sort Marker[T] end
   sort Other[T] end
   sort Base end
@@ -161,7 +161,7 @@ fn a_construction_of_another_sort_is_refused_where_it_meets_the_type() {
             &["box.v (entity-field): expected Marker[T = Int64], got STag"],
         ),
         ("  rule p() :- SortDomain[Marker[Int64]].check(stag(\"a\"))", &["check._1 (rule-column)", STAG[0]]),
-        ("  rule p() :- SortDomain[Marker[Int64]].fill(stag(\"a\"))", &["fill._1 (rule-column)", STAG[0]]),
+        ("  rule p() :- SortDomainFill[Marker[Int64]].fill(stag(\"a\"))", &["fill._1 (rule-column)", STAG[0]]),
         ("  rule p() :- Wrap[Marker[Int64]].el(stag(\"a\"))", &["el._1 (rule-column)", STAG[0]]),
         ("  rule r(?x) :- col(?x)\n  rule p() :- r(stag(\"a\"))", STAG),
         (
@@ -197,14 +197,14 @@ fn a_construction_of_a_sort_that_requires_the_type_holds() {
 }
 
 /// A COLUMN AT THE TYPE RUNS NO TEST: asked of an unbound value, `col`, `colB`, `el` at
-/// `Marker[Int64]` and `SortDomain[T = Marker[Int64]].fill` each answer once, the value unbound,
+/// `Marker[Int64]` and `SortDomainFill[T = Marker[Int64]].fill` each answer once, the value unbound,
 /// with no goal left. Until 6b++ the test waited on the unbound value: one answer, conditional.
 ///
 /// FAILS under [TO].
 #[test]
 fn a_column_at_the_type_runs_no_test() {
     let mut kb = load_kb_with(&program(
-        "  rule wl(?x) :- Wrap[Marker[Int64]].el(?x)\n  rule fl(?x) :- SortDomain[Marker[Int64]].fill(?x)",
+        "  rule wl(?x) :- Wrap[Marker[Int64]].el(?x)\n  rule fl(?x) :- SortDomainFill[Marker[Int64]].fill(?x)",
     ));
     for goal in ["col(?x)", "colB(?x)", "wl(?x)", "fl(?x)"] {
         assert_eq!(counts(&mut kb, goal), (1, 1), "{goal}");
@@ -229,7 +229,7 @@ fn a_value_of_some_type_is_refused_where_it_meets_the_type() {
         ("  rule q(?t) :- vals(?t, ?x), col(?x)", with("col._1 (rule-column)")),
         ("  rule q(?t, ?x: Marker[Int64]) :- vals(?t, ?x)", with("q.x (rule-bound)")),
         ("  rule q(?t) :- vals(?t, ?x), SortDomain[Marker[Int64]].check(?x)", with("check._1 (rule-column)")),
-        ("  rule q(?t) :- vals(?t, ?x), SortDomain[Marker[Int64]].fill(?x)", with("fill._1 (rule-column)")),
+        ("  rule q(?t) :- vals(?t, ?x), SortDomainFill[Marker[Int64]].fill(?x)", with("fill._1 (rule-column)")),
         ("  rule q(?t) :- vals(?t, ?x), Wrap[Marker[Int64]].el(?x)", with("el._1 (rule-column)")),
         ("  rule q(?t) :- vals(?t, ?x), colBox(box(v: ?x))", with("box.v (entity-field)")),
         (
@@ -281,7 +281,7 @@ fn a_misfit_in_a_scope_is_refused() {
         ("  rule p() :- col(stag(\"a\")) | true", STAG),
         ("  rule p() :- not(Wrap[Marker[Int64]].el(stag(\"a\")))", STAG),
         ("  rule p() :- not(SortDomain[Marker[Int64]].check(stag(\"a\")))", STAG),
-        ("  rule p() :- not(SortDomain[Marker[Int64]].fill(stag(\"a\")))", STAG),
+        ("  rule p() :- not(SortDomainFill[Marker[Int64]].fill(stag(\"a\")))", STAG),
         ("  rule q(?t) :- vals(?t, ?x), not(col(?x))", SOME_TYPE),
         ("  rule q(?t) :- vals(?t, ?x), (col(?x) | true)", SOME_TYPE),
         ("  rule q(?t) :- not(vals(?t, ?x), col(?x))", SOME_TYPE),
@@ -529,7 +529,7 @@ fn a_membership_test_is_answered_at_the_types_own_sort() {
     each_refused(&[
         ("  rule p() :- SortDomain[Tag].check(1)", &unmet),
         ("  rule p() :- SortDomain[Tag].check(tag(1))", &unmet),
-        ("  rule p(?x) :- SortDomain[Tag].fill(?x)", &unmet),
+        ("  rule p(?x) :- SortDomainFill[Tag].fill(?x)", &unmet),
     ]);
     assert_refused_naming(
         &load_errors_of(&program(&format!(

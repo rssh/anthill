@@ -48,7 +48,7 @@ const BASE: &str = r#"
 namespace s3b6c
   import anthill.prelude.{Int64, String, List, Error, EmptyStream}
   import anthill.prelude.List.{cons, nil}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Marker[T] end
   sort Base end
   sort Wrap[T]
@@ -187,7 +187,7 @@ fn a_reference_of_another_function_type_is_refused_where_it_meets_its_position()
         refused("  rule p() :- ?l <=> [fs], colL(?l)", &["p.body (rule)", FS]),
         refused("  rule p() :- ?g <=> fs, col2(?g)", &["p.body (rule)", "expected String -> Int64, got Int64 -> Int64"]),
         refused("  rule p() :- SortDomain[(Int64) -> Int64].check(fs)", &["check._1 (rule-column)", FS]),
-        refused("  rule p() :- SortDomain[(Int64) -> Int64].fill(fs)", &["fill._1 (rule-column)", FS]),
+        refused("  rule p() :- SortDomainFill[(Int64) -> Int64].fill(fs)", &["fill._1 (rule-column)", FS]),
         refused("  rule p() :- Wrap[(Int64) -> Int64].el(fs)", &["el._1 (rule-column)", FS]),
         refused(
             "  rule p() :- colM(ms)",

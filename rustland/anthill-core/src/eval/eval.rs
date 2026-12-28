@@ -425,8 +425,7 @@ impl Interpreter {
                 index + 1
             ))
         })?;
-        let occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, dict_term);
-        let dict = self.eval_requirement_chain_node(&occ)?;
+        let dict = self.eval_stored_requirement(dict_term)?;
         self.make_instance(dict, v)
     }
 
@@ -798,10 +797,7 @@ impl Interpreter {
                             let mut handed: SmallVec<[(Symbol, super::value::Dictionary); 2]> =
                                 SmallVec::new();
                             for (slot, tid) in &closure_dicts {
-                                let dict_occ = crate::kb::node_occurrence::materialize_from_handle(
-                                    &self.kb, *tid,
-                                );
-                                handed.push((*slot, self.eval_requirement_chain_node(&dict_occ)?));
+                                handed.push((*slot, self.eval_stored_requirement(*tid)?));
                             }
                             return self.dispatch_apply_with_requirements(
                                 target, handed, pos_args, named_args,
@@ -836,7 +832,16 @@ impl Interpreter {
                 }
                 // WI-822 LEG 1: no op-scoped slots — the IR `apply_within` form carries
                 // only the instance channel, and this arm is rebuild-only (see above).
-                self.start_apply_within(*functor, *functor, args, named_args, requirements, &[], false)
+                // The dispatching dictionary, and after it — a rule body's call under a form
+                // whose own `requires` its clause meets — the conditions for the operation's own
+                // (WI-20261216-P0R3N).
+                let mut handed = Vec::with_capacity(requirements.len());
+                for requirement in requirements.iter() {
+                    handed.push(self.eval_requirement_chain_node(requirement)?);
+                }
+                let mut handed = handed.into_iter();
+                let dict = handed.next();
+                self.start_apply_within(*functor, *functor, args, named_args, dict, handed.as_slice(), &[], false)
             }
             Expr::Constructor {
                 name,
@@ -1368,17 +1373,16 @@ impl Interpreter {
                 // the read derives its own and the column is checked.
                 Some(tid) => match crate::kb::typing::trusted_route_inner(&self.kb, *tid) {
                     Some(inner) => {
-                        let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, inner);
-                        self.try_eval_requirement_chain_node(&node)?
-                            .map(|d| crate::kb::resolve::trusted_slot_value(&mut self.kb, d.into_value()))
+                        self.try_eval_stored_requirement(inner)?
+                            .map(|d| {
+                                let d = d.into_stored(&mut self.kb);
+                                crate::kb::resolve::trusted_slot_value(&mut self.kb, d)
+                            })
                     }
                     // 077 S3.5b — a type with no domain, passed as it is.
                     None => match crate::kb::typing::passed_type_of_route(&self.kb, *tid) {
                         Some(ty) => Some(Value::term(ty)),
-                        None => {
-                            let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
-                            self.try_eval_requirement_chain_node(&node)?.map(|d| d.into_value())
-                        }
+                        None => self.try_eval_stored_requirement(*tid)?.map(|d| d.into_stored(&mut self.kb)),
                     },
                 },
                 None => None,
@@ -1693,8 +1697,7 @@ impl Interpreter {
                 out.push(None);
                 continue;
             };
-            let slot_occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
-            out.push(self.try_eval_requirement_chain_node(&slot_occ)?);
+            out.push(self.try_eval_stored_requirement(*tid)?);
         }
         Ok(Some(out.into()))
     }
@@ -1720,10 +1723,7 @@ impl Interpreter {
         // "no dispatch dict, forward the caller's reqs".
         let dict_tid = Self::eta_marker(occ).flatten();
         match dict_tid {
-            Some(tid) => {
-                let dict_occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, tid);
-                Ok(Some(self.eval_requirement_chain_node(&dict_occ)?))
-            }
+            Some(tid) => self.eval_stored_requirement(tid).map(Some),
             None => Ok(None),
         }
     }
@@ -1802,6 +1802,29 @@ impl Interpreter {
              (it bundles {} sub-requirement(s))",
                 parent.arity()
             ))
+        })
+    }
+
+    /// The dictionary the stored requirement `t` — a stamp the typer put on a call — evaluates to
+    /// in the frame on top of the stack ([`super::value::Dictionary::of_stored`], with
+    /// [`Self::eval_requirement_chain_node`] for what in it is no construction).
+    pub(super) fn eval_stored_requirement(&self, t: TermId) -> Result<super::value::Dictionary, EvalError> {
+        super::value::Dictionary::of_stored(&self.kb, t, &mut |leaf| {
+            let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, leaf);
+            self.eval_requirement_chain_node(&node).map(Some)
+        })?
+        .ok_or_else(|| EvalError::Internal("a stored requirement is not a complete dictionary".into()))
+    }
+
+    /// [`Self::eval_stored_requirement`], `None` where it reads a slot this frame does not bind
+    /// ([`Self::try_eval_requirement_chain_node`]).
+    pub(super) fn try_eval_stored_requirement(
+        &self,
+        t: TermId,
+    ) -> Result<Option<super::value::Dictionary>, EvalError> {
+        super::value::Dictionary::of_stored(&self.kb, t, &mut |leaf| {
+            let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, leaf);
+            self.try_eval_requirement_chain_node(&node)
         })
     }
 
@@ -2314,7 +2337,9 @@ impl Interpreter {
         spec_op: Symbol,
         args: &[Rc<NodeOccurrence>],
         named_args: &[(Symbol, Rc<NodeOccurrence>)],
-        requirements_occ: &[Rc<NodeOccurrence>],
+        dispatching_dict: Option<super::value::Dictionary>,
+        // The conditions for `spec_op`'s own `requires`, in its order.
+        own: &[super::value::Dictionary],
         // WI-822 LEG 1: the callee's OP-SCOPED slot expressions, appended to the frame
         // after the dictionary's half. Empty for every operation that writes no
         // `requires` of its own, and for the rebuild-only `Expr::ApplyWithin` arm,
@@ -2323,19 +2348,6 @@ impl Interpreter {
         // An equality call whose class says the law answers identical operands.
         law: bool,
     ) -> Result<StepOutcome, EvalError> {
-        // The dispatching dictionary, and after it — a rule body's call under a form whose own
-        // `requires` its clause meets — the conditions for `spec_op`'s own (WI-20261216-P0R3N).
-        let dispatching_dict: Option<super::value::Dictionary> =
-            if let Some(first) = requirements_occ.first() {
-                Some(self.eval_requirement_chain_node(first)?)
-            } else {
-                None
-            };
-        let mut own: Vec<super::value::Dictionary> = Vec::with_capacity(requirements_occ.len().saturating_sub(1));
-        for condition in requirements_occ.iter().skip(1) {
-            own.push(self.eval_requirement_chain_node(condition)?);
-        }
-
         // Proposal 073 §1 — where the typer stamped a member other than the operation the call
         // names (`Leaf2.conv` for `Conv.conv` through `W3`'s provision), that member is what
         // the call runs, decided at load; the dictionary lays out its frame. Re-dispatched
@@ -2366,7 +2378,7 @@ impl Interpreter {
             .and_then(|dict| dict.implementation_of(spec_op))
             .filter(|entry| functor == spec_op || *entry == functor)
             .unwrap_or(functor);
-        for (name, met) in self.own_conditions_through(spec_op, entry, target, &own)? {
+        for (name, met) in self.own_conditions_through(spec_op, entry, target, own)? {
             requirements.retain(|(n, _)| *n != name);
             requirements.push((name, met));
         }
@@ -2445,8 +2457,7 @@ impl Interpreter {
                 let Some((ours, _)) = to.iter().find(|(_, theirs)| *theirs == name).copied() else {
                     continue;
                 };
-                let occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
-                if let Some(dict) = self.try_eval_requirement_chain_node(&occ)? {
+                if let Some(dict) = self.try_eval_stored_requirement(*tid)? {
                     out.push((ours, dict));
                 }
             }
@@ -2467,8 +2478,7 @@ impl Interpreter {
         }
         for (name, supplied) in op_names.iter().copied().zip(op_dicts.iter()) {
             let Some(tid) = supplied else { continue };
-            let occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
-            match self.try_eval_requirement_chain_node(&occ)? {
+            match self.try_eval_stored_requirement(*tid)? {
                 Some(dict) => out.push((name, dict)),
                 None => {
                     if self.trace_requirements {
@@ -2641,14 +2651,14 @@ impl Interpreter {
             // compile-stage-built dispatching dict through the existing
             // apply_within machinery.
             CalleeFrame::Dict(dict_tid) => {
-                let dict_occ =
-                    crate::kb::node_occurrence::materialize_from_handle(&self.kb, dict_tid);
+                let dict = self.eval_stored_requirement(dict_tid)?;
                 self.start_apply_within(
                     target,
                     spec_op,
                     pos_args,
                     named_args,
-                    std::slice::from_ref(&dict_occ),
+                    Some(dict),
+                    &[],
                     op_dicts,
                     law,
                 )
@@ -2994,8 +3004,7 @@ impl Interpreter {
         pos_args: &[Rc<NodeOccurrence>],
         named_args: &[(Symbol, Rc<NodeOccurrence>)],
     ) -> Result<StepOutcome, EvalError> {
-        let dict_occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, dict);
-        let dispatching_dict = self.eval_requirement_chain_node(&dict_occ)?;
+        let dispatching_dict = self.eval_stored_requirement(dict)?;
         self.apply_through_dictionary(
             spec_op_sym,
             dispatching_dict,

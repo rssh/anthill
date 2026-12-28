@@ -147,12 +147,12 @@ fn a_later_load_that_changes_a_layout_finds_none_kept() {
     let mut kb = load_kb_with(A_PAIR_AND_A_FUNCTION_OVER_IT);
     // The search reads `Pair`'s layout, so it is kept when the later load starts.
     assert_eq!(all(&mut kb, "lc2.checkP(?t)"), ["1"]);
-    assert_eq!(layout(&mut kb, "lc2.Pair"), (0, vec!["lc2.Pair.A".to_string()]));
+    assert_eq!(layout(&mut kb, "lc2.Pair"), (1, vec!["lc2.Pair.A".to_string()]));
 
     later(&mut kb, THE_PAIR_AGAIN_WITH_A_PARAMETER_OF_ITS_OWN);
     assert_eq!(
         layout(&mut kb, "lc2.Pair"),
-        (0, vec!["lc2.Pair.A".to_string(), "lc2.Pair.B".to_string()]),
+        (1, vec!["lc2.Pair.A".to_string(), "lc2.Pair.B".to_string()]),
         "the layout read after the later load is the one kept before it",
     );
     // What the goal answers once `Pair[Colour]` leaves a parameter unwritten is not this row's
@@ -206,16 +206,16 @@ end
 ///
 /// Fails under [F]: the kept layout is used after the later load, and its comparison with the
 /// computation stops the test; under [F+C], where nothing compares, the conditions still start
-/// at 0. Passes under [S] alone, by design: no count of the name table moves here, so the counts
+/// at 1. Passes under [S] alone, by design: no count of the name table moves here, so the counts
 /// are not what forgets this layout. Passes under [K].
 #[test]
 fn a_later_load_that_adds_a_requirement_finds_no_layout_kept() {
     let mut kb = load_kb_with(A_MARK_AND_A_FUNCTION_OVER_IT);
     assert_eq!(all(&mut kb, "lc3.checkM(?t)"), ["1"]);
-    assert_eq!(layout(&mut kb, "lc3.Mark"), (0, vec![]));
+    assert_eq!(layout(&mut kb, "lc3.Mark"), (1, vec![]));
 
     later(&mut kb, THE_MARK_AGAIN_WITH_A_REQUIREMENT);
-    assert_eq!(layout(&mut kb, "lc3.Mark"), (1, vec![]));
+    assert_eq!(layout(&mut kb, "lc3.Mark"), (2, vec![]));
 }
 
 /// A COPY OF THE KB STARTS WITH NO LAYOUT KEPT (`KnowledgeBase::deep_clone`). The requirement
@@ -229,7 +229,7 @@ fn a_later_load_that_adds_a_requirement_finds_no_layout_kept() {
 fn a_copy_of_the_kb_starts_with_no_layout_kept() {
     let computed = KnowledgeBase::domain_layouts_computed_by_this_thread;
     let mut kb = load_kb_with(A_PAIR_AND_A_FUNCTION_OVER_IT);
-    let expected = (0, vec!["lc2.Pair.A".to_string()]);
+    let expected = (1, vec!["lc2.Pair.A".to_string()]);
     assert_eq!(layout(&mut kb, "lc2.Pair"), expected);
 
     let mut copy = kb.deep_clone().expect("a KB that a load has left can be copied");

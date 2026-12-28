@@ -3,9 +3,9 @@
 - id: WI-20261225-C0GK0-077-the-rest-of-sortdomain-the
 - created: 2026-12-25T11:54:37Z
 
-- status: Open
+- status: Claimed
 - status_agent: claude
-- status_at: 2026-12-25T11:54:37Z
+- status_at: 2026-12-28T14:04:15Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -47,4 +47,8 @@ FOR THE PROPOSAL THAT THIS TICKET STARTS WITH (from WI-20261127-V69PS, stage S5,
 ### 2026-12-28T00:29:38Z — feedback — claude
 
 NOTE (2026-12-28, with the user). THE PROPOSAL THAT THIS TICKET STARTS WITH IS WRITTEN: docs/proposals/077.1-fill-for-every-type-check-where-a-value-can-be-tested.md. The user approved each of its sections on 2026-12-27. The design behind it, with the programs, the alternatives not taken and what today's build answers, is docs/design/077.1-rest-of-sortdomain.md. STILL NOT APPROVED TO BUILD. WHAT IT DECIDES: `fill` moves to a sort of its own, `SortDomainFill`, which every type that a typed variable may have provides; `SortDomain` declares `check` and requires `SortDomainFill`, and a type provides it only if a value can be tested at it; a test at a type that provides none is refused at load. So "every type has a `SortDomain` provision" (proposal 077, open question 9), on which the description rests, is replaced. THE FOUR PARTS OF THE DESCRIPTION. (1) No deep `check` of an interface type is built: `Set`, `Map` and `Stream` provide `SortDomainFill`, whose `fill` gives no value, and no `SortDomain` (§1); a rule that gives an untyped value to a variable of such a type is refused at load (§2). (2) An opaque sort gets the same (§1). The proposal has no sentence on a constructor written as a type or on a projection: ask the user before either is built. (3) `entity bag(l: List)`: a type argument that is not written is a type parameter of the declaration that writes the type, so `sort Bag` with that field means `sort Bag[T]` with `entity bag(l: List[T])` (§5). (4) Stands: every type that a typed variable may have provides `SortDomainFill`, so nothing asks, while the program runs, whether a type has a domain, and no call passes the type itself. NEW FOR THE BUILD: for each type parameter `E` of a rule the compiler adds the requirement `SortDomainFill[E]`, and a rule that tests a value at `E` writes `SortDomain[E]` (§4); a requirement written on a sort is a condition of its two blocks, and a rule with a typed variable at a type where it is not provided is refused at load (§6); for a sort that writes its `fill` rules by hand the compiler adds the `check` from them, and the load checks each constructor call of such a sort against them (§7). THE NOTES OF 2026-12-25 ON THIS TICKET: no `SortDomain` that holds of every value is added (point 1; §9), and §5 settles `l: List` with no hidden field; a library sort `SortDomainCarrier` (point 2) and a `SortDomainFill` block that an interface sort writes itself (point 3) are library work, named in §10; which sorts provide `SortDomain` is §1. THE TEXTS: proposals 060 and 077 and docs/terms.md are corrected with the proposal. docs/kernel-language.md says what is built, and is corrected with the build: §8 of the proposal lists the rules that go, and section 6 of the design file the sentences. FOR THE BUILD, NOT DECIDED (the design file, section 5): what is deleted from the build; the order of the build against WI-20261221-KRBX3, where `narrow` is built; a rule that a later load adds to a relation of a sealed load, with a requirement that the relation's rules do not write.
+
+### 2026-12-28T14:04:19Z — feedback — claude
+
+2026-12-28. The plan of the build is docs/design/077.1-build-plan.md. Decided: its five stages are built first, and the rewrite of proposal 060 (WI-20261221-KRBX3) after them. Stage 1, the two sorts, is approved to build.
 

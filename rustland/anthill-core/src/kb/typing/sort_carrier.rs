@@ -648,8 +648,9 @@ pub(crate) fn sort_domain_off_its_carrier(
     spec_view: &Value,
 ) -> Option<(String, crate::kb::load::DomainOffItsCarrier)> {
     use crate::kb::load::DomainOffItsCarrier;
-    let sort_domain = kb.canonical_sort_sym(kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?);
-    if spec_base_functor(kb, spec_view).map(|s| kb.canonical_sort_sym(s)) != Some(sort_domain) {
+    // Of either spec of a domain (proposal 077.1).
+    let sort_domain = kb.canonical_sort_sym(spec_base_functor(kb, spec_view)?);
+    if !is_domain_spec(kb, sort_domain) {
         return None;
     }
     let &tv = sort_carrier(kb, sort_domain).type_vars.first()?;
@@ -677,20 +678,95 @@ pub(crate) fn sort_domain_off_its_carrier(
 /// ([`KnowledgeBase::type_param_of_canonical_var`]); a variable that stands for no parameter is a
 /// slot left open, as [`super::synth`]'s unwritten-parameter reader tells them apart.
 fn binds_its_own_parameters(kb: &KnowledgeBase, sort: Symbol, binding: &Value) -> bool {
-    kb.type_param_syms_of(sort).iter().all(|&p| {
-        let Some(arg) = binding.named_field(kb, kb.local_name_of(p)).map(|a| a.to_value()) else {
-            return true;
-        };
-        let is_p = |q: Symbol| kb.canonical_sym(q) == kb.canonical_sym(p);
-        match extract_type(kb, &arg) {
-            TypeExtractor::SortRef(q) => is_p(q),
-            TypeExtractor::FlexVar { .. } => match kb.value_global_var(&arg) {
-                Some(vid) => kb.type_param_of_canonical_var(vid).is_none_or(is_p),
-                None => true,
-            },
-            _ => false,
-        }
-    })
+    kb.type_param_syms_of(sort)
+        .iter()
+        .all(|&p| argument_at(kb, p, binding) != ArgumentAt::Another)
+}
+
+/// What the type `binding`, headed by a sort, writes at that sort's parameter `p`.
+#[derive(PartialEq, Eq)]
+enum ArgumentAt {
+    /// `p` itself.
+    Itself,
+    /// Nothing: left out, or a variable that stands for no parameter.
+    Open,
+    /// Another type.
+    Another,
+}
+
+fn argument_at(kb: &KnowledgeBase, p: Symbol, binding: &Value) -> ArgumentAt {
+    let Some(arg) = binding.named_field(kb, kb.local_name_of(p)).map(|a| a.to_value()) else {
+        return ArgumentAt::Open;
+    };
+    let is_p = |q: Symbol| match kb.canonical_sym(q) == kb.canonical_sym(p) {
+        true => ArgumentAt::Itself,
+        false => ArgumentAt::Another,
+    };
+    match extract_type(kb, &arg) {
+        TypeExtractor::SortRef(q) => is_p(q),
+        TypeExtractor::FlexVar { .. } => kb
+            .value_global_var(&arg)
+            .and_then(|vid| kb.type_param_of_canonical_var(vid))
+            .map_or(ArgumentAt::Open, is_p),
+        _ => ArgumentAt::Another,
+    }
+}
+
+/// Is `provider`'s provision of `spec_view` a domain written at a type that leaves a parameter
+/// of the sort out, under a condition that reads that parameter (`sort Inside[T] … provides
+/// SortDomainFill[Inside] :- SortDomainFill[T]`)? The type, displayed, and the miss, where it is.
+///
+/// A parameter left out is a variable, and another one than the parameter (kernel-language §5.3,
+/// "A sort has one domain"): the condition is about a type that the domain does not name.
+/// MEASURED before (2026-12-28): the clause loaded, a typed variable at `Inside[Bool]` was given
+/// its values, and a call that requires `SortDomain[Inside[Bool]]` was refused at the call.
+pub(crate) fn sort_domain_condition_off_its_type(
+    kb: &KnowledgeBase,
+    provider: Symbol,
+    spec_view: &Value,
+    conditions: &[crate::kb::ProvisionCondition],
+) -> Option<(String, crate::kb::load::DomainOffItsCarrier)> {
+    let sort_domain = kb.canonical_sort_sym(spec_base_functor(kb, spec_view)?);
+    if !is_domain_spec(kb, sort_domain) {
+        return None;
+    }
+    let &tv = sort_carrier(kb, sort_domain).type_vars.first()?;
+    let binding = carrier_binding(kb, tv, spec_view)?;
+    // A type that is not the sort's own has a refusal of its own ([`sort_domain_off_its_carrier`],
+    // [`written_tuple_provisions`]).
+    if carrier_view_bucket(kb, &binding) != Some(CarrierBucket::Sort(kb.canonical_sort_sym(provider))) {
+        return None;
+    }
+    let read = kb.type_param_syms_of(provider).iter().copied().find(|&p| {
+        argument_at(kb, p, &binding) == ArgumentAt::Open
+            && conditions.iter().any(|c| match c {
+                crate::kb::ProvisionCondition::Spec(spec) => mentions_parameter(kb, spec, p),
+                crate::kb::ProvisionCondition::AtSlot { slot, spec } => {
+                    kb.canonical_sym(*slot) == kb.canonical_sym(p) || mentions_parameter(kb, spec, p)
+                }
+            })
+    })?;
+    let how = crate::kb::load::DomainOffItsCarrier::ConditionReads {
+        parameter: short_name_of(kb.local_name_of(read)).to_string(),
+        own: own_type_display(kb, provider),
+    };
+    Some((type_display_name_value(kb, &binding), how))
+}
+
+/// Does `view` hold the sort parameter `p` at any depth, as its symbol or as the variable that
+/// stands for it?
+fn mentions_parameter<V: TermView>(kb: &KnowledgeBase, view: &V, p: Symbol) -> bool {
+    let is_p = |q: Symbol| kb.canonical_sym(q) == kb.canonical_sym(p);
+    let here = match view.head(kb) {
+        ViewHead::Var(Var::Global(v)) => kb.type_param_of_canonical_var(v).is_some_and(is_p),
+        ViewHead::Ident(q) => is_p(q),
+        ViewHead::Functor { functor, .. } => is_p(functor),
+        _ => false,
+    };
+    here || kb
+        .structural_child_views(view)
+        .iter()
+        .any(|child| mentions_parameter(kb, child, p))
 }
 
 /// `sort`'s own type, displayed for a refusal: `Inside[T = T]`, each parameter bound to itself;

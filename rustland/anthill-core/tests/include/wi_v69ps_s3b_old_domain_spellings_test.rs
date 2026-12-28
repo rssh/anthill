@@ -19,7 +19,7 @@
 //!  * `the_value_face_names_nothing` — before, the program loaded, the two citations answered 3
 //!    and 5, and the goal answered `red`, `green`, `blue`.
 //!  * `a_rule_named_domain_is_an_ordinary_rule` — before, `Hue`'s domain was its `rule domain`:
-//!    `colH` and `SortDomain[Hue].fill` answered `hr` alone.
+//!    `colH` and `SortDomainFill[Hue].fill` answered `hr` alone.
 //!
 //! Passing either way, by design: the controls (`colours` counts 3; `Hue.domain` answers `hr`),
 //! and `a_second_load_does_not_double_the_domain`, a guard kept from the value face's tests
@@ -103,20 +103,20 @@ fn the_value_face_names_nothing() {
 const BODY: &str = r#"
 namespace s3b.olddomain.body
   import anthill.prelude.{Int64, Error}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Hue
     entity hr
     entity hg
     rule domain(?x) :- ?x <=> hr()
   end
   rule colH(?x: Hue) :- true
-  rule viaFill(?x) :- SortDomain[Hue].fill(?x)
+  rule viaFill(?x) :- SortDomainFill[Hue].fill(?x)
   rule viaRule(?x) :- Hue.domain(?x)
 end
 "#;
 
 /// A RULE NAMED `domain` IN A SORT'S BODY IS AN ORDINARY RULE: `Hue`'s domain is its two
-/// constructors, through a typed column and through `SortDomain[Hue].fill` alike. CONTROL: the rule
+/// constructors, through a typed column and through `SortDomainFill[Hue].fill` alike. CONTROL: the rule
 /// itself answers what its body says, `hr` alone.
 #[test]
 fn a_rule_named_domain_is_an_ordinary_rule() {
@@ -129,7 +129,7 @@ fn a_rule_named_domain_is_an_ordinary_rule() {
     assert_eq!(
         definite_answers(&mut kb, "s3b.olddomain.body.viaFill(?x)"),
         2,
-        "`SortDomain[Hue].fill` is the constructors' domain"
+        "`SortDomainFill[Hue].fill` is the constructors' domain"
     );
     assert_eq!(
         definite_answers(&mut kb, "s3b.olddomain.body.viaRule(?x)"),
@@ -188,8 +188,8 @@ fn a_sort_with_no_domain_says_why() {
     let program = |field: &str| {
         format!(
             "namespace s3b.olddomain.why\n  import anthill.prelude.{{Map, Unit, Int64, Bool}}\n  \
-             import anthill.reflect.{{SortDomain}}\n  sort Hs[T]\n    entity hs(m: {field})\n  end\n  \
-             rule s(?x) :- SortDomain[Hs[T = Int64]].fill(?x)\nend\n"
+             import anthill.reflect.{{SortDomain, SortDomainFill}}\n  sort Hs[T]\n    entity hs(m: {field})\n  end\n  \
+             rule s(?x) :- SortDomainFill[Hs[T = Int64]].fill(?x)\nend\n"
         )
     };
     let errs = crate::common::load_errors_of(&program("Map[K = T, V = Unit]"));
@@ -197,7 +197,7 @@ fn a_sort_with_no_domain_says_why() {
         errs.len() == 1
             && errs[0].contains(
                 "`s3b.olddomain.why.Hs` has no domain, so no provider answers \
-                 `anthill.reflect.SortDomain` at it: field `m` of constructor \
+                 `anthill.reflect.SortDomainFill` at it: field `m` of constructor \
                  `s3b.olddomain.why.Hs.hs` has a type with no `SortDomain`"
             ),
         "{errs:#?}"

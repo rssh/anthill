@@ -312,6 +312,8 @@ pub struct TermStore {
     /// freeing entirely; see [`Self::release`] for why that is a soundness requirement.
     /// A COUNT, so nested layers lift the suspension only when the outermost goes.
     pinned: u32,
+    /// Beside `terms`: does the term hold a variable at any depth ([`Self::holds_var`])?
+    holds_var: Vec<bool>,
 }
 
 impl TermStore {
@@ -336,7 +338,17 @@ impl TermStore {
             refcounts: Vec::new(),
             free_list: Vec::new(),
             pinned: 0,
+            holds_var: Vec::new(),
         }
+    }
+
+    /// Does term `id` hold a variable, of any kind, at any depth? Known since the term was
+    /// stored, so it costs a read: a walk that looks for a variable to replace, or to chase,
+    /// has nothing to do in a term that holds none. A term is a graph, one part held at many
+    /// places, and a walk down it takes a part once for each: a provider of a nested type holds
+    /// the one beneath it twice at each level.
+    pub(crate) fn holds_var(&self, id: TermId) -> bool {
+        self.holds_var[id.index()]
     }
 
     /// WI-SPGBP — suspend freeing for the lifetime of one scoped-KB layer. Paired with
@@ -367,6 +379,7 @@ impl TermStore {
             refcounts,
             free_list,
             pinned,
+            holds_var,
         } = self;
         if *pinned > 0 {
             return None;
@@ -377,6 +390,7 @@ impl TermStore {
             refcounts: plain(refcounts),
             free_list: plain(free_list),
             pinned: 0,
+            holds_var: plain(holds_var),
         })
     }
 
@@ -415,13 +429,24 @@ impl TermStore {
     }
 
     fn alloc_slot(&mut self, term: Term) -> TermId {
+        let holds_var = match &term {
+            Term::Var(_) => true,
+            Term::Fn { pos_args, named_args, .. } => {
+                pos_args.iter().any(|a| self.holds_var(*a)) || named_args.iter().any(|(_, a)| self.holds_var(*a))
+            }
+            // Said to hold one: no walk of the resolver's reaches a parse-only term.
+            Term::ParseAux(_) => true,
+            Term::Const(_) | Term::Ref(_) | Term::Ident(_) | Term::Bottom => false,
+        };
         if let Some(id) = self.free_list.pop() {
+            self.holds_var[id.index()] = holds_var;
             self.terms[id.index()] = Some(term);
             self.refcounts[id.index()] = 1;
             id
         } else {
             let id = TermId(self.terms.len() as u32);
             self.terms.push(Some(term));
+            self.holds_var.push(holds_var);
             self.refcounts.push(1);
             id
         }

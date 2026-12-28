@@ -169,7 +169,7 @@ provision member block holding rules (077 S2)
 sort Colour
   entity red
   entity green
-  provides SortDomain[T = Colour] where
+  provides SortDomainFill[T = Colour] where
     rule fill(red) :- true
     rule fill(green) :- true
   end

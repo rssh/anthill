@@ -642,6 +642,11 @@ fn provision_requirement_errors(
         if is_conversion_edge_named(kb, p.carrier, p.spec, &p.sigma) {
             continue;
         }
+        // Proposal 077.1 — a `SortDomain` clause of a sort whose written domain the load refused
+        // (`load::derive_sort_domains`): the refusal is the one of that fault.
+        if is_sort_domain_spec(kb, p.spec) && kb.sort_domain_decline_reason(p.carrier).is_some() {
+            continue;
+        }
         // WI-20260925-P5G39 — what this provision may assume, built on its FIRST goal: most
         // provisions have none (a spec with no `requires`), and building it mints the
         // carrier's rigids and composes a chain per condition. `Some(None)`: it could not be

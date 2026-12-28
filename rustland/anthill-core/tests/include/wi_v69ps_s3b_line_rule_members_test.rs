@@ -100,7 +100,7 @@ fn run(src: &str, qn: &str) -> String {
 /// block. `picks[A]` reads `Pick.pick` through a requirement's dictionary, as a generic caller does.
 const LINE: &str = "namespace s3b.line.own
   import anthill.prelude.{Int64, Error, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Pick
     sort T = ?
     rule pick(?x)
@@ -291,12 +291,12 @@ fn the_sorts_own_rule_is_called_as_by_name() {
     assert_eq!(answers(OWN_READS, "s3b.line.ownreads.direct"), ["red", "green"]);
 }
 
-/// `Hue` writes `fill` and `check` in its body and provides `SortDomain` on a line; its own
+/// `Hue` writes `fill` and `check` in its body and provides `SortDomainFill` and `SortDomain` on two lines; its own
 /// `check` holds `hr` alone. `Shade` writes `fill` alone, so its `check` is derived from that
 /// `fill`. `Tone` writes `fill` and provides nothing: its `fill` is an ordinary rule.
 const SD: &str = "namespace s3b.line.sd
   import anthill.prelude.{Int64, Error, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Letter
     entity a
     entity b
@@ -306,30 +306,31 @@ const SD: &str = "namespace s3b.line.sd
     entity hg
     entity hb
     rule fill(hr) :- true
-    rule fill(?x) :- SortDomain[Letter].fill(?y), ?y <=> Letter.b(), ?x <=> hg()
+    rule fill(?x) :- SortDomainFill[Letter].fill(?y), ?y <=> Letter.b(), ?x <=> hg()
     rule check(hr) :- true
+    provides SortDomainFill[T = Hue]
     provides SortDomain[T = Hue]
   end
   sort Shade
     entity sr
     entity sg
     rule fill(sr) :- true
-    provides SortDomain[T = Shade]
+    provides SortDomainFill[T = Shade]
   end
   sort Tone
     entity tr
     entity tg
     rule fill(tr) :- true
   end
-  rule fillAt[A](?x: A) :- SortDomain[T = A], SortDomain.fill(?x)
-  rule q(?x) :- SortDomain[Hue].fill(?x)
+  rule fillAt[A](?x: A) :- SortDomainFill[T = A], SortDomainFill.fill(?x)
+  rule q(?x) :- SortDomainFill[Hue].fill(?x)
   rule col(?x: Hue) :- true
   rule checkedR(?x) :- ?x <=> Hue.hr(), SortDomain[Hue].check(?x)
   rule checkedG(?x) :- ?x <=> Hue.hg(), SortDomain[Hue].check(?x)
-  rule shades(?x) :- SortDomain[Shade].fill(?x)
+  rule shades(?x) :- SortDomainFill[Shade].fill(?x)
   rule shadeR(?x) :- ?x <=> Shade.sr(), SortDomain[Shade].check(?x)
   rule shadeG(?x) :- ?x <=> Shade.sg(), SortDomain[Shade].check(?x)
-  rule tones(?x) :- SortDomain[Tone].fill(?x)
+  rule tones(?x) :- SortDomainFill[Tone].fill(?x)
   sort Driver
     operation listFill[X]() -> List[T = (x: X)] effects {Error} requires SortDomain[T = X] =
       fillAt[A = X]().takeN(10).collect()
@@ -338,7 +339,8 @@ const SD: &str = "namespace s3b.line.sd
 end
 ";
 
-/// A `provides SortDomain` LINE TAKES THE SORT'S OWN `fill` AS ITS DOMAIN, and its own `check`:
+/// A `provides SortDomainFill` LINE TAKES THE SORT'S OWN `fill` AS ITS DOMAIN, and a `provides
+/// SortDomain` line its own `check`:
 /// `Hue`'s domain is `hr` and `hg` — through the bracket, a typed column and a requirement's
 /// dictionary — and its `check` holds `hr` and not `hg`, which its `fill` lists; `Shade`'s
 /// `check`, derived from its own `fill`, holds `sr` and not `sg`. FAILS under [D]: `Hue`'s and
@@ -392,7 +394,7 @@ fn program(ns: &str, colour_body: &str) -> String {
     format!(
         "namespace s3b.line.{ns}
   import anthill.prelude.{{Int64, Error}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Pick
     sort T = ?
     operation size(x: T) -> Int64
@@ -451,13 +453,13 @@ fn a_member_neither_writes_or_writes_twice_is_refused() {
         ),
         (
             "both_fill",
-            "    rule fill(red) :- true\n    provides SortDomain[T = Colour] where\n      rule fill(green) :- true\n    end\n",
+            "    rule fill(red) :- true\n    provides SortDomainFill[T = Colour] where\n      rule fill(green) :- true\n    end\n",
             "`fill` is written both in `s3b.line.both_fill.Colour` and in this block",
         ),
         (
             "mixed",
-            "    rule check(red) :- true\n    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end\n",
-            "`s3b.line.mixed.Colour`'s `SortDomain` block writes `fill`, and `s3b.line.mixed.Colour` writes its own `check`",
+            "    rule check(red) :- true\n    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end\n",
+            "`s3b.line.mixed.Colour`'s `SortDomainFill` block writes `fill`, and `s3b.line.mixed.Colour` writes its own `check`",
         ),
         (
             "own_check_alone",
@@ -471,7 +473,7 @@ fn a_member_neither_writes_or_writes_twice_is_refused() {
         ),
         (
             "check_arity",
-            "    rule check(?a, ?b) :- true\n    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end\n",
+            "    rule check(?a, ?b) :- true\n    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end\n",
             "writes a rule `check` that takes 2 argument(s): `check` is `SortDomain`'s member",
         ),
     ];
@@ -539,7 +541,7 @@ fn a_helper_rule_is_written_outside_the_block() {
 fn refused_block_program(block: &str) -> String {
     format!(
         "namespace s3b.line.refused
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   rule anyOf[A](?x: A) :- true
   sort Colour
     entity red
@@ -561,27 +563,27 @@ end
 /// refused for its `require` alone (MEASURED).
 #[test]
 fn a_refused_blocks_rules_are_not_reported_again() {
-    let helper = "`SortDomain` declares no rule `step`";
+    let helper = "`SortDomainFill` declares no rule `step`";
     let cases: &[(&str, &str, &str)] = &[
         (
             "call",
-            "    provides SortDomain[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- anyOf[A = Colour](?x)\n    end\n",
+            "    provides SortDomainFill[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- anyOf[A = Colour](?x)\n    end\n",
             helper,
         ),
         (
             "receiver",
-            "    provides SortDomain[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- SortDomain[T = Colour].fill(?x)\n    end\n",
+            "    provides SortDomainFill[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- SortDomainFill[T = Colour].fill(?x)\n    end\n",
             helper,
         ),
         (
             "require",
-            "    provides SortDomain[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- require SortDomain[T = Colour], anyOf(?x)\n    end\n",
+            "    provides SortDomainFill[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- require SortDomain[T = Colour], anyOf(?x)\n    end\n",
             helper,
         ),
         (
             "second",
-            "    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end\n    provides SortDomain[T = Colour] where\n      rule fill(?x) :- anyOf[A = Colour](?x)\n    end\n",
-            "has a `SortDomain` block already",
+            "    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end\n    provides SortDomainFill[T = Colour] where\n      rule fill(?x) :- anyOf[A = Colour](?x)\n    end\n",
+            "has a `SortDomainFill` block already",
         ),
     ];
     let wrong: Vec<String> = cases

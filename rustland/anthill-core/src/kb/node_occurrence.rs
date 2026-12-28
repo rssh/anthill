@@ -7994,12 +7994,31 @@ fn subst_var_leaf(
         {
             structural_type_value_occ(kb, id, occ.span, occ.owner)
         }
+        // A provider's dictionary with no variable in it stays the term it is: a node is made
+        // for each place a part stands at, and a part stands at two in every level of a nested
+        // type ([`TermStore::holds_var`]).
+        //
+        // [`TermStore::holds_var`]: crate::kb::term::TermStore::holds_var
+        Value::Term { id } if is_closed_dictionary(kb, id) => {
+            NodeOccurrence::new_expr(Expr::Spliced(Value::term(id)), occ.span, occ.owner)
+        }
         Value::Term { id, .. } => materialize_from_handle(kb, id),
         Value::Node(o) => o,
         other => match scalar_value_expr(&other) {
             Some(expr) => NodeOccurrence::new_expr(expr, occ.span, occ.owner),
             None => NodeOccurrence::new_expr(Expr::Spliced(other), occ.span, occ.owner),
         },
+    }
+}
+
+/// Is term `t` a runtime `Dictionary` that holds no variable?
+fn is_closed_dictionary(kb: &KnowledgeBase, t: TermId) -> bool {
+    match kb.get_term(t) {
+        // `impl` is a named child, which most terms bound here have none of.
+        Term::Fn { functor, named_args, .. } if !named_args.is_empty() && !kb.terms.holds_var(t) => {
+            super::term_view::dictionary_view_syms(kb).is_some_and(|(ctor, _)| ctor == *functor)
+        }
+        _ => false,
     }
 }
 
@@ -9851,6 +9870,35 @@ fn is_dictionary_src(kb: &KnowledgeBase, functor: Symbol, src: &Src) -> bool {
             }
             _ => false,
         }
+}
+
+/// A stored dictionary construction, read off its term: what `Expr::Dictionary` holds, its
+/// sub-dictionaries as the terms they are.
+pub(crate) struct StoredDictionary {
+    pub impl_sort: Symbol,
+    pub subs: smallvec::SmallVec<[TermId; 4]>,
+    pub labels: Option<Vec<Symbol>>,
+    pub at: Option<TermId>,
+    pub ops: crate::eval::dictionary::DictionaryOps,
+}
+
+/// The dictionary construction the term `t` is ([`is_dictionary_src`]), or `None`: the one
+/// question, and the readers, that [`visit_fn`] builds an `Expr::Dictionary` with.
+pub(crate) fn stored_dictionary(kb: &KnowledgeBase, t: TermId) -> Option<StoredDictionary> {
+    let super::term::Term::Fn { functor, pos_args, .. } = kb.get_term(t) else {
+        return None;
+    };
+    let src = Src::Term(t);
+    if !is_dictionary_src(kb, *functor, &src) {
+        return None;
+    }
+    Some(StoredDictionary {
+        impl_sort: src.field(kb, "impl").and_then(|v| v.symbol(kb))?,
+        subs: pos_args.iter().copied().collect(),
+        labels: dictionary_src_labels(kb, &src),
+        at: dictionary_src_at(kb, &src),
+        ops: dictionary_src_ops(kb, &src)?,
+    })
 }
 
 /// What a dictionary construction runs for each operation of its spec, under its `ops` key

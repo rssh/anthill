@@ -339,7 +339,7 @@ fn a_leaf_element_type_is_answered_exactly_once() {
 const NARROW_SRC: &str = r#"
 namespace test.wi743.narrow
   import anthill.prelude.{Int64, String}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   -- §2.2: today's wrapper pattern IS a written domain the language gave no name.
   -- Written in the sort's `SortDomain` block, it SUPPRESSES the derivation for that
@@ -350,7 +350,7 @@ namespace test.wi743.narrow
     entity red
     entity green
     entity blue
-    provides SortDomain[Palette] where
+    provides SortDomainFill[Palette] where
       rule fill(red) :- true
       rule fill(green) :- true
     end

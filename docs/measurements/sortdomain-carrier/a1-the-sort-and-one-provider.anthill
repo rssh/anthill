@@ -1,0 +1,20 @@
+namespace a1
+  import anthill.prelude.{Int64, Bool, List}
+  import anthill.reflect.{SortDomain}
+  import anthill.realization.runtime.Dictionary
+
+  sort SortDomainCarrier
+    sort T = ?
+    operation sortDomain() -> SortDomain[T]
+  end
+
+  sort Colour
+    entity red
+    entity green
+    provides SortDomainCarrier[Colour]
+    operation sortDomain() -> SortDomain[Colour] = Dictionary.instance[SortDomain[Colour]]()
+  end
+
+  operation f(d: SortDomain[Colour]) -> Int64 = 1
+  operation g() -> Int64 = f(SortDomainCarrier[Colour].sortDomain())
+end

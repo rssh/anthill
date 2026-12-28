@@ -1482,10 +1482,7 @@ impl Interpreter {
         let mut op_slots: Vec<Option<value::Dictionary>> = Vec::with_capacity(stamps.len());
         for stamp in stamps {
             op_slots.push(match stamp {
-                Some(tid) => {
-                    let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
-                    self.try_eval_requirement_chain_node(&node)?
-                }
+                Some(tid) => self.try_eval_stored_requirement(*tid)?,
                 None => None,
             });
         }
@@ -1522,9 +1519,8 @@ impl Interpreter {
         dict: crate::kb::term::TermId,
         stamps: &[Option<crate::kb::term::TermId>],
     ) -> Result<Value, EvalError> {
-        let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, dict);
         let slots = self.stamped_slots(sym, stamps)?;
-        match self.try_eval_requirement_chain_node(&node)? {
+        match self.try_eval_stored_requirement(dict)? {
             Some(dict) => self.call_op_bridged(sym, args, Some((spec_op, &dict)), &slots),
             None => self.call_op_bridged(sym, args, None, &slots),
         }
@@ -2046,8 +2042,7 @@ impl Interpreter {
         .map_err(|why| {
             EvalError::Internal(format!("the result of host `{}`: {why}", self.kb.qualified_name_of(op)))
         })?;
-        let occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, term);
-        let dict = self.eval_requirement_chain_node(&occ)?;
+        let dict = self.eval_stored_requirement(term)?;
         self.make_instance(dict, v)
     }
 

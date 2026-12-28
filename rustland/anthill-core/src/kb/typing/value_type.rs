@@ -2144,14 +2144,11 @@ pub(crate) enum FindDictFetch {
     /// built by ONE producer ([`dictionary_of_tree`]) and the crossing converts
     /// nothing.
     ///
-    /// STORAGE IS NOT PART OF THE SHAPE, and this deliberately does not intern:
-    /// a conditional provision composes over type arguments, so the distinct
-    /// dictionaries follow the carried types that actually occur — a family with no
-    /// static bound, where interning (which never frees) is the wrong default. It
-    /// rides as an ordinary structured `Value`, which unifies and indexes
-    /// identically (CLAUDE.md's Representation note: matching and indexing key on
-    /// structural `DiscrimKey`s, never on `TermId` identity).
-    Fetched(Value),
+    /// STORAGE IS NOT PART OF THE SHAPE: a stored term unifies and indexes as this value does,
+    /// and the fetch leaves the choice to who takes it. The SEARCH stores it
+    /// ([`crate::eval::dictionary::Dictionary::into_stored`], which has the reason and what it
+    /// costs); a host's pair and an operation's frame hold the value.
+    Fetched(crate::eval::value::Dictionary),
     /// The guard fired but no single row could be produced here. `detail` names
     /// what was asked for and what came back.
     Undecided { detail: String },
@@ -2290,7 +2287,7 @@ pub(super) fn fetch_built_dictionary(
 /// The dictionary of a resolved instance, as a fetch answers it.
 pub(super) fn fetched_dictionary_of_tree(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> FindDictFetch {
     match dictionary_of_tree(kb, tree) {
-        Ok(d) => FindDictFetch::Fetched(d.into_value()),
+        Ok(d) => FindDictFetch::Fetched(d),
         // WI-20261216-P0R3N — a provider giving an operation no single implementation: the
         // dictionary is refused where it is built, here when the clause runs.
         Err(miss @ TreeDictionaryMiss::Refused { .. }) => FindDictFetch::Undecided {
@@ -2820,7 +2817,16 @@ pub(crate) fn dictionary_of_tree(
     // single hoisted marker symbol could not express. Same walk, same shape; the
     // symbol in a marker slot is the one `emit_tree_as_projection` mints for the same
     // node, so the two producers still spell one tree one way.
-    fn build(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> Result<Dictionary, TreeDictionaryMiss> {
+    // Each part is built once and shared ([`ResolvedRequiresNode::part_key`]).
+    fn build(
+        kb: &mut KnowledgeBase,
+        tree: &ResolvedRequiresNode,
+        built: &mut HashMap<(Symbol, *const ResolvedRequiresNode), Dictionary>,
+    ) -> Result<Dictionary, TreeDictionaryMiss> {
+        let key = tree.part_key();
+        if let Some(done) = key.and_then(|key| built.get(&key)) {
+            return Ok(done.clone());
+        }
         let at = dictionary_application_view(kb, tree);
         // WI-20261216-P0R3N — what the dictionary runs, chosen here.
         let provider = tree.impl_sort().ok_or(TreeDictionaryMiss::Unbuildable)?;
@@ -2837,15 +2843,19 @@ pub(crate) fn dictionary_of_tree(
                 *impl_sort,
                 sub_resolutions
                     .iter()
-                    .map(|s| build(kb, s))
+                    .map(|s| build(kb, s, built))
                     .collect::<Result<Vec<_>, _>>()?,
                 labels.as_deref(),
             ),
             ResolvedRequiresNode::FromScope { .. } => return Err(TreeDictionaryMiss::Unbuildable),
         };
-        Dictionary::build_at(kb, impl_sort, subs, labels, at, ops).ok_or(TreeDictionaryMiss::Unbuildable)
+        let dict = Dictionary::build_at(kb, impl_sort, subs, labels, at, ops).ok_or(TreeDictionaryMiss::Unbuildable)?;
+        if let Some(key) = key {
+            built.insert(key, dict.clone());
+        }
+        Ok(dict)
     }
-    build(kb, tree)
+    build(kb, tree, &mut HashMap::new())
 }
 
 /// Why [`dictionary_of_tree`] builds no dictionary.
@@ -2988,6 +2998,7 @@ pub(crate) fn typed_pattern_bounds_hold(
         else {
             return None;
         };
+        let dictionary = dictionary.into_stored(kb);
         check.bind_value(kb, fresh[r.dictionary as usize], dictionary);
         if check.is_contradiction() {
             return None;

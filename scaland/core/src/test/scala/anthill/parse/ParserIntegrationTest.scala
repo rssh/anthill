@@ -667,7 +667,7 @@ class ParserIntegrationTest extends munit.FunSuite:
         s"""sort Colour
            |  entity red
            |  entity green
-           |  provides SortDomain[T = Colour] $open
+           |  provides SortDomainFill[T = Colour] $open
            |    rule fill(red) :- true
            |    rule fill(green) :- true
            |  $close
@@ -687,7 +687,7 @@ class ParserIntegrationTest extends munit.FunSuite:
   test("proposal 077: a `where` block of rules only is refused where an operations block is") {
     val outside =
       """namespace n
-        |  provides SortDomain[T = Nothing] where
+        |  provides SortDomainFill[T = Nothing] where
         |    rule fill(?x) :- true
         |  end
         |end""".stripMargin

@@ -187,6 +187,11 @@ kb_scoped_fields!(
     domain_params,
     // 077 S4 step 6 — the provisions a layer's load makes, beside the rules it files for them.
     made_domains,
+    // Proposal 077.1 — the `SortDomain` provisions a layer's load makes for a sort that writes
+    // its `fill` rules, beside the rules it files for them.
+    made_checks,
+    // Proposal 077.1 — where a made `fill` asks `SortDomain`, beside the made provisions.
+    made_fill_checks,
     // Proposal 077 S3b.6b++ — written by a layer's typing and its routing, of its clauses and
     // of the clauses its routing reads again: back with the clauses.
     typer_only_reliance,
@@ -518,6 +523,8 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         type_var_provider_requirements: _,
         domain_params: _,
         made_domains: _,
+        made_checks: _,
+        made_fill_checks: _,
         typer_only_reliance: _,
         typer_only_reliance_routed: _,
         typer_only_op_reliance: _,

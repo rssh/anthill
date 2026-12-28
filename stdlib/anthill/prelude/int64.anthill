@@ -4,7 +4,7 @@
 -- — see proposal 038.
 sort anthill.prelude.Int64
   import anthill.prelude.{Eq, Ord, Numeric}
-  import anthill.reflect.{TypeValue, SortDomain, is_int64}
+  import anthill.reflect.{TypeValue, SortDomain, SortDomainFill, is_int64}
   -- WI-894: `ite` is a RULE-INTRODUCED functor on `Bool`, reached by an explicit
   -- import rather than by a global name — see the note in `ordered.anthill`.
   import anthill.prelude.Bool.{ite}
@@ -12,11 +12,15 @@ sort anthill.prelude.Int64
   -- written here is `Int64.eq`, declared below.
   import anthill.prelude.{PartialEq}
 
-  -- Its domain (proposal 077 §1). `Int64` has values without end, so `fill` gives none: it
-  -- waits for a value and then tests it, as `check` does. The test of both is `is_int64`, of
+  -- Its domain (proposal 077 §1; two blocks since proposal 077.1, `fill` being a rule of
+  -- `SortDomainFill` and `check` of `SortDomain`). `Int64` has values without end, so `fill`
+  -- gives none: it waits for a value and then tests it, as `check` does. The test of both is
+  -- `is_int64`, of
   -- the reflect library: it holds of an `Int64` literal (`3`) and of no other value.
-  provides SortDomain[T = Int64] where
+  provides SortDomainFill[T = Int64] where
     rule fill(?x) :- is_int64(?x)
+  end
+  provides SortDomain[T = Int64] where
     rule check(?x) :- is_int64(?x)
   end
 

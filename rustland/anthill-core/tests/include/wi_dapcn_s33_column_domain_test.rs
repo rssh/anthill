@@ -80,7 +80,7 @@ const PROGRAM: &str = r#"
 namespace s33
   import anthill.prelude.{List, Int64, String, Result, Error}
   import anthill.prelude.Result.{ok}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -334,11 +334,11 @@ end
 fn a_value_at_every_instance_of_a_written_domain_is_refused_at_load() {
     let src = r#"
 namespace s33abs
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Box[T]
     entity box
-    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where
-      rule fill(?x) :- ?x <=> box, SortDomain[T = T].fill(?y)
+    provides SortDomainFill[T = Box[T = T]] :- SortDomainFill[T = T] where
+      rule fill(?x) :- ?x <=> box, SortDomainFill[T = T].fill(?y)
     end
   end
   rule nb(?b: Box) :- true

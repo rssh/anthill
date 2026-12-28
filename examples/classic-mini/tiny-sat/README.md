@@ -10,22 +10,25 @@ over the domain of assignments. The formula is
 recursive type again — and it is the SAME derived domain as in
 [`alphabet-words`](../alphabet-words/), over a different element sort. What the
 loader derives from `sort Bit` and from the prelude's `List`, each sort's
-`SortDomain` provision (kernel-language §5.3):
+`SortDomainFill` provision (kernel-language §5.3):
 
 ```anthill
-Bit provides SortDomain[T = Bit]                                  -- derived
-  rule fill(t)
-  rule fill(f)
-List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]    -- derived
-  rule fill(nil)
-  rule fill(cons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T].fill(?h)
+provides SortDomainFill[Bit] where
+  rule fill(t) :- true
+  rule fill(f) :- true
+end
+
+provides SortDomainFill[List[T]] :- SortDomainFill[T] where
+  rule fill(nil) :- true
+  rule fill(cons(?h, ?t)) :- SortDomainFill[List[T]].fill(?t), SortDomainFill[T].fill(?h)
+end
 ```
 
 The `List` clauses are not merely identical to the other example's — they ARE
 the other example's, one derived provision for the one `List` sort. That is what
 the element's domain travelling as a dictionary buys: `List[T = Bit]` and
 `List[T = Letter]` reach the same clauses and differ only in the dictionary the
-condition `SortDomain[T = T]` is handed.
+condition `SortDomainFill[T]` is handed.
 
 **The formula is the test.** Negation is two facts; a two-literal clause is a
 rule with two **exclusive** cases:

@@ -1550,7 +1550,8 @@ pub(crate) fn spec_has_any_providers(kb: &KnowledgeBase, spec_sort: Symbol) -> b
     // 077 S3b, the `SortDomain` step — a sort's `SortDomain` is made at the call from its domain
     // where it writes none (`domain_made_at_the_call`), and stored as no row. So where any sort
     // has a domain, the spec has providers, as the rows stored for every such sort said before.
-    if super::rules::is_sort_domain_spec(kb, spec_sort) && kb.some_sort_has_a_domain() {
+    // Its `SortDomainFill` is too (proposal 077.1).
+    if super::rules::is_domain_spec(kb, spec_sort) && kb.some_sort_has_a_domain() {
         return true;
     }
     // WI-660: "any provider of this spec?" is a non-empty spec-base bucket of the provider
@@ -2216,10 +2217,23 @@ pub(crate) fn condition_spec_provisions_on_their_provider(kb: &mut KnowledgeBase
 /// Option[T = P]]`): a `SortDomain` provision's condition is at a parameter
 /// (`load::sort_domain_block_conditions`). A provision the load makes stands on no row, and is
 /// conditioned on every parameter by itself ([`made_domain_conditions`]).
+///
+/// Proposal 077.1 — OF EITHER SPEC OF A DOMAIN, ON EACH OF THE SORT'S TWO PROVISIONS: a
+/// sort-level `requires SortDomainFill[T = P]` or `requires SortDomain[T = P]` is a condition of
+/// the `SortDomainFill` provision the sort writes and of the `SortDomain` one, at the spec the
+/// requirement names. A `SortDomain` provision that the load makes from the sort's `fill` rules
+/// takes its conditions from the `SortDomainFill` clause (`load::written_domain_conditions`).
 pub(crate) fn condition_domain_provisions_on_sort_level_requirements(kb: &mut KnowledgeBase) {
-    let Some(sort_domain) = kb.try_resolve_symbol(SORT_DOMAIN_SPEC).map(|s| kb.canonical_sort_sym(s)) else {
-        return;
-    };
+    for member in crate::kb::fill_derive::DomainMember::BOTH {
+        if let Some(spec) = member.spec(kb).map(|s| kb.canonical_sort_sym(s)) {
+            condition_provisions_of_a_domain_spec(kb, spec);
+        }
+    }
+}
+
+/// [`condition_domain_provisions_on_sort_level_requirements`] for the written provisions of the
+/// one spec `sort_domain`, `SortDomainFill` or `SortDomain`, canonical.
+fn condition_provisions_of_a_domain_spec(kb: &mut KnowledgeBase, sort_domain: Symbol) {
     // The rows of `SortDomain` alone, by the spec's bucket: a walk of the relation at every load
     // is what the keyed readers are for.
     let rows: Vec<DecodedProvision> = provides_rows_of_spec(kb, sort_domain)
@@ -2239,21 +2253,23 @@ pub(crate) fn condition_domain_provisions_on_sort_level_requirements(kb: &mut Kn
             continue;
         }
         let at_param = |kb: &KnowledgeBase, condition: &ProvisionCondition| {
-            crate::kb::load::sort_domain_condition_param(kb, sort_domain, condition, &params)
+            crate::kb::load::sort_domain_condition_param(kb, condition, &params)
         };
-        let required: Vec<usize> = provider_dict_entries(kb, row.carrier, None)
+        // Each sort-level requirement of a spec of a domain at a parameter, with which spec.
+        let required: Vec<(usize, crate::kb::fill_derive::DomainMember)> = provider_dict_entries(kb, row.carrier, None)
             .entries()
             .iter()
-            .filter(|entry| entry.binder.is_none() && kb.canonical_sort_sym(entry.required_sort) == sort_domain)
+            .filter(|entry| entry.binder.is_none())
             .filter_map(|entry| at_param(kb, &ProvisionCondition::Spec(entry.spec.clone())))
             .collect();
-        for j in required {
+        for (j, asked) in required {
+            let asked_spec = asked.spec(kb).expect("read off a requirement of it");
             // Read again for each parameter: the one before may have filed the clause.
             let groups = clause_groups_at_row(kb, &row);
             let outright = groups.is_empty() || kb.provides_unconditioned_clause(row.carrier, row.base);
             let lacking: Vec<i64> = groups
                 .iter()
-                .filter(|(_, conditions)| !conditions.iter().any(|c| at_param(kb, c) == Some(j)))
+                .filter(|(_, conditions)| !conditions.iter().any(|c| at_param(kb, c) == Some((j, asked))))
                 .map(|(clause, _)| *clause)
                 .collect();
             if lacking.is_empty() && !outright {
@@ -2261,7 +2277,7 @@ pub(crate) fn condition_domain_provisions_on_sort_level_requirements(kb: &mut Kn
             }
             // As a provision's row spells it ([`made_domain_conditions`]).
             let param = kb.make_sort_ref(params[j].decl);
-            let condition = ProvisionCondition::Spec(Value::term(crate::kb::eq_derive::spec_view(kb, sort_domain, param)));
+            let condition = ProvisionCondition::Spec(Value::term(crate::kb::eq_derive::spec_view(kb, asked_spec, param)));
             for clause in lacking {
                 assert_provision_condition(kb, &row, clause, &condition);
             }

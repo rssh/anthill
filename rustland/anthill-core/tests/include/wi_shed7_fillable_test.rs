@@ -5,7 +5,7 @@
 //! bound, the TYPE TEST in front of it (code review, rounds 2 and 3):
 //!
 //! ```text
-//! rule p(?x: T) :- body      ≡      rule p(?x) :- __domain_guard(?x, T), body, SortDomain[T].fill(?x)
+//! rule p(?x: T) :- body      ≡      rule p(?x) :- __domain_guard(?x, T), body, SortDomainFill[T].fill(?x)
 //! ```
 //!
 //! THE MEASURED DEFECT this closes (on `861b3013`): `rule el(?x: T) :- true` in `sort Wrap[T]`
@@ -213,7 +213,7 @@ fn a_primitive_fills_to_skeletons() {
 const RIGID: &str = r#"
 namespace shed7r
   import anthill.prelude.{Int64, Error, EmptyStream}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -558,7 +558,7 @@ fn a_condition_is_the_parameter_the_sort_declares_for_it() {
     const MARKED: &str = r#"
 namespace shed7marked
   import anthill.prelude.{Int64, Error, List}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -732,7 +732,7 @@ fn a_written_domain_with_a_stray_operand_is_an_error() {
     const WRITTEN: &str = r#"
 namespace shed7written
   import anthill.prelude.Int64
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
   import anthill.kernel.*
 
   fact gen("s")

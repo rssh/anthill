@@ -7,16 +7,20 @@
 -- — see proposal 038.
 sort anthill.prelude.BigInt
   import anthill.prelude.{Eq, Ord, Numeric}
-  import anthill.reflect.{TypeValue, SortDomain, is_bigint}
+  import anthill.reflect.{TypeValue, SortDomain, SortDomainFill, is_bigint}
   -- The division guards name `PartialEq.eq`, as `Int64`'s do; a bare `eq` written here
   -- is `BigInt.eq`, declared below.
   import anthill.prelude.{PartialEq}
 
-  -- Its domain (proposal 077 §1). `BigInt` has values without end, so `fill` gives none: it
-  -- waits for a value and then tests it, as `check` does. The test of both is `is_bigint`, of
+  -- Its domain (proposal 077 §1; two blocks since proposal 077.1, `fill` being a rule of
+  -- `SortDomainFill` and `check` of `SortDomain`). `BigInt` has values without end, so `fill`
+  -- gives none: it waits for a value and then tests it, as `check` does. The test of both is
+  -- `is_bigint`, of
   -- the reflect library: it holds of a `BigInt` literal (`3n`) and of no other value.
-  provides SortDomain[T = BigInt] where
+  provides SortDomainFill[T = BigInt] where
     rule fill(?x) :- is_bigint(?x)
+  end
+  provides SortDomain[T = BigInt] where
     rule check(?x) :- is_bigint(?x)
   end
 

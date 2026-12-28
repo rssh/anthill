@@ -563,7 +563,7 @@ pub enum BuiltinTag {
     TypeDomainGuard,
 
     /// WI-20260911-5G28A S3, WI-20260925-SHED7 (proposal 060 §2.3, 067 §3) —
-    /// `apply_domain(E, ?x)`: `SortDomain[…].fill(?x)` through the evidence `E` — a
+    /// `apply_domain(E, ?x)`: `SortDomainFill[…].fill(?x)` through the evidence `E` — a
     /// dictionary, or a TYPE whose dictionary is built one level at a time as `fill` reads
     /// it. The typed-head form `apply_domain(?d, ?x, B)` first conforms `?x` to the bound
     /// `B`, then fills through `?d` when a citation routed one, else through `B` as the clause
@@ -620,6 +620,14 @@ pub enum BuiltinTag {
     /// dictionary operand. Registered so the loader's name check knows the symbol; reaching
     /// it as a goal is an error.
     DomainSub,
+
+    /// Proposal 077.1 — `__domain_fill(D)`: "the `SortDomainFill` evidence that the `SortDomain`
+    /// evidence `D` holds" (`kb::fill_derive::DOMAIN_FILL_OF`). `SortDomain` requires
+    /// `SortDomainFill[T]`, so a dictionary of `SortDomain` holds the type's dictionary of
+    /// `SortDomainFill` in the first slot of its chain; a tuple's and a closed effect row's hold
+    /// one per component, and a type handed as evidence is its own. NEVER A GOAL: evaluated
+    /// where a dictionary operand is read ([`KnowledgeBase::domain_fill_of`]).
+    DomainFillOf,
 }
 
 impl BuiltinTag {
@@ -4062,7 +4070,13 @@ impl SearchStream {
             within_requirements_inner(kb, &goal_val).map(|inner| std::mem::replace(&mut goal_val, inner));
         // 077 S3.4 — the type the goal selects a parametrized relation's facts by, where its
         // marker writes one.
-        let fact_type: Option<TermId> = within.as_ref().and_then(|w| within_fact_type(kb, w));
+        let fact_type: Option<TermId> = match &within {
+            Some(w) => {
+                let subst = &self.stack.last().unwrap().subst;
+                within_fact_type(kb, w, subst)
+            }
+            None => None,
+        };
         // WI-20261121-G8E02 — proof mode: this asking of the goal is an attempt, of the goal as
         // it is asked (its citation marker unwrapped).
         self.proof_ask(&goal_val);
@@ -9182,6 +9196,9 @@ impl KnowledgeBase {
             BuiltinTag::DomainSub => BuiltinResult::Error(ResolveError::new(
                 "`__domain_sub` is `apply_domain`'s dictionary operand, not a goal".to_string(),
             )),
+            BuiltinTag::DomainFillOf => BuiltinResult::Error(ResolveError::new(
+                "`__domain_fill` is `apply_domain`'s dictionary operand, not a goal".to_string(),
+            )),
         }
     }
 
@@ -9768,6 +9785,9 @@ impl KnowledgeBase {
                 }
             }
         };
+        if !self.terms.holds_var(walked) {
+            return GroundCheck::Ground;
+        }
         match self.terms.get(walked) {
             Term::Var(_) => GroundCheck::HasVar,
             Term::Const(_) | Term::Ref(_) | Term::Bottom | Term::Ident(_) => GroundCheck::Ground,
@@ -10550,7 +10570,17 @@ impl KnowledgeBase {
             evidence = d;
         }
         let scratch = scratch.as_ref().unwrap_or(subst);
-        let read = self.domain_evidence(evidence, scratch);
+        // Proposal 077.1 — THE TYPED-HEAD FORM READS THE COLUMN'S `SortDomain`: what a citation
+        // routes for the column, what the load built from the clause's parameter reads, and the
+        // bound itself are each `SortDomain` evidence, the one both goals of a typed column
+        // share. Its `fill` runs with the `SortDomainFill` evidence that one holds
+        // ([`Self::domain_fill_of`]). The plain form, `apply_domain(D, ?x)`, is handed the
+        // evidence of its own member's spec.
+        let typed_head_form = pos_arity == 3 || pos_arity == 4;
+        let read = match member {
+            super::fill_derive::DomainMember::Fill if typed_head_form => self.domain_fill_of(evidence, scratch),
+            _ => self.domain_evidence(evidence, scratch, member),
+        };
         // A CONDITION'S TYPE NOTHING HAS PINNED — an argument a field's type leaves unwritten
         // (`holder(p: Pair2[A = Int64])`'s `B`): no citation can pass it, since the sort has no
         // parameter for it. 077 S3.5e (question 8 (a), user 2026-12-09: "Any type there") — a
@@ -10666,7 +10696,7 @@ impl KnowledgeBase {
                 if self.reads_whole_type(impl_sort) == Some(false) {
                     return ApplyDomainLowering::Fail;
                 }
-                let ty = match self.provider_type(value, scratch) {
+                let ty = match self.provider_type(value, scratch, member) {
                     ProviderType::Type(ty) => ty,
                     ProviderType::NotYet => return ApplyDomainLowering::NotYet,
                     ProviderType::Unwritten => {
@@ -10696,11 +10726,14 @@ impl KnowledgeBase {
                     .is_some_and(|x| !self.value_is_unbound_var(&x));
                 // The relation, read off the rule members by the name it is filed under there:
                 // the member's, or the cases' own (`KnowledgeBase::sort_domain_cases_key`).
-                let filed_as = self.sort_domain_member_syms().and_then(|(spec, fill, check)| {
+                // Under the spec that declares the member (proposal 077.1): `fill` under
+                // `SortDomainFill`, `check` and its cases under `SortDomain`.
+                let filed_as = self.sort_domain_member_syms().and_then(|syms| {
+                    let (spec, own) = syms.of(member);
                     let key = match member {
-                        super::fill_derive::DomainMember::Fill => fill,
+                        super::fill_derive::DomainMember::Fill => own,
                         super::fill_derive::DomainMember::Check if x_bound => self.sort_domain_cases_key()?,
-                        super::fill_derive::DomainMember::Check => check,
+                        super::fill_derive::DomainMember::Check => own,
                     };
                     Some((spec, key, self.rule_member(impl_sort, spec, key)?.relation))
                 });
@@ -10744,7 +10777,7 @@ impl KnowledgeBase {
                     //
                     // AND ITS CLAUSES MAY NOT BE READ YET. A clause the load makes for a sort's
                     // domain is written as a `where` block would write it, each field a goal
-                    // `SortDomain[T = F].fill(?v)` (`fill_derive`'s `emit_fill_clauses`), and such
+                    // `SortDomainFill[T = F].fill(?v)` (`fill_derive`'s `emit_fill_clauses`), and such
                     // a goal runs only once the typer has read it: unread, it is a goal of the
                     // spec's own `fill`, which has no clause, and FAILS — so a sort with a field
                     // had no value and no value of it passed, in silence (MEASURED 2026-12-25, a
@@ -10828,14 +10861,24 @@ impl KnowledgeBase {
     /// provider's conditions (`fill_derive::domain_layout`) — each read, and so
     /// each built, only when `fill` reaches it. `__domain_sub(e, k)` and a `Dictionary(…)`
     /// construction, the two spellings a derived `fill` clause writes, are evaluated here.
-    pub(crate) fn domain_evidence(&mut self, v: Value, subst: &Substitution) -> DomainEvidence {
+    ///
+    /// Proposal 077.1 — `member` SAYS WHICH OF THE TWO DICTIONARIES A TYPE IS BUILT AS: a type
+    /// handed as evidence stands for its `SortDomainFill` dictionary where `fill` reads it and
+    /// for its `SortDomain` dictionary where `check` does, and the two are laid out apart
+    /// ([`Self::domain_evidence_of_type`]). A dictionary is read as it stands.
+    pub(crate) fn domain_evidence(
+        &mut self,
+        v: Value,
+        subst: &Substitution,
+        member: super::fill_derive::DomainMember,
+    ) -> DomainEvidence {
         let v = match self.bound_evidence(v, subst) {
             Ok(v) => v,
             Err(not_yet) => return not_yet,
         };
         if let Value::SymbolRef(s) = v {
             let ty = Value::term(self.alloc(Term::Ref(s)));
-            return self.domain_evidence_of_type(ty, subst);
+            return self.domain_evidence_of_type(ty, subst, member);
         }
         let (functor, pos_arity) = match v.head(self) {
             ViewHead::Functor {
@@ -10845,7 +10888,7 @@ impl KnowledgeBase {
             } => (f, pos_arity),
             ViewHead::Ident(s) => {
                 let ty = Value::term(self.alloc(Term::Ref(s)));
-                return self.domain_evidence_of_type(ty, subst);
+                return self.domain_evidence_of_type(ty, subst, member);
             }
             other => {
                 return DomainEvidence::NoDomain(format!(
@@ -10853,6 +10896,12 @@ impl KnowledgeBase {
                 ))
             }
         };
+        if self.builtin_of(functor) == Some(BuiltinTag::DomainFillOf) && pos_arity == 1 {
+            let Some(inner) = self.walk_arg(v.pos_arg(self, 0), subst) else {
+                return DomainEvidence::NoDomain("a malformed `__domain_fill`".to_string());
+            };
+            return self.domain_fill_of(inner, subst);
+        }
         if self.builtin_of(functor) == Some(BuiltinTag::DomainSub) && pos_arity == 2 {
             let (Some(inner), Some(k)) = (
                 self.walk_arg(v.pos_arg(self, 0), subst),
@@ -10863,7 +10912,7 @@ impl KnowledgeBase {
             let ViewHead::Const(Literal::Int(k)) = k.head(self) else {
                 return DomainEvidence::NoDomain("a `__domain_sub` with no index".to_string());
             };
-            return self.domain_sub_evidence(inner, k as usize, subst);
+            return self.domain_sub_evidence(inner, k as usize, subst, member);
         }
         if let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) {
             if functor == ctor {
@@ -10894,7 +10943,7 @@ impl KnowledgeBase {
                     let Some(sub) = self.walk_arg(v.pos_arg(self, i), subst) else {
                         return DomainEvidence::NoDomain(format!("the dictionary has no sub-dictionary {i}"));
                     };
-                    subs.push(self.normalize_domain_sub(sub, subst));
+                    subs.push(self.normalize_domain_sub(sub, subst, member));
                 }
                 let mut named = vec![(impl_key, Value::SymbolRef(impl_sort))];
                 // A tuple's dictionary holds its labels beside `impl`, which its fill builds the
@@ -10917,7 +10966,46 @@ impl KnowledgeBase {
                 };
             }
         }
-        self.domain_evidence_of_type(v, subst)
+        self.domain_evidence_of_type(v, subst, member)
+    }
+
+    /// Proposal 077.1 — THE `SortDomainFill` EVIDENCE THAT THE `SortDomain` EVIDENCE `inner`
+    /// HOLDS (`__domain_fill(inner)`, [`BuiltinTag::DomainFillOf`]; the typed-head form of
+    /// `apply_domain`). `SortDomain` requires `SortDomainFill[T]`, so:
+    ///
+    ///  * a `SortDomain` dictionary, of a sort, a tuple, an effect row or a value written in a
+    ///    type's bracket, holds the `SortDomainFill` one in the first slot of its chain
+    ///    (`typing::domain_chain_slots`), and that slot is read;
+    ///  * a TYPE handed as evidence is built as the dictionary of whichever spec reads it, so
+    ///    it stands for itself.
+    ///
+    /// Evidence that is not there yet, or that names no domain, is answered as it is.
+    pub(crate) fn domain_fill_of(&mut self, inner: Value, subst: &Substitution) -> DomainEvidence {
+        use super::fill_derive::DomainMember;
+        let inner = match self.bound_evidence(inner, subst) {
+            Ok(v) => v,
+            Err(not_yet) => return not_yet,
+        };
+        // Read at its slot alone, as `__domain_sub` is ([`Self::domain_sub_evidence`]): the
+        // parts beside it are not evaluated for it. A dictionary with no part is evaluated
+        // below, which says what it is (the unwritten mark).
+        let dictionary = crate::kb::term_view::dictionary_view_syms(self).is_some_and(|(ctor, _)| {
+            matches!(inner.head(self), ViewHead::Functor { functor, .. } if functor == ctor)
+        });
+        if let Some(fill) = self.walk_arg(inner.pos_arg(self, 0), subst).filter(|_| dictionary) {
+            return self.domain_evidence(fill, subst, DomainMember::Fill);
+        }
+        let (impl_sort, value) = match self.domain_evidence(inner, subst, DomainMember::Check) {
+            DomainEvidence::Dict { impl_sort, value } => (impl_sort, value),
+            other => return other,
+        };
+        match value.pos_arg(self, 0).map(|s| s.to_value()) {
+            Some(fill) => self.domain_evidence(fill, subst, DomainMember::Fill),
+            None => DomainEvidence::NoDomain(format!(
+                "`{}`'s `SortDomain` dictionary holds no `SortDomainFill` dictionary in its first slot",
+                self.qualified_name_of(impl_sort),
+            )),
+        }
     }
 
     /// Proposal 077 S3b.6b++ — is `impl_sort`'s provider one the run-time test reads rather than
@@ -10944,9 +11032,9 @@ impl KnowledgeBase {
     /// tuple's provider names the tuple of its components', a closed row's the row of its
     /// effects' (`typing::relation::sort_domain_route`). The fact keys and a parameter's opening
     /// read a built dictionary the same way (`typing::fact_goals::dictionary_named_type`).
-    fn provider_type(&mut self, v: Value, subst: &Substitution) -> ProviderType {
+    fn provider_type(&mut self, v: Value, subst: &Substitution, member: super::fill_derive::DomainMember) -> ProviderType {
         let v = match self.bound_evidence(v, subst) {
-            Ok(v) => self.normalize_domain_sub(v, subst),
+            Ok(v) => self.normalize_domain_sub(v, subst, member),
             Err(_) => return ProviderType::NotYet,
         };
         let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) else {
@@ -10981,6 +11069,7 @@ impl KnowledgeBase {
             let Some(labels_key) = crate::kb::term_view::dictionary_labels_key(self) else {
                 return ProviderType::Fault("this KB never loaded the runtime `Dictionary`'s `labels`".to_string());
             };
+            let v = self.tuple_components_of(v, labels_key);
             let Some(labels) = v
                 .named_arg(self, labels_key)
                 .and_then(|l| crate::kb::term_view::labels_of_view(self, &l))
@@ -10989,7 +11078,7 @@ impl KnowledgeBase {
             };
             let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(labels.len());
             for (i, label) in labels.into_iter().enumerate() {
-                match self.provider_part(&v, i, subst, || format!("the tuple's component {i}")) {
+                match self.provider_part(&v, i, subst, member, || format!("the tuple's component {i}")) {
                     Ok(ty) => fields.push((label, ty)),
                     Err(e) => return e.unwritten_is_a_fault(),
                 }
@@ -11000,15 +11089,15 @@ impl KnowledgeBase {
             let ViewHead::Functor { pos_arity, .. } = v.head(self) else {
                 unreachable!("a dictionary is an application")
             };
-            for i in 0..pos_arity {
-                match self.provider_part(&v, i, subst, || format!("the row's effect {i}")) {
+            for i in super::typing::domain_spec_half(self, member)..pos_arity {
+                match self.provider_part(&v, i, subst, member, || format!("the row's effect {i}")) {
                     Ok(ty) => parts.push(ty),
                     Err(e) => return e.unwritten_is_a_fault(),
                 }
             }
             return ProviderType::Type(self.build_canonical_effects_rows(&parts));
         }
-        let Some(entry) = super::fill_derive::domain_layout(self, impl_sort) else {
+        let Some(entry) = super::fill_derive::domain_layout(self, impl_sort, member) else {
             return ProviderType::Fault(format!(
                 "a provider names `{}`, which has no `SortDomain`",
                 self.qualified_name_of(impl_sort),
@@ -11021,7 +11110,7 @@ impl KnowledgeBase {
         if super::fill_derive::is_typer_only_sort(self, impl_sort) {
             return ProviderType::Type(self.make_sort_ref(impl_sort));
         }
-        let binders = super::typing::sort_domain_binder_slots(self, impl_sort);
+        let binders = super::typing::sort_domain_binder_slots(self, impl_sort, member);
         let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(entry.params.len());
         for (j, param) in entry.params.iter().enumerate() {
             let what = format!("`{}`'s parameter `{}`", self.qualified_name_of(impl_sort), self.local_name_of(param.key));
@@ -11032,7 +11121,8 @@ impl KnowledgeBase {
                 }
                 return ProviderType::Fault(format!("the provider holds no provider at {what}"));
             };
-            match self.provider_part(&v, entry.sub_offset + k, subst, || what) {
+            // The condition's own spec says how the provider held there is laid out.
+            match self.provider_part(&v, entry.sub_offset + k, subst, entry.condition_members[k], || what) {
                 Ok(ty) => bindings.push((param.key, ty)),
                 // A parameter the type leaves unwritten stays unwritten.
                 Err(ProviderType::Unwritten) => {}
@@ -11105,12 +11195,13 @@ impl KnowledgeBase {
         of: &Value,
         i: usize,
         subst: &Substitution,
+        member: super::fill_derive::DomainMember,
         what: impl FnOnce() -> String,
     ) -> Result<TermId, ProviderType> {
         let Some(sub) = self.walk_arg(of.pos_arg(self, i), subst) else {
             return Err(ProviderType::Fault(format!("the provider holds nothing for {}", what())));
         };
-        match self.provider_type(sub, subst) {
+        match self.provider_type(sub, subst, member) {
             ProviderType::Type(ty) => Ok(ty),
             other => Err(other),
         }
@@ -11119,7 +11210,7 @@ impl KnowledgeBase {
     /// Proposal 077 S3b.6b++ — the one-value provider of `denoted`, a value written in a type's
     /// bracket, as evidence: `Dictionary(impl: OneValue, at: denoted)`
     /// (`typing::relation::one_value_provider_term`).
-    fn one_value_evidence(&mut self, denoted: &Value) -> DomainEvidence {
+    fn one_value_evidence(&mut self, denoted: &Value, member: super::fill_derive::DomainMember) -> DomainEvidence {
         let Ok(at) = crate::kb::node_occurrence::value_to_term(self, denoted) else {
             return DomainEvidence::NoDomain("a value in a type's bracket is no term".to_string());
         };
@@ -11127,7 +11218,17 @@ impl KnowledgeBase {
         let Some(ops) = super::typing::one_value_provider_ops(self, mark) else {
             return DomainEvidence::NoDomain("this KB declares no `SortDomain`".to_string());
         };
-        match crate::eval::dictionary::Dictionary::build_at(self, mark, Vec::new(), None, Some(at), ops) {
+        // The spec's own chain, as one built at load holds it (`typing::one_value_provider_term`).
+        let half = super::typing::domain_spec_half(self, member);
+        let mut held = Vec::with_capacity(half);
+        if half > 0 {
+            let fill = crate::eval::dictionary::Dictionary::build_at(self, mark, Vec::new(), None, Some(at), ops.clone());
+            let Some(fill) = fill else {
+                return DomainEvidence::NoDomain("this KB declares no `Dictionary.at`".to_string());
+            };
+            held.resize(half, fill);
+        }
+        match crate::eval::dictionary::Dictionary::build_at(self, mark, held, None, Some(at), ops) {
             Some(dict) => DomainEvidence::Dict {
                 impl_sort: mark,
                 value: dict.into_value(),
@@ -11174,6 +11275,12 @@ impl KnowledgeBase {
     /// parameter reads, COMPLETE under σ: every sub at any depth a dictionary or a type with no
     /// variable left in it? A sub still a variable is a parameter no citation passed.
     fn dictionary_is_complete(&self, v: &Value, subst: &Substitution) -> bool {
+        self.dictionary_is_complete_with(v, subst, &mut super::RebuiltParts::default())
+    }
+
+    /// [`Self::dictionary_is_complete`], a part that stands at several places asked once: a
+    /// part met before is complete, or the walk has ended at it.
+    fn dictionary_is_complete_with(&self, v: &Value, subst: &Substitution, asked: &mut super::RebuiltParts) -> bool {
         let Some((ctor, _)) = crate::kb::term_view::dictionary_view_syms(self) else {
             return false;
         };
@@ -11184,10 +11291,13 @@ impl KnowledgeBase {
         if self.value_is_unbound_var(&v) {
             return false;
         }
+        if matches!(&v, Value::Term { id } if !self.terms.holds_var(*id)) || asked.met(&v) {
+            return true;
+        }
         match v.head(self) {
             ViewHead::Functor { functor, pos_arity, .. } if functor == ctor => (0..pos_arity).all(|i| {
                 self.walk_arg(v.pos_arg(self, i), subst)
-                    .is_some_and(|sub| self.dictionary_is_complete(&sub, subst))
+                    .is_some_and(|sub| self.dictionary_is_complete_with(&sub, subst, asked))
             }),
             ViewHead::Var(_) => false,
             // A type passed where a parameter has no domain (a function type): complete where
@@ -11216,12 +11326,36 @@ impl KnowledgeBase {
         }
     }
 
+    /// Has term `t` nothing in it that a read of a provider evaluates: no variable, and no
+    /// `__domain_sub` or `__domain_fill`? Each part is looked at once.
+    fn is_finished_term(&self, t: TermId) -> bool {
+        if self.terms.holds_var(t) {
+            return false;
+        }
+        let mut seen: HashSet<TermId> = HashSet::new();
+        let mut open = vec![t];
+        while let Some(t) = open.pop() {
+            let Term::Fn { functor, pos_args, .. } = self.terms.get(t) else {
+                continue;
+            };
+            if matches!(self.builtin_of(*functor), Some(BuiltinTag::DomainSub | BuiltinTag::DomainFillOf)) {
+                return false;
+            }
+            // A dictionary's parts are its positional children; its names hold none.
+            open.extend(pos_args.iter().copied().filter(|a| seen.insert(*a)));
+        }
+        true
+    }
+
     /// Is `v` a dictionary VALUE this read built — an entity of the dictionary constructor whose
     /// every sub is a type, a variable, or such a dictionary, and none an expression still to
     /// evaluate ([`Self::normalize_domain_sub`]'s), and none a variable σ may have bound?
     fn is_built_dictionary(&self, v: &Value, ctor: Symbol) -> bool {
-        let Value::Entity { functor, pos, .. } = v else {
-            return false;
+        let (functor, pos) = match v {
+            Value::Entity { functor, pos, .. } => (functor, pos),
+            // One built at load, with nothing in it to evaluate, is as much a value.
+            Value::Term { id } => return self.is_finished_term(*id),
+            _ => return false,
         };
         *functor == ctor
             && pos.iter().all(|sub| match sub.head(self) {
@@ -11230,7 +11364,7 @@ impl KnowledgeBase {
                 } if f == ctor => self.is_built_dictionary(sub, ctor),
                 ViewHead::Functor {
                     functor: f, ..
-                } => self.builtin_of(f) != Some(BuiltinTag::DomainSub),
+                } => !matches!(self.builtin_of(f), Some(BuiltinTag::DomainSub | BuiltinTag::DomainFillOf)),
                 // A variable is handed on only WALKED — the construction path reads it.
                 ViewHead::Var(_) => false,
                 _ => true,
@@ -11242,11 +11376,18 @@ impl KnowledgeBase {
     /// sibling sub normalized — built the parent dictionary to take one child of it. A
     /// dictionary is read at its slot; anything else (a nested `__domain_sub`, a TYPE, whose
     /// dictionary is laid out one level deep) is evaluated first.
+    ///
+    /// Proposal 077.1 — `member` is the spec the SUB is read as, a type held there being built
+    /// as that spec's dictionary. A TYPE as `inner` is built as its `SortDomain` dictionary:
+    /// what stands as a type where a slot of it is read is a column's or a parameter's evidence,
+    /// which is `SortDomain`'s (the typed-head form's, `lower_apply_domain`); a rule of a
+    /// `SortDomainFill` block reads its own dictionary, which the dispatch has built.
     fn domain_sub_evidence(
         &mut self,
         inner: Value,
         k: usize,
         subst: &Substitution,
+        member: super::fill_derive::DomainMember,
     ) -> DomainEvidence {
         let inner = match self.bound_evidence(inner, subst) {
             Ok(v) => v,
@@ -11262,13 +11403,13 @@ impl KnowledgeBase {
                 }
                 self.walk_arg(inner.pos_arg(self, k), subst)
             }
-            None => match self.domain_evidence(inner, subst) {
+            None => match self.domain_evidence(inner, subst, super::fill_derive::DomainMember::Check) {
                 DomainEvidence::Dict { value, .. } => value.pos_arg(self, k).map(|s| s.to_value()),
                 other => return other,
             },
         };
         match sub {
-            Some(sub) => self.domain_evidence(sub, subst),
+            Some(sub) => self.domain_evidence(sub, subst, member),
             None => DomainEvidence::NoDomain(format!("the dictionary has no sub-dictionary {k}")),
         }
     }
@@ -11276,12 +11417,17 @@ impl KnowledgeBase {
     /// A sub of a `Dictionary(…)` construction, as the dictionary built from it holds it: an
     /// evaluated `__domain_sub` or nested construction, else the value as it stands — a
     /// type, a dictionary, or a variable still waiting to be pinned.
-    fn normalize_domain_sub(&mut self, sub: Value, subst: &Substitution) -> Value {
+    fn normalize_domain_sub(
+        &mut self,
+        sub: Value,
+        subst: &Substitution,
+        member: super::fill_derive::DomainMember,
+    ) -> Value {
         let is_expression = match sub.head(self) {
             ViewHead::Functor {
                 functor: f, ..
             } => {
-                self.builtin_of(f) == Some(BuiltinTag::DomainSub)
+                matches!(self.builtin_of(f), Some(BuiltinTag::DomainSub | BuiltinTag::DomainFillOf))
                     || crate::kb::term_view::dictionary_view_syms(self).is_some_and(|(c, _)| c == f)
             }
             _ => false,
@@ -11289,7 +11435,7 @@ impl KnowledgeBase {
         if !is_expression {
             return sub;
         }
-        match self.domain_evidence(sub.clone(), subst) {
+        match self.domain_evidence(sub.clone(), subst, member) {
             DomainEvidence::Dict { value, .. } => value,
             _ => sub,
         }
@@ -11298,8 +11444,16 @@ impl KnowledgeBase {
     /// The `SortDomain` evidence of a tuple type whose components are `fields`, one level deep:
     /// `Dictionary(T₁ … Tₙ, impl: NamedTuple, labels: (l₁, …, lₙ))`, one sub per component in
     /// the type's order — a type, whose own dictionary is built when the fill reads it — and the
-    /// labels the fill builds the tuple with.
-    fn tuple_domain_evidence(&mut self, fields: &[(Symbol, Value)]) -> DomainEvidence {
+    /// labels the fill builds the tuple with. As the dictionary of `SortDomain`, it holds that
+    /// spec's chain first, the type `ty` itself, as a sort's does ([`Self::domain_evidence_of_type`]),
+    /// and the labelled dictionary of the components after it
+    /// (`typing::tuple_domain_dictionary_term`).
+    fn tuple_domain_evidence(
+        &mut self,
+        ty: &Value,
+        fields: &[(Symbol, Value)],
+        member: super::fill_derive::DomainMember,
+    ) -> DomainEvidence {
         let (Some(named_tuple), Some((ctor, impl_key)), Some(labels_key)) = (
             self.named_tuple_sort(),
             crate::kb::term_view::dictionary_view_syms(self),
@@ -11320,14 +11474,39 @@ impl KnowledgeBase {
             (labels_key, crate::eval::dictionary::labels_value(&labels)),
         ];
         self.canonicalize_record_named_args(ctor, &mut named);
+        let components = Value::Entity {
+            functor: ctor,
+            pos: fields.iter().map(|(_, t)| t.clone()).collect(),
+            named: named.into(),
+        };
+        let half = super::typing::domain_spec_half(self, member);
+        if half == 0 {
+            return DomainEvidence::Dict { impl_sort, value: components };
+        }
+        let mut pos: Vec<Value> = vec![ty.clone(); half];
+        pos.push(components);
         DomainEvidence::Dict {
             impl_sort,
             value: Value::Entity {
                 functor: ctor,
-                pos: fields.iter().map(|(_, t)| t.clone()).collect(),
-                named: named.into(),
+                pos: pos.into(),
+                named: vec![(impl_key, Value::SymbolRef(impl_sort))].into(),
             },
         }
+    }
+
+    /// The labelled dictionary of a tuple's components in `dict`, its `SortDomain` or
+    /// `SortDomainFill` dictionary: `dict` itself where it holds the labels, else its last part,
+    /// after what the spec's chain puts first (`typing::tuple_domain_dictionary_term`).
+    fn tuple_components_of(&self, dict: Value, labels_key: Symbol) -> Value {
+        if dict.named_arg(self, labels_key).is_some() {
+            return dict;
+        }
+        let ViewHead::Functor { pos_arity: parts @ 1.., .. } = dict.head(self) else {
+            return dict;
+        };
+        let components = dict.pos_arg(self, parts - 1).map(|c| c.to_value());
+        components.unwrap_or(dict)
     }
 
     /// The fill of `x` at a tuple, through `dict`, a `NamedTuple` dictionary: the tuples of its
@@ -11351,6 +11530,10 @@ impl KnowledgeBase {
         if member == super::fill_derive::DomainMember::Check && self.value_is_unbound_var(&x) {
             return TupleFill::NotYet;
         }
+        let dict = match crate::kb::term_view::dictionary_labels_key(self) {
+            Some(key) => self.tuple_components_of(dict, key),
+            None => dict,
+        };
         let Some(labels) = crate::kb::term_view::dictionary_labels_key(self)
             .and_then(|key| dict.named_arg(self, key))
             .and_then(|labels| match labels.to_value() {
@@ -11435,12 +11618,22 @@ impl KnowledgeBase {
     }
 
     /// The `SortDomain` dictionary for the TYPE `ty`, one level deep.
-    fn domain_evidence_of_type(&mut self, ty: Value, subst: &Substitution) -> DomainEvidence {
+    ///
+    /// Proposal 077.1 — as the dictionary of `member`'s spec: the conditions start where that
+    /// spec's layout places them, and a `SortDomain` dictionary holds, in the slot of its
+    /// `requires SortDomainFill[T]`, the type itself, which is built as its `SortDomainFill`
+    /// dictionary when a `fill` reads it ([`Self::domain_fill_of`]).
+    fn domain_evidence_of_type(
+        &mut self,
+        ty: Value,
+        subst: &Substitution,
+        member: super::fill_derive::DomainMember,
+    ) -> DomainEvidence {
         // 077 S3b.6b++ — a VALUE written in a type's bracket (`3` in `Vec[T = Int64, N = 3]`, the
         // type `Denoted(value: 3)`), which a dictionary built one level deep holds where the type
         // holds it, is read as its one-value provider, as one built at load holds it.
         if super::typing::is_denoted_type(self, &ty) {
-            return self.one_value_evidence(&ty);
+            return self.one_value_evidence(&ty, member);
         }
         let head = match ty.head(self) {
             ViewHead::Functor {
@@ -11450,18 +11643,18 @@ impl KnowledgeBase {
             ViewHead::Var(_) => return DomainEvidence::NotYet(None),
             _ => return DomainEvidence::NoDomainType(ty),
         };
-        let Some(entry) = super::fill_derive::domain_layout(self, head) else {
+        let Some(entry) = super::fill_derive::domain_layout(self, head, member) else {
             // A tuple has no domain of its own: its domain is its components' (asked here, past
             // the question every sort with a domain answers).
             if let Some(fields) = super::typing::schema_fields(self, &ty) {
-                return self.tuple_domain_evidence(&fields);
+                return self.tuple_domain_evidence(&ty, &fields, member);
             }
             // A TYPE ALIAS has its target's domain (`typing::dealias_type`); a bare name is
             // the only form one takes.
             let bare = self.alloc(Term::Ref(head));
             let target = super::typing::dealias_type(self, bare);
             if target != bare {
-                return self.domain_evidence_of_type(Value::term(target), subst);
+                return self.domain_evidence_of_type(Value::term(target), subst, member);
             }
             return DomainEvidence::NoDomainType(ty);
         };
@@ -11483,7 +11676,12 @@ impl KnowledgeBase {
         // requirement's holds the type its binder names, or the unwritten mark where the type
         // leaves it unwritten (077 S3b.6b++, read by `provider_type`).
         let mut subs: Vec<Value> = vec![Value::Unit; entry.sub_offset];
-        for (key, slot, _) in super::typing::sort_domain_binder_slots(self, head) {
+        // The spec's own chain: `SortDomain`'s one entry, `SortDomainFill[T = T]`, at the type
+        // itself (proposal 077.1). `SortDomainFill`'s chain is empty.
+        for slot in 0..super::typing::domain_spec_half(self, member) {
+            subs[slot] = ty.clone();
+        }
+        for (key, slot, _) in super::typing::sort_domain_binder_slots(self, head, member) {
             let named = ty.named_field(self, self.local_name_of(key));
             subs[slot] = match self.walk_arg(named, subst) {
                 Some(at) => at,
@@ -13386,7 +13584,8 @@ impl KnowledgeBase {
         let Some(d) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
             return BuiltinResult::Error(ResolveError::new("`__has_domain` has no evidence operand".to_string()));
         };
-        match self.domain_evidence(d, subst) {
+        // Asked of a `SortDomain` read (`typing::HAS_DOMAIN_GOAL`).
+        match self.domain_evidence(d, subst, super::fill_derive::DomainMember::Check) {
             DomainEvidence::Dict { .. } => BuiltinResult::Success,
             DomainEvidence::NotYet(_) => BuiltinResult::delay(),
             DomainEvidence::NoDomainType(ty) => match crate::kb::node_occurrence::value_to_term(self, &ty) {
@@ -13529,7 +13728,8 @@ impl KnowledgeBase {
             }
             _ => return BuiltinResult::delay(),
         };
-        self.bind_read_out(out, dict.into_value(), subst)
+        let dict = dict.into_stored(self);
+        self.bind_read_out(out, dict, subst)
     }
 
     /// Bind a read's unbound `out` to the dictionary it read.
@@ -13601,7 +13801,8 @@ impl KnowledgeBase {
         // witness's type, ONE LEVEL deep, its conditions pending until `fill` reads them —
         // never by a search among providers, where `SortDomain[?]`'s wildcard would match
         // every candidate (060 §2.3, X9PB4). A witness with no type head yet waits.
-        if super::typing::is_sort_domain_spec(self, spec_sort) {
+        // Proposal 077.1 — of either spec of a domain, each built as its own dictionary.
+        if let Some(member) = super::fill_derive::DomainMember::of_spec(self, spec_sort) {
             if supplied {
                 return BuiltinResult::Success;
             }
@@ -13613,7 +13814,7 @@ impl KnowledgeBase {
             let Some(ty) = super::typing::value_type_open(self, subst, witness) else {
                 return BuiltinResult::delay();
             };
-            return match self.domain_evidence(ty, subst) {
+            return match self.domain_evidence(ty, subst, member) {
                 DomainEvidence::Dict { value, .. } => self.bind_read_out(out, value, subst),
                 DomainEvidence::NotYet(_) => BuiltinResult::delay(),
                 // A WITNESS WHOSE TYPE HAS NO DOMAIN has no `SortDomain` dictionary to bind:
@@ -13743,7 +13944,7 @@ impl KnowledgeBase {
             )
         };
         let dict = match fetched {
-            FindDictFetch::Fetched(dict) => dict,
+            FindDictFetch::Fetched(dict) => dict.into_stored(self),
             FindDictFetch::Guard(FindDictOutcome::Fire) => {
                 unreachable!("fetch_dictionary never reports Guard(Fire) — it fetches instead")
             }
@@ -14031,6 +14232,11 @@ impl KnowledgeBase {
     /// work a bottom-first derive pass would forfeit. The bind-enabled twin of
     /// [`views_structurally_equal`] (which only tests).
     fn unify_concrete(&mut self, a: &Value, b: &Value, work: &mut Substitution) -> UnifyOutcome {
+        // One stored term with no variable in it unifies with itself and binds nothing: each
+        // leaf below by equality, a call inside it by reflexivity ([`Self::unify_values`]).
+        if matches!((a, b), (Value::Term { id }, Value::Term { id: other }) if id == other && !self.terms.holds_var(*id)) {
+            return UnifyOutcome::Ok;
+        }
         let eq_or = |same: bool| {
             if same {
                 UnifyOutcome::Ok
@@ -14249,6 +14455,9 @@ impl KnowledgeBase {
                 }
                 None => false, // distinct unbound var
             };
+        }
+        if matches!(value, Value::Term { id } if !self.terms.holds_var(*id)) {
+            return false;
         }
         match value.head(self) {
             ViewHead::Functor { pos_arity, .. } => {
@@ -18362,8 +18571,7 @@ impl KnowledgeBase {
             }
             FrameSource::Stamped => {
                 if let Some((spec_op, dict)) = self.classified_entry(call, op) {
-                    let dict = super::node_occurrence::materialize_from_handle(self, dict);
-                    match self.stamp_slot(&dict, None) {
+                    match self.stored_stamp_slot(dict, None) {
                         UnfoldSlot::Supplied(d) => {
                             self.fill_sort_half(&mut slots[..sort_len], &names, spec_op, op, &d)
                         }
@@ -18413,9 +18621,28 @@ impl KnowledgeBase {
         }
         for (slot, stamp) in op_slots.iter_mut().zip(stamps) {
             if let Some(t) = stamp {
-                let node = super::node_occurrence::materialize_from_handle(self, t);
-                *slot = self.stamp_slot(&node, None);
+                *slot = self.stored_stamp_slot(t, None);
             }
+        }
+    }
+
+    /// [`Self::stamp_slot`] of the stored stamp `t`, each dictionary built in it built once
+    /// (`eval::dictionary::Dictionary::of_stored`).
+    fn stored_stamp_slot(&self, t: TermId, frame: Option<&UnfoldFrame>) -> UnfoldSlot {
+        let slot = |t: TermId| self.stamp_slot(&super::node_occurrence::materialize_from_handle(self, t), frame);
+        if super::node_occurrence::stored_dictionary(self, t).is_none() {
+            return slot(t);
+        }
+        let built = crate::eval::value::Dictionary::of_stored::<std::convert::Infallible>(self, t, &mut |leaf| {
+            Ok(match slot(leaf) {
+                UnfoldSlot::Supplied(d) => Some(d),
+                _ => None,
+            })
+        });
+        match built {
+            Ok(Some(d)) => UnfoldSlot::Supplied(d),
+            Ok(None) => UnfoldSlot::Unknown,
+            Err(never) => match never {},
         }
     }
 
@@ -18476,7 +18703,20 @@ impl KnowledgeBase {
                 None => false,
             }
         }
-        reads(&super::node_occurrence::materialize_from_handle(self, t))
+        // Each dictionary built in it is asked once ([`Self::stored_stamp_slot`]).
+        let mut asked: HashSet<TermId> = HashSet::new();
+        let mut open = vec![t];
+        while let Some(t) = open.pop() {
+            if !asked.insert(t) {
+                continue;
+            }
+            match super::node_occurrence::stored_dictionary(self, t) {
+                Some(dict) => open.extend(dict.subs),
+                None if reads(&super::node_occurrence::materialize_from_handle(self, t)) => return true,
+                None => {}
+            }
+        }
+        false
     }
 
     /// The call an arm's residual makes, as the goal the unfold hoists it into: the call of the
@@ -18621,10 +18861,7 @@ impl KnowledgeBase {
                 }
             } else {
                 match stamps.get(k - sort_len).copied().flatten() {
-                    Some(t) => {
-                        let node = super::node_occurrence::materialize_from_handle(self, t);
-                        self.stamp_slot(&node, Some(frame))
-                    }
+                    Some(t) => self.stored_stamp_slot(t, Some(frame)),
                     None => UnfoldSlot::Derived,
                 }
             };
@@ -20559,10 +20796,10 @@ fn within_requirements_carriers(kb: &KnowledgeBase, goal: &Value) -> Vec<(usize,
 /// type it names ([`super::typing::sort_domain_dictionary_type`]), and each variable — a
 /// dictionary no read bound — the wildcard (`__any_type`). `None` for a goal with no such entry,
 /// which selects nothing by type.
-fn within_fact_type(kb: &mut KnowledgeBase, marker: &Value) -> Option<TermId> {
+fn within_fact_type(kb: &mut KnowledgeBase, marker: &Value, subst: &Substitution) -> Option<TermId> {
     let label = kb.lookup_symbol(WITHIN_FACT_TYPE)?;
     let entry = marker.named_arg(kb, label)?.to_value();
-    let key = fact_type_term(kb, &entry);
+    let key = fact_type_term(kb, &entry, subst);
     // 077 S3b.6c — each function type in it spelled as a key spells one
     // ([`super::typing::key_type_unnamed`]): a dictionary names `Function[A, B, E]`, and an arrow
     // the clause writes may hold a type a dictionary names (`FH[E = (A) -> Int64]`), so the key
@@ -20571,8 +20808,9 @@ fn within_fact_type(kb: &mut KnowledgeBase, marker: &Value) -> Option<TermId> {
 }
 
 /// [`within_fact_type`]'s reading of one part of the key, rebuilt as a term.
-fn fact_type_term(kb: &mut KnowledgeBase, part: &Value) -> TermId {
-    if let Some(dict) = crate::eval::dictionary::Dictionary::from_view(kb, part) {
+fn fact_type_term(kb: &mut KnowledgeBase, part: &Value, subst: &Substitution) -> TermId {
+    let settled = settled_fill_parts(kb, part.clone(), subst);
+    if let Some(dict) = crate::eval::dictionary::Dictionary::from_view(kb, &settled) {
         return super::typing::sort_domain_dictionary_type(kb, &dict);
     }
     match part.head(kb) {
@@ -20589,7 +20827,7 @@ fn fact_type_term(kb: &mut KnowledgeBase, part: &Value) -> TermId {
                     .pos_arg(kb, i)
                     .map(|a| a.to_value())
                     .expect("a key's argument in range");
-                pos.push(fact_type_term(kb, &arg));
+                pos.push(fact_type_term(kb, &arg, subst));
             }
             let mut named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
             for k in part.named_keys(kb) {
@@ -20597,7 +20835,7 @@ fn fact_type_term(kb: &mut KnowledgeBase, part: &Value) -> TermId {
                     .named_arg(kb, k)
                     .map(|a| a.to_value())
                     .expect("a key's named argument it lists");
-                named.push((k, fact_type_term(kb, &arg)));
+                named.push((k, fact_type_term(kb, &arg, subst)));
             }
             if pos.is_empty() && named.is_empty() {
                 kb.alloc(Term::Ref(functor))
@@ -20614,6 +20852,67 @@ fn fact_type_term(kb: &mut KnowledgeBase, part: &Value) -> TermId {
         ViewHead::Bottom => kb.alloc(Term::Bottom),
         ViewHead::Opaque => panic!("a goal's type key is a type, which holds nothing opaque"),
     }
+}
+
+/// Proposal 077.1 — `v`, a `SortDomain` dictionary that a citation passes, with each
+/// `SortDomainFill` part it writes as `__domain_fill(D)` (`fill_derive::DOMAIN_FILL_OF`) the
+/// dictionary that part is. The typer writes the part so where `D` is a variable, the dictionary
+/// that the citing clause was passed; by the time the citation runs, `D` has its value. A reader
+/// of the passed dictionary as a WHOLE one — the type it names, a fact's key — finds none while
+/// such a part stands in it. Any other value, and a part whose `D` has no value yet, as it is.
+fn settled_fill_parts(kb: &mut KnowledgeBase, v: Value, subst: &Substitution) -> Value {
+    fn holds_a_fill_part(kb: &KnowledgeBase, v: &Value, ctor: Symbol) -> bool {
+        match v.head(kb) {
+            ViewHead::Functor { functor, pos_arity, .. } if functor == ctor => (0..pos_arity)
+                .any(|i| v.pos_arg(kb, i).is_some_and(|sub| holds_a_fill_part(kb, &sub.to_value(), ctor))),
+            ViewHead::Functor { functor, .. } => kb.builtin_of(functor) == Some(BuiltinTag::DomainFillOf),
+            _ => false,
+        }
+    }
+    let Some((ctor, _)) = crate::kb::term_view::dictionary_view_syms(kb) else {
+        return v;
+    };
+    if matches!(&v, Value::Term { id } if kb.is_finished_term(*id)) || !holds_a_fill_part(kb, &v, ctor) {
+        return v;
+    }
+    match kb.domain_evidence(v.clone(), subst, crate::kb::fill_derive::DomainMember::Check) {
+        DomainEvidence::Dict { value, .. } => value,
+        _ => v,
+    }
+}
+
+/// `v`, what a citation passes for a requirement, where it is a PART of a dictionary its clause
+/// holds (`typing::held_part_operand`): `__domain_sub(D, k)` the `k`-th part of `D`, and
+/// `__domain_fill(D)` the `SortDomainFill` a `SortDomain` holds. Where `D` has no value yet, `D`
+/// itself, the variable: nothing was passed for it, and nothing is for its part. Any other
+/// value, and one that has no such part, as it is — what reads it says so.
+fn taken_requirement(kb: &mut KnowledgeBase, v: Value, subst: &Substitution) -> Value {
+    let ViewHead::Functor { functor, .. } = v.head(kb) else {
+        return v;
+    };
+    let tag = kb.builtin_of(functor);
+    if !matches!(tag, Some(BuiltinTag::DomainSub | BuiltinTag::DomainFillOf)) {
+        return v;
+    }
+    let Some(whole) = kb.walk_arg(v.pos_arg(kb, 0), subst) else {
+        return v;
+    };
+    let whole = taken_requirement(kb, whole.carried().clone(), subst);
+    if kb.value_is_unbound_var(&whole) {
+        return whole;
+    }
+    if tag == Some(BuiltinTag::DomainFillOf) {
+        return match kb.domain_fill_of(whole, subst) {
+            DomainEvidence::Dict { value, .. } => value,
+            DomainEvidence::NoDomainType(ty) => ty,
+            DomainEvidence::NotYet(_) | DomainEvidence::NoDomain(_) => v,
+        };
+    }
+    let Some(ViewHead::Const(Literal::Int(k))) = v.pos_arg(kb, 1).map(|i| i.head(kb)) else {
+        return v;
+    };
+    let part = kb.walk_arg(whole.pos_arg(kb, k as usize), subst);
+    part.map_or(v, |part| part.carried().clone())
 }
 
 /// Bind each requirement read of the just-opened clause `rid` to the dictionary a citation
@@ -20713,6 +21012,7 @@ fn bind_citation_reads(
         // Nothing routed to this read: it derives its own. Nor where a goal hands on its own
         // clause's read (WI-20261102-ATVC1) as a variable no one bound yet — its clause's
         // caller passed nothing for it, and the read below derives its own.
+        let dict = taken_requirement(kb, dict, merged);
         if is_unrouted_read(kb, &dict) || kb.value_is_unbound_var(&dict) {
             routes.push(if trusted { ReadRoute::Trusted } else { ReadRoute::Unrouted });
             continue;
@@ -20720,6 +21020,7 @@ fn bind_citation_reads(
         let Some(Expr::Var(Var::Global(vid))) = out.as_expr() else {
             unreachable!("an opened parameter's variable is a fresh variable, got {:?}", out.as_expr());
         };
+        let dict = settled_fill_parts(kb, dict, merged);
         // 077 S3.5 (060.1 §9 item 5) — a parameter read's variable is the type its dictionary
         // names, bound here: the guard, the check and the fill find it, and none reads it off a
         // value.

@@ -1,0 +1,11 @@
+namespace y1
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule oneBag(?b: Bag) :- true
+  fact held(bag([true]))
+  rule heldBag(?b: Bag) :- held(?b)
+end

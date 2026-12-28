@@ -85,7 +85,7 @@ fn src(ns: &str, body: &str) -> String {
         r#"
 namespace {ns}
   import anthill.prelude.{{Int64, Bool, String, Option, List, Error, EmptyStream, Result}}
-  import anthill.reflect.{{TypeValue, SortDomain, type_admits, Term}}
+  import anthill.reflect.{{TypeValue, SortDomain, SortDomainFill, type_admits, Term}}
   sort Colour
     entity red
     entity green
@@ -594,8 +594,8 @@ fn a_written_sort_domain_at_a_tuple_is_refused() {
     assert!(errs.iter().all(|e| e.contains("none may be written at a tuple type")), "{errs:#?}");
     let at_sorts = src(
         ns,
-        "  sort V\n    entity v\n    provides SortDomain[T = V] where\n      rule fill(v) :- true\n    end\n  end\n  \
-         sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = T]] :- SortDomain[T = T] where\n      rule fill(inside(v: ?x)) :- SortDomain[T = T].fill(?x)\n    end\n  end\n  \
+        "  sort V\n    entity v\n    provides SortDomainFill[T = V] where\n      rule fill(v) :- true\n    end\n  end\n  \
+         sort Inside[T]\n    entity inside(v: T)\n    provides SortDomainFill[T = Inside[T = T]] :- SortDomainFill[T = T] where\n      rule fill(inside(v: ?x)) :- SortDomainFill[T = T].fill(?x)\n    end\n  end\n  \
          operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el.takeN(20).length()\n  \
          operation atPair() -> Int64 effects {Error} = countAt[X = Inside[T = (Colour, Colour)]]()\n",
     );
@@ -603,12 +603,12 @@ fn a_written_sort_domain_at_a_tuple_is_refused() {
     assert_eq!(int_of(&mut interp, &format!("{ns}.atPair")), 9, "`Inside`'s domain at a tuple among its arguments");
     let at_one_type = src(
         ns,
-        "  sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = (Colour, Colour)]] where\n      rule fill(inside(v: (red, red))) :- true\n    end\n  end\n",
+        "  sort Inside[T]\n    entity inside(v: T)\n    provides SortDomainFill[T = Inside[T = (Colour, Colour)]] where\n      rule fill(inside(v: (red, red))) :- true\n    end\n  end\n",
     );
     let errs = load_errors_of(&at_one_type);
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert!(
-        errs[0].contains(&format!("'{ns}.Inside' writes `provides anthill.reflect.SortDomain[T = Inside[T = (_1: Colour, _2: Colour)]]`"))
+        errs[0].contains(&format!("'{ns}.Inside' writes `provides anthill.reflect.SortDomainFill[T = Inside[T = (_1: Colour, _2: Colour)]]`"))
             && errs[0].contains("a sort has one domain, for every type of it"),
         "{errs:#?}"
     );

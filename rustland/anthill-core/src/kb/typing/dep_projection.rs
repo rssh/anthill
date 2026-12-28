@@ -1564,7 +1564,24 @@ pub(super) fn emit_tree_as_projection(
     tree: &ResolvedRequiresNode,
     syms: &ProjectionSyms,
 ) -> Option<TermId> {
-    match tree {
+    emit_part_as_projection(kb, caller, tree, syms, &mut HashMap::new())
+}
+
+/// [`emit_tree_as_projection`], each part of the tree emitted once (`emitted`,
+/// [`ResolvedRequiresNode::part_key`]): the terms are hash-consed, so a second emission of a
+/// part gave the same term.
+fn emit_part_as_projection(
+    kb: &mut KnowledgeBase,
+    caller: &DictChain,
+    tree: &ResolvedRequiresNode,
+    syms: &ProjectionSyms,
+    emitted: &mut HashMap<(Symbol, *const ResolvedRequiresNode), TermId>,
+) -> Option<TermId> {
+    let key = tree.part_key();
+    if let Some(done) = key.and_then(|key| emitted.get(&key)) {
+        return Some(*done);
+    }
+    let term = match tree {
         ResolvedRequiresNode::FromScope {
             scope_index,
             projection,
@@ -1594,8 +1611,8 @@ pub(super) fn emit_tree_as_projection(
             ..
         } => {
             let mut sub_terms: SmallVec<[TermId; 4]> = SmallVec::new();
-            for sub in sub_resolutions {
-                sub_terms.push(emit_tree_as_projection(kb, caller, sub, syms)?);
+            for sub in sub_resolutions.iter() {
+                sub_terms.push(emit_part_as_projection(kb, caller, sub, syms, emitted)?);
             }
             let at = dictionary_application_view(kb, tree);
             let ops = dictionary_operations(kb, *impl_sort, tree.spec_sort(), at).ok()?;
@@ -1609,7 +1626,11 @@ pub(super) fn emit_tree_as_projection(
                 &ops,
             )
         }
+    };
+    if let (Some(key), Some(term)) = (key, term) {
+        emitted.insert(key, term);
     }
+    term
 }
 
 /// Build a value-position `var_ref(name = Ref(name_sym))` — the named

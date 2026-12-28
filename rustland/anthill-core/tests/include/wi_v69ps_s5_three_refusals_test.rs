@@ -31,7 +31,7 @@
 //!    found. IT IS ASKED OF THE DECLARATION, not of what the block's rules read, so two forms
 //!    that answered right before are refused too: the block whose rule reads no domain
 //!    (`rule fill(tag) :- true`), and the block that writes the condition and the goal
-//!    `SortDomain[E].fill(?v)`. The message says what to write: the requirement with no name,
+//!    `SortDomainFill[E].fill(?v)`. The message says what to write: the requirement with no name,
 //!    which answers ([`the_requirement_with_no_name_gives_both_values`]).
 //!
 //! BACK-OUTS, MEASURED 2026-12-26 (`docs/measurements/077-s4/open-cases/backouts.py`, and what it
@@ -112,17 +112,17 @@ const LIBRARY_AND_OWN: &str = "namespace s5o
     entity green
   end
 
-  sort SortDomain
+  sort SortDomainFill
     sort T = ?
     rule fill(?x)
   end
 
   sort Box
     entity box(v: Colour)
-    provides anthill.reflect.SortDomain[Box] where
+    provides anthill.reflect.SortDomainFill[Box] where
       rule fill(box(red)) :- true
     end
-    provides SortDomain[Box] where
+    provides SortDomainFill[Box] where
       rule fill(box(green)) :- true
     end
   end
@@ -149,7 +149,7 @@ fn two_blocks_of_specs_that_end_in_one_name_are_refused() {
 fn the_librarys_sortdomain_beside_a_programs_own_is_refused() {
     let refusal = the_refusal(LIBRARY_AND_OWN);
     assert!(
-        refusal.contains("`s5o.Box` has a `where` block of `anthill.reflect.SortDomain` already, and `s5o.SortDomain` ends in the same name"),
+        refusal.contains("`s5o.Box` has a `where` block of `anthill.reflect.SortDomainFill` already, and `s5o.SortDomainFill` ends in the same name"),
         "{refusal}"
     );
 }
@@ -201,7 +201,7 @@ fn holder(domain: &str) -> String {
     format!(
         "namespace s5h
   import anthill.prelude.{{Int64}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
     entity red
@@ -225,13 +225,13 @@ end
 }
 
 /// The domain in a `where` block.
-const HOLDER_BLOCK: &str = "    provides SortDomain[Holder] where
+const HOLDER_BLOCK: &str = "    provides SortDomainFill[Holder] where
       rule fill(holder(foo(red), red)) :- true
     end
 ";
 /// The domain as the sort's own rule, and a `provides` line.
 const HOLDER_LINE: &str = "    rule fill(holder(foo(red), red)) :- true
-    provides SortDomain[Holder]
+    provides SortDomainFill[Holder]
 ";
 
 /// `Handle`, a sort with no constructors and operations of its own, and `domain` in its body.
@@ -239,7 +239,7 @@ fn handle(domain: &str) -> String {
     format!(
         "namespace s5a
   import anthill.prelude.{{Int64}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Handle
     operation make(n: Int64) -> Handle
@@ -250,7 +250,7 @@ end
     )
 }
 
-const HANDLE_BLOCK: &str = "    provides SortDomain[Handle] where
+const HANDLE_BLOCK: &str = "    provides SortDomainFill[Handle] where
       rule fill(?x) :- true
     end
 ";
@@ -261,7 +261,7 @@ const HANDLE_BLOCK: &str = "    provides SortDomain[Handle] where
 fn a_block_in_a_sort_with_a_field_whose_type_holds_a_value_is_refused() {
     let refusal = the_refusal(&holder(HOLDER_BLOCK));
     assert!(
-        refusal.contains("`s5h.Holder` writes its own `SortDomain`")
+        refusal.contains("`s5h.Holder` writes its own `SortDomainFill`")
             && refusal.contains("`s5h.Holder` has no domain: field `f`")
             && refusal.contains("has a type that holds a value")
             && refusal.contains("is not read yet (not built)"),
@@ -275,7 +275,7 @@ fn a_block_in_a_sort_with_a_field_whose_type_holds_a_value_is_refused() {
 fn a_line_in_a_sort_with_a_field_whose_type_holds_a_value_is_refused() {
     let refusal = the_refusal(&holder(HOLDER_LINE));
     assert!(
-        refusal.contains("`s5h.Holder` writes its own `SortDomain`") && refusal.contains("is not read yet (not built)"),
+        refusal.contains("`s5h.Holder` writes its own `SortDomainFill`") && refusal.contains("is not read yet (not built)"),
         "{refusal}"
     );
 }
@@ -298,7 +298,7 @@ fn a_sort_with_such_a_field_that_writes_no_domain_loads_as_before() {
 fn a_block_in_a_sort_with_no_constructors_and_values_of_its_own_is_refused() {
     let refusal = the_refusal(&handle(HANDLE_BLOCK));
     assert!(
-        refusal.contains("`s5a.Handle` writes its own `SortDomain`")
+        refusal.contains("`s5a.Handle` writes its own `SortDomainFill`")
             && refusal.contains("a sort with no constructors has no domain when its values are its own")
             && refusal.contains("is not read yet (not built)"),
         "{refusal}"
@@ -318,7 +318,7 @@ fn a_sort_with_values_of_its_own_that_writes_no_domain_loads_as_before() {
 fn lbox(requirements: &str, domain: &str) -> String {
     format!(
         "namespace s5r
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
     entity red
@@ -344,12 +344,12 @@ const BOTH: &str = "    requires SortDomain[E]
     requires D: SortDomain[E]
 ";
 /// A block whose rule calls the sort's typed rule, with no condition on the provision.
-const CALLS_THE_TYPED_RULE: &str = "    provides SortDomain[LBox[E]] where
+const CALLS_THE_TYPED_RULE: &str = "    provides SortDomainFill[LBox[E]] where
       rule fill(lbox(?v)) :- anyE(?v)
     end
 ";
 /// The same, with the condition written on the provision.
-const WITH_THE_CONDITION: &str = "    provides SortDomain[LBox[E]] :- SortDomain[E] where
+const WITH_THE_CONDITION: &str = "    provides SortDomainFill[LBox[E]] :- SortDomain[E] where
       rule fill(lbox(?v)) :- anyE(?v)
     end
 ";
@@ -358,7 +358,7 @@ const TWO_BOXES: [&str; 2] = ["lbox(v: red)", "lbox(v: green)"];
 
 fn names_the_requirement(refusal: &str) {
     assert!(
-        refusal.contains("`s5r.LBox`'s `SortDomain` block: `s5r.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`")
+        refusal.contains("`s5r.LBox`'s `SortDomainFill` block: `s5r.LBox` writes a requirement of `SortDomain` with a name, `requires D: SortDomain[…]`")
             && refusal.contains("(not built)")
             && refusal.contains("Write the requirement with no name"),
         "{refusal}"

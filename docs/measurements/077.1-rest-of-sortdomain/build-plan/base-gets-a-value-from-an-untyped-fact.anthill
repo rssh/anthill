@@ -1,0 +1,8 @@
+namespace z3
+  import anthill.prelude.{Int64, Bool}
+
+  sort Base end
+  fact raw(7)
+  fact raw(true)
+  rule baseFromRaw(?b: Base) :- raw(?b)
+end

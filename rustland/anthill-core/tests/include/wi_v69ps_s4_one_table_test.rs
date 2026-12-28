@@ -68,7 +68,7 @@ use anthill_core::persistence::print::TermPrinter;
 const TYPED_RULE: &str = r#"
 namespace s5t
   import anthill.prelude.{Bool, Int64, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -90,8 +90,8 @@ namespace s5t
   sort WOuter[E]
     entity wouter(inner: MPair[E], many: List[Colour])
     rule anyInner(?x: MPair[E]) :- true
-    provides SortDomain[WOuter[E]] :- SortDomain[E] where
-      rule fill(wouter(?i, ?m)) :- anyInner(?i), SortDomain[List[Colour]].fill(?m)
+    provides SortDomainFill[WOuter[E]] :- SortDomain[E] where
+      rule fill(wouter(?i, ?m)) :- anyInner(?i), SortDomainFill[List[Colour]].fill(?m)
     end
   end
 
@@ -99,7 +99,7 @@ namespace s5t
     entity pouter(inner: MPair[E], many: List[Colour])
     rule anyInner(?x: MPair[E]) :- true
     provides Pick[POuter[E]] :- SortDomain[E] where
-      rule pick(pouter(?i, ?m)) :- anyInner(?i), SortDomain[List[Colour]].fill(?m)
+      rule pick(pouter(?i, ?m)) :- anyInner(?i), SortDomainFill[List[Colour]].fill(?m)
     end
   end
 
@@ -120,13 +120,13 @@ end
 "#;
 
 /// `LBox[E]` writes its domain ON A LINE: the sort's own rule `fill`, which calls the sort's typed
-/// rule `anyE`, and the line `provides SortDomain[LBox[E]]` with `condition` after it.
+/// rule `anyE`, and the line `provides SortDomainFill[LBox[E]]` with `condition` after it.
 fn on_a_line(namespace: &str, condition: &str) -> String {
     format!(
         r#"
 namespace {namespace}
   import anthill.prelude.{{Bool, Int64}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
     entity red
@@ -137,7 +137,7 @@ namespace {namespace}
     entity lbox(v: E)
     rule anyE(?x: E) :- true
     rule fill(lbox(?v)) :- anyE(?v)
-    provides SortDomain[LBox[E]]{condition}
+    provides SortDomainFill[LBox[E]]{condition}
   end
 
   rule anyLB(?x: LBox[Colour]) :- true
@@ -150,14 +150,14 @@ end
 }
 
 /// `WBox[E]` writes its domain IN A `where` BLOCK, with `condition` on the provision and `check`
-/// (a line of the block, or nothing) after its `fill`. The `fill` calls the sort's typed rule
+/// (a `SortDomain` block of its own, or nothing) after it. The `fill` calls the sort's typed rule
 /// `anyE`.
 fn in_a_block(namespace: &str, condition: &str, check: &str) -> String {
     format!(
         r#"
 namespace {namespace}
   import anthill.prelude.{{Bool, Int64}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
     entity red
@@ -167,10 +167,10 @@ namespace {namespace}
   sort WBox[E]
     entity wbox(v: E)
     rule anyE(?x: E) :- true
-    provides SortDomain[WBox[E]]{condition} where
+    provides SortDomainFill[WBox[E]]{condition} where
       rule fill(wbox(?v)) :- anyE(?v)
-{check}    end
-  end
+    end
+{check}  end
 
   rule anyWB(?x: WBox[Colour]) :- true
   fact cand(1, wbox(red))
@@ -186,7 +186,7 @@ end
 const MADE: &str = r#"
 namespace s5m
   import anthill.prelude.{Bool, Int64, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -241,7 +241,7 @@ end
 const UNWRITTEN: &str = r#"
 namespace s5u
   import anthill.prelude.{Bool, Int64}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Duo
     sort A = ?
@@ -255,7 +255,7 @@ namespace s5u
 
   rule anyHolder(?h: Holder) :- true
   rule holderHolds(1) :- anyHolder(holder(duo(true, 3)))
-  rule viaGoal(?d) :- SortDomain[Duo[A = Bool]].fill(?d)
+  rule viaGoal(?d) :- SortDomainFill[Duo[A = Bool]].fill(?d)
 
   fact cand(1, duo(true, 3))
   fact cand(2, duo(3, 3))
@@ -271,7 +271,7 @@ fn with_an_effect(namespace: &str, rules: &str) -> String {
 namespace {namespace}
   import anthill.prelude.{{String}}
   import anthill.prelude.Time.{{now, Clock}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort MBox
     entity mbox(f: () -> String @ {{Clock}})
@@ -331,7 +331,7 @@ fn the_check_copied_from_that_fill_is_handed_it_too() {
     assert_eq!(all(&mut kb, "s5t.isWO(?n)"), ["1", "3"]);
 }
 
-/// A DOMAIN WRITTEN ON A LINE READS THE CONDITION OF ITS LINE: `provides SortDomain[LBox[E]] :-
+/// A DOMAIN WRITTEN ON A LINE READS THE CONDITION OF ITS LINE: `provides SortDomainFill[LBox[E]] :-
 /// SortDomain[E]`, and the sort's own `fill` calls `anyE(?v)`, whose column is `E`. Before the
 /// step each answer here was "not decided" (MEASURED 2026-12-24: one answer with a goal left
 /// over, for `anyLB(?x)` and for `isLB(?n)` twice). FAILS under [W]: `anyLB(?x)` has no answer.
@@ -347,7 +347,10 @@ fn a_domain_written_on_a_line_reads_its_condition() {
 /// (MEASURED 2026-12-24). FAILS under [W]: `anyWB(?x)` has no answer.
 #[test]
 fn a_check_that_the_block_writes_reads_the_condition() {
-    let check = "      rule check(wbox(?v)) :- anyE(?v), ?v <=> red()\n";
+    let check = "    provides SortDomain[WBox[E]] :- SortDomain[E] where
+      rule check(wbox(?v)) :- anyE(?v), ?v <=> red()
+    end
+";
     let mut kb = load_kb_with(&in_a_block("s5b3", " :- SortDomain[E]", check));
     assert_eq!(all(&mut kb, "s5b3.anyWB(?x)"), ["wbox(v: red)", "wbox(v: green)"]);
     assert_eq!(all(&mut kb, "s5b3.isWB(?n)"), ["1"]);
@@ -367,7 +370,7 @@ fn with_no_condition_to_read_the_rule_is_refused_once_naming_it() {
             &errs,
             &[
                 "fill.head",
-                &format!("a condition `SortDomain[T = E]` on `{sort}`'s provision of `SortDomain`"),
+                &format!("a condition `SortDomain[T = E]` on `{sort}`'s provision of `SortDomainFill`"),
                 "write `:- SortDomain[T = E]` on the provision",
             ],
             "the refusal names the condition that is missing",
@@ -498,7 +501,7 @@ fn the_compilers_check_tests_what_its_fill_gives() {
 }
 
 /// A FIELD TYPE THAT LEAVES A PARAMETER UNWRITTEN IS READ: `holder(d: Duo[A = Bool])`. The
-/// compiler's rule for `Holder` holds the goal `SortDomain[Duo[A = Bool]].fill(?d)`; its provider
+/// compiler's rule for `Holder` holds the goal `SortDomainFill[Duo[A = Bool]].fill(?d)`; its provider
 /// is built at load, and holds a mark at the parameter that is not written. A value given there
 /// holds at any type (`holderHolds`), and a part with no value stays open: each of the two answers
 /// of `anyHolder(?h)` is one that is not decided, as before the step (MEASURED 2026-12-24).
@@ -536,10 +539,10 @@ fn a_field_that_holds_a_function_with_an_effect_keeps_its_domain() {
     let mut kb = load_kb_with(&source);
     assert_eq!(pattern_answer_counts(&mut kb, "s5e.anyMBox(?b)"), (0, 1));
 
-    let by_hand = "  rule byHand(mbox(?f)) :- SortDomain[() -> String @ {Clock}].fill(?f)\n";
+    let by_hand = "  rule byHand(mbox(?f)) :- SortDomainFill[() -> String @ {Clock}].fill(?f)\n";
     assert_refused_naming(
         &load_errors_of(&with_an_effect("s5e2", by_hand)),
-        &["byHand.body", "a function handed to `anthill.reflect.SortDomain.fill`", "Clock"],
+        &["byHand.body", "a function handed to `anthill.reflect.SortDomainFill.fill`", "Clock"],
         "the same goal in a program's own rule is refused",
     );
 }
@@ -584,7 +587,7 @@ fn answers_and_errors(kb: &mut KnowledgeBase, pattern: &str) -> (Vec<(String, bo
 
 /// IN A LOAD MADE WITHOUT THE TYPER, A RULE THAT THE COMPILER MADE FOR A SORT WITH A FIELD IS
 /// NOT READ, AND THE SEARCH SAYS SO. The compiler writes each field as a goal
-/// `SortDomain[T = F].fill(?v)`, which runs once the typer has read it. Unread, it is a goal of
+/// `SortDomainFill[T = F].fill(?v)`, which runs once the typer has read it. Unread, it is a goal of
 /// `SortDomain`'s own `fill`, which has no clause: MEASURED 2026-12-25 before the search said so,
 /// `open(?b: Box)` answered `[]`, definite, and `cand(?n, ?v: Box)` the same — a sort with no
 /// value, in silence (found by `/code-review`). Now neither is a definite "no": the search
@@ -617,7 +620,7 @@ const NO_ARGUMENT: &str = r#"
 namespace s5a
   import anthill.prelude.{Int64, List, Option}
   import anthill.prelude.Option.{some}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -630,13 +633,13 @@ namespace s5a
   fact cand(4, some([red]))
   rule isList(?n) :- cand(?n, ?v), SortDomain[List].check(?v)
   rule isOptionalList(?n) :- cand(?n, ?v), SortDomain[Option[List]].check(?v)
-  rule anyList(?l) :- SortDomain[List].fill(?l)
+  rule anyList(?l) :- SortDomainFill[List].fill(?l)
 end
 "#;
 
 /// A `SortDomain` GOAL AT A SORT WRITTEN WITH NO TYPE ARGUMENT IS READ AS ONE THAT LEAVES EVERY
 /// PARAMETER UNWRITTEN: `SortDomain[List].check(?v)` holds of a list of any elements, and
-/// `SortDomain[List].fill(?l)` gives the empty list and then lists whose elements are not decided
+/// `SortDomainFill[List].fill(?l)` gives the empty list and then lists whose elements are not decided
 /// (kernel-language §5.3: "A condition at a type nothing fixes holds for a bound value, at some
 /// type, and binds nothing"). It is the reading of `Duo[A = Bool]`
 /// ([`a_field_type_that_leaves_a_parameter_unwritten_is_read`]) with no parameter written.

@@ -70,6 +70,11 @@ pub fn types_compatible<A: TermView, B: TermView>(
     }
     match (actual.as_bind_value(), expected.as_bind_value()) {
         (BindValue::Term(a), BindValue::Term(e)) => types_compatible_term_dispatch(kb, subst, a, e),
+        // A type is itself, on any carrier, as one stored type is in the term dispatch. Under
+        // an invariant parameter the relation is asked both ways ([`check_by_declared_variance`]),
+        // so with no such answer one type compared with itself took twice as long for every
+        // level it is nested.
+        _ if crate::kb::term_view::views_structurally_equal(kb, actual, expected) => true,
         _ => types_compatible_view_structural(kb, subst, actual, expected),
     }
 }

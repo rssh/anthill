@@ -7,7 +7,7 @@
 //! INFINITE, the line `Bool` sits on the other side of.
 //!
 //! SINCE 077 S4 (2026-12-23) THE TWO CLAUSES ARE WRITTEN IN THE LIBRARY, in `Bool`'s own
-//! declaration (`prelude/bool.anthill`: `provides SortDomain[T = Bool] where rule fill(true) :-
+//! declaration (`prelude/bool.anthill`: `provides SortDomainFill[T = Bool] where rule fill(true) :-
 //! true; rule fill(false) :- true end`), and the loader makes none: its table of the type's
 //! literals is removed. No row here moved. The rows that measure the written block are
 //! `wi_v69ps_s4_primitive_domains_test`'s, over a library whose block is changed.
@@ -49,7 +49,7 @@ const BOOLS: &str = r#"
 namespace t5tk6b
   import anthill.prelude.{Bool, Int64, String, List, Option, Error}
   import anthill.prelude.Bool.{or, and}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   rule b(?x: Bool) :- true
   rule b2(?x: Bool) :- ?x <=> true
@@ -221,7 +221,7 @@ fn infinite_primitives_keep_the_waiting_check() {
 
 /// `Bool.domain` NAMES NOTHING: a goal of it and a citation of it are refused at load, and so is a
 /// goal of `Int64.domain`, which was an infinite primitive's `fill` until 077 S3b removed the value
-/// faces. CONTROL: the domain they would have named answers through `SortDomain[Bool].fill`.
+/// faces. CONTROL: the domain they would have named answers through `SortDomainFill[Bool].fill`.
 #[test]
 fn a_primitive_has_no_value_face() {
     let goal = load_errors_of(
@@ -260,8 +260,8 @@ fn a_primitive_has_no_value_face() {
     let mut kb = load_kb_with(
         "namespace t5tk6b.fill\n\
          \x20 import anthill.prelude.{Bool}\n\
-         \x20 import anthill.reflect.{SortDomain}\n\
-         \x20 rule viaFill(?x) :- SortDomain[Bool].fill(?x)\n\
+         \x20 import anthill.reflect.{SortDomain, SortDomainFill}\n\
+         \x20 rule viaFill(?x) :- SortDomainFill[Bool].fill(?x)\n\
          end\n",
     );
     assert_eq!(

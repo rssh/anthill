@@ -5,27 +5,27 @@
 //! sort Box[T]
 //!   entity nobox
 //!   entity box(v: T)
-//!   provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where
+//!   provides SortDomainFill[T = Box[T = T]] :- SortDomainFill[T = T] where
 //!     rule fill(nobox) :- true
-//!     rule fill(box(v: ?v)) :- SortDomain[T = T].fill(?v)
+//!     rule fill(box(v: ?v)) :- SortDomainFill[T = T].fill(?v)
 //!   end
 //! end
 //! ```
 //!
-//! The goal `SortDomain[T = T].fill(?v)` fills `?v` from the domain of `T` — the provision's
+//! The goal `SortDomainFill[T = T].fill(?v)` fills `?v` from the domain of `T` — the provision's
 //! condition, whose dictionary is a slot of the one the block's `fill` is handed. The clause reads
-//! its own `SortDomain` dictionary once, witnessed by the value its head matched, and a goal at
+//! its own `SortDomainFill` dictionary once, witnessed by the value its head matched, and a goal at
 //! condition `k` becomes `apply_domain(__domain_sub(?self, sub_offset + k), ?v)`. The resolver
-//! hands the dictionary to the clause's `SortDomain` read (`resolve`'s `routed_member_goal`), and
+//! hands the dictionary to the clause's `SortDomainFill` read (`resolve`'s `routed_member_goal`), and
 //! `apply_domain` evaluates the slot.
 //!
-//! THE BLOCK THE LOAD MAKES FOR A SORT THAT WRITES NO `SortDomain` IS READ HERE TOO (077 S4 step
+//! THE BLOCK THE LOAD MAKES FOR A SORT THAT WRITES NO `SortDomainFill` IS READ HERE TOO (077 S4 step
 //! 5): `kb::fill_derive`'s `emit_fill_clauses` writes each clause as the block above does, and
 //! this pass and [`lower_concrete_member_goals`] read it. Until that step the load wrote the
 //! second form itself, with a builder of its own.
 //!
-//! A goal at a type that HOLDS such a parameter — `SortDomain[T = MPair[E = E]].fill(?i)` under
-//! the condition `SortDomain[T = E]` — is read the same way (077 S4 step 5, decided with the user
+//! A goal at a type that HOLDS such a parameter — `SortDomainFill[T = MPair[E = E]].fill(?i)` under
+//! the condition `SortDomainFill[T = E]` — is read the same way (077 S4 step 5, decided with the user
 //! 2026-12-24: a `SortDomain` goal may be written at any type whose type variables the clause has
 //! the `SortDomain` of). Its provider is put together in the clause, from the provider of each
 //! part: a parameter's is the slot its condition holds, and a part with no variable is built
@@ -47,16 +47,21 @@ const BLOCK_CONDITION_PASS: &str = "anthill.kb.passes.block_condition_goals";
 /// The symbols a lowered clause is spelled with — `None` in a KB that never loaded them, where
 /// no block has conditions to read.
 struct BlockSyms {
-    /// `SortDomain.fill` and `SortDomain`, canonical: the member and spec `apply_domain` reads.
+    /// `SortDomainFill.fill` and `SortDomainFill`, canonical: the member and spec `apply_domain`
+    /// reads (proposal 077.1).
     fill_member: Option<Symbol>,
-    sort_domain: Option<Symbol>,
-    /// `SortDomain.check`, canonical: the member `apply_check` reads (077 S3b).
+    fill_spec: Option<Symbol>,
+    /// `SortDomain.check` and `SortDomain`, canonical: the member and spec `apply_check` reads
+    /// (077 S3b).
     check_member: Option<Symbol>,
+    sort_domain: Option<Symbol>,
     apply_domain: Symbol,
     apply_check: Symbol,
     apply_member: Symbol,
     find_dictionary: Symbol,
     sub: Symbol,
+    /// `__domain_fill`: the `SortDomainFill` evidence a `SortDomain` evidence holds.
+    fill_of: Symbol,
     out_label: Symbol,
 }
 
@@ -69,6 +74,9 @@ impl BlockSyms {
             sort_domain: kb
                 .try_resolve_symbol(SORT_DOMAIN_SPEC)
                 .map(|s| kb.canonical_sort_sym(s)),
+            fill_spec: kb
+                .try_resolve_symbol(SORT_DOMAIN_FILL_SPEC)
+                .map(|s| kb.canonical_sort_sym(s)),
             check_member: kb
                 .try_resolve_symbol(SORT_DOMAIN_CHECK)
                 .map(|c| kb.canonical_sym(c)),
@@ -77,6 +85,7 @@ impl BlockSyms {
             apply_member: kb.try_resolve_symbol(APPLY_MEMBER_GOAL)?,
             find_dictionary: find_dictionary_symbol(kb)?,
             sub: kb.try_resolve_symbol(crate::kb::fill_derive::DOMAIN_SUB)?,
+            fill_of: kb.try_resolve_symbol(crate::kb::fill_derive::DOMAIN_FILL_OF)?,
             out_label: kb.intern(REQUIREMENT_OUT_LABEL),
         })
     }
@@ -120,10 +129,12 @@ pub(crate) fn block_layout(
     // no row (`domain_made_at_the_call`): its conditions are the domain's own, `SortDomain[T = P]`
     // for each parameter, where the domain's `fill` reads them.
     if domain_made_at_the_call(kb, provider, spec) {
-        let conditions = made_domain_conditions(kb, provider);
+        let member = crate::kb::fill_derive::DomainMember::of_spec(kb, spec)
+            .expect("a provision made at the call is of `SortDomainFill` or of `SortDomain`");
+        let conditions = made_domain_conditions(kb, provider, member);
         let sub_offset = match conditions.is_empty() {
             true => 0,
-            false => sort_domain_sub_offset(kb, provider),
+            false => sort_domain_sub_offset(kb, provider, member),
         };
         return Ok((conditions, sub_offset));
     }
@@ -173,7 +184,10 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
             None => groups.push(((provider, spec), vec![(relation, member)])),
         }
     };
-    if let (Some(sort_domain), Some(fill)) = (syms.sort_domain, syms.fill_member) {
+    if let (Some(sort_domain), Some(fill_spec), Some(fill), Some(check)) =
+        (syms.sort_domain, syms.fill_spec, syms.fill_member, syms.check_member)
+    {
+        use crate::kb::fill_derive::DomainMember;
         // Every domain that rules answer, by its `fill` among the rule members (077 S4 step 6;
         // the table of domains listed them until then).
         let fill_key = kb.canonical_sym(fill);
@@ -183,26 +197,30 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
             .filter(|((_, spec, member), filed)| {
                 // A block's, written or made: the sort's own `fill` reads no condition
                 // (`WrittenIn::Sort`).
-                *spec == sort_domain && *member == fill_key && filed.written_in.is_block()
+                *spec == fill_spec && *member == fill_key && filed.written_in.is_block()
             })
             .map(|((provider, _, _), _)| provider.sym())
             .collect();
         for sort in domains {
             // A sort that declares no type parameter has no condition.
-            let conditional = !kb.type_param_syms_of(sort).is_empty()
-                && crate::kb::fill_derive::domain_layout(kb, sort)
-                    .is_some_and(|layout| !layout.conditions.is_empty());
-            if !conditional {
+            if kb.type_param_syms_of(sort).is_empty() {
                 continue;
             }
             let rules = kb
                 .domain_rules(sort)
                 .expect("a sort whose `fill` is filed has the three");
-            add(sort, sort_domain, rules.fill, fill);
-            // 077 S3b — its `check`, written or derived from `fill`, and the cases a derived
-            // one copies from `fill`'s clauses, read through the same dictionary: a case's
-            // call of `check` is its recursion, and its condition's `check` reads a slot.
-            if let Some(check) = syms.check_member {
+            // Proposal 077.1 — TWO BLOCKS, each with a dictionary of its own spec: the
+            // `SortDomainFill` block's `fill` rules, and the `SortDomain` block's `check` —
+            // written, or made from `fill` — with the cases it stands in front of (077 S3b). A
+            // case's call of `check` is its recursion, and its condition's `check` reads a slot.
+            let conditional = |kb: &mut KnowledgeBase, member: DomainMember| {
+                crate::kb::fill_derive::domain_layout(kb, sort, member)
+                    .is_some_and(|layout| !layout.conditions.is_empty())
+            };
+            if conditional(kb, DomainMember::Fill) {
+                add(sort, fill_spec, rules.fill, fill);
+            }
+            if conditional(kb, DomainMember::Check) {
                 add(sort, sort_domain, rules.check, check);
                 add(sort, sort_domain, rules.cases, check);
             }
@@ -213,7 +231,8 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
     // A domain's relations are filed there too (077 S4 step 5), and were added above with the
     // member each answers: the cases of a `check` are filed under a name of their own.
     for (&(provider, spec, member), filed) in &kb.rule_members {
-        if filed.written_in == crate::kb::WrittenIn::Block && Some(spec) != syms.sort_domain {
+        let of_a_domain = Some(spec) == syms.sort_domain || Some(spec) == syms.fill_spec;
+        if filed.written_in == crate::kb::WrittenIn::Block && !of_a_domain {
             add(provider.sym(), spec, filed.relation, member);
         }
     }
@@ -240,7 +259,7 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
     blocks
 }
 
-/// 077 S4 step 5 — the goal `SortDomain[T = at].fill(value)`, as a rule of a `where` block writes
+/// 077 S4 step 5 — the goal `SortDomainFill[T = at].fill(value)`, as a rule of a `where` block writes
 /// it: what the load writes for a field of a constructor where it makes a sort's domain
 /// (`fill_derive`'s `emit_fill_clauses`). Read afterwards by the passes that read a written
 /// block's ([`lower_block_condition_goals`], [`lower_concrete_member_goals`]). `None` in a KB
@@ -251,7 +270,8 @@ pub(crate) fn written_fill_goal(
     value: Rc<NodeOccurrence>,
     span: crate::span::SourceSpan,
 ) -> Option<Rc<NodeOccurrence>> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    // Proposal 077.1 — `fill` is `SortDomainFill`'s rule.
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_FILL_SPEC)?;
     let fill = kb.try_resolve_symbol(SORT_DOMAIN_FILL)?;
     let carrier_key = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec))?;
     let bracket = kb.alloc(Term::Fn {
@@ -330,22 +350,25 @@ pub(super) fn lower_block_condition_goals(kb: &mut KnowledgeBase) {
 /// What a goal of a conditional block's clause is read as, through the clause's own dictionary.
 enum Lowered {
     /// `C[T = P].m(x…)`, its bracket condition `k`'s: read through slot `k` of the dictionary,
-    /// `fill` at a `SortDomain` condition by `apply_domain`, `check` by `apply_check`.
-    Condition { k: usize, spec: Symbol, member: Symbol, dispatch: Dispatch },
+    /// `fill` at a `SortDomainFill` condition by `apply_domain`, `check` at a `SortDomain` one by
+    /// `apply_check`. `fill_of`: the goal is `SortDomainFill[T = P].fill(x)` and condition `k` is
+    /// `SortDomain[T = P]`, which holds `P`'s `SortDomainFill` (`SortDomain requires
+    /// SortDomainFill`, proposal 077.1) — read as `__domain_fill` of the slot.
+    Condition { k: usize, spec: Symbol, member: Symbol, dispatch: Dispatch, fill_of: bool },
     /// A call of the block's own member relation (`pick(?l)` in `pick`'s own clause, its
     /// recursion): read through the dictionary the clause was handed, as a derived clause
     /// recurses (`fill_derive`'s `SelfDict`) — at the block's own type.
     Own { member: Symbol, dispatch: Dispatch },
-    /// `SortDomain[T = X].fill(x)` or `.check(x)`, `X` a type that holds a parameter a
-    /// `SortDomain` condition of the block is at (`MPair[E = E]` under `:- SortDomain[T = E]`):
+    /// `SortDomainFill[T = X].fill(x)` or `SortDomain[T = X].check(x)`, `X` a type that holds a
+    /// parameter a condition of the block is at (`MPair[E = E]` under `:- SortDomain[T = E]`):
     /// read through the provider of `X`, put together in the clause
     /// ([`provider_over_conditions`]). `dispatch` is `Fill` or `Check`.
     Over { at: TermId, dispatch: Dispatch },
 }
 
-/// Which kernel goal a lowered member goal is dispatched by: `SortDomain`'s two members have
-/// their own (`apply_domain` for `fill`, `apply_check` for `check`, 077 S3b), reading a
-/// `SortDomain` dictionary; any other spec's member is `apply_member`'s.
+/// Which kernel goal a lowered member goal is dispatched by: `SortDomainFill`'s `fill` and
+/// `SortDomain`'s `check` have their own (`apply_domain` and `apply_check`, 077 S3b), each
+/// reading a dictionary of its own spec; any other spec's member is `apply_member`'s.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dispatch {
     Fill,
@@ -355,15 +378,24 @@ enum Dispatch {
 
 impl Dispatch {
     fn of(syms: &BlockSyms, spec: Symbol, member: Symbol, arity: usize) -> Self {
-        if syms.sort_domain != Some(spec) || arity != 1 {
+        if arity != 1 {
             return Dispatch::Member;
         }
-        if syms.fill_member == Some(member) {
+        if syms.fill_spec == Some(spec) && syms.fill_member == Some(member) {
             Dispatch::Fill
-        } else if syms.check_member == Some(member) {
+        } else if syms.sort_domain == Some(spec) && syms.check_member == Some(member) {
             Dispatch::Check
         } else {
             Dispatch::Member
+        }
+    }
+
+    /// The spec a `Fill` or `Check` goal's dictionary is of; `None` for a `Member`.
+    fn domain_member(self) -> Option<crate::kb::fill_derive::DomainMember> {
+        match self {
+            Dispatch::Fill => Some(crate::kb::fill_derive::DomainMember::Fill),
+            Dispatch::Check => Some(crate::kb::fill_derive::DomainMember::Check),
+            Dispatch::Member => None,
         }
     }
 }
@@ -410,30 +442,46 @@ fn lowered_goal(
     let owner = rule_member_spec(kb, *functor)?;
     let member = kb.canonical_sym(*functor);
     let dispatch = Dispatch::of(syms, head, member, pos_args.len());
-    let k = block.conditions.iter().position(|c| {
-        c.spec == Some(head)
-            && spec_reaches(kb, head, owner)
-            && c.bindings.as_ref().is_some_and(|bindings| {
-                bindings.len() == named_arity
-                    && bindings
-                        .iter()
-                        .all(|(key, var)| recv.named_field(kb, key).is_some_and(|arg| names_parameter(&arg.head(kb), *var, frame)))
-            })
-    });
-    if let Some(k) = k {
+    let condition_at = |kb: &KnowledgeBase, of: Symbol| {
+        block.conditions.iter().position(|c| {
+            c.spec == Some(of)
+                && c.bindings.as_ref().is_some_and(|bindings| {
+                    bindings.len() == named_arity
+                        && bindings
+                            .iter()
+                            .all(|(key, var)| recv.named_field(kb, key).is_some_and(|arg| names_parameter(&arg.head(kb), *var, frame)))
+                })
+        })
+    };
+    if !spec_reaches(kb, head, owner) {
+        return None;
+    }
+    if let Some(k) = condition_at(kb, head) {
         return Some(Lowered::Condition {
             k,
             spec: head,
             member,
             dispatch,
+            fill_of: false,
         });
     }
-    // 077 S4 step 5 — `SortDomain`'s `fill` or `check` at a type that holds a parameter: read
-    // where the provider of that type is put together from the block's conditions, and left to
-    // the routing's bracket check where a part of it has none.
-    if dispatch == Dispatch::Member || syms.sort_domain != Some(head) || !spec_reaches(kb, head, owner) {
-        return None;
+    // Proposal 077.1 — `fill` at a parameter the block's condition asks `SortDomain` of: the
+    // `SortDomainFill` that condition's dictionary holds.
+    if dispatch == Dispatch::Fill {
+        if let Some(k) = syms.sort_domain.and_then(|sort_domain| condition_at(kb, sort_domain)) {
+            return Some(Lowered::Condition {
+                k,
+                spec: head,
+                member,
+                dispatch,
+                fill_of: true,
+            });
+        }
     }
+    // 077 S4 step 5 — `fill` or `check` at a type that holds a parameter: read where the
+    // provider of that type is put together from the block's conditions, and left to the
+    // routing's bracket check where a part of it has none.
+    let want = dispatch.domain_member()?;
     let carrier = *sort_carrier(kb, head).type_vars.first()?;
     let at = recv.named_field(kb, kb.local_name_of(carrier))?.to_value();
     let at = crate::kb::node_occurrence::value_to_term(kb, &at).ok()?;
@@ -442,7 +490,7 @@ fn lowered_goal(
     }
     // Built once with each parameter standing for its own provider: `Some` says the real one,
     // over the clause's dictionary, builds ([`lower_node`]).
-    provider_over_conditions(kb, block, syms, frame, at, &mut |kb, _, v| kb.alloc(Term::Var(v)))?;
+    provider_over_conditions(kb, block, syms, frame, want, at, &mut |kb, _, v| kb.alloc(Term::Var(v)))?;
     Some(Lowered::Over { at, dispatch })
 }
 
@@ -469,30 +517,53 @@ fn names_parameter(arg: &ViewHead, var: Var, frame: &[VarId]) -> bool {
 /// block is at — a parameter the provision takes no condition at, or a variable of the clause's
 /// own (`List[T = ?t]`) — or a part no domain is built for. The goal is then the routing's to
 /// refuse (`refuse_unread_brackets`).
+///
+/// Proposal 077.1 — the provider of `want`'s spec: `SortDomainFill`'s for a `fill` goal,
+/// `SortDomain`'s for a `check` one. A parameter's part is the block's condition of the spec the
+/// part is asked as; where `SortDomainFill` is asked and the block's condition at the parameter
+/// is `SortDomain`, the `SortDomainFill` that condition's dictionary holds.
 fn provider_over_conditions(
     kb: &mut KnowledgeBase,
     block: &Block,
     syms: &BlockSyms,
     frame: &[VarId],
+    want: crate::kb::fill_derive::DomainMember,
     at: TermId,
     slot: &mut dyn FnMut(&mut KnowledgeBase, usize, Var) -> TermId,
 ) -> Option<TermId> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    use crate::kb::fill_derive::DomainMember;
     let projection = ProjectionSyms::resolve(kb)?;
-    domain_dictionary_over(
+    let condition_at = |spec: Option<Symbol>, v: Var| {
+        block.conditions.iter().position(|c| {
+            c.spec.is_some()
+                && c.spec == spec
+                && matches!(c.bindings.as_deref(), Some([(_, var)]) if names_parameter(&ViewHead::Var(v), *var, frame))
+        })
+    };
+    domain_dictionary_at(
         kb,
         &projection,
-        spec,
+        want,
         at,
-        &mut |kb, v| {
-            let k = block.conditions.iter().position(|c| {
-                c.spec.is_some()
-                    && c.spec == syms.sort_domain
-                    && matches!(c.bindings.as_deref(), Some([(_, var)]) if names_parameter(&ViewHead::Var(v), *var, frame))
-            })?;
-            Some(slot(kb, k, v))
+        &mut |kb, v, asked| {
+            let own = match asked {
+                DomainMember::Fill => syms.fill_spec,
+                DomainMember::Check => syms.sort_domain,
+            };
+            if let Some(k) = condition_at(own, v) {
+                return Some(slot(kb, k, v));
+            }
+            if asked != DomainMember::Fill {
+                return None;
+            }
+            let k = condition_at(syms.sort_domain, v)?;
+            let held = slot(kb, k, v);
+            domain_evidence_as(kb, held, DomainMember::Check, DomainMember::Fill)
         },
-        &mut |kb, ty| ground_part_dictionary(kb, &projection, spec, ty),
+        &mut |kb, ty, asked| {
+            let spec = asked.spec(kb)?;
+            ground_part_dictionary(kb, &projection, spec, ty)
+        },
     )
 }
 
@@ -547,7 +618,8 @@ fn lower_node(kb: &mut KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -
                 // Each parameter's provider is the slot of the clause's dictionary its condition
                 // holds, `__domain_sub(?self, sub_offset + k)`: a term, as the provider it is a
                 // part of is, opened with the clause.
-                let provider = provider_over_conditions(kb, cx.block, cx.syms, cx.frame, ty, &mut |kb, k, _| {
+                let want = dispatch.domain_member().expect("an `Over` goal is `fill` or `check`");
+                let provider = provider_over_conditions(kb, cx.block, cx.syms, cx.frame, want, ty, &mut |kb, k, _| {
                     let own = kb.alloc(Term::Var(Var::DeBruijn(cx.self_index)));
                     let index = kb.alloc(Term::Const(Literal::Int((cx.block.sub_offset + k) as i64)));
                     kb.alloc(Term::Fn {
@@ -557,15 +629,15 @@ fn lower_node(kb: &mut KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -
                     })
                 })
                 .expect("the provider built with a stand-in for each parameter when the goal was read");
-                let spec = cx.syms.sort_domain.expect("an `Over` goal is `SortDomain`'s");
-                let member = match dispatch {
-                    Dispatch::Check => cx.syms.check_member,
-                    _ => cx.syms.fill_member,
-                }
-                .expect("an `Over` goal is `fill` or `check`");
+                let (spec, member) = match dispatch {
+                    Dispatch::Check => (cx.syms.sort_domain, cx.syms.check_member),
+                    _ => (cx.syms.fill_spec, cx.syms.fill_member),
+                };
+                let spec = spec.expect("an `Over` goal is of a spec of a domain");
+                let member = member.expect("an `Over` goal is `fill` or `check`");
                 (at(Expr::Spliced(Value::term(provider))), spec, member, dispatch)
             }
-            Lowered::Condition { k, spec, member, dispatch } => {
+            Lowered::Condition { k, spec, member, dispatch, fill_of } => {
                 let slot = synthesized(Expr::Apply {
                     recv_type: None,
                     functor: cx.syms.sub,
@@ -576,6 +648,17 @@ fn lower_node(kb: &mut KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -
                     named_args: Vec::new(),
                     type_args: Vec::new(),
                 });
+                // The `SortDomainFill` that a `SortDomain` condition's dictionary holds.
+                let slot = match fill_of {
+                    false => slot,
+                    true => synthesized(Expr::Apply {
+                        recv_type: None,
+                        functor: cx.syms.fill_of,
+                        pos_args: vec![slot],
+                        named_args: Vec::new(),
+                        type_args: Vec::new(),
+                    }),
+                };
                 (slot, spec, member, dispatch)
             }
             Lowered::Own { member, dispatch } => (own(), cx.block.spec, member, dispatch),
@@ -729,25 +812,22 @@ pub(super) fn route_member_reads(kb: &mut KnowledgeBase) -> Vec<(TypeError, Opti
     let sort_domain = kb
         .try_resolve_symbol(SORT_DOMAIN_SPEC)
         .map(|s| kb.canonical_sort_sym(s));
-    // `SortDomain`'s `fill` and `check`, as a member's key holds them.
-    let domain_members = kb
-        .sort_domain_member_syms()
-        .map(|(_, fill, check)| (kb.canonical_sym(fill), kb.canonical_sym(check)));
+    // `SortDomain`'s `check`, as a member's key holds it; `SortDomainFill`'s `fill` is filed
+    // under its own spec (proposal 077.1).
+    let check_key = kb.sort_domain_member_syms().map(|syms| kb.canonical_sym(syms.check));
     let mut members: Vec<((Decl, Symbol, Symbol), crate::kb::RuleMember)> =
         kb.rule_members.iter().map(|(key, filed)| (*key, *filed)).collect();
     members.sort_by_key(|((provider, spec, member), _)| (provider.sym().to_bits(), spec.to_bits(), member.to_bits()));
     for (key, filed) in members {
         let (provider, spec, member) = (key.0.sym(), key.1, key.2);
         let block = filed.written_in.is_block();
-        let of_a_domain = domain_members.filter(|_| Some(spec) == sort_domain);
+        // A relation filed under `SortDomain`: the waiting clause of `check`, or its cases.
+        let of_check = check_key.filter(|_| Some(spec) == sort_domain);
         // The waiting clause of a domain's `check`: refused through its cases.
-        let waiting = of_a_domain.is_some_and(|(_, check)| member == check);
+        let waiting = of_check.is_some_and(|check| member == check);
         // The cases are filed under a name of their own (`KnowledgeBase::sort_domain_cases_key`),
         // and answer `check`.
-        let member = match of_a_domain {
-            Some((fill, check)) if member != fill => check,
-            _ => member,
-        };
+        let member = of_check.unwrap_or(member);
         // The provision's `SortDomain` conditions, by the type each is at, laid out where a read
         // first asks for one.
         let mut conditions: Option<Result<Vec<(Value, usize)>, String>> = None;
@@ -878,7 +958,7 @@ fn sort_domain_conditions(
     // padding: at a parameter it is handed the provision's condition, which the load files for
     // the sort-level requirement too (`condition_domain_provisions_on_sort_level_requirements`).
     // Any other spec's provider is built by the dispatch alone, which fills every sort-level slot.
-    let padded = kb.canonical_sort_sym(spec) == sort_domain;
+    let padded = crate::kb::fill_derive::DomainMember::of_spec(kb, spec).is_some();
     for (i, entry) in sort_level.iter().enumerate() {
         if kb.canonical_sort_sym(entry.required_sort) != sort_domain || (padded && entry.binder.is_none()) {
             continue;
@@ -1067,7 +1147,7 @@ pub(super) const RULE_MEMBER_WEAVE_PASS: &str = "anthill.kb.passes.rule_member_w
 /// Proposal 077 S2c (WI-20261127-V69PS) — the spec whose RULE MEMBER `rule` is: a predicate
 /// DECLARED in a SPEC — a sort that may be provided (one with no constructors, kernel-language
 /// §5.1) and has a type parameter to be provided at — with no clause of its own: what only a
-/// provider's relation answers (`SortDomain.fill`, `Pick.pick`). `None` for any other symbol. A
+/// provider's relation answers (`SortDomainFill.fill`, `Pick.pick`). `None` for any other symbol. A
 /// sort with no type parameter is no spec here: a relation it declares may take its rows from a
 /// later load, as a namespace's does (proposal 061, guardians' `in_org`).
 pub(crate) fn rule_member_spec(kb: &KnowledgeBase, rule: Symbol) -> Option<Symbol> {
@@ -1079,7 +1159,7 @@ pub(crate) fn rule_member_spec(kb: &KnowledgeBase, rule: Symbol) -> Option<Symbo
 }
 
 /// 077 S4 step 5 — does a clause of `relation` hold a goal of a spec's rule member that no typer
-/// pass has read: one still written with its bracket (`SortDomain[T = Colour].fill(?c)`), which
+/// pass has read: one still written with its bracket (`SortDomainFill[T = Colour].fill(?c)`), which
 /// [`lower_concrete_member_goals`] and [`lower_block_condition_goals`] replace? Asked by the
 /// search of a domain's relation that no typer run has laid out (`resolve`'s
 /// `lower_apply_domain`): such a goal is one of the spec's own rule, which has no clause, and
@@ -1115,7 +1195,7 @@ pub(crate) fn spec_reaches(kb: &KnowledgeBase, spec: Symbol, owner: Symbol) -> b
 
 /// Proposal 077 S2c — the RULE MEMBER goals in `body_nodes` a requirement of `spec` covers, each
 /// with its member: a positional goal of a member the spec reaches ([`spec_reaches`]),
-/// `Pick.pick(?x)`, `SortDomain.fill(?x)`. A goal written with a bracket is its own selection, not
+/// `Pick.pick(?x)`, `SortDomainFill.fill(?x)`. A goal written with a bracket is its own selection, not
 /// the requirement's: it is left to the routing's bracket check (`refuse_unread_brackets`).
 pub(super) fn collect_covered_member_goals(
     kb: &KnowledgeBase,
@@ -1147,6 +1227,86 @@ pub(super) fn collect_covered_member_goals(
     out
 }
 
+/// The rule member goals of `body_nodes` that no requirement of the clause reaches
+/// ([`spec_reaches`]), `required` the specs of all of them.
+pub(super) fn uncovered_member_goals(
+    kb: &KnowledgeBase,
+    body_nodes: &[Rc<NodeOccurrence>],
+    required: &[Symbol],
+) -> Vec<(Rc<NodeOccurrence>, Symbol)> {
+    let mut out: Vec<(Rc<NodeOccurrence>, Symbol)> = Vec::new();
+    let mut stack: Vec<Rc<NodeOccurrence>> = body_nodes.to_vec();
+    while let Some(node) = stack.pop() {
+        let Some(expr) = node.as_expr() else { continue };
+        for_each_child(expr, |c| stack.push(Rc::clone(c)));
+        let Expr::Apply { functor, named_args, type_args, recv_type: None, .. } = expr else {
+            continue;
+        };
+        let positional = named_args.is_empty() && type_args.is_empty();
+        let covered = |owner| required.iter().any(|&spec| spec_reaches(kb, spec, owner));
+        if positional && rule_member_spec(kb, *functor).is_some_and(|owner| !covered(owner)) {
+            out.push((Rc::clone(&node), *functor));
+        }
+    }
+    out
+}
+
+/// What a clause's requirements hold of a spec that none of them is at ([`held_member_part`]).
+pub(super) enum HeldMember {
+    None,
+    /// One type parameter of the clause, by its slot, and the operand that names the part.
+    Part(u32, Rc<NodeOccurrence>),
+    /// Two requirements told apart by their names alone each hold it there: their names.
+    Two(Symbol, Symbol),
+    /// It is held at this many type parameters, and a goal of the spec's rule names none.
+    Types(usize),
+}
+
+/// Kernel-language §5.3 — the part of clause `rid`'s requirements that reads a goal of a rule of
+/// `owner`, a spec that one of them holds in its `requires` chain: `Low`'s, out of `High[T = A]`
+/// where `sort High` writes `requires Low[T]`. Asked of ALL the clause's requirements together, as
+/// a goal's routing asks ([`taken_from_guards`]): of two that hold it at one type the shallowest
+/// answers, then the first written.
+///
+/// The goal is positional and says no type, and its argument's type is not asked: as under a
+/// requirement of `owner` itself, the goal reads the requirement's. So one type parameter holds
+/// it, or the goal says not which.
+pub(super) fn held_member_part(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    owner: Symbol,
+    site: &Rc<NodeOccurrence>,
+) -> HeldMember {
+    let mut guards: Vec<HeldGuard> = Vec::new();
+    let mut slots: Vec<u32> = Vec::new();
+    for r in kb.rule_provider_requirements(rid).to_vec() {
+        let instance = Value::term(r.instance);
+        let Some(spec) = sort_functor_of_view(kb, &instance) else { continue };
+        for slot in debruijn_vars(kb, r.instance) {
+            if !slots.contains(&slot) {
+                slots.push(slot);
+            }
+        }
+        let out = NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(r.dictionary)), site.span, site.owner);
+        guards.push(HeldGuard { spec, carrier: r.carrier, instance, out, name: r.name });
+    }
+    let mut held: Vec<HeldMember> = Vec::new();
+    for slot in slots {
+        let at = Value::term(kb.alloc(Term::Var(Var::DeBruijn(slot))));
+        let Some(at) = spec_at_its_carrier(kb, owner, &at) else { continue };
+        match taken_from_guards(kb, &guards, owner, &at, site) {
+            TakenRequirement::Part(part) => held.push(HeldMember::Part(slot, part)),
+            TakenRequirement::Two(first, second) => held.push(HeldMember::Two(first, second)),
+            TakenRequirement::None => {}
+        }
+    }
+    match held.len() {
+        0 => HeldMember::None,
+        1 => held.pop().expect("one"),
+        n => HeldMember::Types(n),
+    }
+}
+
 /// Proposal 077 S2c — how a member goal a requirement of `spec` covers is woven: `apply_member(D,
 /// Spec, member, args…)`, or `apply_domain(D, x)` for `fill` under `SortDomain` — `apply_domain`
 /// is that member's dispatch, reading a `SortDomain` dictionary. `fill` under any other
@@ -1164,21 +1324,22 @@ pub(super) fn member_weave(
 ) -> Result<Weave, String> {
     // `fill` and 077 S3b's `check`, `SortDomain`'s own members, each woven as its dispatch —
     // `apply_domain`, `apply_check` — and under `SortDomain` alone.
-    for (own, name, apply, builtin) in [
-        (SORT_DOMAIN_FILL, "fill", APPLY_DOMAIN_GOAL, "apply_domain"),
-        (SORT_DOMAIN_CHECK, "check", APPLY_CHECK_GOAL, "apply_check"),
+    for (own, own_spec, own_spec_name, name, apply, builtin) in [
+        (SORT_DOMAIN_FILL, SORT_DOMAIN_FILL_SPEC, "SortDomainFill", "fill", APPLY_DOMAIN_GOAL, "apply_domain"),
+        (SORT_DOMAIN_CHECK, SORT_DOMAIN_SPEC, "SortDomain", "check", APPLY_CHECK_GOAL, "apply_check"),
     ] {
         let own = kb.try_resolve_symbol(own).map(|o| kb.canonical_sym(o));
         if own != Some(kb.canonical_sym(member)) {
             continue;
         }
-        let sort_domain = kb
-            .try_resolve_symbol(SORT_DOMAIN_SPEC)
+        // Proposal 077.1 — each of the two rules reads a dictionary of its own spec.
+        let own_spec = kb
+            .try_resolve_symbol(own_spec)
             .map(|s| kb.canonical_sort_sym(s));
-        if sort_domain != Some(spec) {
+        if own_spec != Some(spec) {
             return Err(format!(
                 "`{name}` under a `{}` requirement is not dispatched (proposal 077 §9): a `{name}` \
-                 relation reads a `SortDomain` dictionary — state `SortDomain[T = …]` instead",
+                 relation reads a `{own_spec_name}` dictionary — state `{own_spec_name}[T = …]` instead",
                 kb.local_name_of(spec),
             ));
         }
@@ -1244,6 +1405,11 @@ pub(super) fn refuse_uncovered_member_goals(
             if required.iter().any(|&spec| spec_reaches(kb, spec, owner)) {
                 continue;
             }
+            // Nor one that a part of a requirement reads: the guards' pass's too.
+            let held = if equation { HeldMember::None } else { held_member_part(kb, rid, owner, &node) };
+            if matches!(held, HeldMember::Part(..)) {
+                continue;
+            }
             let spec = kb.local_name_of(owner).to_string();
             refused.push((
                 TypeError::Other {
@@ -1260,6 +1426,19 @@ pub(super) fn refuse_uncovered_member_goals(
                              through a dictionary, and an equation's guard is run by the \
                              rewriter, which hands it none",
                             kb.qualified_name_of(*functor),
+                        )
+                    } else if let HeldMember::Types(n) = held {
+                        format!(
+                            "the requirements of the clause hold `{spec}` at {n} types, and the \
+                             goal says none of them: state the `{spec}` it reads beside them"
+                        )
+                    } else if let HeldMember::Two(first, second) = held {
+                        format!(
+                            "two requirements of the clause each hold a `{spec}`, `{}` and `{}` — \
+                             two names, two dictionaries — and the goal says neither: state the \
+                             `{spec}` it reads beside them",
+                            kb.local_name_of(first),
+                            kb.local_name_of(second),
                         )
                     } else {
                         format!(
@@ -1279,7 +1458,7 @@ pub(super) fn refuse_uncovered_member_goals(
 }
 
 /// Proposal 077 S3.1 (WI-20261127-V69PS) — a spec's rule member at a CONCRETE bracket, a goal of
-/// any clause: `SortDomain[T = Colour].fill(?x)`, `Pick[T = Letter].pick(?x)`. The bracket names
+/// any clause: `SortDomainFill[T = Colour].fill(?x)`, `Pick[T = Letter].pick(?x)`. The bracket names
 /// one provision — a type has one `SortDomain`, its carrier's (077 §5.1), and a spec's member is
 /// answered by the provider the bracket's type selects — so its dictionary is built at load, as a
 /// guard's at a concrete type is ([`fetch_at_goal`]), and the goal reads it: `apply_domain(D, x)`
@@ -1406,7 +1585,7 @@ fn lower_parameter_check_goal(
     // dictionary, which its condition passes (`lower_block_condition_goals`): no citation passes
     // one here. Lowered, the read was routed by nothing and the check held at some type —
     // MEASURED (review of step 2): `SortDomain[T = Box[T = Int64]].check(box(v: true))` held
-    // over `provides SortDomain[T = Box[T = T]] where rule fill(?x) :- ?x <=> box(v: ?v),
+    // over `provides SortDomainFill[T = Box[T = T]] where rule fill(?x) :- ?x <=> box(v: ?v),
     // SortDomain[T = T].check(?v)`. Left to the routing, which refuses it naming the condition.
     if kb.is_clause_of_a_block(rid) {
         return None;
@@ -1487,9 +1666,7 @@ pub(super) fn concrete_member_goal(
     if !spec_reaches(kb, spec, owner) {
         return None;
     }
-    let of_sort_domain = kb
-        .sort_domain_member_syms()
-        .is_some_and(|(sort_domain, _, _)| kb.canonical_sort_sym(sort_domain) == spec);
+    let of_sort_domain = crate::kb::fill_derive::DomainMember::of_spec(kb, spec).is_some();
     let read = instance_is_concrete(kb, recv) || (of_sort_domain && instance_names_no_variable(kb, recv));
     if !read {
         return None;

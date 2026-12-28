@@ -1,0 +1,26 @@
+namespace q3
+  import anthill.prelude.{Int64}
+
+  sort Low[T]
+    operation one(x: T) -> Int64
+  end
+
+  sort High[T]
+    requires Low[T]
+    operation two(x: T) -> Int64
+  end
+
+  sort Colour
+    entity red
+    entity green
+    provides Low[Colour] where
+      operation one(x: Colour) -> Int64 = 1
+    end
+    provides High[Colour] where
+      operation two(x: Colour) -> Int64 = 2
+    end
+  end
+
+  operation viaHigh[T](x: T) -> Int64 requires High[T] = High[T].one(x)
+  operation atColour() -> Int64 = viaHigh(green)
+end
