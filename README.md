@@ -3,7 +3,7 @@
 Anthill is a specification language. You describe a domain model with algebraic
 definitions and logical rules, state the properties you need, and have them proved.
 
-**Introduction, examples and papers: <https://rssh.github.io/anthill-site/>**
+**Introduction, examples and papers: <https://anthill-lang.org/>**
 
 There is no release ready for external use yet, and the language is still changing.
 
@@ -55,4 +55,4 @@ Proofs also need the [Z3](https://github.com/Z3Prover/z3) solver on your `PATH`.
 ## Contact
 
 We are looking for industrial partners and research collaborators. See
-[Collaborate](https://rssh.github.io/anthill-site/collaborate/).
+[Collaborate](https://anthill-lang.org/collaborate/).

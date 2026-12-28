@@ -25842,6 +25842,85 @@ pub(crate) fn build_some(kb: &mut KnowledgeBase, value: TermId) -> TermId {
     })
 }
 
+/// Is `value` WRITTEN DATA that the `some`-coercion wraps at the field type `slot`, an `Option`:
+/// a literal, a collection written out, a type, a quote, or a constructor's application that is
+/// not `some` or `none`? The coercion (kernel-language §4.4) wraps a value of the payload's type,
+/// and of these it is known without a type — that they are, or, where the payload is an `Option`
+/// itself, that they are not. Of a COMPUTED value it is not known: a call, a projection, an `if`, a parameter
+/// of the operation whose body this is may each give an `Option` already. Nor of an operation's
+/// bare name, a call where it takes no parameter and the function where it does (WI-20261227-0H77H
+/// decides these by their types).
+fn is_written_payload<V: TermView>(kb: &KnowledgeBase, value: &V, slot: &Value) -> bool {
+    if !super::typing::is_option_type(kb, slot)
+        || super::typing::extract_type_param(kb, slot, "T")
+            .is_some_and(|payload| super::typing::is_option_type(kb, &payload))
+    {
+        return false;
+    }
+    match value.head(kb) {
+        ViewHead::Const(_) => true,
+        ViewHead::Functor { functor, .. } => match kb.qualified_name_of(functor) {
+            "anthill.prelude.Option.some" | "anthill.prelude.Option.none" => false,
+            _ if functor.is_type_face()
+                || kb.has_kind(functor, SymbolKind::Sort)
+                || kb.is_quote_functor(functor) =>
+            {
+                true
+            }
+            name => {
+                kb.is_entity_constructor(functor)
+                    && (!name.starts_with("anthill.reflect.")
+                        || [dt::LIST_LITERAL, dt::SET_LITERAL, dt::TUPLE_LITERAL]
+                            .iter()
+                            .any(|literal| name == dt::qualified(literal)))
+            }
+        },
+        _ => false,
+    }
+}
+
+/// The type an explicit `some(payload)` gives its payload where `expected` is the `Option` it
+/// stands at: the element type. `some`'s own field is typed by its parameter `T` alone, so without
+/// it the `["WI-1"]` of `depends_on: some(["WI-1"])` loses its `List[T = String]` (WI-408), and
+/// the bare `"x"` of `some("x")` under an `Option[T = Option[T = String]]` its `some`. Read by the
+/// clause walk and by the query walk, so a query's `some(…)` holds what the fact's does.
+fn some_payload_type(
+    kb: &KnowledgeBase,
+    functor: Symbol,
+    expected: Option<&Value>,
+) -> Option<Value> {
+    if kb.qualified_name_of(functor) != "anthill.prelude.Option.some" {
+        return None;
+    }
+    expected
+        .filter(|e| super::typing::is_option_type(kb, *e))
+        .and_then(|e| super::typing::extract_type_param(kb, e, "T"))
+}
+
+/// The query walk's `some`-coercion, the twin of [`Loader::wrap_bare_option_value`] on the carrier
+/// a query is built on, for written data. MEASURED without it: `fact item(id: 1, note: "x")` over
+/// `note: Option[T = String]` holds `some("x")`, and the query `item(id: 1, note: "x")` found
+/// nothing and said nothing. A computed value is left as written: a query is typed after it is
+/// converted, and one that gives an `Option` answers as it stands.
+fn query_bare_option_value(
+    kb: &mut KnowledgeBase,
+    occ: Rc<NodeOccurrence>,
+    expected: Option<&Value>,
+) -> Rc<NodeOccurrence> {
+    if !expected.is_some_and(|slot| is_written_payload(kb, &occ, slot)) {
+        return occ;
+    }
+    let some = kb.resolve_symbol("anthill.prelude.Option.some");
+    let value = kb.intern("value");
+    expr_node(Expr::Apply {
+        recv_type: None,
+        functor: some,
+        pos_args: Vec::new(),
+        named_args: vec![(value, occ)],
+        type_args: Vec::new(),
+    })
+}
+
 /// WI-1096 — SHOULD a `[…]` here become the `cons`/`nil` spine, and with what element
 /// hint? `Some(hint)` is yes (inner `None` = no element type to propagate); `None` is
 /// leave the `ListLiteral` as written.
@@ -27865,6 +27944,7 @@ fn convert_query_node(
                     _ => None,
                 }
             };
+            let some_payload = some_payload_type(kb, kb_functor, expected.as_ref());
             let pos_field_type = |kb: &KnowledgeBase, i: usize| {
                 pos_plan
                     .as_ref()
@@ -27907,7 +27987,7 @@ fn convert_query_node(
                             return expr_node(Expr::Ident(dotted_member_symbol(kb, parse_symbols, *m)));
                         }
                     }
-                    let exp = pos_field_type(kb, i);
+                    let exp = some_payload.clone().or_else(|| pos_field_type(kb, i));
                     let child = query_child_fold(
                         fold,
                         goal_slots.iter().find(|s| s.index == i),
@@ -27919,7 +27999,7 @@ fn convert_query_node(
                         id,
                         scope,
                         var_map,
-                        exp,
+                        exp.clone(),
                         child,
                         child_computed,
                         errors,
@@ -27927,7 +28007,8 @@ fn convert_query_node(
                     if bracket {
                         occ
                     } else {
-                        query_data_slot_name(kb, occ, child)
+                        let occ = query_data_slot_name(kb, occ, child);
+                        query_bare_option_value(kb, occ, exp.as_ref())
                     }
                 })
                 .collect();
@@ -27936,7 +28017,9 @@ fn convert_query_node(
                 .map(|&(sym, id)| {
                     let n = parse_symbols.local_name(sym);
                     let kb_sym = kb.intern(n);
-                    let exp = declared_field_type(kb, kb_functor, kb_sym);
+                    let exp = some_payload
+                        .clone()
+                        .or_else(|| declared_field_type(kb, kb_functor, kb_sym));
                     let child = query_child_fold(fold, None, kb.is_quote_functor(kb_functor));
                     let occ = convert_query_term_expecting(
                         kb,
@@ -27944,12 +28027,16 @@ fn convert_query_node(
                         id,
                         scope,
                         var_map,
-                        exp,
+                        exp.clone(),
                         child,
                         child_computed,
                         errors,
                     );
-                    (kb_sym, if bracket { occ } else { query_data_slot_name(kb, occ, child) })
+                    if bracket {
+                        return (kb_sym, occ);
+                    }
+                    let occ = query_data_slot_name(kb, occ, child);
+                    (kb_sym, query_bare_option_value(kb, occ, exp.as_ref()))
                 })
                 .collect();
             let arg_ids: SmallVec<[ParseTermId; 4]> =
@@ -35510,21 +35597,9 @@ impl<'a> Loader<'a> {
                     return kb_id;
                 }
 
-                // WI-408: an explicit `some(payload)` under an `Option[…]`-typed
-                // slot threads the PEELED element type into its payload —
-                // `some`'s own declared field type is just the type-param `T`,
-                // so without this a `depends_on: some(["WI-1"])` payload literal
-                // would lose the `List[String]` hint and never desugar.
                 let is_some_ctor =
                     self.kb.qualified_name_of(new_functor) == "anthill.prelude.Option.some";
-                let some_payload_hint: Option<Value> = if is_some_ctor {
-                    expected
-                        .as_ref()
-                        .filter(|e| super::typing::is_option_type(self.kb, *e))
-                        .and_then(|e| super::typing::extract_type_param(self.kb, e, "T"))
-                } else {
-                    None
-                };
+                let some_payload_hint = some_payload_type(self.kb, new_functor, expected.as_ref());
                 // Proposal 060.1 §5: the kernel's `find_dictionary` is not written. The
                 // converter mints none, so an application of it here is the removed
                 // requirement form by another spelling — its address, its qualified name, an
@@ -35610,6 +35685,49 @@ impl<'a> Loader<'a> {
                     self.in_op_contract_clause && self.parsed.terms.is_type_application(parse_id),
                 );
                 let errors_before_args = self.errors.len();
+                // WI-271: skip parse-only ParseAux children (let_expr's
+                // `type_name`, apply's `type_args`) — they are read
+                // directly at the LoadBuildFrame::LetExpr /
+                // ApplyOrConstructor build sites via
+                // `read_parse_type_annotation` /
+                // `read_parse_call_type_args`. Routing them through
+                // convert_term_with_expected would hit the unreachable
+                // ParseAux arm below.
+                // Pre-collect the non-ParseAux args so the closure
+                // body's `self`-mut calls don't re-borrow during
+                // iteration.
+                // WI-366 B1: keep a written effect-row binding value
+                // (`ParseAux::TypeExpr(EffectRow)`, e.g. `fact Spec[E = {}]`) —
+                // unlike the let/apply build-site ParseAux payloads, it is a real
+                // term-position binding value the ParseAux arm lowers in place.
+                let visible_named: SmallVec<[(Symbol, ParseTermId); 2]> = named_args
+                    .iter()
+                    .filter(|&&(_, id)| self.named_child_survives_walk(id))
+                    .copied()
+                    .collect();
+                // WHICH FIELD EACH POSITIONAL ARGUMENT FILLS (WI-433's rank-among-not-named
+                // rule), planned ONCE, before the arguments are converted: the field an
+                // argument is converted under and the field it lands in, below, are one. The
+                // query walk plans it so too (`pos_plan` in `convert_query_node`).
+                //
+                // MEASURED before, when the hint was the declared field at the argument's
+                // WRITTEN index and only the slot was ranked, over `bag(tag: Int64, xs: List[T =
+                // Int64])`, `item(id: Int64, note: Option[T = String])` and `rev(note: Option[T =
+                // Int64], id: Int64)`: the goal `bag([1, 2], tag: 1)` in a rule body found no
+                // solution, its list read under `tag` and so left a `ListLiteral`, where the same
+                // query answered; `fact bag([1, 2], tag: 1)` and `fact rev(3, note: none)` were
+                // refused, the second as an `Option` in `id`; and `fact item("x", id: 1)` stored a
+                // bare `"x"` in `note`, with no diagnostic.
+                let pos_plan = if written_entity_functor {
+                    let labels: SmallVec<[Symbol; 2]> = visible_named
+                        .iter()
+                        .map(|&(sym, _)| self.reintern(sym))
+                        .collect();
+                    self.kb
+                        .positional_to_named_plan(new_functor, &labels, pos_args.len())
+                } else {
+                    PositionalPlan::Skip
+                };
                 let mut new_pos: SmallVec<[TermId; 4]> = pos_args
                     .iter()
                     .enumerate()
@@ -35637,36 +35755,39 @@ impl<'a> Loader<'a> {
                         }
                         // The conversion hint is the declared field type, on
                         // whichever carrier it rides.
-                        let exp = some_payload_hint.clone().or_else(|| {
-                            self.kb
-                                .written_entity_field_types(new_functor)
-                                .and_then(|ft| ft.get(i).map(|(_, t)| t.clone()))
-                        });
+                        // The field the plan gives it, or the one at its index where the plan
+                        // gives none: a reflect form keeps its positional shape, and an
+                        // over-arity application is refused below.
+                        let types = self.kb.written_entity_field_types(new_functor);
+                        let field = match &pos_plan {
+                            PositionalPlan::Assign(fields) => {
+                                types.and_then(|ft| ft.iter().position(|(s, _)| *s == fields[i]))
+                            }
+                            PositionalPlan::Skip | PositionalPlan::OverArity { .. } => Some(i),
+                        };
+                        let declared = field.and_then(|at| types?.get(at)).map(|(_, t)| t.clone());
+                        // A COMPUTED argument is wrapped where it was while the hint was read at
+                        // the argument's index, and nowhere new: `item(mkn(1), id: 1)`, `mkn`
+                        // giving an `Option`, answers as it stands, and wrapped it is refused, as
+                        // `item(id: 1, note: mkn(1))` and `item(1, mkn(1))` are. Whether a computed
+                        // value is an `Option` is its type's to say, and the loader has none
+                        // (WI-20261227-0H77H, which this difference goes with).
+                        let wraps_computed = some_payload_hint.is_some()
+                            || types
+                                .and_then(|ft| ft.get(i))
+                                .is_some_and(|(_, t)| super::typing::is_option_type(self.kb, t));
+                        let exp = some_payload_hint.clone().or(declared);
                         self.in_member_name = member_chain && i == 1;
                         let converted = self.convert_arg_value(id, exp.clone(), in_quote);
                         self.in_member_name = false;
+                        let written = exp
+                            .as_ref()
+                            .is_some_and(|slot| is_written_payload(self.kb, &converted, slot));
+                        if !wraps_computed && !written {
+                            return converted;
+                        }
                         self.wrap_bare_option_value(converted, exp.as_ref())
                     })
-                    .collect();
-                // WI-271: skip parse-only ParseAux children (let_expr's
-                // `type_name`, apply's `type_args`) — they are read
-                // directly at the LoadBuildFrame::LetExpr /
-                // ApplyOrConstructor build sites via
-                // `read_parse_type_annotation` /
-                // `read_parse_call_type_args`. Routing them through
-                // convert_term_with_expected would hit the unreachable
-                // ParseAux arm below.
-                // Pre-collect the non-ParseAux args so the closure
-                // body's `self`-mut calls don't re-borrow during
-                // iteration.
-                // WI-366 B1: keep a written effect-row binding value
-                // (`ParseAux::TypeExpr(EffectRow)`, e.g. `fact Spec[E = {}]`) —
-                // unlike the let/apply build-site ParseAux payloads, it is a real
-                // term-position binding value the ParseAux arm lowers in place.
-                let visible_named: SmallVec<[(Symbol, ParseTermId); 2]> = named_args
-                    .iter()
-                    .filter(|&&(_, id)| self.named_child_survives_walk(id))
-                    .copied()
                     .collect();
                 // WI-20261001-KDMQS — a named argument is never a goal slot; the
                 // positional loop above left the state at its LAST slot's.
@@ -35814,13 +35935,10 @@ impl<'a> Loader<'a> {
                 // some entity's short name used to be refused, loudly and about the wrong
                 // thing, and that accidental subset is gone. Recorded in its feedback.
                 // Flagged by `/code-review`.
-                if !new_pos.is_empty() && !is_type_app && written_entity_functor {
-                    let named_syms: SmallVec<[Symbol; 2]> =
-                        new_named.iter().map(|(s, _)| *s).collect();
-                    match self
-                        .kb
-                        .positional_to_named_plan(new_functor, &named_syms, new_pos.len())
-                    {
+                // The plan is the one the arguments were converted under (`pos_plan`), `Skip` for
+                // a bracket and for a functor that resolved to nothing.
+                if !new_pos.is_empty() {
+                    match pos_plan {
                         PositionalPlan::Skip => {}
                         PositionalPlan::Assign(fields) => {
                             for (i, pos_val) in new_pos.drain(..).enumerate() {

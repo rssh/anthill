@@ -47,6 +47,13 @@
 //! `positional ++ named` makes false for a mixed carrier; it now establishes that
 //! rather than assuming it.
 //!
+//! The loader's own walk (`convert_term_inner`: a fact, a rule head, a rule body's goal and
+//! every term in it) kept the leading-index hint until 2026-12-27, two screens above the
+//! desugar that ranks the slot. Found by converting every query of the suites with the
+//! clause's walk as well; the rows of section 6b drive it, and with it the `some` that each
+//! walk puts around a value given for an `Option` field (`is_written_payload`), which the
+//! right field now asks for.
+//!
 //! ## THE OPERATION CALL, folded in
 //!
 //! A mixed OPERATION call (`add2(2, a: 1)`) was a LOAD ERROR — `named argument 'a' binds
@@ -109,7 +116,15 @@
 //!   kb/body_specialize.rs               specializer_selects_*, specializer_reads_*
 //!   kb/typing.rs                        typer_*, a_mixed_operation_call_*,
 //!                                       unmixed_operation_calls_*
-//!   kb/load.rs                          mixed_query_*
+//!   kb/load.rs, the query's hint        mixed_query_*
+//!   kb/load.rs, the clause's hint       mixed_clause_goal_*, mixed_clause_fact_*,
+//!                                       a_query_finds_*, a_mixed_bare_value_*
+//!   — a computed argument wrapped       a_mixed_computed_*, a_mixed_bare_value_*
+//!   — a nested payload wrapped          a_mixed_bare_value_*
+//!   — a query's data not wrapped        a_query_finds_*
+//!   — a type or a quote left bare       a_type_a_quote_*
+//!   — a query's `some(…)` payload       a_type_a_quote_*
+//!     typed by `T` alone
 //!   everything                          all eight non-control rows
 //! ```
 //!
@@ -550,6 +565,321 @@ end
         (0, 0),
         "CONTROL for the row above: the elements are really compared, so the row is \
          not passing on a list that matches anything"
+    );
+}
+
+// ── 6b. the clause walk's expected-type hint ─────────────────────────────────
+
+/// The entities of the `mixed_clause_*` rows. `Rev` declares its `Option` field FIRST, so a
+/// leading-index hint types the `id` it is given by position as an `Option`; `Item` declares it
+/// second, so the hint types `note` as the `Int64` before it.
+const CLAUSE: &str = r#"
+namespace test.wi1f0qp.clause
+  import anthill.prelude.{Int64, List, Option, String}
+  import anthill.prelude.Option.{some, none}
+  sort Bag
+    entity bag(tag: Int64, xs: List[T = Int64])
+  end
+  sort Item
+    entity item(id: Int64, note: Option[T = String])
+  end
+  sort Rev
+    entity rev(note: Option[T = Int64], id: Int64)
+  end
+"#;
+
+fn clause_kb(body: &str) -> KnowledgeBase {
+    crate::common::load_kb_with(&format!("{CLAUSE}{body}\nend\n"))
+}
+
+/// A GOAL IN A RULE BODY. The facts are written by name, so only the goal's reading is asked.
+/// Backed out, `rb` finds nothing (its list is read under `tag: Int64` and stays a
+/// `ListLiteral`), and the program with `rr` does not load at all, `3` wrapped into an
+/// `Option[T = Int64]` in `id`; so `rr` stands in a program of its own.
+#[test]
+fn mixed_clause_goal_types_its_positional_argument_from_the_field_it_ranks_to() {
+    let mut kb = clause_kb(
+        r#"
+  fact bag(tag: 1, xs: [1, 2])
+  fact item(id: 1, note: some("x"))
+  rule rb(1) :- bag([1, 2], tag: 1)
+  rule rbOther(1) :- bag([1, 3], tag: 1)
+  rule rbNamed(1) :- bag(tag: 1, xs: [1, 2])
+  rule ri(1) :- item("x", id: 1)
+  rule riOther(1) :- item("y", id: 1)
+"#,
+    );
+    let p = "test.wi1f0qp.clause";
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.rb(1)")),
+        (1, 1),
+        "`[1, 2]` is `xs`, read as its list"
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.ri(1)")),
+        (1, 1),
+        "`\"x\"` is `note`, read as `some(\"x\")`"
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.rbOther(1)")),
+        (0, 0),
+        "CONTROL: the elements are compared"
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.riOther(1)")),
+        (0, 0),
+        "CONTROL: the payload is compared"
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.rbNamed(1)")),
+        (1, 1),
+        "CONTROL, passing either way: the all-named spelling took its hint by name"
+    );
+
+    let mut kb = clause_kb(
+        r#"
+  fact rev(note: some(7), id: 3)
+  rule rr(1) :- rev(3, note: 7)
+  rule rrOther(1) :- rev(4, note: 7)
+"#,
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.rr(1)")),
+        (1, 1),
+        "`3` is `id`, an `Int64`"
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.rrOther(1)")),
+        (0, 0),
+        "CONTROL: `id` is compared"
+    );
+}
+
+/// A FACT. Each is asked for by name, with the value its declared field type says it holds.
+/// Backed out, the first two programs are refused at load ("expected List[T = Int64], got
+/// ListLiteral" and "expected Int64, got Option"), and the third loads and stores a bare `"x"`
+/// in `note`, so the query for `some("x")` finds nothing and says nothing.
+#[test]
+fn mixed_clause_fact_stores_what_its_named_twin_stores() {
+    let p = "test.wi1f0qp.clause";
+    let some = "anthill.prelude.Option.some";
+
+    let mut kb = clause_kb("  fact bag([1, 2], tag: 1)");
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.Bag.bag(tag: 1, xs: [1, 2])")),
+        (1, 1)
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.Bag.bag(tag: 1, xs: [1, 3])")),
+        (0, 0),
+        "CONTROL"
+    );
+
+    let mut kb = clause_kb("  fact rev(3, note: none)\n  fact rev(4, note: 7)");
+    assert_eq!(
+        counts(
+            &mut kb,
+            &format!("{p}.Rev.rev(id: 3, note: anthill.prelude.Option.none)")
+        ),
+        (1, 1)
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.Rev.rev(id: 4, note: {some}(7))")),
+        (1, 1)
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.Rev.rev(id: 3, note: {some}(7))")),
+        (0, 0),
+        "CONTROL"
+    );
+
+    let mut kb = clause_kb("  fact item(\"x\", id: 1)\n  fact item(id: 2, note: \"y\")");
+    assert_eq!(
+        counts(
+            &mut kb,
+            &format!("{p}.Item.item(id: 1, note: {some}(\"x\"))")
+        ),
+        (1, 1),
+        "the bare `\"x\"` is wrapped for the `Option` field it fills"
+    );
+    assert_eq!(
+        counts(
+            &mut kb,
+            &format!("{p}.Item.item(id: 2, note: {some}(\"y\"))")
+        ),
+        (1, 1),
+        "CONTROL, passing either way: the all-named fact was always wrapped"
+    );
+}
+
+/// A QUERY FINDS THE FACT WRITTEN WITH ITS OWN TEXT, in each spelling: the query walk wraps written
+/// data for an `Option` field as the clause walk does. Backed out (`query_bare_option_value`), each
+/// of the four spellings finds nothing, and says nothing; the controls pass either way.
+#[test]
+fn a_query_finds_the_fact_written_with_its_own_text() {
+    let p = "test.wi1f0qp.clause";
+    let mut kb = clause_kb("  fact item(\"x\", id: 1)");
+    for args in [
+        "\"x\", id: 1",
+        "id: 1, note: \"x\"",
+        "1, \"x\"",
+        "?, note: \"x\"",
+    ] {
+        assert_eq!(
+            counts(&mut kb, &format!("{p}.Item.item({args})")),
+            (1, 1),
+            "item({args})"
+        );
+    }
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.Item.item(id: 1, note: ?n)")),
+        (1, 1),
+        "CONTROL: a variable"
+    );
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.Item.item(\"y\", id: 1)")),
+        (0, 0),
+        "CONTROL: another text"
+    );
+}
+
+/// WHAT CAN BE NO `Option` IS WRAPPED WITHOUT A TYPE: a type and a quote, as a literal is, in a mixed
+/// fact, a mixed goal and a query; and the payload of a query's `some(…)` is typed by the field, so
+/// a bare value under a nested `Option` is wrapped as the fact's is. Each was silent: the mixed fact
+/// stored a bare `Int64`, and each query found nothing.
+#[test]
+fn a_type_a_quote_and_a_nested_payload_are_wrapped() {
+    let p = "test.wi1f0qp.clause";
+    let mut kb = clause_kb(
+        r#"
+  import anthill.prelude.Type
+  import anthill.reflect.{Term, quoted}
+  entity ty(id: Int64, t: Option[T = Type])
+  entity qt(id: Int64, q: Option[T = Term])
+  entity nest(id: Int64, note: Option[T = Option[T = String]])
+  operation inc(n: Int64) -> Int64 = n + 1
+  fact ty(Int64, id: 1)
+  fact ty(id: 2, t: List[T = Int64])
+  fact qt(quoted(inc(1)), id: 1)
+  fact nest(id: 1, note: some("x"))
+  rule rt(1) :- ty(Int64, id: 1)
+  rule rtOther(1) :- ty(String, id: 1)
+  rule rn(1) :- nest(id: 1, note: some("x"))
+"#,
+    );
+    let some = "anthill.prelude.Option.some";
+    for (goal, answers) in [
+        ("rt(1)", 1),
+        ("rn(1)", 1),
+        ("rtOther(1)", 0),
+        ("ty(id: 1, t: anthill.prelude.Int64)", 1),
+        ("ty(anthill.prelude.Int64, id: 1)", 1),
+        ("ty(id: 1, t: SOME(anthill.prelude.Int64))", 1),
+        ("ty(id: 1, t: anthill.prelude.String)", 0),
+        (
+            "ty(id: 2, t: anthill.prelude.List[T = anthill.prelude.Int64])",
+            1,
+        ),
+        (
+            "qt(id: 1, q: anthill.reflect.quoted(test.wi1f0qp.clause.inc(1)))",
+            1,
+        ),
+        (
+            "qt(id: 1, q: anthill.reflect.quoted(test.wi1f0qp.clause.inc(2)))",
+            0,
+        ),
+        ("nest(id: 1, note: SOME(\"x\"))", 1),
+        ("nest(id: 1, note: SOME(SOME(\"x\")))", 1),
+        ("nest(id: 1, note: SOME(\"y\"))", 0),
+    ] {
+        let goal = format!("{p}.{}", goal.replace("SOME", some));
+        assert_eq!(counts(&mut kb, &goal), (answers, answers), "{goal}");
+    }
+}
+
+/// A COMPUTED ARGUMENT IS LEFT AS WRITTEN where the ranked field, and not the one at its index, is
+/// an `Option`: each of these gives an `Option`, answered while the hint was read at the index, and
+/// wrapped in a second `some` is refused at load ("expected Option[T = String], got Option[T =
+/// Option[T = String]]"). `/code-review` read that wrap off the first version of the ranked hint.
+///
+/// NOT CLAIMED: the all-named and all-positional spellings wrap a computed value, so there the same
+/// calls are refused; and the mixed spelling refuses a call that gives the payload's own type.
+/// Which of the two a computed value is, its type says, and the loader has none: WI-20261227-0H77H.
+#[test]
+fn a_mixed_computed_argument_is_not_wrapped() {
+    let p = "test.wi1f0qp.clause";
+    let mut kb = clause_kb(
+        r#"
+  entity holder(id: Int64, src: Item)
+  operation opt(n: Int64) -> Option[T = String] = some("x")
+  operation optd(n: Int64 = 4) -> Option[T = String] = some("x")
+  operation same[A](a: A) -> A = a
+  fact item(id: 1, note: some("x"))
+  fact holder(id: 1, src: item(id: 1, note: some("x")))
+  rule call(1) :- item(opt(1), id: 1)
+  rule byDefault(1) :- item(optd(), id: 1)
+  rule generic(1) :- item(same(some("x")), id: 1)
+  rule projection(1) :- holder(id: 1, src: ?h), item(?h.note, id: 1)
+  rule branches(1) :- item((if true then some("x") else none()), id: 1)
+  rule other(1) :- item(opt(1), id: 2)
+"#,
+    );
+    for rule in ["call", "byDefault", "generic", "projection", "branches"] {
+        assert_eq!(counts(&mut kb, &format!("{p}.{rule}(1)")), (1, 1), "{rule}");
+    }
+    assert_eq!(
+        counts(&mut kb, &format!("{p}.other(1)")),
+        (0, 0),
+        "CONTROL: `id` is compared"
+    );
+    for args in [
+        "{p}.opt(1), id: 1",
+        "id: 1, note: {p}.opt(1)",
+        "id: 1, note: {p}.same(anthill.prelude.Option.some(\"x\"))",
+    ] {
+        let query = format!("{p}.Item.item({})", args.replace("{p}", p));
+        assert_eq!(
+            counts(&mut kb, &query),
+            (1, 1),
+            "a query wraps no computed value: {query}"
+        );
+    }
+}
+
+/// A BARE VALUE UNDER A NESTED `Option` IS REFUSED (kernel-language §4.4), never wrapped once and
+/// left to match nothing. Backed out (`is_written_payload` not asking the payload), the mixed goal
+/// loads and finds nothing. The control's `some("x")` is a payload, and answers.
+#[test]
+fn a_mixed_bare_value_under_a_nested_option_is_refused() {
+    let nest = "  entity nest(id: Int64, note: Option[T = Option[T = String]])\n  fact nest(id: 1, note: some(some(\"x\")))\n";
+    let errors = crate::common::load_errors_of(&format!(
+        "{CLAUSE}{nest}  rule r(1) :- nest(\"x\", id: 1)\nend\n"
+    ));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("nest.note") && e.contains("got String")),
+        "{errors:?}"
+    );
+    let mut kb = clause_kb(&format!("{nest}  rule r(1) :- nest(some(\"x\"), id: 1)"));
+    assert_eq!(
+        counts(&mut kb, "test.wi1f0qp.clause.r(1)"),
+        (1, 1),
+        "CONTROL: `some(\"x\")`"
+    );
+}
+
+/// THE REFUSAL IS UNMOVED: more positionals than unfilled fields is an error naming the
+/// constructor, whatever the arguments' hints are. Passes either way, by design.
+#[test]
+fn mixed_clause_over_arity_is_still_refused() {
+    let errors =
+        crate::common::load_errors_of(&format!("{CLAUSE}  fact item(\"x\", 2, id: 1)\nend\n"));
+    assert!(
+        errors.iter().any(|e| e.contains(
+            "constructor 'item' given 2 positional argument(s) but has 1 unfilled field(s)"
+        )),
+        "{errors:?}"
     );
 }
 
