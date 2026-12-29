@@ -2229,8 +2229,49 @@ impl Drop for UnderCheck {
 /// kept with its own head and its children each embedding in one of the kept node's, in order
 /// (homeomorphic embedding)? `Foo[T = Int64]` embeds in `Foo[T = Option[T = Int64]]`; a type
 /// embeds in itself, and two types that embed each in the other are the same.
+///
+/// Each pair of parts is compared once: compared at each way down to it, `HBox[…HBox[Colour]…]`
+/// against a longer or a shorter one of itself is as many ways as there are to leave nodes out.
+/// MEASURED: `High[HBox[…]]` over `sort HBox[E] requires High[E]` took 0.1 s at 20 levels in an
+/// optimized build, and did not end at 40.
 fn type_embeds<A: TermView, B: TermView>(kb: &KnowledgeBase, small: &A, large: &B) -> bool {
-    let same_head = match (small.head(kb), large.head(kb)) {
+    let (mut mine, mut theirs) = (Vec::new(), Vec::new());
+    type_parts(kb, small, &mut mine);
+    type_parts(kb, large, &mut theirs);
+    if mine.len() > theirs.len() {
+        return false;
+    }
+    let mut known: HashMap<(usize, usize), bool> = HashMap::new();
+    parts_embed(kb, (&mine, mine.len() - 1), (&theirs, theirs.len() - 1), &mut known)
+}
+
+/// A part of a type: its head, the names of its named children, and its children's places in the
+/// list, each before it.
+struct TypePart {
+    head: ViewHead,
+    keys: Vec<Symbol>,
+    children: Vec<usize>,
+}
+
+/// The parts of `ty`, itself last.
+fn type_parts<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<TypePart>) -> usize {
+    let children = kb.structural_child_views(ty).iter().map(|c| type_parts(kb, c, out)).collect();
+    out.push(TypePart { head: ty.head(kb), keys: ty.named_keys(kb), children });
+    out.len() - 1
+}
+
+/// [`type_embeds`] at one part of each type.
+fn parts_embed(
+    kb: &KnowledgeBase,
+    (mine, small): (&[TypePart], usize),
+    (theirs, large): (&[TypePart], usize),
+    known: &mut HashMap<(usize, usize), bool>,
+) -> bool {
+    if let Some(&answer) = known.get(&(small, large)) {
+        return answer;
+    }
+    let (a, b) = (&mine[small], &theirs[large]);
+    let same_head = match (&a.head, &b.head) {
         (
             ViewHead::Functor {
                 functor: f,
@@ -2242,17 +2283,18 @@ fn type_embeds<A: TermView, B: TermView>(kb: &KnowledgeBase, small: &A, large: &
                 pos_arity: q,
                 named_arity: m,
             },
-        ) => p == q && n == m && kb.canonical_sym(f) == kb.canonical_sym(g),
-        (ViewHead::Ident(f), ViewHead::Ident(g)) => kb.canonical_sym(f) == kb.canonical_sym(g),
+        ) => p == q && n == m && kb.canonical_sym(*f) == kb.canonical_sym(*g),
+        (ViewHead::Ident(f), ViewHead::Ident(g)) => kb.canonical_sym(*f) == kb.canonical_sym(*g),
         (ViewHead::Const(a), ViewHead::Const(b)) => a == b,
         _ => false,
     };
-    let below = kb.structural_child_views(large);
-    let couples = same_head && small.named_keys(kb) == large.named_keys(kb) && {
-        let mine = kb.structural_child_views(small);
-        mine.len() == below.len() && mine.iter().zip(&below).all(|(a, b)| type_embeds(kb, a, b))
-    };
-    couples || below.iter().any(|c| type_embeds(kb, small, c))
+    let couples = same_head
+        && a.keys == b.keys
+        && a.children.len() == b.children.len()
+        && a.children.iter().zip(&b.children).all(|(&a, &b)| parts_embed(kb, (mine, a), (theirs, b), known));
+    let answer = couples || b.children.iter().any(|&c| parts_embed(kb, (mine, small), (theirs, c), known));
+    known.insert((small, large), answer);
+    answer
 }
 
 /// Is `goal`'s instance one the resolver builds and no provision row stands for: a tuple's

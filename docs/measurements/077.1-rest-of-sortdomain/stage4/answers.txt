@@ -1,0 +1,16 @@
+program: requirement-on-a-sort.anthill, 2026-12-29
+
+== stage 3
+rankedSize(?r)    ?r = ranked(v: small); ?r = ranked(v: big);
+viaOf(?r)    ?r = ranked(v: small); ?r = ranked(v: big);
+operation mk …   :30:38: type mismatch in demo.Ranked.ranked.requires: expected a requirement suppliable at this construction, got requirement `demo.Rank[T = demo.Colour]` of `demo.Ranked` cannot be supplied for the construction `demo.Ranked.ranked`; no impl provides demo.Rank
+rule rankedColour …   loads
+rule anyRanked …   loads
+rule viaColour …   :33:25: type mismatch in rankedOf.rule (rule): expected a requirement suppliable at this citation, got requirement `demo.Rank[T = demo.Colour]` of `demo` cannot be supplied for the citation of `demo.rankedOf`; no impl provides demo.Rank; declare `provides demo
+== stage 4
+rankedSize(?r)    ?r = ranked(v: small); ?r = ranked(v: big);
+viaOf(?r)    ?r = ranked(v: small); ?r = ranked(v: big);
+operation mk …   :30:38: type mismatch in demo.Ranked.ranked.requires: expected a requirement suppliable at this construction, got requirement `demo.Rank[T = demo.Colour]` of `demo.Ranked` cannot be supplied for the construction `demo.Ranked.ranked`; no impl provides demo.Rank
+rule rankedColour …   :31:8: type mismatch in rankedColour.head (rule): expected `demo.Rank[T = demo.Colour]`, which the sort `Ranked` requires at the type `Ranked[E = Colour]`, got no provider, and a value of the type needs it: no impl provides demo.Rank; declare `provides demo.Ra
+rule anyRanked …   :32:8: type mismatch in anyRanked.head (rule): expected `demo.Rank[T = E]`, which the sort `Ranked` requires at the type `Ranked[E = E]`, got no such requirement: the rule does not write it; at a type parameter of the rule, write it in the rule, `rule anyRanke
+rule viaColour …   :33:25: type mismatch in rankedOf.rule (rule): expected a requirement suppliable at this citation, got requirement `demo.Rank[T = demo.Colour]` of `demo` cannot be supplied for the citation of `demo.rankedOf`; no impl provides demo.Rank; declare `provides demo

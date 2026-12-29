@@ -1,0 +1,22 @@
+tests that hold a type whose sort requires what nothing there provides: 68, in 20 files
+
+  1  rule_is_operation_class_test
+  1  wi582_typed_rule_pattern_test
+  2  wi742_typed_relational_head_test
+  1  wi945_unconstrained_sort_element_test
+  2  wi_5g28a_rule_dictionary_test
+  1  wi_80zv8_bare_own_sort_test
+  2  wi_80zv8_self_test
+  2  wi_atvc1_rule_goal_implicit_arguments_test
+  1  wi_c0gk0_no_test_without_sort_domain_test
+  1  wi_c0gk0_two_sorts_of_a_domain_test
+  1  wi_cbrd2_bridge_slot_test
+  1  wi_cbrd2_sort_requirement_composed_test
+  4  wi_dapcn_s35d_sort_with_no_constructors_test
+  1  wi_qmfc5_typed_head_anchor_test
+ 15  wi_v69ps_s3b3_trust_widened_test
+ 16  wi_v69ps_s3b6b_whole_type_test_test
+  1  wi_v69ps_s3b6p_implicit_domain_test
+ 10  wi_v69ps_s3b6pp_typer_only_test
+  2  wi_v69ps_s3b_one_domain_per_sort_test
+  3  wi_v69ps_s4_sort_level_requirement_test

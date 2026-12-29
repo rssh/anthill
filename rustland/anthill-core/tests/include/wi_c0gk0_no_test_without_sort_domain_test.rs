@@ -388,19 +388,18 @@ fn a_rule_under_an_operation_is_typed_by_the_signature() {
   rule gives(?f) :- rawFn(?f)",
         &["gives.f (rule-bound)", "`Int64 -> Int64` provides no `SortDomain`", "it comes from `rawFn`"],
     );
-    // At a type that names the sort's parameter too: a `Set[T]` has no test, whatever `T` is.
+    // At a type that names the sort's parameter too: a `Stream[T]` has no test, whatever `T` is.
     let holds = |goal: &str| {
         format!(
-            "import anthill.prelude.{{Set}}
-  rule anySet[E](?s: Set[E]) :- true
+            "rule anyStream[E](?s: Stream[T = E, E = {{}}]) :- true
   sort Holder[T]
-    operation holds(s: Set[T]) -> Bool
+    operation holds(s: Stream[T = T, E = {{}}]) -> Bool
     rule holds(?s) :- {goal}
   end"
         )
     };
     refused(&holds("raw(?s)"), &["holds.s (rule-bound)", "provides no `SortDomain`", "it comes from `raw`"]);
-    assert_eq!(load_errors_of(&program(&holds("anySet(?s)"))), Vec::<String>::new());
+    assert_eq!(load_errors_of(&program(&holds("anyStream(?s)"))), Vec::<String>::new());
 }
 
 /// A `Type` provides no `SortDomain` either, and a typechecked one is taken at a variable typed so:

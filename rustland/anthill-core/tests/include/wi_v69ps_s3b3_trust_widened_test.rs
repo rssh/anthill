@@ -117,6 +117,11 @@ namespace s3b3
       rule check(circle(r: 1)) :- true
     end
   end
+  -- A provider of `Shape`, and one of `Figure`: a typed variable at a sort needs what the sort
+  -- requires (proposal 077.1 §6).
+  sort ShapeProvider
+    provides Shape
+  end
   enum Circle requires Shape
     entity circle(r: Int64)
   end
@@ -124,6 +129,9 @@ namespace s3b3
   rule viaCircle(?c: Circle) :- isShape(?c)
   rule viaCircles(?l: List[T = Circle]) :- (forall ?x in ?l: isShape(?x))
   sort Figure
+  end
+  sort FigureProvider
+    provides Figure
   end
   enum Square requires Figure
     entity square(s: Int64)

@@ -3512,6 +3512,17 @@ A program may also write the condition itself: `provides SortDomainFill[Two[E]] 
 The compiler does not add `SortDomain[E]`.
 A block with the goal `SortDomain[E].check(?x)` writes the condition `SortDomain[E]` itself.
 
+**A requirement that a sort writes is a condition of its `fill` and of its `check`** (§8.7).
+A `fill` builds values, so it needs what a constructor call in an operation needs (§5.2).
+If a requirement of the sort is not provided at a type, a rule with a typed variable of that type is refused at load.
+For example, `sort Ranked[E]` writes `requires Rank[E]` and has `entity ranked(v: E)`.
+`Size` has the constructors `small` and `big`, and provides `Rank`. `Colour` does not provide it.
+`rule rankedSize(?r: Ranked[Size]) :- true` gives `ranked(v: small)` and `ranked(v: big)`.
+`rule rankedColour(?r: Ranked[Colour]) :- true` is refused at load.
+A rule with a type parameter writes the requirement itself: `rule rankedOf[E](?r: Ranked[E]) :- Rank[E], true`.
+The goal `rankedOf[Size](?r)` loads, and the goal `rankedOf[Colour](?r)` is refused at load.
+The same holds for a type that contains such a type, such as `List[Ranked[Colour]]`.
+
 A goal reaches `check` as it reaches `fill`.
 `SortDomain[T = Colour].check(?x)` reads `Colour`'s domain.
 Under a requirement `SortDomain[T = A]`, `SortDomain.check(?x)` reads the requirement's.

@@ -50,6 +50,12 @@ namespace s3b6t
   sort Marker[T] end
   sort Other[T] end
   sort Base end
+  -- Providers of `Marker`: a typed variable at a sort needs what the sort requires (proposal
+  -- 077.1 §6).
+  sort MarkerProvider
+    provides Marker[Int64]
+    provides Marker[String]
+  end
   sort Tag
     entity tag(n: Int64)
     requires Marker[Int64]
@@ -281,18 +287,14 @@ fn the_way_out_is_a_test_at_a_type_that_has_one() {
         assert_eq!(answers_in(&mut kb, q), ["\"tag\""], "{q}");
     }
     let mut kb = load_kb_with(&program(
-        "  sort MP
-    provides Marker[Int64]
-  end
-  rule q3(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x)",
+        "  rule q3(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x)",
     ));
     assert_eq!(answers_in(&mut kb, "q3"), ["\"tag\""], "the check alone tests the value");
     for rule in [
         "  rule q(?t) :- vals(?t, ?x), ?x <=> tag(?n), col(?x)",
         "  rule q(?t) :- vals(?t, ?x), col(?x), colT(?x)",
         "  rule q(?t) :- vals(?t, ?x), colT(?x), col(?x)",
-        "  sort MP\n    provides Marker[Int64]\n  end\n  \
-         rule q(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x), col(?x)",
+        "  rule q(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x), col(?x)",
     ] {
         assert_refused_naming(&load_errors_of(&program(rule)), &["col._1 (rule-column)", NO_TEST], rule);
     }
@@ -532,39 +534,44 @@ fn a_call_at_the_type_is_refused_where_the_operation_requires_the_test() {
     assert_eq!(pattern_last_ints(&mut kb, "s3b6t.q(?n)"), [1]);
 }
 
-/// A MEMBERSHIP TEST IS ANSWERED AT ITS TYPE'S OWN SORT. `Tag` requires `Marker[Int64]`, and no
-/// provider of `Marker[Int64]` is written, so `Tag`'s own `SortDomain` provider does not hold:
-/// `SortDomain[T = Tag]` is refused at load, as `eq` at `Tag` is, and so is a call that needs it
-/// (`cnt[Tag]()`). Before, the marker's provider, which holds of any value since 6b++, answered it
+/// A MEMBERSHIP TEST IS ANSWERED AT ITS TYPE'S OWN SORT. `UTag` requires `Other[Int64]`, and no
+/// provider of `Other[Int64]` is written, so `UTag`'s own `SortDomain` provider does not hold:
+/// `SortDomain[T = UTag]` is refused at load, as `eq` at `UTag` is, and so is a call that needs it
+/// (`cnt[UTag]()`). Before, the marker's provider, which holds of any value since 6b++, answered it
 /// through `Tag <: Marker[Int64]`: `SortDomain[Tag].check(1)` held, and `cnt[Tag]()` counted 3.
-/// With `sort MP` providing `Marker[Int64]`, `Tag` has its domain: `check(1)` has no answer,
-/// `check(tag(1))` holds, and `cnt[Tag]()` counts the one `Tag`. THE CONTROL: a clause at `Tag`
-/// with no `SortDomain` goal (`Fwd[Tag].go`) answers "tag" with no provider written.
+/// `Marker[Int64]` has a provider, so `Tag` has its domain: `check(1)` has no answer,
+/// `check(tag(1))` holds, and `cnt[Tag]()` counts the one `Tag`. A goal that passes the type
+/// (`Fwd[UTag].go`) is refused since stage 4 of proposal 077.1; it answered before.
 ///
 /// FAILS under [ME]: the refusals load, and `SortDomain[Tag].check(1)` holds.
 #[test]
 fn a_membership_test_is_answered_at_the_types_own_sort() {
-    let unmet = ["no provider answers `s3b6t.Marker[T = anthill.prelude.Int64]`"];
-    each_refused(&[
-        ("  rule p() :- SortDomain[Tag].check(1)", &unmet),
-        ("  rule p() :- SortDomain[Tag].check(tag(1))", &unmet),
-        ("  rule p(?x) :- SortDomainFill[Tag].fill(?x)", &unmet),
-    ]);
+    let unmet = ["no provider answers `s3b6t.Other[T = anthill.prelude.Int64]`"];
+    let with_utag = |rest: &str| {
+        format!("  sort UTag\n    entity utag(n: Int64)\n    requires Other[Int64]\n  end\n  fact vals(\"utag\", utag(1))\n{rest}")
+    };
+    let goals = [
+        with_utag("  rule p() :- SortDomain[UTag].check(1)"),
+        with_utag("  rule p() :- SortDomain[UTag].check(utag(1))"),
+        with_utag("  rule p(?x) :- SortDomainFill[UTag].fill(?x)"),
+    ];
+    each_refused(&goals.iter().map(|g| (g.as_str(), &unmet[..])).collect::<Vec<_>>());
     assert_refused_naming(
-        &load_errors_of(&program(&format!(
-            "{FWD}  operation atT() -> Int64 effects {{Error, Error[EmptyStream]}} = cnt[Tag]()"
-        ))),
-        &["requirement `anthill.reflect.SortDomain[T = s3b6t.Tag]` cannot be supplied for call to `s3b6t.cnt`"],
-        "`cnt[Tag]()` with no provider of `Marker[Int64]`",
+        &load_errors_of(&program(&with_utag(&format!(
+            "{FWD}  operation atT() -> Int64 effects {{Error, Error[EmptyStream]}} = cnt[UTag]()"
+        )))),
+        &["requirement `anthill.reflect.SortDomain[T = s3b6t.UTag]` cannot be supplied for call to `s3b6t.cnt`"],
+        "`cnt[UTag]()` with no provider of `Other[Int64]`",
     );
-    let mut kb = load_kb_with(&program(&format!("{FWD}  rule q(?t) :- Fwd[Tag].go(?t)")));
-    assert_eq!(answers_in(&mut kb, "q"), ["\"tag\""], "`Fwd[Tag].go` needs no provider");
+    // A goal that passes the type for a sort's parameter, too (proposal 077.1 §6).
+    assert_refused_naming(
+        &load_errors_of(&program(&with_utag(&format!("{FWD}  rule q(?t) :- Fwd[UTag].go(?t)")))),
+        &["`s3b6t.Other[T = anthill.prelude.Int64]`, which the sort `UTag` requires"],
+        "`Fwd[UTag].go`",
+    );
 
     let src = program(&format!(
-        "{FWD}  sort MP
-    provides Marker[Int64]
-  end
-  rule p1() :- SortDomain[Tag].check(1)
+        "{FWD}  rule p1() :- SortDomain[Tag].check(1)
   rule p2() :- SortDomain[Tag].check(tag(1))
   operation atT() -> Int64 effects {{Error, Error[EmptyStream]}} = cnt[Tag]()"
     ));

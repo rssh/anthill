@@ -2686,23 +2686,42 @@ fn domain_route_at(
     // a `Result` at `E = ??_`) is open: the argument is at every instance of it.
     let at = open_literal_type_vars(kb, &at);
     let at = crate::kb::node_occurrence::value_to_term(kb, &at).ok()?;
-    let spec = want.spec(kb)?;
+    want.spec(kb)?;
     let syms = ProjectionSyms::resolve(kb)?;
     let (chain, param_rigids, subst) = (&pending.chain, pending.param_rigids.as_slice(), &pending.subst);
     let in_operation = pending.from.is_body();
+    // Proposal 077.1 §6 — a type whose sort requires what nothing here provides has no `fill` to
+    // pass. A rule's goal is refused where it is routed (`rule_goal_routes::unmet_at_goal`).
+    if in_operation {
+        if let Some(unmet) = unmet_at_operation(kb, at, chain, param_rigids, subst) {
+            let owes = unmet.open.then(|| "the operation does not hold it: write it in the operation's `requires`");
+            let why = unmet_why(&unmet, owes);
+            misfits.push(CarriedMisfit::Unprovided {
+                requirement: unmet.requirement,
+                owner: unmet.sort,
+                why,
+            });
+            return None;
+        }
+    }
     let (mut at_rigid, mut at_ground) = (Vec::new(), Vec::new());
     // The first part at a type of the operation's own that nothing it holds reaches.
     let unheld: std::cell::RefCell<Option<UnheldAt>> = std::cell::RefCell::new(None);
     // WI-20261216-N0XG2 — a part the argument is at every instance of: refused, not passed.
     let every_instance = std::cell::Cell::new(false);
-    let built = domain_dictionary_over(
+    // Each part is asked as the spec its place in the dictionary holds: a `SortDomain` that the
+    // operation requires gives a part's `SortDomainFill` by the slot that holds it, which eval
+    // reads (`requirement_at_sort`). The form a rule's goal has for that, `__domain_fill`, eval
+    // does not.
+    let built = domain_dictionary_at(
         kb,
         &syms,
-        spec,
+        want,
         at,
-        &mut |kb, v| match v {
+        &mut |kb, v, asked| match v {
             Var::Rigid(_) => {
                 let rigid = Value::term(kb.alloc(Term::Var(v)));
+                let spec = asked.spec(kb)?;
                 let route = sort_domain_route(kb, chain, param_rigids, subst, spec, &rigid, &syms, &mut at_rigid);
                 if route.is_none() && in_operation {
                     unheld.borrow_mut().get_or_insert_with(|| unheld_rigid(kb, pending, v));
@@ -2718,8 +2737,9 @@ fn domain_route_at(
         // An operation's route is a dictionary eval builds, as its column read's is: a ground
         // part with no domain to build passes nothing. A rule-body goal's is a value the fill
         // reads, which may be the type itself (`concrete_domain_or_type`).
-        &mut |kb, ty| {
+        &mut |kb, ty, asked| {
             if in_operation {
+                let spec = asked.spec(kb)?;
                 let route =
                     sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(ty), &syms, &mut at_ground);
                 if route.is_none() && value_contains_projection(kb, &Value::term(ty)) {
@@ -2729,7 +2749,8 @@ fn domain_route_at(
                 }
                 route
             } else {
-                concrete_domain_or_type(kb, ty, want)
+                let dict = concrete_domain_or_type(kb, ty, want)?;
+                domain_evidence_as(kb, dict, want, asked)
             }
         },
     );
@@ -3995,7 +4016,7 @@ fn resolve_against_caller(
 }
 
 /// [`resolve_against_caller`]'s search, with its account where it fails.
-fn resolve_at_caller(
+pub(super) fn resolve_at_caller(
     kb: &mut KnowledgeBase,
     chain: &DictChain,
     param_rigids: &[(VarId, TermId)],

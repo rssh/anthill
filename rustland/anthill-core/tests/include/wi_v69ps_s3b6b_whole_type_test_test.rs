@@ -89,6 +89,13 @@ namespace s3b6b
   sort Marker
     sort T = ?
   end
+  -- Providers of `Marker`: a typed variable at a sort needs what the sort requires (proposal
+  -- 077.1 §6).
+  sort MarkerProvider
+    provides Marker[T = Int64]
+    provides Marker[T = String]
+    provides Marker[T = Term]
+  end
   sort Tag
     entity tag(n: Int64)
     requires Marker[T = Int64]

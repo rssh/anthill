@@ -230,7 +230,7 @@ fn a_bound_value_is_tested_at_the_column() {
 /// [L] and [B] (an answer with no value, `lbox(v: ?_)`).
 #[test]
 fn a_provider_built_from_a_type_holds_the_parameters_provider() {
-    let rest = "  rule anyBoxOf[A](?x: LBox[A]) :- true
+    let rest = "  rule anyBoxOf[A](?x: LBox[A]) :- SortDomain[A], true
   rule viaGeneric(?x) :- anyBoxOf[Colour](?x)
   rule nested(?x: LBox[LBox[Colour]]) :- true
   rule listed(?l: List[LBox[Colour]]) :- true
@@ -288,20 +288,19 @@ fn a_goal_at_the_type_answers_as_before() {
     assert_eq!(answers(&boxes(BARE, rest), "slr.viaGoal(?x)"), TWO_BOXES);
 }
 
-/// A COLUMN AT A TYPE WHOSE ARGUMENT HAS NO DOMAIN IS NOT FILLED, for the written block as for the
-/// block that the load makes: one answer, not definite, and no box. `Set[Int64]` has no domain.
-/// FAILS under [P] (refused at load) and under [B] (the written block's answer is a box with no
-/// value, `lbox(v: ?_)`). It passes under [L]: whether the column is filled is read off the
-/// provision's conditions, which [P] files.
+/// A COLUMN AT A TYPE WHOSE ARGUMENT HAS NO DOMAIN is refused at load, for the written block as for
+/// the block that the load makes, naming the requirement of the sort: `Set[Int64]` provides no
+/// `SortDomain`, which `LBox` requires of its parameter (proposal 077.1 §6, stage 4 of
+/// WI-20261225-C0GK0; its back-out is [H] of `wi_c0gk0_requirement_on_a_sort_test`). Until then
+/// the rule loaded, and the column was not filled: one answer with no value.
 #[test]
 fn a_column_at_a_type_with_no_domain_is_not_filled() {
     let rest = "  rule atSet(?x: LBox[Set[Int64]]) :- true\n";
     for (form, block) in [("the block that the load makes", MADE), ("no condition", BARE)] {
-        let mut kb = load_kb_with(&boxes(block, rest));
-        let rows = shown_pattern_rows(&mut kb, "slr.atSet(?x)");
+        let errors = load_errors_of(&boxes(block, rest));
         assert!(
-            matches!(rows.as_slice(), [(shown, false)] if !shown.starts_with("lbox(")),
-            "{form}: one answer that is not definite and is no box, got {rows:?}"
+            matches!(errors.as_slice(), [one] if one.contains("which the sort `LBox` requires at the type `LBox[E = Set[T = Int64]]`")),
+            "{form}: {errors:?}"
         );
     }
 }
@@ -309,11 +308,11 @@ fn a_column_at_a_type_with_no_domain_is_not_filled() {
 /// A BLOCK THAT READS NO DOMAIN IS CONDITIONED TOO: the requirement is the provision's condition
 /// whether a rule of the block reads the parameter's `SortDomain` or not, as the block that the
 /// load makes is conditioned on every parameter. So at a type whose argument has a domain the
-/// column gives `tag`, and at `Set[Int64]`, which has none, the column is not filled: one answer,
-/// not definite, and no `tag`. FOUND BY THE REVIEW (2026-12-26): this is an answer that MOVED.
-/// FAILS under [P] and [B]: the written block answers `tag` at `Tag[Set[Int64]]`, where the
-/// block that the load makes gave no value before and after. It passes under [L]: no read of
-/// this block is routed.
+/// column gives `tag`, and at `Set[Int64]`, which has none, the rule is refused at load (proposal
+/// 077.1 §6, stage 4 of WI-20261225-C0GK0; its back-out is [H] of
+/// `wi_c0gk0_requirement_on_a_sort_test`). Until then the rule loaded, and the column was not
+/// filled: one answer with no value. FOUND BY THE REVIEW (2026-12-26): under [P] and [B], then, the
+/// written block answered `tag` at `Tag[Set[Int64]]`.
 #[test]
 fn a_block_that_reads_no_domain_holds_where_the_requirement_does() {
     for (form, block) in [
@@ -332,16 +331,16 @@ fn a_block_that_reads_no_domain_holds_where_the_requirement_does() {
     entity tag
 {block}  end
   rule atInt(?x: Tag[Int64]) :- true
-  rule atSet(?x: Tag[Set[Int64]]) :- true
 end
 "
         );
         let mut kb = load_kb_with(&source);
         assert_eq!(all(&mut kb, "slr.tag.atInt(?x)"), ["tag"], "{form}");
-        let rows = shown_pattern_rows(&mut kb, "slr.tag.atSet(?x)");
+        let at_set = source.replace("  rule atInt(?x: Tag[Int64])", "  rule atSet(?x: Tag[Set[Int64]])");
+        let errors = load_errors_of(&at_set);
         assert!(
-            matches!(rows.as_slice(), [(shown, false)] if shown != "tag"),
-            "{form}: one answer that is not definite and is no `tag`, got {rows:?}"
+            matches!(errors.as_slice(), [one] if one.contains("which the sort `Tag` requires at the type `Tag[E = Set[T = Int64]]`")),
+            "{form}: {errors:?}"
         );
     }
 }

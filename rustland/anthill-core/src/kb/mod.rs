@@ -698,6 +698,10 @@ struct RuleEntry {
     /// keeps it: a writer of the bounds copies them and only prepends frame variables, which
     /// moves no De Bruijn index.
     check_only_bounds: Vec<u32>,
+    /// Proposal 077.1 §6 — the columns among `type_bounds`, by De Bruijn index, whose type the
+    /// clause's typing gave (`typing::install_inferred_column_bounds`): no type that the rule
+    /// writes. The check-only ones are among them.
+    inferred_bounds: Vec<u32>,
     /// Provider obligations on carrier-type frame slots, closed against the same
     /// frame as type_bounds. These are spec instances, never value types.
     provider_requirements: Vec<RuleProviderRequirement>,
@@ -6980,6 +6984,7 @@ impl KnowledgeBase {
             type_bounds: Vec::new(),
             fixed_bound_types: Vec::new(),
             check_only_bounds: Vec::new(),
+            inferred_bounds: Vec::new(),
             provider_requirements: Vec::new(),
             type_params: Vec::new(),
             head_projections: Vec::new(),
@@ -12725,6 +12730,21 @@ impl KnowledgeBase {
             );
             if !entry.check_only_bounds.contains(d) {
                 entry.check_only_bounds.push(*d);
+            }
+        }
+    }
+
+    /// Is `id`'s bound at slot `d` one that its typing gave ([`RuleEntry::inferred_bounds`])?
+    pub(crate) fn is_inferred_bound(&self, id: RuleId, d: u32) -> bool {
+        self.rules[id.index()].inferred_bounds.contains(&d)
+    }
+
+    /// Mark `id`'s bounds at `slots` as its typing's ([`Self::is_inferred_bound`]).
+    pub(crate) fn mark_inferred_bounds(&mut self, id: RuleId, slots: &[u32]) {
+        let entry = &mut self.rules[id.index()];
+        for d in slots {
+            if !entry.inferred_bounds.contains(d) {
+                entry.inferred_bounds.push(*d);
             }
         }
     }

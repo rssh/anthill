@@ -1,0 +1,313 @@
+diff --git a/rustland/anthill-core/src/kb/typing.rs b/rustland/anthill-core/src/kb/typing.rs
+index 52983526e..c415712e8 100644
+--- a/rustland/anthill-core/src/kb/typing.rs
++++ b/rustland/anthill-core/src/kb/typing.rs
+@@ -153,6 +153,7 @@ mod tuples;
+ mod trusted_columns;
+ mod type_ctor;
+ mod unproved_values;
++mod type_requirements;
+ mod type_pattern;
+ mod type_receiver;
+ mod type_preds;
+@@ -219,6 +220,7 @@ use rule_dispatch::*;
+ use rule_goal_routes::*;
+ use trusted_columns::*;
+ use unproved_values::*;
++use type_requirements::*;
+ pub(crate) use rule_goal_routes::body_without_goal_markers;
+ pub(crate) use rule_goal_routes::instance_dictionary_at_read_type;
+ pub(crate) use rule_goal_routes::route_query_goals;
+diff --git a/rustland/anthill-core/src/kb/typing/relation.rs b/rustland/anthill-core/src/kb/typing/relation.rs
+index 67b8ddd63..d4291bdd6 100644
+--- a/rustland/anthill-core/src/kb/typing/relation.rs
++++ b/rustland/anthill-core/src/kb/typing/relation.rs
+@@ -4239,6 +4239,8 @@ pub(super) fn sort_domain_route(
+     misfits: &mut Vec<CarriedMisfit>,
+ ) -> Option<TermId> {
+     let mut built = BuiltDomains::default();
++    let walked = walk_type_deep_value(kb, subst, ty);
++    count_type(kb, "passed", &walked);
+     domain_route_in(kb, chain, param_rigids, subst, spec, ty, syms, misfits, &mut built)
+ }
+ 
+diff --git a/rustland/anthill-core/src/kb/typing/rule_requirements.rs b/rustland/anthill-core/src/kb/typing/rule_requirements.rs
+index 45bb26440..9d16f8aaa 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_requirements.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_requirements.rs
+@@ -1855,7 +1855,7 @@ pub(super) fn requirement_spec_view(kb: &mut KnowledgeBase, spec: Symbol, instan
+ }
+ 
+ /// The variables of type `ty`, through every child of it, onto `out` once each.
+-fn type_global_vars<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<VarId>) {
++pub(super) fn type_global_vars<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<VarId>) {
+     match ty.head(kb) {
+         ViewHead::Var(Var::Global(v)) => {
+             if !out.contains(&v) {
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index 4f8dc9962..d4d8d79d7 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -2070,6 +2070,7 @@ pub(crate) fn typed_query_variable_goals(
+         // The reduction's own fault, which no query causes: the query is refused with it.
+         Err(fault) => return Err(fault.to_load_error(kb).to_string()),
+     };
++    count_type(kb, "query", &Value::term(bound));
+     // A spec over its parameter is no value's type (WI-20261006-8DXVK), nor is a sort with a
+     // dictionary and no parameter (074 stage 3): a rule's variable typed at one is refused at
+     // load (`provision::check_rule_sort_uses`), and a query's is refused here, for the same
+diff --git a/rustland/anthill-core/src/kb/typing/sorts.rs b/rustland/anthill-core/src/kb/typing/sorts.rs
+index 3ded3498b..9a2468adb 100644
+--- a/rustland/anthill-core/src/kb/typing/sorts.rs
++++ b/rustland/anthill-core/src/kb/typing/sorts.rs
+@@ -544,6 +544,7 @@ fn elaborate_rules(
+     let installed = install_rule_provider_dictionaries(kb);
+     // Proposal 077 S2c: a rule member goal no requirement covers reaches nothing — refused, now
+     // that the guards' pass above has woven the covered ones (`block_members`).
++    count_rules(kb);
+     let uncovered = refuse_uncovered_member_goals(kb);
+     sources.resize(errors.len(), None);
+     for (err, src) in concrete.into_iter().chain(installed).chain(uncovered) {
+diff --git a/rustland/anthill-core/src/kb/typing/type_requirements.rs b/rustland/anthill-core/src/kb/typing/type_requirements.rs
+new file mode 100644
+index 000000000..186028491
+--- /dev/null
++++ b/rustland/anthill-core/src/kb/typing/type_requirements.rs
+@@ -0,0 +1,237 @@
++//! Proposal 077.1 §6 (WI-20261225-C0GK0 stage 4) — A REQUIREMENT WRITTEN ON A SORT IS A CONDITION
++//! OF ITS TWO BLOCKS (kernel-language §8.7).
++use super::*;
++use crate::kb::SymbolKind;
++
++/// One requirement that a type owes: `Rank[Colour]` of `Ranked[Colour]`.
++pub(super) struct TypeRequirement {
++    /// As the sort writes it, with the type's arguments for the sort's parameters.
++    pub(super) entry: RequiresEntry,
++    /// The part of the type whose sort writes it.
++    pub(super) of: TermId,
++}
++
++fn type_size(kb: &KnowledgeBase, t: TermId) -> usize {
++    match kb.get_term(t) {
++        Term::Fn { pos_args, named_args, .. } => {
++            1 + pos_args.iter().map(|a| type_size(kb, *a)).sum::<usize>()
++                + named_args.iter().map(|(_, a)| type_size(kb, *a)).sum::<usize>()
++        }
++        _ => 1,
++    }
++}
++
++/// `v` with each parameter of a sort that `args` binds at its argument, a parameter written by
++/// name or by its variable.
++fn at_arguments(kb: &mut KnowledgeBase, v: &Value, args: &[(Symbol, VarId, TermId)]) -> Value {
++    rewrite_type_leaves(kb, v, &|kb, leaf| {
++        let var = match leaf.head(kb) {
++            ViewHead::Var(Var::Global(v)) => v,
++            _ => type_param_global_var(kb, ref_or_nullary_name_view(kb, leaf)?)?,
++        };
++        args.iter().find(|(_, p, _)| *p == var).map(|(_, _, a)| Value::term(*a))
++    })
++    .unwrap_or_else(|| v.clone())
++}
++
++/// The requirements that a construction of a value of `ty` needs: those that the sort of `ty`
++/// writes, those of the types of its fields, and those of its arguments.
++pub(super) fn requirements_of_type(kb: &mut KnowledgeBase, ty: TermId) -> Vec<TypeRequirement> {
++    let mut out: Vec<TypeRequirement> = Vec::new();
++    let mut seen: HashSet<TermId> = HashSet::new();
++    let mut work: Vec<(TermId, Vec<(Symbol, usize)>)> = vec![(ty, Vec::new())];
++    while let Some((t, path)) = work.pop() {
++        let t = dealias_type(kb, t);
++        if !seen.insert(t) {
++            continue;
++        }
++        if let Some(applied) = arrow_as_function_term(kb, t) {
++            work.push((applied, path));
++            continue;
++        }
++        if is_denoted_type(kb, &t) {
++            continue;
++        }
++        let head = match kb.get_term(t).clone() {
++            Term::Ref(s) => Some(s),
++            Term::Fn { functor, pos_args, named_args } => {
++                for a in pos_args.iter().copied().chain(named_args.iter().map(|(_, a)| *a)) {
++                    work.push((a, path.clone()));
++                }
++                kb.has_kind(functor, SymbolKind::Sort).then_some(functor)
++            }
++            _ => None,
++        };
++        let Some(sort) = head.filter(|&s| kb.has_kind(s, SymbolKind::Sort)) else { continue };
++        let sort = kb.canonical_sort_sym(sort);
++        let mut args = Vec::new();
++        for p in crate::kb::fill_derive::declared_params(kb, sort) {
++            if let (Some(a), Some(var)) =
++                (crate::kb::fill_derive::condition_arg_term(kb, t, &p), type_param_global_var(kb, p.decl))
++            {
++                args.push((p.decl, var, a));
++            }
++        }
++        for entry in direct_requires_chain_rc(kb, sort).iter() {
++            let spec = at_arguments(kb, &entry.spec, &args);
++            out.push(TypeRequirement { entry: RequiresEntry { spec, ..entry.clone() }, of: t });
++        }
++        // The fields: not of a type larger than one of its sort that it stands in, which a sort
++        // that holds itself at a growing type (`Nest[Pair[A, A]]` in `Nest[A]`) gives without end.
++        let size = type_size(kb, t);
++        if path.iter().any(|(s, n)| *s == sort && size > *n) {
++            continue;
++        }
++        let mut path = path;
++        path.push((sort, size));
++        for ctor in kb.constructors_of_sort(sort) {
++            for (_, field) in kb.entity_field_types(ctor).map(<[_]>::to_vec).unwrap_or_default() {
++                let field = at_arguments(kb, &field, &args);
++                if let Ok(field) = crate::kb::node_occurrence::value_to_term(kb, &field) {
++                    work.push((field, path.clone()));
++                }
++            }
++        }
++    }
++    out
++}
++
++// ── THE COUNT ──────────────────────────────────────────────────────────────────────────────────
++
++pub(super) fn counting() -> bool {
++    std::env::var_os("ANTHILL_COUNT_REQ").is_some()
++}
++
++fn emit(line: String) {
++    use std::io::Write;
++    static LOG: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
++    let log = LOG.get_or_init(|| {
++        let p = std::env::var_os("ANTHILL_COUNT_REQ").unwrap();
++        std::sync::Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(p).unwrap())
++    });
++    let line = line.replace('\n', " ") + "\n";
++    log.lock().unwrap().write_all(line.as_bytes()).unwrap();
++}
++
++/// How `entry` stands where nothing but the program's provisions, `rid`'s own requirements and
++/// those of its sort may answer it.
++fn verdict(kb: &mut KnowledgeBase, entry: &RequiresEntry, rid: Option<RuleId>) -> String {
++    use crate::kb::fill_derive::DomainMember;
++    let Some(goal) = goal_from_requires_entry(kb, entry) else { return "nogoal".into() };
++    if goal.bindings.is_empty() {
++        return "noparam".into();
++    }
++    let frame: Vec<VarId> = match rid {
++        Some(rid) => kb.rule_globals(rid).iter().rev().copied().collect(),
++        None => Vec::new(),
++    };
++    let mut open = false;
++    let mut vars: Vec<VarId> = Vec::new();
++    for (_, b) in &goal.bindings {
++        let b = crate::kb::node_occurrence::open_value_type(kb, b, &frame).0;
++        let b = type_params_as_vars(kb, &b);
++        type_global_vars(kb, &b, &mut vars);
++        open |= !instance_names_no_variable(kb, &b);
++    }
++    let kind = if entry.binder.is_some() { "named-" } else { "" };
++    if let Some(member) = DomainMember::of_spec(kb, goal.spec_sort) {
++        let at = goal.bindings[0].1.clone();
++        let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, &at) else { return "unread".into() };
++        if !type_provides(kb, t, member) {
++            return format!("{kind}none-domain");
++        }
++        if !open || member == DomainMember::Fill {
++            return "ok".into();
++        }
++    }
++    let rigids: Vec<(VarId, TermId)> =
++        vars.iter().map(|&v| (v, kb.alloc(Term::Var(Var::Rigid(v))))).collect();
++    let mut entries: Vec<RequiresEntry> = Vec::new();
++    if let Some(rid) = rid {
++        for r in kb.rule_provider_requirements(rid).to_vec() {
++            let inst = crate::kb::node_occurrence::open_value_type(kb, &Value::term(r.instance), &frame).0;
++            let Some(s) = sort_functor_of_view(kb, &inst) else { continue };
++            if let Some(spec) = requirement_spec_view(kb, s, &inst) {
++                entries.push(RequiresEntry {
++                    required_sort: kb.canonical_sort_sym(s),
++                    spec,
++                    supply: SupplySource::Required,
++                    binder: None,
++                });
++            }
++        }
++        let domain = kb.rule_domain(rid);
++        for e in direct_requires_chain_rc(kb, domain).iter() {
++            let spec = type_params_as_vars(kb, &e.spec);
++            entries.push(RequiresEntry { spec, binder: None, ..e.clone() });
++        }
++    }
++    let mut goal = goal;
++    for (_, b) in goal.bindings.iter_mut() {
++        let o = crate::kb::node_occurrence::open_value_type(kb, b, &frame).0;
++        let o = type_params_as_vars(kb, &o);
++        *b = rewrite_type_leaves(kb, &o, &|kb, leaf| match leaf.head(kb) {
++            ViewHead::Var(Var::Global(v)) => Some(Value::term(kb.alloc(Term::Var(Var::Rigid(v))))),
++            _ => None,
++        })
++        .unwrap_or(o);
++    }
++    let empty = Substitution::new();
++    let sigma = SigmaCtx { subst: &empty, param_rigids: &rigids };
++    let scope = ResolutionScope {
++        available_requires: &entries,
++        sigma: Some(&sigma),
++        pin: None,
++        sub_goal_requires: &entries,
++    };
++    let word = match resolve(kb, &goal, &scope) {
++        ResolutionResult::Resolved(_) => return "ok".into(),
++        ResolutionResult::NoMatch { .. } => "none",
++        ResolutionResult::Ambiguous { .. } => "ambiguous",
++        #[allow(unreachable_patterns)]
++        _ => "other",
++    };
++    format!("{kind}{word}{}", if open { "-open" } else { "" })
++}
++
++fn count(kb: &mut KnowledgeBase, what: &str, whose: String, ty: TermId, rid: Option<RuleId>) {
++    let test = std::thread::current().name().unwrap_or("?").to_owned();
++    let shown = type_display_name(kb, ty);
++    for r in requirements_of_type(kb, ty) {
++        let v = verdict(kb, &r.entry, rid);
++        if v != "ok" {
++            let of = type_display_name(kb, r.of);
++            emit(format!("{v}\t{what}\t{whose}\t{shown}\t{of}\t{}\t{test}", render_requires_entry(kb, &r.entry)));
++        }
++    }
++}
++
++pub(super) fn count_rules(kb: &mut KnowledgeBase) {
++    if !counting() {
++        return;
++    }
++    for rid in kb.live_rule_ids() {
++        if kb.rule_type_bounds(rid).is_empty() || rule_body_is_typed_once(kb, rid) {
++            continue;
++        }
++        let own = own_domain_code(kb, rid);
++        if own == Some(crate::kb::WrittenIn::Made) {
++            continue;
++        }
++        let head = kb.rule_head_value(rid).head(kb).functor_sym().map(|f| kb.qualified_name_of(f).to_owned());
++        for (_, b) in kb.rule_type_bounds(rid).to_vec() {
++            if let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, &b) {
++                count(kb, if own.is_some() { "domain-rule" } else { "rule" }, format!("{head:?}"), t, Some(rid));
++            }
++        }
++    }
++}
++
++pub(super) fn count_type(kb: &mut KnowledgeBase, what: &str, ty: &Value) {
++    if !counting() {
++        return;
++    }
++    if let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, ty) {
++        count(kb, what, String::new(), t, None);
++    }
++}

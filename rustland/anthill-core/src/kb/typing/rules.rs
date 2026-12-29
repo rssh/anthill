@@ -721,6 +721,7 @@ fn install_inferred_column_bounds(
         .collect();
     let mut added = false;
     let mut check_only: Vec<u32> = Vec::new();
+    let mut inferred: Vec<u32> = Vec::new();
     for &(_, _, d) in &slots {
         if bounds.iter().any(|(seen, _)| *seen == d) {
             continue;
@@ -740,6 +741,7 @@ fn install_inferred_column_bounds(
             if check_only_column_type(kb, ty) {
                 bounds.push((d, ty.clone()));
                 check_only.push(d);
+                inferred.push(d);
                 added = true;
             }
             continue;
@@ -752,6 +754,7 @@ fn install_inferred_column_bounds(
             continue;
         }
         bounds.push((d, ty.clone()));
+        inferred.push(d);
         added = true;
     }
     if !added {
@@ -813,6 +816,7 @@ fn install_inferred_column_bounds(
         .collect();
     kb.extend_rule_frame_with_bounds(rid, &extra, closed);
     kb.mark_check_only_bounds(rid, &check_only);
+    kb.mark_inferred_bounds(rid, &inferred);
 }
 
 /// 077 S3b step 5 — whether a column the clause types at `ty`, a type with no variable, is a
@@ -2110,6 +2114,14 @@ pub(crate) fn typed_query_variable_goals(
             crate::persistence::print::TermPrinter::new(kb).print_term(bound),
         ));
     }
+    // Proposal 077.1 §6 — as a rule head's typed variable is refused.
+    if let Some(unmet) = unmet_at_closed(kb, expanded) {
+        let (expected, actual) = unmet_text(kb, &unmet, None);
+        return Err(format!(
+            "the query's typed variable `?{}` needs {expected}: {actual}",
+            kb.local_name_of(var.name()),
+        ));
+    }
     let var_occ = || NodeOccurrence::new_expr(Expr::Var(Var::Global(var)), span, None);
     let ty = || NodeOccurrence::new_expr(Expr::Spliced(Value::term(bound)), span, None);
     let goal = |functor: Symbol, pos_args: Vec<Rc<NodeOccurrence>>| {
@@ -2251,6 +2263,16 @@ pub(super) fn bound_is_fillable(kb: &mut KnowledgeBase, t: TermId) -> bool {
 /// is there a dictionary of it to build ([`domain_dictionary_at`]), a variable of `t` counting as
 /// one that has it?
 pub(super) fn type_provides(
+    kb: &mut KnowledgeBase,
+    t: TermId,
+    want: crate::kb::fill_derive::DomainMember,
+) -> bool {
+    type_provides_leaving_requirements(kb, t, want) && unmet_at_closed(kb, t).is_none()
+}
+
+/// [`type_provides`], the requirements that the sorts of `t` write left aside
+/// ([`unmet_at_closed`]).
+pub(super) fn type_provides_leaving_requirements(
     kb: &mut KnowledgeBase,
     t: TermId,
     want: crate::kb::fill_derive::DomainMember,

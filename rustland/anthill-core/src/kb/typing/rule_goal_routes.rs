@@ -62,6 +62,7 @@ pub(super) fn route_rule_goal_requirements(
         return refused;
     };
     lower_own_parameter_spec_goals(kb, routing.syms.fd, &mut refused);
+    refuse_typed_variables_with_unmet_requirements(kb, routing.syms.fd, &mut refused);
     install_sort_requirement_reads(kb, routing.syms.fd);
     // The clauses this run routes, by relation.
     let mut clauses: Vec<(RuleId, Symbol)> = Vec::new();
@@ -2528,6 +2529,9 @@ fn route_goal(
             ),
             why.clone(),
         )),
+        GuardRoute::Unmet { expected, actual } if !refused_load && !typing_refused => {
+            Some((expected.clone(), actual.clone()))
+        }
         GuardRoute::UnfixedType(why) if !refused_load && !typing_refused => Some((
             format!("a `SortDomain` at a type the goal of `{}` fixes", kb.qualified_name_of(callee)),
             why.clone(),
@@ -2867,6 +2871,9 @@ enum GuardRoute {
     Open(OpenGuard),
     /// A concrete instance nothing provides, or two providers answer: why, as the fetch says.
     Unbuilt(Symbol, String),
+    /// Proposal 077.1 §6 — a typed column's read at a type whose sort requires what nothing
+    /// provides ([`unmet_at_goal`]): what was expected, and why it is not there.
+    Unmet { expected: String, actual: String },
     /// 077 S3b.6b+ — the callee's implicit `SortDomain` read at a type that names a parameter of
     /// its sort, which nothing at the goal fixes ([`domain_type_at_goal`]): why.
     UnfixedType(String),
@@ -3420,6 +3427,9 @@ fn domain_param_route(
     }
     let at = guard_carrier_at_goal(kb, site, callee_clause, p);
     if let Some(at) = at.as_ref().filter(|at| instance_is_concrete(kb, at)) {
+        if let Some(unmet) = unmet_route(kb, caller, at) {
+            return unmet;
+        }
         return match crate::kb::node_occurrence::value_to_term(kb, at)
             .ok()
             .and_then(|at| concrete_domain_or_type(kb, at, want))
@@ -4134,6 +4144,9 @@ fn stamped_type_route(
     if term == any {
         return GuardRoute::EveryInstance(every_instance(kb, None));
     }
+    if let Some(unmet) = unmet_route(kb, caller, at) {
+        return unmet;
+    }
     if let Term::Var(_) = kb.get_term(term) {
         return match caller.and_then(|caller| callers_own_domain(kb, fd, caller, at, want)) {
             Some(read) => GuardRoute::Declared(read),
@@ -4194,7 +4207,7 @@ pub(super) fn type_display_at_sort_params(kb: &mut KnowledgeBase, at: &Value) ->
 }
 
 /// `term` with each occurrence of `from` replaced by `to`, and whether there was one.
-fn replace_subterm(kb: &mut KnowledgeBase, term: TermId, from: TermId, to: TermId) -> (TermId, bool) {
+pub(super) fn replace_subterm(kb: &mut KnowledgeBase, term: TermId, from: TermId, to: TermId) -> (TermId, bool) {
     if term == from {
         return (to, true);
     }
@@ -5214,6 +5227,100 @@ fn frame_slots_opened(kb: &mut KnowledgeBase, rid: RuleId, ty: &Value) -> Value 
     crate::kb::node_occurrence::open_value_type(kb, ty, &by_slot).0
 }
 
+/// The read of the requirement of `spec` that clause `rid`'s sort states at `framed`, an instance in
+/// the clause's frame, unless the clause reads it already. Was one taken?
+pub(super) fn take_sort_requirement(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    fd: Symbol,
+    pass: crate::kb::occurrence::PassId,
+    spec: Symbol,
+    framed: &Value,
+) -> bool {
+    let Some(at_goal) = sort_requirement_at_goal(kb, rid, spec, framed) else {
+        return false;
+    };
+    if sort_requirement_read(kb, fd, rid, spec, &at_goal).is_some() {
+        return false;
+    }
+    add_sort_requirement_read(kb, rid, fd, pass, &HandedOn { spec, at_goal });
+    true
+}
+
+/// The requirement of `spec` that clause `rid`'s sort states at `framed`, as the guard that the
+/// clause reads: `None` where the sort states none there, or two, or where it stands at no single
+/// parameter of the sort (`requires Rank[Pack[T]]`), which no read is at.
+fn sort_requirement_at_goal(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    spec: Symbol,
+    framed: &Value,
+) -> Option<GuardAtGoal> {
+    let SortStates::Once(stated) = sort_states_requirement(kb, rid, spec, framed) else {
+        return None;
+    };
+    match carrier_binding(kb, spec, stated).map(|at| kb.get_term(at).clone())? {
+        Term::Var(Var::DeBruijn(slot)) => Some(GuardAtGoal::stated_at(kb, slot, stated)),
+        _ => None,
+    }
+}
+
+/// Can clause `rid` read the requirement of `spec` that its sort states at `framed`
+/// ([`sort_requirement_at_goal`])?
+pub(super) fn sort_requirement_is_readable(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, framed: &Value) -> bool {
+    sort_requirement_at_goal(kb, rid, spec, framed).is_some()
+}
+
+/// Proposal 077.1 §6 — a type `at` that a goal of clause `rid` passes for a type parameter, in the
+/// clause's frame: each type variable of the clause's typing at the frame slot it stands for.
+/// `None` where one stands for none, which the goal's routing says ([`unheld_at_goal`]).
+fn passed_type_in_frame(kb: &mut KnowledgeBase, rid: RuleId, at: &Value) -> Option<TermId> {
+    let mut params: Vec<u32> = kb.rule_type_params(rid).iter().map(|(_, d)| *d).collect();
+    params.extend(sort_param_slots(kb, rid));
+    let mut slots: Vec<(Var, u32)> = Vec::new();
+    for v in type_vars_of(kb, at) {
+        slots.push((v, caller_slot_at(kb, rid, &Value::Var(v), &params)?));
+    }
+    let framed = rewrite_type_leaves(kb, at, &|kb, leaf| match leaf.head(kb) {
+        ViewHead::Var(v) => {
+            let (_, slot) = slots.iter().find(|(of, _)| *of == v)?;
+            Some(Value::term(kb.alloc(Term::Var(Var::DeBruijn(*slot)))))
+        }
+        _ => None,
+    })
+    .unwrap_or_else(|| at.clone());
+    crate::kb::node_occurrence::value_to_term(kb, &framed).ok()
+}
+
+/// Proposal 077.1 §6 — why a goal of `caller` cannot pass the domain of the type `at`: a sort in it
+/// requires what neither the provisions nor the caller provides. `taken` gets the requirements of
+/// the caller's sort that it passes.
+fn unmet_at_goal(
+    kb: &mut KnowledgeBase,
+    caller: Option<RuleId>,
+    at: &Value,
+    taken: &mut Vec<RequiresEntry>,
+) -> Option<UnmetRequirement> {
+    match caller {
+        Some(rid) => {
+            let framed = passed_type_in_frame(kb, rid, at)?;
+            unmet_at_clause(kb, rid, framed, taken)
+        }
+        None => {
+            let at = crate::kb::node_occurrence::value_to_term(kb, at).ok()?;
+            unmet_at_closed(kb, at)
+        }
+    }
+}
+
+/// The refusal of a goal of `caller` that passes `at`, where [`unmet_at_goal`] finds one.
+fn unmet_route(kb: &mut KnowledgeBase, caller: Option<RuleId>, at: &Value) -> Option<GuardRoute> {
+    let unmet = unmet_at_goal(kb, caller, at, &mut Vec::new())?;
+    let owes = caller.filter(|_| unmet.open).map(|rid| what_the_clause_owes(kb, rid, &unmet));
+    let (expected, actual) = unmet_text(kb, &unmet, owes.as_deref());
+    Some(GuardRoute::Unmet { expected, actual })
+}
+
 /// 060.1 §1, §8.2 — A REQUIREMENT THE CLAUSE'S SORT STATES, HANDED ON TO A GOAL. A rule of a
 /// sort declares no requirement its sort states. Where a goal's callee guards one at the type the
 /// goal puts at the sort's parameter — `rule viaH(?x: T, ?t) :- keep(?x, ?t)` in `sort Holder`
@@ -5285,6 +5392,16 @@ fn install_sort_requirement_reads(kb: &mut KnowledgeBase, fd: Symbol) {
                                 }
                             }
                         };
+                        // Proposal 077.1 §6 — the requirements of the clause's sort that a type
+                        // it passes needs. Last: a read taken above may have put a parameter of
+                        // the sort in the frame.
+                        let mut taken = Vec::new();
+                        if let Some(p) = domain_param_read_slot(kb, &read) {
+                            if let StampedAt::At(at) = param_at_goal(kb, Some(rid), &site, crid, p) {
+                                unmet_at_goal(kb, Some(rid), &at, &mut taken);
+                            }
+                        }
+                        let added = take_requirements_of_the_sort(kb, rid, fd, pass, &taken) || added;
                         if added {
                             if let Value::Term { id, .. } = kb.rule_head_value(rid).clone() {
                                 grew.extend(kb.head_functor(id));

@@ -1855,7 +1855,7 @@ pub(super) fn requirement_spec_view(kb: &mut KnowledgeBase, spec: Symbol, instan
 }
 
 /// The variables of type `ty`, through every child of it, onto `out` once each.
-fn type_global_vars<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<VarId>) {
+pub(super) fn type_global_vars<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<VarId>) {
     match ty.head(kb) {
         ViewHead::Var(Var::Global(v)) => {
             if !out.contains(&v) {

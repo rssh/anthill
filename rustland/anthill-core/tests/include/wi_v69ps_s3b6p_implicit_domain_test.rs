@@ -228,8 +228,8 @@ fn a_recursion_at_a_larger_type_passes_the_larger_types_domain() {
 }
 
 /// A RECURSION AT A LARGER INSTANCE OVER A TYPE TAKEN WHOLE IS REFUSED AT LOAD: `polyH` takes the
-/// `SortDomain` of `HashSet[T = A]` whole, `HashSet` having no domain to build from `A`'s, and its
-/// recursion at `Option[T = A]` needs one at `HashSet[T = Option[T = A]]`, the next level one
+/// `SortDomain` of `Stream[T = A]` whole, `Stream` having no domain to build from `A`'s, and its
+/// recursion at `Option[T = A]` needs one at `Stream[T = Option[T = A]]`, the next level one
 /// deeper again, with no end. A rule takes no implicit read at a type deeper than any a program
 /// writes, and the goal is refused, naming the bracket. Until 077 S3b.6b++ the row was over
 /// `Marker[T = A]`, then taken whole too; a recursion over a type built from `A`'s loads now
@@ -244,11 +244,11 @@ fn a_recursion_at_a_larger_type_passes_the_larger_types_domain() {
 fn a_recursion_over_a_type_taken_whole_that_grows_is_refused() {
     let src = program(
         r#"
-  import anthill.prelude.{HashSet}
+  import anthill.prelude.{Stream}
   sort Fwd
     sort A = ?
     entity fw
-    rule polyH(?t) :- vals(?t, ?), Wrap[T = HashSet[T = A]].el(?y)
+    rule polyH(?t) :- vals(?t, ?), Wrap[T = Stream[T = A, E = {}]].el(?y)
     rule polyH(?t) :- Fwd[A = Option[T = A]].polyH(?t)
   end
 "#,

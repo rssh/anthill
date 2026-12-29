@@ -33039,6 +33039,39 @@ impl<'a> Loader<'a> {
         }
     }
 
+    /// `ty` with each instance that stands for a guarded parameter of the rule at the parameter's
+    /// variable: what [`Self::materialize_rule_carrier_bound`] stores, with nothing recorded.
+    fn anchors_as_parameters(&mut self, ty: TermId, anchors: &[RuleBoundAnchor]) -> TermId {
+        let head = super::typing::sort_functor_of_view(self.kb, &TermIdView(ty));
+        let anchor = anchors.iter().find(|a| a.carrier_param.is_some() && Some(a.spec) == head);
+        if let Some(carrier) = anchor.map(|a| a.carrier) {
+            let carrier = carrier.unwrap_or_else(|| {
+                let name = self.kb.intern("carrier");
+                self.kb.fresh_var(name)
+            });
+            return self.kb.alloc(Term::Var(Var::Global(carrier)));
+        }
+        match self.kb.get_term(ty).clone() {
+            Term::Fn {
+                functor,
+                pos_args,
+                named_args,
+            } => {
+                let pos_args = pos_args.into_iter().map(|t| self.anchors_as_parameters(t, anchors)).collect();
+                let named_args = named_args
+                    .into_iter()
+                    .map(|(k, t)| (k, self.anchors_as_parameters(t, anchors)))
+                    .collect();
+                self.kb.alloc(Term::Fn {
+                    functor,
+                    pos_args,
+                    named_args,
+                })
+            }
+            _ => ty,
+        }
+    }
+
     /// WI-20260908-PW9A0 — [`Self::rule_head_tvar`] at a resolution funnel, for the three
     /// funnels a rule-head bound's names travel through (listed there). `Some(sym)` means
     /// this name is an introducer and the funnel must return `sym` INSTEAD of resolving;
@@ -44487,6 +44520,26 @@ impl<'a> Loader<'a> {
         origin: crate::kb::SiteOrigin,
     ) {
         if let Some(base) = self.kb.type_arg_owner(head) {
+            // A type parameter of the rule that a guard names stands, while the head's bound is
+            // lowered, as the guard's own instance ([`Self::rule_head_bound_anchors`]). The check
+            // reads the parameter: MEASURED, `rule anySet[E](?s: Set[E]) :- Eq[E], true` was refused
+            // at load, "`T = anthill.prelude.Eq` binds a type that does not provide `Eq`".
+            let bindings = match self.in_rule_head_bound && !self.rule_head_bound_anchors.is_empty() {
+                true => {
+                    let anchors = self.rule_head_bound_anchors.clone();
+                    bindings
+                        .into_iter()
+                        .map(|(k, v)| match v {
+                            crate::eval::value::Value::Term { id, .. } => {
+                                let at_parameter = self.anchors_as_parameters(id, &anchors);
+                                (k, crate::eval::value::Value::term(at_parameter))
+                            }
+                            other => (k, other),
+                        })
+                        .collect()
+                }
+                false => bindings,
+            };
             self.kb
                 .record_parameterized_type_site(crate::kb::ParameterizedSite {
                     base,

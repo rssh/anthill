@@ -504,7 +504,7 @@ fn a_deeply_nested_type_has_its_domain() {
              entity red\n    entity green\n    provides SortDomainFill[Colour] where\n      rule fill(red) :- true\n    \
              end\n  end\n  sort LBox[E]\n    requires SortDomain[E]\n    entity lbox(v: E)\n    \
              provides SortDomainFill[LBox[E]] where\n      rule fill(lbox(?v)) :- SortDomainFill[E].fill(?v)\n    \
-             end\n  end\n  rule anyBox(?x: {}) :- true\n  rule open[A](?x: {}, ?a: A) :- true\n  \
+             end\n  end\n  rule anyBox(?x: {}) :- true\n  rule open[A](?x: {}, ?a: A) :- SortDomain[A], true\n  \
              rule both(?n) :- open(?x, red), ?n <=> 1\n  \
              rule isBox(?n) :- SortDomain[{}].check({}), ?n <=> 1\n  \
              rule isNoBox(?n) :- SortDomain[{}].check({}), ?n <=> 1\nend\n",

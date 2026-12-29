@@ -1,0 +1,34 @@
+namespace demo
+  import anthill.prelude.{Int64}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Rank[T]
+    operation rank(x: T) -> Int64
+  end
+
+  sort Size
+    entity small
+    entity big
+    provides Rank[Size]
+    operation rank(x: Size) -> Int64 = 1
+  end
+
+  sort Ranked[E]
+    requires Rank[E]
+    entity ranked(v: E)
+  end
+
+  rule rankedSize(?r: Ranked[Size]) :- true
+  rule rankedOf[E](?r: Ranked[E]) :- Rank[E], true
+  rule viaOf(?r) :- rankedOf[Size](?r)
+
+  -- refused at load, each on its own:
+  -- operation mk() -> Ranked[Colour] = ranked(red)
+  -- rule rankedColour(?r: Ranked[Colour]) :- true
+  -- rule anyRanked[E](?r: Ranked[E]) :- true
+  -- rule viaColour(?r) :- rankedOf[Colour](?r)
+end
