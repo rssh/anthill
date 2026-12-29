@@ -3125,7 +3125,7 @@ fn resolve_goal_anew<'a>(
             // below — "declare `provides`" — cannot repair a field.
             None if let Some((sort, reason)) = declined_domain_of(kb, goal) => {
                 format!(
-                    "`{0}` has no domain, so no provider answers `{1}` at it: {reason}",
+                    "`{0}` provides no `{1}`: {reason}",
                     kb.qualified_name_of(sort),
                     kb.qualified_name_of(goal.spec_sort),
                 )

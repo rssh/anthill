@@ -127,8 +127,10 @@ pub(super) fn check_rule_pattern_fragment(
     // (no location) beats a confidently wrong file:line.
     let span = kb.rule_head_span(rid).map(|s| s.span);
 
-    // Rule 1: head must not contain ho_apply (no predicate variables in head)
-    if term_contains_functor(kb, head, ho_apply_sym) {
+    // Rule 1: head must not contain ho_apply (no predicate variables in head). A rule that the
+    // load makes for a sort's domain has a constructor of the sort in its head, and
+    // `reflect.Expr` declares one of that name: a value there, and no predicate variable.
+    if term_contains_functor(kb, head, ho_apply_sym) && !kb.is_made_domain_case_relation(head_sym) {
         errors.push(TypeError::Other {
             site: TypeError::here(),
             span,
@@ -1174,9 +1176,12 @@ pub fn is_typed_head_domain_goal(kb: &KnowledgeBase, goal: &NodeOccurrence) -> b
 ///     `?d`, the clause's implicit `SortDomain` parameter a citation routes — the read
 ///     `find_dictionary(SortDomain, SortDomain, ?x, out: ?d)` beside it — or, with no
 ///     caller, through `B` itself;
-///   * a type with NO domain — a function type, a tuple, a spec, an abstract sort — the
-///     conformance check `domain(?x, B)`, PREPENDED: it only tests, and delays on an unbound
-///     `?x` exactly as WI-742 built it.
+///   * a type that provides NO `SortDomain` — an opaque sort, an interface type, a type with a
+///     part at one — the conformance check `domain(?x, B)`, PREPENDED: it only tests, and delays
+///     on an unbound `?x` exactly as WI-742 built it. Such a type provides `SortDomainFill` all
+///     the same (proposal 077.1 §1), so the fill is APPENDED as any other, through the
+///     dictionary of that spec ([`UNTESTED_COLUMN_LABEL`]): `?s: Slot` over `entity slot(c:
+///     Colour, h: Handle)` gives each `Colour`, the `h` of it left without a value.
 ///
 /// THE FILL IS APPENDED, because a generator ahead of the written body enumerates a recursive
 /// type forever before the body can prune it: `word(?w) :- domain(?w, List[T = Letter]), ?w
@@ -1288,13 +1293,10 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
         // read, shared by every column that names it: `(variable's slot, the read's out)`.
         let mut params: Vec<(u32, u32)> = Vec::new();
         let mut param_reads: Vec<Rc<NodeOccurrence>> = Vec::new();
+        // The columns that a `fill` alone is added for, each with its type: filled below, once
+        // every column that reads `SortDomain` has its reads.
+        let mut untested: Vec<(u32, TermId)> = Vec::new();
         for (db_index, bound) in bounds {
-            // 077 S3b.6b++ (decided with the user 2026-12-14) — a column at a type checked only
-            // at load gets no goal: no guard, no `check`, no `fill`. The typer refused at
-            // load what is not of the type (`typer_only_type`).
-            if typer_only_type(kb, &bound) {
-                continue;
-            }
             // 077 S3b step 5 — a column the clause's typing typed at a type with no variable:
             // the `check` in front, and no guard and no fill.
             let check_only = kb.is_check_only_bound(rid, db_index);
@@ -1304,6 +1306,16 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
                 .expect("a rule head's bound is a type, which has a term");
             // A bound written with an ALIAS has its target's domain (`dealias_type`).
             let bound_tid = dealias_type(kb, bound_tid);
+            // 077 S3b.6b++ (decided with the user 2026-12-14) — a column at a type checked only
+            // at load gets no test: no guard, no `check`. The typer refused at
+            // load what is not of the type (`typer_only_type`). Its `fill` gives no value, and a
+            // variable with none waits there (proposal 077.1 §1).
+            if typer_only_type(kb, &bound) {
+                if !written_domain {
+                    untested.push((db_index, bound_tid));
+                }
+                continue;
+            }
             // `?x` rides as the SAME DeBruijn index the bound is keyed by
             // (`install_rule_type_bounds` stores `len - 1 - position`), so the goal names
             // the head variable itself and the rule's arity is unchanged.
@@ -1389,15 +1401,154 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
                 }
                 None => {
                     assert!(!check_only, "a check-only column's type has a domain: the rule typer asked");
-                    prepended.push(goal(dom_sym, vec![var(), ty()]))
+                    prepended.push(goal(dom_sym, vec![var(), ty()]));
+                    if !written_domain {
+                        untested.push((db_index, bound_tid));
+                    }
                 }
             }
+        }
+        for (db_index, bound) in untested {
+            appended.extend(untested_column_fill(
+                kb,
+                rid,
+                db_index,
+                bound,
+                &mut params,
+                &mut param_reads,
+                &anchor,
+                pass,
+                owner,
+            ));
         }
         // The parameter reads after the fills: each runs as no goal
         // (`resolve::is_routing_only_read`), and its place is its slot in the layout.
         appended.extend(param_reads);
         kb.prepend_generated_body_goals(rid, prepended);
         kb.append_generated_body_goals(rid, appended);
+    }
+}
+
+/// The label of the `fill` goal of a typed column whose type provides no `SortDomain`, or is
+/// checked only at load: `apply_domain(D, ?x, untested: true)`, `D` its type's `SortDomainFill`
+/// dictionary (proposal 077.1 §1). It gives values to a variable, and TESTS NOTHING: a value with
+/// no part left open passes as it is (`KnowledgeBase::lower_apply_domain`), and what tests it is
+/// the conformance check in front of the body. The `fill` of a column at a testable type runs
+/// through the column's `SortDomain`, and is told from this one by its operands
+/// ([`implicit_domain_goals`]).
+pub(crate) const UNTESTED_COLUMN_LABEL: &str = "untested";
+
+/// Proposal 077.1 §1, §4 — the `fill` goal of clause `rid`'s column `db_index` at `bound`, a type
+/// that provides no `SortDomain` ([`UNTESTED_COLUMN_LABEL`]). The dictionary is built here, as
+/// the clause's: a part with no type variable at load, and the part at a type variable from the
+/// dictionary the clause is passed for it. That is the one the clause's columns at testable types
+/// read (`params`), which holds the `SortDomainFill` too; where none reads one, a read of
+/// `SortDomainFill` alone, so that a caller at a type that provides no `SortDomain` passes it, and
+/// an operation writes `requires SortDomainFill[X]` for its own type parameter.
+///
+/// `None` where the type provides no `SortDomainFill`: a spec whose value is its provider, a type
+/// the load refuses at a rule's variable, or a KB that declares no `SortDomain`.
+#[allow(clippy::too_many_arguments)]
+fn untested_column_fill(
+    kb: &mut KnowledgeBase,
+    rid: crate::kb::RuleId,
+    db_index: u32,
+    bound: TermId,
+    params: &mut Vec<(u32, u32)>,
+    reads: &mut Vec<Rc<NodeOccurrence>>,
+    anchor: &Rc<NodeOccurrence>,
+    pass: crate::kb::occurrence::PassId,
+    owner: Option<Symbol>,
+) -> Option<Rc<NodeOccurrence>> {
+    use crate::kb::fill_derive::DomainMember;
+    if !type_provides(kb, bound, DomainMember::Fill) {
+        return None;
+    }
+    let apply = kb.try_resolve_symbol(APPLY_DOMAIN_GOAL)?;
+    let (fill_spec, check_spec) = (DomainMember::Fill.spec(kb)?, DomainMember::Check.spec(kb)?);
+    let syms = ProjectionSyms::resolve(kb)?;
+    // Which spec each type variable is read at, asked first with a stand-in for each: a written
+    // domain's condition can ask `SortDomain` of one.
+    let mut asked: Vec<(u32, DomainMember)> = Vec::new();
+    let mut ground = |kb: &mut KnowledgeBase, ty: TermId, want: DomainMember| {
+        let spec = want.spec(kb)?;
+        ground_part_dictionary(kb, &syms, spec, ty)
+    };
+    domain_dictionary_at(
+        kb,
+        &syms,
+        DomainMember::Fill,
+        bound,
+        &mut |kb, v, want| match v {
+            Var::DeBruijn(p) => {
+                asked.push((p, want));
+                Some(kb.alloc(Term::Var(v)))
+            }
+            _ => None,
+        },
+        &mut ground,
+    )?;
+    // The clause's dictionary of each, with the spec it is of.
+    let mut held: Vec<(u32, u32, DomainMember)> = params.iter().map(|&(p, d)| (p, d, DomainMember::Check)).collect();
+    held.extend(reads.iter().filter_map(|read| fill_param_read(kb, read)));
+    asked.sort_by_key(|&(p, want)| (p, want == DomainMember::Fill));
+    for (p, want) in asked {
+        if held.iter().any(|&(q, _, of)| q == p && (of == DomainMember::Check || of == want)) {
+            continue;
+        }
+        let spec = if want == DomainMember::Check { check_spec } else { fill_spec };
+        let (d, read) = domain_param_read(kb, rid, spec, p, anchor, pass, owner)?;
+        if want == DomainMember::Check {
+            params.push((p, d));
+        }
+        held.push((p, d, want));
+        reads.push(read);
+    }
+    let dict = domain_dictionary_at(
+        kb,
+        &syms,
+        DomainMember::Fill,
+        bound,
+        &mut |kb, v, want| {
+            let Var::DeBruijn(p) = v else { return None };
+            // The one of `want`'s spec, or the `SortDomain` one that holds it.
+            let (_, d, of) = held
+                .iter()
+                .find(|&&(q, _, of)| q == p && of == want)
+                .or_else(|| held.iter().find(|&&(q, _, of)| q == p && of == DomainMember::Check))
+                .copied()?;
+            let d = kb.alloc(Term::Var(Var::DeBruijn(d)));
+            domain_evidence_as(kb, d, of, want)
+        },
+        &mut ground,
+    )?;
+    let node = |e: Expr| NodeOccurrence::new_expr(e, anchor.span, owner);
+    let label = kb.intern(UNTESTED_COLUMN_LABEL);
+    Some(NodeOccurrence::synthesized_call(
+        apply,
+        vec![node(Expr::Spliced(Value::term(dict))), node(Expr::Var(Var::DeBruijn(db_index)))],
+        vec![(label, node(Expr::Const(Literal::Bool(true))))],
+        Rc::clone(anchor),
+        pass,
+        owner,
+    ))
+}
+
+/// A clause's parameter read of `SortDomainFill` ([`domain_param_read`]), as
+/// [`untested_column_fill`] holds one: the type variable, the read's `out`, and the spec. `None`
+/// for a read of `SortDomain`.
+fn fill_param_read(
+    kb: &KnowledgeBase,
+    read: &Rc<NodeOccurrence>,
+) -> Option<(u32, u32, crate::kb::fill_derive::DomainMember)> {
+    let p = domain_param_read_slot(kb, read)?;
+    if domain_param_read_member(kb, read) != crate::kb::fill_derive::DomainMember::Fill {
+        return None;
+    }
+    let fd = find_dictionary_symbol(kb)?;
+    match requirement_read_out(kb, fd, read)?.as_expr()? {
+        Expr::Var(Var::DeBruijn(d)) => Some((p, *d, crate::kb::fill_derive::DomainMember::Fill)),
+        _ => None,
     }
 }
 
@@ -1787,6 +1938,23 @@ pub(crate) fn domain_param_read_slot(kb: &KnowledgeBase, read: &NodeOccurrence) 
     }
 }
 
+/// Which spec the parameter read `read` reads its type variable's dictionary of
+/// ([`domain_param_read`]): `SortDomain`, for a column at a type a value is tested at, or
+/// `SortDomainFill`, for one that a `fill` alone is added for ([`untested_column_fill`]).
+pub(crate) fn domain_param_read_member(
+    kb: &KnowledgeBase,
+    read: &NodeOccurrence,
+) -> crate::kb::fill_derive::DomainMember {
+    let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {
+        unreachable!("a parameter read is an application");
+    };
+    match pos_args.get(1).and_then(|spec| spec.as_expr()) {
+        Some(Expr::Ref(spec)) => crate::kb::fill_derive::DomainMember::of_spec(kb, *spec)
+            .expect("a parameter read is of `SortDomainFill` or of `SortDomain`"),
+        _ => unreachable!("a parameter read names its spec"),
+    }
+}
+
 /// Is `read` a typed column's PARAMETER READ ([`domain_param_read`]), stored or opened?
 pub(crate) fn is_domain_param_read(kb: &KnowledgeBase, read: &NodeOccurrence) -> bool {
     is_typed_head_domain_goal(kb, read)
@@ -1842,7 +2010,7 @@ pub(super) fn ground_domain_dictionary(
     debug_assert!(
         schema_fields(kb, &Value::term(bound)).is_some()
             || type_test_type(kb, &Value::term(bound)).is_some()
-            || type_term_head_sym(kb, bound).is_some_and(|h| kb.has_sort_domain(h)),
+            || type_term_head_sym(kb, bound).is_some_and(|h| kb.fill_answer(h).is_some()),
         "a fillable bound is a tuple, an arrow or has a head with a domain",
     );
     let route = ground_domain_route(kb, bound, member)?;
@@ -1954,15 +2122,24 @@ pub(crate) fn typed_query_variable_goals(
             None,
         )
     };
-    let fill = if bound_is_fillable(kb, bound) {
-        ground_fill_goals(kb, bound, &var_occ, span, &goal)
+    if bound_is_fillable(kb, bound) {
+        if let Some(fill) = ground_fill_goals(kb, bound, &var_occ, span, &goal) {
+            return Ok((goal(guard_sym, vec![var_occ(), ty()]), fill));
+        }
+    }
+    // A type that provides no `SortDomain` has a `fill` all the same (proposal 077.1 §1), here as
+    // at a rule head's column ([`untested_column_fill`]).
+    let fill = if type_provides(kb, bound, crate::kb::fill_derive::DomainMember::Fill) {
+        let label = kb.intern(UNTESTED_COLUMN_LABEL);
+        let untested = |functor: Symbol, pos_args: Vec<Rc<NodeOccurrence>>| {
+            let mark = NodeOccurrence::new_expr(Expr::Const(Literal::Bool(true)), span, None);
+            NodeOccurrence::synthesized_call(functor, pos_args, vec![(label, mark)], Rc::clone(from), pass, None)
+        };
+        ground_fill_goals(kb, bound, &var_occ, span, &untested)
     } else {
         None
     };
-    Ok(match fill {
-        Some(fill) => (goal(guard_sym, vec![var_occ(), ty()]), fill),
-        None => (goal(dom_sym, vec![var_occ(), ty()]), Vec::new()),
-    })
+    Ok((goal(dom_sym, vec![var_occ(), ty()]), fill.unwrap_or_default()))
 }
 
 /// The provenance of the goals a query's typed variable adds ([`typed_query_variable_goals`]).
@@ -2060,52 +2237,94 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
     }
 }
 
-/// Can a value of the bound's type be FILLED: its sort has a `SortDomain`, and so does every
-/// argument that sort's `fill` reads — its conditions? A tuple can where each of its components
-/// can. A variable counts: its domain is its parameter read's, which each citation passes,
-/// under a guard or not (077 S3.5). A function type, and a sort with no constructors that has no
-/// domain (a spec, `fill_derive::derive_no_constructors`), keep only the conformance check.
+/// Does the bound's type provide `SortDomain` — can a value be TESTED at it, and a variable filled:
+/// its sort provides it, and so does every argument its conditions read. A tuple can where each of
+/// its components can. A variable counts: its domain is its parameter read's, which each citation
+/// passes, under a guard or not (077 S3.5). A type that provides none — an opaque sort, an
+/// interface type, a sort with a field at one — keeps the conformance check, and has a `fill`
+/// alone ([`untested_column_fill`]).
 pub(super) fn bound_is_fillable(kb: &mut KnowledgeBase, t: TermId) -> bool {
+    type_provides(kb, t, crate::kb::fill_derive::DomainMember::Check)
+}
+
+/// Proposal 077.1 §1 — does the type `t` provide `want`'s spec, `SortDomainFill` or `SortDomain`:
+/// is there a dictionary of it to build ([`domain_dictionary_at`]), a variable of `t` counting as
+/// one that has it?
+pub(super) fn type_provides(
+    kb: &mut KnowledgeBase,
+    t: TermId,
+    want: crate::kb::fill_derive::DomainMember,
+) -> bool {
+    type_provides_in(kb, t, want, &mut HashMap::new())
+}
+
+/// [`type_provides`] at a part of the type it was asked at: each part is asked once of each spec,
+/// as each dictionary of it is built once (`relation::sort_domain_route` says why).
+fn type_provides_in(
+    kb: &mut KnowledgeBase,
+    t: TermId,
+    want: crate::kb::fill_derive::DomainMember,
+    asked: &mut HashMap<(TermId, crate::kb::fill_derive::DomainMember), bool>,
+) -> bool {
+    if let Some(&done) = asked.get(&(t, want)) {
+        return done;
+    }
+    let provides = type_provides_once(kb, t, want, asked);
+    asked.insert((t, want), provides);
+    provides
+}
+
+fn type_provides_once(
+    kb: &mut KnowledgeBase,
+    t: TermId,
+    want: crate::kb::fill_derive::DomainMember,
+    asked: &mut HashMap<(TermId, crate::kb::fill_derive::DomainMember), bool>,
+) -> bool {
+    use crate::kb::fill_derive::DomainMember;
     // 077 S3b.6b++ — an arrow is `Function` applied, whose provider is built from its arguments'
     // as any sort's; a closed effect row's from its labels'. An open row has none.
     if let Some(applied) = arrow_as_function_term(kb, t) {
-        return bound_is_fillable(kb, applied);
+        return type_provides_in(kb, applied, want, asked);
     }
     match effect_row_of(kb, &t) {
         Some(EffectRow::Closed(labels)) => {
             return labels.iter().all(|label| {
                 !effect_leaves_a_parameter_open(kb, label)
-                    && crate::kb::node_occurrence::value_to_term(kb, label).is_ok_and(|l| bound_is_fillable(kb, l))
+                    && crate::kb::node_occurrence::value_to_term(kb, label)
+                        .is_ok_and(|l| type_provides_in(kb, l, want, asked))
             })
         }
-        Some(EffectRow::Tail(var)) => return bound_is_fillable(kb, var),
+        Some(EffectRow::Tail(var)) => return type_provides_in(kb, var, want, asked),
         Some(EffectRow::Open) => return false,
         None => {}
     }
     if let Some(fields) = schema_fields(kb, &Value::term(t)) {
         return fields
             .iter()
-            .all(|(_, c)| matches!(c, Value::Term { id, .. } if bound_is_fillable(kb, *id)));
+            .all(|(_, c)| matches!(c, Value::Term { id, .. } if type_provides_in(kb, *id, want, asked)));
     }
     // 077 S3b.6b++ — a value in a type's bracket (a `Denoted` type) has its one-value provider.
     if is_denoted_type(kb, &t) {
         return true;
     }
-    match kb.get_term(t).clone() {
-        Term::Var(_) => true,
-        Term::Ref(s) => kb.has_sort_domain(s),
-        Term::Fn { functor, .. } => {
-            // A typed column reads its type's `SortDomain` (proposal 077.1).
-            let Some(entry) = crate::kb::fill_derive::domain_layout(kb, functor, crate::kb::fill_derive::DomainMember::Check) else {
-                return false;
-            };
-            entry.conditions.iter().all(|&j| {
-                crate::kb::fill_derive::condition_arg_term(kb, t, &entry.params[j])
-                    .is_none_or(|a| bound_is_fillable(kb, a))
-            })
-        }
-        _ => false,
-    }
+    let head = match kb.get_term(t) {
+        Term::Var(_) => return true,
+        Term::Ref(s) => *s,
+        Term::Fn { functor, .. } => *functor,
+        _ => return false,
+    };
+    let Some(entry) = crate::kb::fill_derive::domain_layout(kb, head, want) else {
+        // A type alias has its target's domain; a bare name is the only form one takes.
+        let bare = kb.alloc(Term::Ref(head));
+        let target = dealias_type(kb, bare);
+        return target != bare && type_provides_in(kb, target, want, asked);
+    };
+    let conditions_hold = entry.conditions.iter().zip(&entry.condition_members).all(|(&j, &of)| {
+        crate::kb::fill_derive::condition_arg_term(kb, t, &entry.params[j])
+            .is_none_or(|a| type_provides_in(kb, a, of, asked))
+    });
+    // A `SortDomain` dictionary holds the type's `SortDomainFill` one.
+    conditions_hold && (want == DomainMember::Fill || type_provides_in(kb, t, DomainMember::Fill, asked))
 }
 
 /// Proposal 077 S3b.6b++ — the ARROW `ty` as the `Function` application it is (kernel-language

@@ -92,11 +92,11 @@
 //! `a_primitive_has_no_value_face`, `a_rigid_type_variable_at_bool_counts_two`,
 //! `a_spine_of_free_bool_cells_fills` and `an_unbound_bool_column_enumerates_true_then_false`;
 //! `wi_dapcn_s35d_refused_at_load_test::a_requirement_of_another_spec_leaves_a_parameters_slot_to_it`;
-//! `wi_dapcn_s35d_sort_with_no_constructors_test::its_fill_generates_nothing_and_tests_nothing`;
+//! `wi_dapcn_s35d_sort_with_no_constructors_test::its_fill_gives_no_value`;
 //! `wi_dapcn_s35e_no_type_off_a_value_test`'s `a_domain_goal_at_a_type_with_a_variable_is_refused`
 //! and `a_literal_the_contract_writes_is_at_its_typed_type`;
 //! `wi_v69ps_s3b6a_function_values_test::a_type_that_names_a_variable_waits`.
-//! Of those eleven, `its_fill_generates_nothing_and_tests_nothing`, which holds the text of a
+//! Of those eleven, `its_fill_gives_no_value`, which holds the text of a
 //! waiting `fill`, fails under [F], [H] and [U] too: it answers `nonvar(?)` and
 //! `check#SortDomain(?)` under [F], `eq(is_int64(?), true)` under [H], and nothing under [U].
 //! Four more fail under [U] alone, each over a `fill` of a variable with no value, which has no
@@ -500,14 +500,14 @@ fn the_values_come_in_the_blocks_order() {
 /// names `SortDomain[T = Bool]` is refused at load, with the reason; a column typed `Bool` keeps
 /// the test of a type with no domain, which holds of a `Bool`, and gives no value.
 /// FAILS under [D], where no reason is recorded for a primitive type that writes none: the goal
-/// is refused for want of a provider, and the refusal does not say that `Bool` has no domain.
+/// is refused for want of a provider, and the refusal does not say why.
 /// And without the step, where `Bool`'s domain was made from the table of its literals.
 #[test]
 fn a_bool_that_writes_no_domain_has_none() {
     let errs = bool_library(BOOL_BLOCK, "", PROGRAM).err().expect("`fillB` names a domain `Bool` has not");
     assert_refused_naming(
         &errs,
-        &["SortDomain[T = Bool]", "`anthill.prelude.Bool` has no domain", "writes none here"],
+        &["SortDomain[T = Bool]", "`anthill.prelude.Bool` provides no `anthill.reflect.SortDomain`", "writes none here"],
         "a goal at the domain of a `Bool` that writes none",
     );
 
@@ -613,7 +613,7 @@ fn an_int64_that_writes_no_domain_has_none() {
     let errs = int64_library(INT64_BLOCK, "", PROGRAM).err().expect("`fillI` names a domain `Int64` has not");
     assert_refused_naming(
         &errs,
-        &["SortDomain[T = Int64]", "`anthill.prelude.Int64` has no domain", "writes none here"],
+        &["SortDomain[T = Int64]", "`anthill.prelude.Int64` provides no `anthill.reflect.SortDomain`", "writes none here"],
         "a goal at the domain of an `Int64` that writes none",
     );
 

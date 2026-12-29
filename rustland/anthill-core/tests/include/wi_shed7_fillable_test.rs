@@ -304,40 +304,41 @@ end
 
 /// EVERY PARAMETER IS A CONDITION, one no field fills too (077 S3b.6b++, decided with the user
 /// 2026-12-13: a provider is built from its parameters' providers, so the type read off it names
-/// each). `Tagged[T = Colour, O = Opaque]` has no domain, since `Opaque` has none: the bound keeps
-/// only its conformance check, and mode (out) flounders, one row and not definite. At `O = Int64`
-/// the column enumerates, one `tag` per colour. Before 6b++ the row was `conditions_are_per_field`
-/// (060 §2.3): `O`, which no field of `Tagged` is, took no condition, and `O = Opaque` gave the
-/// three rows.
+/// each). `Tagged[T = Colour, O = Opaque]` provides no `SortDomain`, since `Opaque` provides none:
+/// the bound keeps its conformance check, which no row passes, so no row is definite. It provides
+/// `SortDomainFill` (proposal 077.1 §1), as `Opaque` does, so there is one row for each colour;
+/// before 077.1's stage 2 the column was not filled, and there was one row with no value. At `O =
+/// Int64` each row is definite. Before 6b++ the row was `conditions_are_per_field` (060 §2.3): `O`,
+/// which no field of `Tagged` is, took no condition, and `O = Opaque` gave three definite rows.
 ///
-/// FAILS under 6b++'s [C] (`wi_v69ps_s3b6pp_provider_chains_test`): `tagged` gives the three rows.
+/// FAILS under 6b++'s [C] (`wi_v69ps_s3b6pp_provider_chains_test`): `tagged`'s rows are definite.
 #[test]
 fn every_parameter_is_a_condition() {
     let mut kb = crate::common::load_kb_with(FIELDS);
     let answers = crate::common::shown_rows(&mut kb, "shed7f.tagged");
-    assert_eq!(answers.len(), 1, "one row: {answers:?}");
+    assert_eq!(answers.len(), 3, "one row per colour: {answers:?}");
     assert!(answers.iter().all(|(_, d)| !*d), "not definite: {answers:?}");
     let answers = crate::common::shown_rows(&mut kb, "shed7f.taggedInt");
     assert_eq!(answers.len(), 3, "one `tag` per colour: {answers:?}");
     assert!(answers.iter().all(|(_, d)| *d), "every row definite: {answers:?}");
 }
 
-/// A FIELD NOTHING CAN FILL leaves its sort without a domain, and says why — S3a gave such a
-/// sort a row it could not honour. A concrete field that CAN be filled — `Box`'s `Colour`
-/// and `Int64` — is no obstacle.
+/// A FIELD WHOSE VALUES NOTHING CAN TEST leaves its sort without a `SortDomain`, and says why —
+/// S3a gave such a sort a row it could not honour. A concrete field that can be tested — `Box`'s
+/// `Colour` and `Int64` — is no obstacle.
 #[test]
-fn a_field_that_cannot_be_filled_leaves_its_sort_without_a_domain() {
+fn a_field_that_cannot_be_tested_leaves_its_sort_without_a_domain() {
     let mut kb = crate::common::load_kb_with(FIELDS);
     let holder = kb.try_resolve_symbol("shed7f.Holder").expect("Holder");
     assert!(!kb.has_sort_domain(holder));
     let why = kb
         .sort_domain_decline_reason(holder)
         .expect("a declined sort says why");
-    assert!(why.contains("cannot be filled"), "{why}");
+    assert!(why.contains("cannot be tested"), "{why}");
     let boxed = kb.try_resolve_symbol("shed7f.Box").expect("Box");
-    assert!(kb.has_sort_domain(boxed), "a `Colour` and an `Int64` field can both be filled");
-    // With no domain, the bound is the conformance check alone: mode (out) cannot generate,
-    // and flounders — undecided, never an empty answer.
+    assert!(kb.has_sort_domain(boxed), "a `Colour` and an `Int64` field can both be tested");
+    // The `fill` gives `hold(o: ?)`, its field with no value (proposal 077.1 §1), and the
+    // conformance check waits for it: undecided, never an empty answer.
     let held = crate::common::shown_rows(&mut kb, "shed7f.held");
     assert!(
         !held.is_empty() && held.iter().all(|(_, d)| !*d),

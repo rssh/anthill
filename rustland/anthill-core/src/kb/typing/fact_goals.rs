@@ -1092,9 +1092,11 @@ pub(crate) fn sort_domain_dictionary_type(
 pub(crate) fn sort_domain_dictionary_carrier_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
+    // The spec `dict` is of: that of the read it was passed for (proposal 077.1).
+    member: crate::kb::fill_derive::DomainMember,
 ) -> (TermId, u32) {
     let mut open = 0u32;
-    let ty = dictionary_named_type(kb, dict, crate::kb::fill_derive::DomainMember::Check, DictionaryReading::Carrier, &mut |kb| {
+    let ty = dictionary_named_type(kb, dict, member, DictionaryReading::Carrier, &mut |kb| {
         let v = kb.alloc(Term::Var(Var::DeBruijn(open)));
         open += 1;
         v
@@ -1157,7 +1159,11 @@ fn dictionary_named_type(
     // `mi` at `Wrap[T = (Marker[T = Int64]) -> Int64].el(mi)`, since the subtype relation binds
     // no variable at an invariant parameter, while `check` at the same type held. A fact key
     // keeps the wildcard there, which selects every parameter too.
-    if reading == DictionaryReading::Carrier && crate::kb::fill_derive::is_typer_only_sort(kb, carrier) {
+    // A sort whose `fill` gives no value holds none either (`SearchAnswer::NoValue`).
+    if reading == DictionaryReading::Carrier
+        && (crate::kb::fill_derive::is_typer_only_sort(kb, carrier)
+            || crate::kb::fill_derive::fill_of_no_value(kb, carrier))
+    {
         return base;
     }
     let binders = sort_domain_binder_slots(kb, carrier, member);

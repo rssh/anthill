@@ -568,9 +568,10 @@ pub(crate) fn law_type_instantiation(
             if !type_is_fixed(kb, &ty) {
                 continue;
             }
+            let want = domain_param_read_member(kb, &read);
             let Some(dict) = crate::kb::node_occurrence::value_to_term(kb, &ty)
                 .ok()
-                .and_then(|ty| concrete_domain_or_type(kb, ty))
+                .and_then(|ty| concrete_domain_or_type(kb, ty, want))
             else {
                 continue;
             };

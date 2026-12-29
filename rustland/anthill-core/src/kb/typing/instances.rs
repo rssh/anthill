@@ -202,12 +202,17 @@ pub(super) fn carrier_own_instance_goal(
 /// The sort found on the way is asked only whether it reaches `spec`, not whether it provides
 /// it for its carriers. That is enough while `provider` has no provision of `spec`: the
 /// resolver then builds no dictionary of `spec` from `provider` but through such a sort.
+///
+/// A DOMAIN IS ITS SORT'S OWN (kernel-language §5.3, "A sort has one domain"): `Stream provides
+/// SortDomainFill[Stream[…]]` says nothing of `List`, whose `SortDomainFill` is made from its
+/// own constructors and stored as no row ([`domain_made_at_the_call`]).
 pub(super) fn spec_reached_through_abstract_provision(
     kb: &KnowledgeBase,
     spec: Symbol,
     provider: Symbol,
 ) -> Option<Symbol> {
     if same_sort_canonical(kb, spec, provider)
+        || is_domain_spec(kb, spec)
         || provides_rows_of_provider(kb, provider).any(|row| {
             same_sort_canonical(kb, row.spec_base, spec) && !read_at_the_carrier(kb, &row)
         })

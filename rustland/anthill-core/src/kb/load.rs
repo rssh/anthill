@@ -21185,6 +21185,10 @@ pub(crate) struct DomainJob {
     /// ([`crate::kb::fill_derive::run`]), and for a primitive type, whose values are literals and
     /// whose domain is the block its declaration writes (proposal 077 S4).
     pub(crate) ctors: Vec<DomainCtor>,
+    /// Why the load makes no rules for the sort, where the item walk found it: a field whose type
+    /// has no type TERM to write a goal at. Its `fill` gives no value then
+    /// (`fill_derive::fill_gives_no_value`), and `ctors` is empty.
+    pub(crate) no_rules: Option<String>,
     /// The SORT DECLARATION's own span — where the derived `fill` cases and the `check`
     /// clauses report their heads (`kb::fill_derive`). The sort's declaration is the honest
     /// location: it is what the author wrote, and the clauses are its reading.
@@ -21252,9 +21256,15 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         if !queued.insert(kb.canonical_sort_sym(job.sort)) {
             continue;
         }
-        if kb.has_sort_domain(job.sort) {
+        if kb.fill_answer(job.sort).is_some() {
             // Already defined — a re-load of the same file, or an earlier batch. A
             // second derivation would be a second set of answers, not a replacement.
+            continue;
+        }
+        // Declined where it was collected (`Loader::collect_domain_job`), before a block of it is
+        // read, as a sort with no constructors is below.
+        if let Some(why) = job.no_rules {
+            super::fill_derive::fill_gives_no_value(kb, job.sort, why);
             continue;
         }
         // Proposal 077 question 9 — a sort with no constructors takes a domain only where
@@ -48559,6 +48569,22 @@ impl<'a> Loader<'a> {
         if matches!(s.definition, TypeExpr::Variable { .. }) && self.kb.opaque_sorts.contains(&sym) {
             self.defined_sorts.push(sym);
             self.emit_sort_info(sym, false, "abstract", &[], &[], &[], &[], ClauseKind::Sort, domain);
+            // Proposal 077.1 §1 — and a typed variable may have it as its type, so it has a
+            // `fill`, which gives no value. Its values are a host's.
+            let span = SourceSpan::from_span(self.source_id, s.span);
+            self.kb.domain_jobs.push(DomainJob {
+                sort: sym,
+                domain,
+                written_params: Vec::new(),
+                recorded_params: Some(Vec::new()),
+                ctors: Vec::new(),
+                no_rules: Some(
+                    "it is an opaque sort (`sort S = ?`): it declares no constructor, so its \
+                     values cannot be listed or tested"
+                        .to_string(),
+                ),
+                span,
+            });
         }
 
         // Emit DescriptionInfo facts for all description blocks
@@ -48935,8 +48961,9 @@ impl<'a> Loader<'a> {
     /// sort's parameter list, which a sort declared later in the file, or in another
     /// file, does not have yet at this point. The drain is where every sort has one.
     ///
-    /// A DECLINE IS NOT A SILENT SKIP. A sort with no derived clause keeps WI-742's
-    /// ladder exactly: the prepended conformance goal delays, a later goal may bind it,
+    /// A DECLINE IS NOT A SILENT SKIP. A sort with no derived clause has a `fill` that gives no
+    /// value ([`DomainJob::no_rules`]) and keeps WI-742's
+    /// ladder: the prepended conformance goal delays, a later goal may bind it,
     /// and a variable still unbound at the end flounders LOUDLY when the relation is
     /// drained (`Error[RelationFloundered]`, WI-737). The reason is recorded so the
     /// route is readable rather than inferred from an absence.
@@ -48951,18 +48978,16 @@ impl<'a> Loader<'a> {
         let domain = self.current_domain();
         let span = SourceSpan::from_span(self.source_id, decl_span);
         let mut ctors: Vec<DomainCtor> = Vec::with_capacity(entities.len());
-        for &(_entity, ctor) in entities {
+        let mut no_rules: Option<String> = None;
+        'ctors: for &(_entity, ctor) in entities {
             let Some(declared) = self.kb.entity_field_types(ctor).map(|fs| fs.to_vec()) else {
                 // The declaration pass visits every `Item::Entity` the load pass does
                 // (`declared_field_values`' invariant), so this is unreachable through
                 // the loader's own walk — recorded rather than asserted so a release
                 // build cannot derive a domain that silently omits a field.
                 let name = self.kb.qualified_name_of(ctor).to_string();
-                self.kb.record_sort_domain_declined(
-                    sort_functor,
-                    format!("constructor `{name}` has no registered field types"),
-                );
-                return;
+                no_rules = Some(format!("constructor `{name}` has no registered field types"));
+                break 'ctors;
             };
             let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(declared.len());
             for (f_sym, v) in declared {
@@ -48974,19 +48999,19 @@ impl<'a> Loader<'a> {
                     // fields would answer `?x = ctor(f: ?unbound)` and call it a member.
                     let name = self.kb.qualified_name_of(ctor).to_string();
                     let field = self.kb.qualified_name_of(f_sym).to_string();
-                    self.kb.record_sort_domain_declined(
-                        sort_functor,
-                        format!(
-                            "field `{field}` of constructor `{name}` has a type that holds a \
-                             value, or is read off one (`Vector[Int64, 3]`, `Modify[c]`), and no \
-                             domain is made for a sort with such a field yet"
-                        ),
-                    );
-                    return;
+                    no_rules = Some(format!(
+                        "field `{field}` of constructor `{name}` has a type that holds a \
+                         value, or is read off one (`Vector[Int64, 3]`, `Modify[c]`), and no \
+                         domain is made for a sort with such a field yet"
+                    ));
+                    break 'ctors;
                 };
                 fields.push((f_sym, tid));
             }
             ctors.push(DomainCtor { ctor, fields });
+        }
+        if no_rules.is_some() {
+            ctors.clear();
         }
         self.kb.domain_jobs.push(DomainJob {
             sort: sort_functor,
@@ -48994,6 +49019,7 @@ impl<'a> Loader<'a> {
             written_params,
             recorded_params,
             ctors,
+            no_rules,
             span,
         });
     }

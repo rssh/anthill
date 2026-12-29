@@ -3390,14 +3390,16 @@ It makes no `Base`.
 
 When the program runs, nothing checks a value of such a sort.
 The compiler gives `Marker[T]` a `SortDomainFill` and a `SortDomain`, both with no condition.
-Their `fill` and `check` hold of any value, and bind nothing.
+The `check` holds of any value.
+The `fill` gives no value: it waits until its variable has one.
 So a column at `Marker[T = Int64]` runs no test.
 When the program is loaded, the typer refuses a value that is not of the type.
 With `sort Tag requires Marker[T = Int64]` and `sort STag requires Marker[T = String]`,
 `rule p(?x: Marker[T = Int64]) :- true` accepts `tag(n: 1)`.
 `p(stag(s: "a"))` is refused at load.
 So is `p(1)`, unless `Int64 provides Marker[T = Int64]`.
-`p(?x)` answers once, and leaves `?x` unbound.
+The query `p(?x)` has one answer: `?x` has no value.
+It is conditional (§8.3), because the `fill` still waits.
 
 A function type is tested when the program runs, though `Function` declares `apply`.
 Its values are function values, and the test reads their type.
@@ -3417,9 +3419,17 @@ With `fact named("mi", mi)` and `fact named("ms", ms)`, `rule q(?t) :- named(?t,
 A sort with no type parameters is told apart by its name.
 With `fact named("fb", fb)` too, and `colB` at `(Base) -> Int64`, `rule q(?t) :- named(?t, ?f), colB(?f)` answers `"fb"` alone.
 
-Other sorts with no constructors have no domain yet.
-They are a spec, a sort whose own operation returns or receives its value, and an opaque sort.
-A sort with a rule is a spec too, with or without type parameters.
+The values of some sorts cannot be listed.
+They are an opaque sort, such as `sort Handle = ?`, and a sort whose own operation returns or receives its value, such as `Set`.
+Such a sort provides `SortDomainFill`, and no `SortDomain`.
+Its `fill` gives no value: it waits until its variable has one.
+A sort with a field of such a sort provides `SortDomainFill` too: its `fill` gives the values of the other fields.
+For example, take `entity slot(c: Colour, h: Handle)` and `rule anySlot(?s: Slot) :- true`.
+The query `anySlot(?s)` has two answers, `?s = slot(c: red, h: ?)` and `?s = slot(c: green, h: ?)`.
+Both are conditional (§8.3): the `fill` of `Handle` still waits for a value of `h`.
+
+A spec whose value is its provider, such as `Additive`, provides neither.
+A sort with a rule is such a spec too, with or without type parameters.
 A rule is an operation, one that returns a `Relation`.
 Its members run through its provider's dictionary.
 A type constructor such as `Concat` has none either.
@@ -3473,6 +3483,22 @@ For example, if the `fill` of `Colour` gives `red` and `green` and not `blue`, `
 A program may also write `check` by hand, in a `SortDomain` block.
 Then it writes `fill` too, in a `SortDomainFill` block (§8.7).
 A `check` written by hand waits for a variable that has no value, as one that the compiler makes does.
+
+A block that writes the `fill` of a sort needs no condition for the sort's type parameters.
+For each type parameter `E`, the compiler adds the condition `SortDomainFill[E]`.
+So a rule of the block may write the goal `SortDomainFill[E].fill(?x)`.
+For example, `sort Two[E]` has `entity two(lo: E, hi: E)`, and its block gives the pairs of two different values:
+
+```
+provides SortDomainFill[Two[E]] where
+  rule fill(two(?x, ?y)) :- SortDomainFill[E].fill(?x), SortDomainFill[E].fill(?y), ?x !== ?y
+end
+```
+
+Over `rule colours(?t: Two[Colour]) :- true`, the query `colours(?t)` gives `two(lo: red, hi: green)` and `two(lo: green, hi: red)`.
+A program may also write the condition itself: `provides SortDomainFill[Two[E]] :- SortDomainFill[E] where`.
+The compiler does not add `SortDomain[E]`.
+A block with the goal `SortDomain[E].check(?x)` writes the condition `SortDomain[E]` itself.
 
 A goal reaches `check` as it reaches `fill`.
 `SortDomain[T = Colour].check(?x)` reads `Colour`'s domain.
@@ -3764,10 +3790,12 @@ carrier's provision: `?x: List[T = x.T]` fills through `List`'s domain over `x.T
 Each citation passes the dictionary. If it fixes the variable at a concrete type, it
 passes that type's domain: `rule viaColour(?x: List[T = Colour]) :- pick(?x)` passes
 `Colour`'s, and `pick(?x: List) :- ?x <=> [?]` answers the three one-colour lists.
-If that type has no domain, the citation passes the type itself.
-The fill then only checks that a value conforms.
-A sort whose domain is declined has none.
-A type with a part that has no domain has none either: `(Term) -> Int64`, since `Term` has none.
+If that type provides no `SortDomain`, the citation passes its `SortDomainFill`.
+For example, `sort Slot` has `entity slot(c: Colour, h: Handle)`, and `Handle` is an opaque sort.
+Over `rule viaSlot(?x: List[Slot]) :- pick(?x)`, the query `viaSlot(?x)` gives one list for each colour, such as `[slot(c: red, h: ?)]`.
+Each answer is conditional (§8.3): the `fill` of `Handle` still waits for a value of `h`.
+A value that a goal passes at such a type is only checked to conform to the type.
+A function type with a part that provides no `SortDomain` provides none either: `(Term) -> Int64`, since `Term` provides none.
 If the citation fixes the variable at a type variable of the caller, it passes the
 caller's own. An operation passes what its `requires SortDomain[T = X]` holds.
 
@@ -7384,6 +7412,16 @@ A typed column at that sort gives `wb`, `wr`, `wg`.
 Two cases deliberately do **not** collapse, both fail-open (a duplicate answer, never a lost one): a solution whose substitution *bears an opaque* anywhere — a closure, a stream, a `Map`/`Cell` handle, or one nested inside a tuple or entity — since such a value has no structural fingerprint and two genuinely distinct external rows would key alike; and a goal with an opaque spliced into it directly, which no scan of the substitution can see.
 
 The other face is the **relation** (proposal 052): `Relation[T]` is an unordered **bag** whose multiplicity is the number of proofs — `union(r, r)` yields each row twice, a zero-column membership relation counts its derivations, and `Relation.set` is the explicit operator that collapses them. A head slot every clause fills with a constant is no column, and each clause's constant restricts that clause alone: over `rule mixed(1, ?y) :- ?y <=> 10` and `rule mixed(2, ?y) :- ?y <=> 20`, `mixed` has two rows. Relation consumption takes the resolver's stream as-is and is not projected. The two faces ask different questions of one engine, and each says which at its entry point.
+
+**An answer is unconditional or conditional.**
+Some goals wait until a variable has a value: `?x > 3` waits for a value of `?x`.
+Such a goal is delayed.
+If a goal is still delayed when the search ends, the answer is conditional: it holds if that goal holds.
+If no goal is delayed, the answer is unconditional.
+Over `rule one(?n) :- ?x > 3, ?n <=> 1`, the query `one(?n)` has one answer: `?n = 1`, if `?x > 3`.
+It is conditional, because nothing gives `?x` a value.
+Over `rule same(?x, ?y) :- ?x <=> ?y`, the query `same(?x, ?y)` has one answer: `?x` and `?y` are one variable, which has no value.
+It is unconditional, because no goal is delayed.
 
 A clause that waits on the caller is asked again, alone. A clause whose body puts to an unbound variable of the caller a question only the caller's binding answers — `nonvar`, `ground`, the call of a predicate variable — does not run while the variable is unbound. Once the goal's other clauses have answered, the goal is asked again of that clause alone, after the caller's remaining goals, each such clause on its own; the clauses that answered are not asked again, so each proof is yielded once. If the caller has bound the variable by then, the clause runs. If nothing binds it, the clause's answer is conditional on its body: over `fact ans(v: 5)`, `rule inner(?x) :- ans(v: ?x)` and `rule inner(?x) :- nonvar(?x), ans(v: ?x)`, the query `inner(?x)` answers `?x = 5`, and conditionally `nonvar(?x), ans(v: ?x)`.
 

@@ -1,0 +1,17 @@
+namespace st4
+  import anthill.prelude.{Bool, Set}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Handle = ?
+  sort Slot
+    entity slot(c: Colour, h: Handle)
+  end
+  sort Flags
+    entity flags(c: Colour, s: Set[Bool])
+  end
+  rule anyHandle(?h: Handle) :- true
+  rule anySlot(?s: Slot) :- true
+  rule anyFlags(?f: Flags) :- true
+end

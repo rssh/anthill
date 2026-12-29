@@ -1336,13 +1336,23 @@ impl DomainSyms {
 }
 
 /// 077 S4 step 6 — THE RULES THAT ANSWER `SortDomain` AT A SORT, as they are filed among the rule
-/// members ([`KnowledgeBase::rule_members`], [`KnowledgeBase::domain_rules`]): three relations.
-/// Until that step the table of domains held them, one entry a sort.
+/// members ([`KnowledgeBase::rule_members`], [`KnowledgeBase::domain_rules`]): three relations,
+/// or one where the sort provides no `SortDomain` (proposal 077.1 §3: a sort with a field at a type
+/// no value can be tested at). Until that step the table of domains held them, one entry a sort.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DomainRules {
     /// The relation `fill` runs: `<Sort>.__fill` where the load makes the rules
     /// (`fill_derive`), the relation the program writes otherwise.
     pub(crate) fill: Symbol,
+    /// The rules of its `check`; `None` where the sort provides no `SortDomain`.
+    pub(crate) check: Option<CheckRules>,
+    /// Where `fill`, and the cases, are written.
+    pub(crate) written_in: WrittenIn,
+}
+
+/// The two relations of a sort's `check` ([`DomainRules::check`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CheckRules {
     /// The relation `check` runs: the waiting clause `check(?x) :- nonvar(?x), checkCase(?x)`,
     /// which is the load's own whoever wrote the rules.
     pub(crate) check: Symbol,
@@ -1350,8 +1360,6 @@ pub(crate) struct DomainRules {
     /// from `fill`'s rules (`fill_derive::derive_written_check`), or a `SortDomain` block's own
     /// `check`.
     pub(crate) cases: Symbol,
-    /// Where `fill`, and the cases, are written.
-    pub(crate) written_in: WrittenIn,
 }
 
 /// 077 S4 step 6 — how the search answers a `SortDomain` goal at a sort THAT NO RULE ANSWERS
@@ -1385,6 +1393,13 @@ pub(crate) enum SearchAnswer {
     /// `check` holds for no value and its `fill` waits; the test reads the provider and never
     /// runs it.
     Effect,
+    /// Proposal 077.1 §1 — A SORT WHOSE VALUES CANNOT BE LISTED AND THAT WRITES NO DOMAIN: an
+    /// opaque sort (`sort Handle = ?`), an interface type (`Set`, `Stream`), a sort with values of
+    /// its own. It provides `SortDomainFill` alone. Its `fill` gives no value: a variable with no
+    /// value stays without one, the goal undecided, and a value is left as it is, since a `fill`
+    /// tests nothing there. It has no `check` ([`KnowledgeBase::domain_answer`] answers `None`
+    /// for it), and its provider holds no provider of a parameter: nothing reads one.
+    NoValue,
 }
 
 /// 077 S4 step 6 — A `SortDomain` PROVISION THAT THE LOAD MAKES for a sort that writes none
@@ -1435,6 +1450,9 @@ pub(crate) enum MemberRead {
     /// provider's sort-level `requires` of it, holds, the provider's dictionary's sub at this
     /// index.
     Condition(usize),
+    /// A `SortDomainFill` read at such a type, where the provision's condition is `SortDomain`
+    /// (proposal 077.1): the `SortDomainFill` dictionary that the sub at this index holds.
+    ConditionFill(usize),
     /// Any other read: handed nothing.
     Unrouted,
 }
@@ -4905,10 +4923,27 @@ impl KnowledgeBase {
         self.domain_answer(sort).is_some()
     }
 
-    /// 077 S4 step 6 — WHO ANSWERS `SortDomain` AT `sort`, or `None` where it has no domain. A
-    /// provision the load makes is recorded as one ([`Self::made_domains`]); a domain the
-    /// program writes is its `fill`, filed among the rule members with where it is written.
+    /// 077 S4 step 6 — WHO ANSWERS `SortDomain` AT `sort`, or `None` where it provides none: what
+    /// answers its `fill` ([`Self::fill_answer`]), where the sort has a `check` beside it
+    /// (proposal 077.1).
     pub(crate) fn domain_answer(&self, sort: Symbol) -> Option<DomainAnswer> {
+        let answer = self.fill_answer(sort)?;
+        let tested = match answer {
+            DomainAnswer::Search(search) => search != SearchAnswer::NoValue,
+            DomainAnswer::MadeRules | DomainAnswer::WrittenRules(_) => {
+                let DomainSyms { check_spec, check, .. } = self.sort_domain_member_syms()?;
+                self.rule_member(sort, check_spec, check).is_some()
+            }
+        };
+        tested.then_some(answer)
+    }
+
+    /// Proposal 077.1 — WHO ANSWERS `SortDomainFill` AT `sort`: every type that a typed variable
+    /// may have provides it, so `None` is a sort that is no such type (a spec, a type
+    /// constructor), or a KB with no `SortDomain` to file a rule under. A provision the load
+    /// makes is recorded as one ([`Self::made_domains`]); a domain the program writes is its
+    /// `fill`, filed among the rule members with where it is written.
+    pub(crate) fn fill_answer(&self, sort: Symbol) -> Option<DomainAnswer> {
         let sort = self.canonical_sort_sym(sort);
         if let Some(made) = self.made_domains.get(&Decl::of(sort)) {
             return Some(match made.search {
@@ -4941,7 +4976,8 @@ impl KnowledgeBase {
     pub(crate) fn made_provision_at(&self, sort: Symbol, member: fill_derive::DomainMember) -> Option<TermId> {
         let key = Decl::of(self.canonical_sort_sym(sort));
         if let Some(made) = self.made_domains.get(&key) {
-            return Some(made.at);
+            let provides = member == fill_derive::DomainMember::Fill || self.has_sort_domain(sort);
+            return provides.then_some(made.at);
         }
         match member {
             fill_derive::DomainMember::Check => self.made_checks.get(&key).copied(),
@@ -4951,12 +4987,18 @@ impl KnowledgeBase {
 
     /// Proposal 077.1 §7 — record that the load makes `sort`'s `SortDomain` provision from the
     /// `fill` rules the sort writes ([`Self::made_checks`]), at the type `at`.
-    pub(crate) fn record_made_check(&mut self, sort: Symbol, at: TermId) {
+    ///
+    /// Its rules are filed here, beside the `fill` rules that [`Self::record_written_domain`]
+    /// filed before it: whether the load makes them is known only once the whole load's domains
+    /// are (`fill_derive::run`), since a goal `SortDomainFill[X].fill(?v)` of the sort's `fill` has
+    /// a `check` goal to be copied to only where `X` provides `SortDomain`.
+    pub(crate) fn record_made_check(&mut self, sort: Symbol, at: TermId, rules: DomainRules) {
         assert!(
             self.made_domain(sort).is_none(),
             "`{}` writes its `fill` rules, and the load makes no domain beside them",
             self.qualified_name_of(sort),
         );
+        self.file_domain_members(sort, rules);
         let canon = self.canonical_sort_sym(sort);
         self.made_checks.insert(Decl::of(canon), at);
     }
@@ -4998,20 +5040,20 @@ impl KnowledgeBase {
     pub(crate) fn domain_rules(&self, sort: Symbol) -> Option<DomainRules> {
         let DomainSyms { fill_spec, fill, check_spec, check } = self.sort_domain_member_syms()?;
         let filed = self.rule_member(sort, fill_spec, fill)?;
-        let behind = self.sort_domain_cases_key().and_then(|cases| {
-            Some((self.rule_member(sort, check_spec, check)?, self.rule_member(sort, check_spec, cases)?))
+        let check = self.rule_member(sort, check_spec, check).map(|check| {
+            let cases = self.sort_domain_cases_key().and_then(|cases| self.rule_member(sort, check_spec, cases));
+            let Some(cases) = cases else {
+                unreachable!(
+                    "`{}`'s `check` is filed with no cases behind it: the two are filed together \
+                     (`file_domain_members`)",
+                    self.qualified_name_of(sort),
+                )
+            };
+            CheckRules { check: check.relation, cases: cases.relation }
         });
-        let Some((check, cases)) = behind else {
-            unreachable!(
-                "`{}`'s `fill` is filed with no `check` behind it: the three are filed together \
-                 (`file_domain_members`)",
-                self.qualified_name_of(sort),
-            )
-        };
         Some(DomainRules {
             fill: filed.relation,
-            check: check.relation,
-            cases: cases.relation,
+            check,
             written_in: filed.written_in,
         })
     }
@@ -5050,8 +5092,9 @@ impl KnowledgeBase {
         sorts
     }
 
-    /// 077 S4 step 6 — every sort that has a domain ([`Self::domain_answer`]), in the sorts'
-    /// interning order: those rules answer, and those the search answers by itself.
+    /// 077 S4 step 6 — every sort that provides `SortDomainFill` ([`Self::fill_answer`]), in the
+    /// sorts' interning order: those rules answer, and those the search answers by itself. One of
+    /// them provides `SortDomain` too where [`Self::has_sort_domain`] says so.
     pub(crate) fn sorts_with_a_domain(&self) -> Vec<Symbol> {
         let mut sorts: Vec<Symbol> = self
             .sorts_whose_domain_rules_answer()
@@ -5214,8 +5257,10 @@ impl KnowledgeBase {
         self.record_rule_member(sort, fill_spec, fill, rules.fill, rules.written_in);
         // The waiting clause in front of the cases is the load's own, whoever wrote the cases: a
         // read it has is of its own dictionary.
-        self.record_rule_member(sort, check_spec, check, rules.check, WrittenIn::Made);
-        self.record_rule_member(sort, check_spec, cases, rules.cases, rules.written_in);
+        if let Some(of_check) = rules.check {
+            self.record_rule_member(sort, check_spec, check, of_check.check, WrittenIn::Made);
+            self.record_rule_member(sort, check_spec, cases, of_check.cases, rules.written_in);
+        }
     }
 
     /// 077 S4 step 6 — record the domain `sort` WRITES: file its rules among the rule members
@@ -5238,8 +5283,8 @@ impl KnowledgeBase {
     /// with no [`SearchAnswer`].
     pub(crate) fn record_made_domain(&mut self, sort: Symbol, at: TermId, answer: Result<DomainRules, SearchAnswer>) {
         assert!(
-            self.domain_answer(sort).is_none(),
-            "`{}` has a `SortDomain` already, and a sort has one",
+            self.fill_answer(sort).is_none(),
+            "`{}` has a domain already, and a sort has one",
             self.qualified_name_of(sort),
         );
         let search = match answer {

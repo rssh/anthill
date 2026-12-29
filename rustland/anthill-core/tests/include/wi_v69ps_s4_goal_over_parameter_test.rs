@@ -25,8 +25,9 @@
 //! `anthill.reflect.SortDomainFill.fill` in a rule body is not read". The typer read a `fill` or a
 //! `check` goal at the parameter itself and at a type with no variable, and at no other type.
 //!
-//! WHAT STAYS REFUSED, each naming what is missing: the same goal where the provision states no
-//! condition at a parameter the type holds; a type that holds a variable that is no type
+//! WHAT STAYS REFUSED, each naming what is missing: a `check` goal where the provision states no
+//! condition at a parameter the type holds (a `fill` goal's condition is added, proposal 077.1 §7:
+//! `wi_c0gk0_every_type_has_a_fill_test`); a type that holds a variable that is no type
 //! parameter (`List[?t]`; the user's answer of 2026-12-10 stands); and — NOT BUILT, and no rule of
 //! the language — the same goal in a rule outside a `where` block
 //! ([`outside_a_where_block_the_goal_is_refused_by_name`]).
@@ -370,8 +371,9 @@ const SORTS: &str = r#"
   end
 "#;
 
-/// WITHOUT THE CONDITION THE GOAL IS REFUSED, and the refusal names the parameter and the line
-/// to write: the clause cannot request the `SortDomain` of `E`. FAILS under [H] (the refusal says
+/// WITHOUT THE CONDITION A `check` GOAL IS REFUSED, and the refusal names the parameter and the line
+/// to write: the clause cannot request the `SortDomain` of `E`. The `fill` beside it needs none
+/// written (proposal 077.1 §7), so there is one refusal. FAILS under [H] (the refusal says
 /// to write a typed rule at `Colour`).
 #[test]
 fn without_the_condition_the_goal_is_refused_naming_it() {
@@ -382,6 +384,9 @@ fn without_the_condition_the_goal_is_refused_naming_it() {
     provides SortDomainFill[WOuter[E]] where
       rule fill(wouter(?i)) :- SortDomainFill[MPair[E]].fill(?i)
     end
+    provides SortDomain[WOuter[E]] where
+      rule check(wouter(?i)) :- SortDomain[MPair[E]].check(?i)
+    end
   end
 end
 "
@@ -390,11 +395,11 @@ end
         &errs,
         &[
             "the bracket's type holds the type parameter `E`",
-            "write `:- SortDomainFill[T = E]` on the provision",
+            "write `:- SortDomain[T = E]` on the provision",
         ],
         "a goal at `MPair[E]` with no condition at `E`",
     );
-    assert_eq!(errs.len(), 1, "one refusal, the `fill` rule's: {errs:?}");
+    assert_eq!(errs.len(), 1, "one refusal, the `check` rule's: {errs:?}");
 }
 
 /// A CONDITION AT ONE OF TWO PARAMETERS IS NOT ENOUGH: the type `Two[E, F]` holds both, and the
@@ -406,8 +411,11 @@ fn a_parameter_with_no_condition_among_two_is_refused() {
         "namespace s5r2\n{SORTS}
   sort W2[E, F]
     entity w2(inner: Two[E, F])
-    provides SortDomainFill[W2[E, F]] :- SortDomainFill[E] where
+    provides SortDomainFill[W2[E, F]] where
       rule fill(w2(?i)) :- SortDomainFill[Two[E, F]].fill(?i)
+    end
+    provides SortDomain[W2[E, F]] :- SortDomain[E] where
+      rule check(w2(?i)) :- SortDomain[Two[E, F]].check(?i)
     end
   end
 end
@@ -417,7 +425,7 @@ end
         &errs,
         &[
             "the bracket's type holds the type parameters `E`, `F`",
-            "write `:- SortDomainFill[T = E], SortDomainFill[T = F]` on the provision",
+            "write `:- SortDomain[T = E], SortDomain[T = F]` on the provision",
         ],
         "a goal at `Two[E, F]` with a condition at `E` alone",
     );

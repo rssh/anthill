@@ -450,7 +450,7 @@ fn a_block_this_stage_does_not_load_is_refused() {
             "takes one argument",
         ),
         (
-            "  sort Pair[A, B]\n    entity pair(a: A, b: B)\n    provides SortDomainFill[T = Pair[A = A, B = B]] :- SortDomainFill[T = A] where\n      rule fill(pair(a: ?a, b: ?b)) :- SortDomainFill[T = A].fill(?a), SortDomainFill[T = B].fill(?b)\n    end\n  end\n",
+            "  sort Pair[A, B]\n    entity pair(a: A, b: B)\n    provides SortDomainFill[T = Pair[A = A, B = B]] where\n      rule fill(pair(a: ?a, b: ?b)) :- SortDomainFill[T = A].fill(?a), SortDomainFill[T = B].fill(?b)\n    end\n    provides SortDomain[T = Pair[A = A, B = B]] :- SortDomain[T = A] where\n      rule check(pair(a: ?a, b: ?b)) :- SortDomain[T = A].check(?a), SortDomain[T = B].check(?b)\n    end\n  end\n",
             "through a condition of the provision",
         ),
     ] {

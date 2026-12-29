@@ -196,18 +196,22 @@ fn a_construction_of_a_sort_that_requires_the_type_holds() {
     assert_eq!(pattern_last_ints(&mut kb, "s3b6t.p7(?r)"), [1]);
 }
 
-/// A COLUMN AT THE TYPE RUNS NO TEST: asked of an unbound value, `col`, `colB`, `el` at
-/// `Marker[Int64]` and `SortDomainFill[T = Marker[Int64]].fill` each answer once, the value unbound,
-/// with no goal left. Until 6b++ the test waited on the unbound value: one answer, conditional.
+/// A COLUMN AT THE TYPE RUNS NO TEST: `SortDomain[Marker[Int64]].check` holds of a variable with no
+/// value, with no goal left. ITS `fill` GIVES NO VALUE (proposal 077.1 §1): asked of such a
+/// variable, `col`, `colB`, `el` at `Marker[Int64]` and `SortDomainFill[T = Marker[Int64]].fill`
+/// each answer once, the variable with no value, and the answer waits for the `fill`. From 6b++ to
+/// 077.1's stage 2 the `fill` held too, and the answer was definite.
 ///
-/// FAILS under [TO].
+/// FAILS under [TO]: the check waits.
 #[test]
 fn a_column_at_the_type_runs_no_test() {
     let mut kb = load_kb_with(&program(
-        "  rule wl(?x) :- Wrap[Marker[Int64]].el(?x)\n  rule fl(?x) :- SortDomainFill[Marker[Int64]].fill(?x)",
+        "  rule wl(?x) :- Wrap[Marker[Int64]].el(?x)\n  rule fl(?x) :- SortDomainFill[Marker[Int64]].fill(?x)
+  rule ch(?x) :- SortDomain[Marker[Int64]].check(?x)",
     ));
+    assert_eq!(counts(&mut kb, "ch(?x)"), (1, 1), "the check holds of a variable");
     for goal in ["col(?x)", "colB(?x)", "wl(?x)", "fl(?x)"] {
-        assert_eq!(counts(&mut kb, goal), (1, 1), "{goal}");
+        assert_eq!(counts(&mut kb, goal), (0, 1), "{goal}");
     }
 }
 

@@ -1964,7 +1964,11 @@ fn fact_key_in_run_terms(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, key: T
     let mut dictionaries: Vec<(u32, u32)> = Vec::new();
     for read in &reads {
         let at = match domain_param_read_slot(kb, read) {
-            Some(d) => Some(d),
+            // A `SortDomainFill` names a type too, and the resolver reads a key off a `SortDomain`
+            // alone (`sort_domain_dictionary_type`).
+            Some(d) => {
+                (domain_param_read_member(kb, read) == crate::kb::fill_derive::DomainMember::Check).then_some(d)
+            }
             None => guard_read_parts(kb, read).and_then(|(spec, carrier, instance)| {
                 (is_sort_domain_spec(kb, spec) && debruijn_vars(kb, instance.expect_term()) == [carrier])
                     .then_some(carrier)
@@ -2165,24 +2169,26 @@ fn route_goal(
             // 077 S3.3 — a typed column's parameter read: the parameter's `SortDomain` where the
             // goal fixes it ([`domain_param_route`]).
             if let Some(p) = domain_param_read_slot(kb, &read) {
-                return domain_param_route(kb, fd, writer.clause(), site, callee, crid, p);
+                let want = domain_param_read_member(kb, &read);
+                return domain_param_route(kb, fd, writer.clause(), site, callee, crid, p, want);
             }
             // 077 S3b.6b+ — the callee's implicit `SortDomain` read: the `SortDomain` of its type
             // at the types the goal fixes, routed as a typed column's read is, the caller's own
             // implicit read of it where it takes one.
-            if let Some((_, tau)) = domain_type_read_type(kb, &read) {
+            if let Some((read_of, tau)) = domain_type_read_type(kb, &read) {
+                let want = domain_read_member(kb, read_of);
                 return match domain_type_at_goal(kb, writer.clause(), site, callee, crid, &tau) {
                     Ok(Some(at)) => match (
-                        stamped_type_route(kb, fd, writer.clause(), &at, &|kb, part| {
+                        stamped_type_route(kb, fd, writer.clause(), &at, want, &|kb, part| {
                             let shown = part.unwrap_or_else(|| type_display_name_value(kb, &at));
                             every_instance_refusal_text(kb, callee, &EveryInstanceOf::Type(shown), false)
                         }),
                         writer.clause(),
                     ) {
-                        (GuardRoute::NoGuard, Some(rid)) => match callers_domain_type_read(kb, fd, rid, &at) {
+                        (GuardRoute::NoGuard, Some(rid)) => match callers_domain_type_read(kb, fd, rid, &at, want) {
                             Some(out) => GuardRoute::Declared(out),
-                            None => match unheld_at_goal(kb, fd, rid, site, crid, None, &at) {
-                                Some(unheld) => GuardRoute::Unheld(unheld),
+                            None => match unheld_at_goal(kb, fd, rid, site, crid, None, &at, want) {
+                                Some(unheld) => GuardRoute::Unheld(unheld, want),
                                 None => GuardRoute::NoGuard,
                             },
                         },
@@ -2567,16 +2573,16 @@ fn route_goal(
             .and_then(|(offset, vars)| vars.get(j.checked_sub(*offset)?))
             .is_some()
     };
-    if let (Some(rid), Some(unheld)) = (
+    if let (Some(rid), Some((unheld, want))) = (
         writer.clause(),
         declared.iter().enumerate().find_map(|(j, g)| match g {
-            GuardRoute::Unheld(unheld)
+            GuardRoute::Unheld(unheld, want)
                 if !refused_load
                     && !matches!(built.get(j), Some(Some(_)))
                     && !matches!(carried_built.get(j), Some(Some(_)))
                     && !own_passes(j) =>
             {
-                Some(unheld.clone())
+                Some((unheld.clone(), *want))
             }
             _ => None,
         }),
@@ -2586,7 +2592,7 @@ fn route_goal(
             site.set_column_types(Some(crate::kb::node_occurrence::GoalColumnStamp { unheld: true, ..stamp }));
         }
         if routing.unheld_refused.insert((rid, unheld.clone())) {
-            let refusal = unheld_goal_refusal(kb, rid, relation, callee, site, &unheld);
+            let refusal = unheld_goal_refusal(kb, rid, relation, callee, site, &unheld, want);
             refused.push((refusal, Some(site.span.source)));
         }
         return None;
@@ -2838,8 +2844,9 @@ enum GuardRoute {
     /// its sort, which nothing at the goal fixes ([`domain_type_at_goal`]): why.
     UnfixedType(String),
     /// 077 S3.5d — a typed column's parameter read at a type of the caller's it holds no
-    /// `SortDomain` at ([`unheld_at_goal`]): refused where nothing else at the goal routes it.
-    Unheld(UnheldGoal),
+    /// `SortDomain` at, or no `SortDomainFill` where that is what the column reads
+    /// ([`unheld_at_goal`]): refused where nothing else at the goal routes it.
+    Unheld(UnheldGoal, crate::kb::fill_derive::DomainMember),
     /// WI-20261216-N0XG2 — a `SortDomain` read at a type the goal's argument is at every instance
     /// of ([`every_instance_refusal_text`]): why. Refused where nothing else refuses the goal: a
     /// guard the same type leaves open is refused for that, once.
@@ -3305,6 +3312,10 @@ fn held_part_operand(
 /// holds no `SortDomain` read at is [`GuardRoute::Unheld`] ([`unheld_at_goal`]), and refused where
 /// nothing else at the goal routes the read. A query's goal is not: a query has no caller, and a
 /// type it leaves open is refused where it is typed (S3.5c).
+///
+/// Proposal 077.1 — `want` is the spec the callee reads there ([`domain_param_read_member`]):
+/// `SortDomainFill` alone, where no column of the callee tests a value at the variable.
+#[allow(clippy::too_many_arguments)]
 fn domain_param_route(
     kb: &mut KnowledgeBase,
     fd: Symbol,
@@ -3313,6 +3324,7 @@ fn domain_param_route(
     callee: Symbol,
     callee_clause: RuleId,
     p: u32,
+    want: crate::kb::fill_derive::DomainMember,
 ) -> GuardRoute {
     // WI-20261216-N0XG2 — refused at load where the argument is at every instance of the type.
     let every_instance = |kb: &mut KnowledgeBase, part: Option<String>| {
@@ -3324,15 +3336,15 @@ fn domain_param_route(
     };
     // The route at the type `at` the goal puts the variable at.
     let at_type = |kb: &mut KnowledgeBase, at: Value| -> GuardRoute {
-        let route = stamped_type_route(kb, fd, caller, &at, &every_instance);
+        let route = stamped_type_route(kb, fd, caller, &at, want, &every_instance);
         if let (GuardRoute::NoGuard, Some(rid)) = (&route, caller) {
             // 077 S3b.6b+ — the `SortDomain` of the type the caller took implicitly.
-            if let Some(out) = callers_domain_type_read(kb, fd, rid, &at) {
+            if let Some(out) = callers_domain_type_read(kb, fd, rid, &at, want) {
                 return GuardRoute::Declared(out);
             }
             // 077 S3.5d — a variable of the caller's it holds no `SortDomain` at.
-            if let Some(unheld) = unheld_at_goal(kb, fd, rid, site, callee_clause, Some(p), &at) {
-                return GuardRoute::Unheld(unheld);
+            if let Some(unheld) = unheld_at_goal(kb, fd, rid, site, callee_clause, Some(p), &at, want) {
+                return GuardRoute::Unheld(unheld, want);
             }
         }
         route
@@ -3383,7 +3395,7 @@ fn domain_param_route(
     if let Some(at) = at.as_ref().filter(|at| instance_is_concrete(kb, at)) {
         return match crate::kb::node_occurrence::value_to_term(kb, at)
             .ok()
-            .and_then(|at| concrete_domain_or_type(kb, at))
+            .and_then(|at| concrete_domain_or_type(kb, at, want))
         {
             Some(dict) => GuardRoute::Concrete(Value::term(dict)),
             None => GuardRoute::NoGuard,
@@ -3392,7 +3404,7 @@ fn domain_param_route(
     if let Some(var) = at
         .as_ref()
         .zip(caller)
-        .and_then(|(at, caller)| callers_own_domain(kb, fd, caller, at))
+        .and_then(|(at, caller)| callers_own_domain(kb, fd, caller, at, want))
     {
         return GuardRoute::Declared(var);
     }
@@ -3423,6 +3435,7 @@ fn unheld_at_goal(
     callee_clause: RuleId,
     p: Option<u32>,
     at: &Value,
+    want: crate::kb::fill_derive::DomainMember,
 ) -> Option<UnheldGoal> {
     if site.column_types().is_some_and(|stamp| stamp.refused) {
         return None;
@@ -3466,7 +3479,7 @@ fn unheld_at_goal(
         Some(v) => v,
         None => match vars
             .into_iter()
-            .find(|v| callers_own_domain(kb, fd, caller, &Value::Var(*v)).is_none())
+            .find(|v| callers_own_domain(kb, fd, caller, &Value::Var(*v), want).is_none())
         {
             Some(v) => v,
             // Each variable held, and the type's own `SortDomain` not: a whole-type test the
@@ -3622,17 +3635,20 @@ fn unheld_goal_refusal(
     callee: Symbol,
     site: &Rc<NodeOccurrence>,
     unheld: &UnheldGoal,
+    // The spec that the callee's column reads.
+    want: crate::kb::fill_derive::DomainMember,
 ) -> TypeError {
     let owner = reported_owner(kb, rid, Some(relation)).unwrap_or(relation);
     let caller = short_name_of(kb.qualified_name_of(owner)).to_string();
     let callee_name = kb.qualified_name_of(callee).to_string();
+    let spec = want.spec_name();
     let callee_short = short_name_of(&callee_name).to_string();
     // Where the goal is and why nothing passes there, as one clause of the sentence.
     let (what, repair) = match unheld {
         UnheldGoal::OpenColumn(column) => {
             let column = kb.local_name_of(*column);
             (
-                format!("the type of its column `?{column}`, which it leaves open, and holds no `SortDomain` there"),
+                format!("the type of its column `?{column}`, which it leaves open, and holds no `{spec}` there"),
                 format!("write the type of `?{column}` in `{caller}`'s head"),
             )
         }
@@ -3647,12 +3663,12 @@ fn unheld_goal_refusal(
             let param = kb.local_name_of(*param);
             (
                 format!(
-                    "its sort's parameter `{param}`. An equation holds a `SortDomain` only by its \
+                    "its sort's parameter `{param}`. An equation holds a `{spec}` only by its \
                      condition, and this one requires none at `{param}`"
                 ),
                 format!(
                     "introduce a parameter, write it in an argument's type and require its domain, \
-                     `rule {caller}[A](?x: A) = … :- require SortDomain[T = A], …`, or cite \
+                     `rule {caller}[A](?x: A) = … :- require {spec}[T = A], …`, or cite \
                      `{callee_short}` at a closed type"
                 ),
             )
@@ -3664,7 +3680,7 @@ fn unheld_goal_refusal(
             (
                 format!(
                     "its sort's parameter `{param}`, which no column of `{caller}` carries, so no \
-                     citation of `{caller}` passes a `SortDomain` there"
+                     citation of `{caller}` passes a `{spec}` there"
                 ),
                 format!("type a column of `{caller}` at `{param}`, or cite `{callee_short}` at a closed type"),
             )
@@ -3674,31 +3690,31 @@ fn unheld_goal_refusal(
             (
                 format!(
                     "its type parameter `{param}`, which no column of `{caller}` carries, so no \
-                     citation of `{caller}` passes a `SortDomain` there"
+                     citation of `{caller}` passes a `{spec}` there"
                 ),
                 format!("type a column of `{caller}` at `{param}` (`?x: {param}`)"),
             )
         }
         UnheldGoal::Grows(Some(bracket)) => (
             format!(
-                "`{bracket}`, a larger type than its own: the `SortDomain` `{caller}` takes \
+                "`{bracket}`, a larger type than its own: the `{spec}` `{caller}` takes \
                  implicitly grows with each citation of the recursion, with no end"
             ),
             "cite the recursion at the clause's own parameters, or at a closed type".to_string(),
         ),
         UnheldGoal::Grows(None) => (
             format!(
-                "a type deeper than {MAX_IMPLICIT_DOMAIN_DEPTH} levels, past the deepest `SortDomain` \
+                "a type deeper than {MAX_IMPLICIT_DOMAIN_DEPTH} levels, past the deepest `{spec}` \
                  `{caller}` takes implicitly"
             ),
             format!("cite `{callee_short}` at a closed type"),
         ),
         UnheldGoal::Whole(shown) => (
-            format!("`{shown}`, and holds no `SortDomain` of it"),
+            format!("`{shown}`, and holds no `{spec}` of it"),
             format!("cite `{callee_short}` at a closed type"),
         ),
         UnheldGoal::Unfixed(_) => (
-            "a type nothing in it fixes, and holds no `SortDomain` there".to_string(),
+            format!("a type nothing in it fixes, and holds no `{spec}` there"),
             "write the type in the goal's bracket, or give the argument there a type, by a value \
              of it or a goal the clause commits to"
                 .to_string(),
@@ -3708,7 +3724,7 @@ fn unheld_goal_refusal(
         site: TypeError::here(),
         span: Some(site.span.span),
         context: TypeErrorContext::rule(owner, RuleField::Body),
-        expected: format!("a `SortDomain` `{caller}` holds at the type the goal of `{callee_name}` is at"),
+        expected: format!("a `{spec}` `{caller}` holds at the type the goal of `{callee_name}` is at"),
         actual: format!(
             "`{caller}` cites `{callee_name}` at {what}. A relation reads no type off a value \
              (proposal 060.1 §9): {repair}"
@@ -4082,6 +4098,7 @@ fn stamped_type_route(
     fd: Symbol,
     caller: Option<RuleId>,
     at: &Value,
+    want: crate::kb::fill_derive::DomainMember,
     every_instance: &dyn Fn(&mut KnowledgeBase, Option<String>) -> String,
 ) -> GuardRoute {
     let any = fact_key_any(kb);
@@ -4091,7 +4108,7 @@ fn stamped_type_route(
         return GuardRoute::EveryInstance(every_instance(kb, None));
     }
     if let Term::Var(_) = kb.get_term(term) {
-        return match caller.and_then(|caller| callers_own_domain(kb, fd, caller, at)) {
+        return match caller.and_then(|caller| callers_own_domain(kb, fd, caller, at, want)) {
             Some(read) => GuardRoute::Declared(read),
             None => GuardRoute::NoGuard,
         };
@@ -4100,12 +4117,12 @@ fn stamped_type_route(
     let unknown = kb.alloc(Term::Var(Var::DeBruijn(0)));
     let (shown, holds_any) = replace_subterm(kb, term, any, unknown);
     if !holds_any && passes_as_itself(kb, term) {
-        return match concrete_domain_or_type(kb, term) {
+        return match concrete_domain_or_type(kb, term, want) {
             Some(dict) => GuardRoute::Concrete(Value::term(dict)),
             None => GuardRoute::NoGuard,
         };
     }
-    let (Some(spec), Some(syms)) = (kb.try_resolve_symbol(SORT_DOMAIN_SPEC), ProjectionSyms::resolve(kb)) else {
+    let (Some(spec), Some(syms)) = (want.spec(kb), ProjectionSyms::resolve(kb)) else {
         return GuardRoute::NoGuard;
     };
     // WI-20261216-N0XG2 — a part the goal is at every instance of: refused at load.
@@ -4120,11 +4137,9 @@ fn stamped_type_route(
         term,
         &mut |kb, v| match v {
             Var::Global(_) => {
-                let read = callers_own_domain(kb, fd, caller?, &Value::Var(v))?;
-                match read.as_expr() {
-                    Some(Expr::Var(out @ Var::DeBruijn(_))) => Some(kb.alloc(Term::Var(*out))),
-                    _ => None,
-                }
+                let (out, of) = callers_own_domain_slot(kb, fd, caller?, &Value::Var(v), want)?;
+                let dict = kb.alloc(Term::Var(Var::DeBruijn(out)));
+                domain_evidence_as(kb, dict, of, want)
             }
             _ => None,
         },
@@ -4192,8 +4207,14 @@ fn replace_subterm(kb: &mut KnowledgeBase, term: TermId, from: TermId, to: TermI
 /// built at load ([`sort_domain_route`]); at a type with no domain to build (a function type, an
 /// abstract sort), the type itself, which the fill reads as the conformance check a dictionary
 /// built from the type at run time gives. `None` in a KB with no `SortDomain`.
-pub(super) fn concrete_domain_or_type(kb: &mut KnowledgeBase, ty: TermId) -> Option<TermId> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+///
+/// Proposal 077.1 — `want` says of which spec: `SortDomainFill` or `SortDomain`.
+pub(super) fn concrete_domain_or_type(
+    kb: &mut KnowledgeBase,
+    ty: TermId,
+    want: crate::kb::fill_derive::DomainMember,
+) -> Option<TermId> {
+    let spec = want.spec(kb)?;
     let syms = ProjectionSyms::resolve(kb)?;
     Some(ground_part_dictionary(kb, &syms, spec, ty).unwrap_or(ty))
 }
@@ -4297,45 +4318,65 @@ pub(super) fn every_instance_refusal_text(
 /// variable `at`, a type its typing stamped on a body leaf: its parameter read there
 /// ([`domain_param_read_slot`]), else its guard `SortDomain[T = X]` at it. `None` where `at` is
 /// no variable of the caller's it holds one at.
+///
+/// Proposal 077.1 — as the evidence of `want`'s spec: a `SortDomain` the caller holds brings the
+/// `SortDomainFill`, and not the other way.
 fn callers_own_domain(
     kb: &mut KnowledgeBase,
     fd: Symbol,
     caller: RuleId,
     at: &Value,
+    want: crate::kb::fill_derive::DomainMember,
 ) -> Option<Rc<NodeOccurrence>> {
+    let (out, of) = callers_own_domain_slot(kb, fd, caller, at, want)?;
+    let site = Rc::clone(kb.rule_body_nodes(caller).first()?);
+    let out = NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(out)), site.span, site.owner);
+    domain_evidence_node(kb, out, of, want)
+}
+
+/// [`callers_own_domain`] as the variable's frame slot, and the spec it is read of.
+fn callers_own_domain_slot(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    caller: RuleId,
+    at: &Value,
+    want: crate::kb::fill_derive::DomainMember,
+) -> Option<(u32, crate::kb::fill_derive::DomainMember)> {
+    use crate::kb::fill_derive::DomainMember;
     let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(caller).to_vec();
     // Each read of the caller's `SortDomain` at one of its variables, by the variable's slot: the
     // parameter reads first, which a guard at the same variable duplicates.
-    let mut held: Vec<(u32, Rc<NodeOccurrence>)> = Vec::new();
-    let mut guards: Vec<(u32, Rc<NodeOccurrence>)> = Vec::new();
+    let mut held: Vec<(u32, u32, DomainMember)> = Vec::new();
+    let mut guards: Vec<(u32, u32, DomainMember)> = Vec::new();
     for read in clause_requirement_reads(kb, fd, &body) {
-        let Some(out) = requirement_read_out(kb, fd, &read).map(Rc::clone) else {
+        let Some(Expr::Var(Var::DeBruijn(out))) = requirement_read_out(kb, fd, &read).and_then(|o| o.as_expr()) else {
             continue;
         };
+        let out = *out;
         if let Some(p) = domain_param_read_slot(kb, &read) {
-            held.push((p, out));
+            held.push((p, out, domain_param_read_member(kb, &read)));
         } else if let Some((spec, carrier, instance)) = guard_read_parts(kb, &read) {
-            if is_sort_domain_spec(kb, spec) && debruijn_vars(kb, instance.expect_term()) == [carrier] {
-                guards.push((carrier, out));
+            if let Some(of) = DomainMember::of_spec(kb, spec) {
+                if debruijn_vars(kb, instance.expect_term()) == [carrier] {
+                    guards.push((carrier, out, of));
+                }
             }
-        } else if let Some((_, tau)) = domain_type_read_type(kb, &read) {
+        } else if let Some((spec, tau)) = domain_type_read_type(kb, &read) {
             // 077 S3b.6b+ — the clause's implicit read at a variable (`add_domain_type_read`).
             if let ViewHead::Var(Var::DeBruijn(slot)) = tau.head(kb) {
-                guards.push((slot, out));
+                guards.push((slot, out, domain_read_member(kb, spec)));
             }
         }
     }
-    for (slot, out) in guards {
-        if !held.iter().any(|(s, _)| *s == slot) {
-            held.push((slot, out));
-        }
-    }
+    held.extend(guards);
+    // A `SortDomainFill` alone is nothing where `SortDomain` is wanted.
+    held.retain(|&(_, _, of)| of == want || of == DomainMember::Check);
     if held.is_empty() {
         return None;
     }
-    let slots: Vec<u32> = held.iter().map(|(s, _)| *s).collect();
+    let slots: Vec<u32> = held.iter().map(|(s, _, _)| *s).collect();
     let slot = caller_slot_at(kb, caller, at, &slots)?;
-    held.into_iter().find(|(s, _)| *s == slot).map(|(_, out)| out)
+    best_domain_evidence(held.into_iter().filter(|(s, _, _)| *s == slot).map(|(_, out, of)| (of, out)), want)
 }
 
 /// Proposal 077 S3.3 (060.1 §8.20) — does goal `site` fix `callee_clause`'s type variable `p` by
@@ -4871,15 +4912,15 @@ fn own_parameter_domain_goal(
     rid: RuleId,
     fd: Symbol,
     pass: crate::kb::occurrence::PassId,
-    // `SortDomain` or `SortDomainFill` (proposal 077.1): the read taken is of `SortDomain`,
-    // which holds the other.
+    // `SortDomain` or `SortDomainFill` (proposal 077.1): the read taken is of the one written.
     spec: Symbol,
     instance: TermId,
 ) -> Result<Expr, String> {
     let at = carrier_binding(kb, kb.canonical_sort_sym(spec), instance).expect("the goal binds the spec's carrier");
-    add_domain_type_read(kb, rid, fd, pass, &Value::term(at));
+    let want = domain_read_member(kb, spec);
+    add_domain_type_read(kb, rid, fd, pass, &Value::term(at), want);
     // The variable the read binds.
-    let out = type_in_clause_frame(kb, rid, at).and_then(|tau| callers_domain_type_read_in_frame(kb, fd, rid, tau));
+    let out = type_in_clause_frame(kb, rid, at).and_then(|tau| callers_domain_type_read_in_frame(kb, fd, rid, tau, want));
     let (Some(out), Some(has_domain)) = (out, kb.try_resolve_symbol(HAS_DOMAIN_GOAL)) else {
         unreachable!("the clause holds the read it took, and the kernel names `__has_domain`")
     };
@@ -5285,9 +5326,9 @@ fn install_sort_requirement_reads(kb: &mut KnowledgeBase, fd: Symbol) {
                         // holds builds: the clause takes it, with no line written.
                         let needs = implicit_domain_needs(kb, fd, rid, &site, callee, crid, &read);
                         let added = match needs.is_empty() {
-                            false => needs
-                                .iter()
-                                .fold(false, |added, need| add_domain_type_read(kb, rid, fd, pass, need) || added),
+                            false => needs.iter().fold(false, |added, (need, want)| {
+                                add_domain_type_read(kb, rid, fd, pass, need, *want) || added
+                            }),
                             true => {
                                 // 077 S3b.6b++ — a guard the callee reads at its sort's parameter
                                 // with no column there, which the goal puts at this clause's own
@@ -5971,7 +6012,7 @@ fn implicit_domain_needs(
     callee: Symbol,
     callee_clause: RuleId,
     read: &Rc<NodeOccurrence>,
-) -> Vec<Value> {
+) -> Vec<(Value, crate::kb::fill_derive::DomainMember)> {
     let Some(at) = implicit_domain_need(kb, fd, rid, site, callee, callee_clause, read) else {
         return Vec::new();
     };
@@ -5980,17 +6021,24 @@ fn implicit_domain_needs(
     // ([`stamped_type_route`]): one read at `A` serves every type over `A`, and a recursion at a
     // larger instance (`Fwd[A = Option[T = A]].go(…)`) builds its own from it. A whole-type test
     // (`Marker[T = A]`) is built from no variable's `SortDomain`: the clause takes it whole.
-    match missing_domain_vars(kb, fd, rid, &at) {
-        Some(vars) => vars.into_iter().map(Value::Var).collect(),
-        None => vec![at],
+    let (at, want) = at;
+    match missing_domain_vars(kb, fd, rid, &at, want) {
+        Some(vars) => vars.into_iter().map(|(v, want)| (Value::Var(v), want)).collect(),
+        None => vec![(at, want)],
     }
 }
 
 /// The variables of `at` whose `SortDomain` clause `rid` holds none of, where `at`'s domain is
 /// built from its variables' ([`domain_dictionary_over`]), or `None` where it is not — a
-/// whole-type test in it, or a ground part with no domain to build.
-fn missing_domain_vars(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, at: &Value) -> Option<Vec<Var>> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+/// whole-type test in it, or a ground part with no domain to build. Each with the spec the type's
+/// dictionary of `want`'s spec asks of it.
+fn missing_domain_vars(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    rid: RuleId,
+    at: &Value,
+    want: crate::kb::fill_derive::DomainMember,
+) -> Option<Vec<(Var, crate::kb::fill_derive::DomainMember)>> {
     let syms = ProjectionSyms::resolve(kb)?;
     let any = fact_key_any(kb);
     let term = crate::kb::node_occurrence::value_to_term(kb, at).ok()?;
@@ -5998,26 +6046,40 @@ fn missing_domain_vars(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, at: &Val
     let any_var = kb.fresh_var(name);
     let stand_in = kb.alloc(Term::Var(Var::Global(any_var)));
     let (term, _) = replace_subterm(kb, term, any, stand_in);
-    let missing: std::cell::RefCell<Vec<Var>> = std::cell::RefCell::new(Vec::new());
-    domain_dictionary_over(
+    let missing: std::cell::RefCell<Vec<(Var, crate::kb::fill_derive::DomainMember)>> =
+        std::cell::RefCell::new(Vec::new());
+    domain_dictionary_at(
         kb,
         &syms,
-        spec,
+        want,
         term,
-        &mut |kb, v| match v {
+        &mut |kb, v, asked| match v {
             // A part at every instance is refused where the goal is routed; nothing is missing.
             Var::Global(g) if g == any_var => Some(kb.alloc(Term::Var(v))),
             Var::Global(_) => {
-                if callers_own_domain(kb, fd, rid, &Value::Var(v)).is_none() && !missing.borrow().contains(&v) {
-                    missing.borrow_mut().push(v);
+                if callers_own_domain(kb, fd, rid, &Value::Var(v), asked).is_none()
+                    && !missing.borrow().contains(&(v, asked))
+                {
+                    missing.borrow_mut().push((v, asked));
                 }
                 Some(kb.alloc(Term::Var(v)))
             }
             _ => None,
         },
-        &mut |kb, ty| ground_part_dictionary(kb, &syms, spec, ty),
+        &mut |kb, ty, asked| {
+            let spec = asked.spec(kb)?;
+            ground_part_dictionary(kb, &syms, spec, ty)
+        },
     )?;
-    Some(missing.into_inner())
+    // A `SortDomain` holds the `SortDomainFill`: one read serves both.
+    let mut missing = missing.into_inner();
+    let tested: Vec<Var> = missing
+        .iter()
+        .filter(|(_, asked)| *asked == crate::kb::fill_derive::DomainMember::Check)
+        .map(|(v, _)| *v)
+        .collect();
+    missing.retain(|(v, asked)| *asked == crate::kb::fill_derive::DomainMember::Check || !tested.contains(v));
+    Some(missing)
 }
 
 /// The type [`implicit_domain_needs`] reads a goal's `SortDomain` at, where the clause takes it.
@@ -6029,23 +6091,24 @@ fn implicit_domain_need(
     callee: Symbol,
     callee_clause: RuleId,
     read: &Rc<NodeOccurrence>,
-) -> Option<Value> {
+) -> Option<(Value, crate::kb::fill_derive::DomainMember)> {
     if site.column_types().is_some_and(|stamp| stamp.refused) {
         return None;
     }
-    let at = if let Some(p) = domain_param_read_slot(kb, read) {
+    let (at, want) = if let Some(p) = domain_param_read_slot(kb, read) {
         let StampedAt::At(at) = param_at_goal(kb, Some(rid), site, callee_clause, p) else {
             return None;
         };
-        at
-    } else if let Some((_, tau)) = domain_type_read_type(kb, read) {
-        domain_type_at_goal(kb, Some(rid), site, callee, callee_clause, &tau).ok()??
+        (at, domain_param_read_member(kb, read))
+    } else if let Some((read_of, tau)) = domain_type_read_type(kb, read) {
+        let at = domain_type_at_goal(kb, Some(rid), site, callee, callee_clause, &tau).ok()??;
+        (at, domain_read_member(kb, read_of))
     } else {
         return None;
     };
     // Only whether the read is routed is asked here: the refusal's words are not read.
     if instance_is_concrete(kb, &at)
-        || !matches!(stamped_type_route(kb, fd, Some(rid), &at, &|_, _| String::new()), GuardRoute::NoGuard)
+        || !matches!(stamped_type_route(kb, fd, Some(rid), &at, want, &|_, _| String::new()), GuardRoute::NoGuard)
     {
         return None;
     }
@@ -6059,7 +6122,7 @@ fn implicit_domain_need(
     if type_depth(kb, &at) > MAX_IMPLICIT_DOMAIN_DEPTH {
         return None;
     }
-    Some(at)
+    Some((at, want))
 }
 
 /// 077 S3b.6b+ — the deepest type a rule takes an implicit `SortDomain` read of
@@ -6197,8 +6260,9 @@ fn add_domain_type_read(
     fd: Symbol,
     pass: crate::kb::occurrence::PassId,
     need: &Value,
+    want: crate::kb::fill_derive::DomainMember,
 ) -> bool {
-    let Some(spec) = kb.try_resolve_symbol(SORT_DOMAIN_SPEC) else {
+    let Some(spec) = want.spec(kb) else {
         return false;
     };
     let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec)) else {
@@ -6217,7 +6281,7 @@ fn add_domain_type_read(
     let Some(tau) = type_in_clause_frame(kb, rid, need) else {
         return false;
     };
-    if callers_domain_type_read_in_frame(kb, fd, rid, tau).is_some() {
+    if callers_domain_type_read_in_frame(kb, fd, rid, tau, want).is_some() {
         return false;
     }
     let anchor = Rc::clone(kb.rule_body_nodes(rid).first().expect("a clause with a goal has a body"));
@@ -6273,11 +6337,18 @@ pub(super) fn domain_type_read_type(kb: &KnowledgeBase, read: &NodeOccurrence) -
 }
 
 /// 077 S3b.6b+ — the variable clause `rid`'s implicit `SortDomain` read of `at`, a type of its
-/// typing, binds, or `None` where it holds none ([`add_domain_type_read`]).
-fn callers_domain_type_read(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, at: &Value) -> Option<Rc<NodeOccurrence>> {
+/// typing, binds, or `None` where it holds none ([`add_domain_type_read`]); as the evidence of
+/// `want`'s spec ([`domain_evidence_node`]).
+fn callers_domain_type_read(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    rid: RuleId,
+    at: &Value,
+    want: crate::kb::fill_derive::DomainMember,
+) -> Option<Rc<NodeOccurrence>> {
     let at = crate::kb::node_occurrence::value_to_term(kb, at).ok()?;
     let tau = type_in_clause_frame(kb, rid, at)?;
-    callers_domain_type_read_in_frame(kb, fd, rid, tau)
+    callers_domain_type_read_in_frame(kb, fd, rid, tau, want)
 }
 
 /// The variable clause `rid`'s implicit `SortDomain` read of `tau`, a type in its frame, binds.
@@ -6286,12 +6357,71 @@ fn callers_domain_type_read_in_frame(
     fd: Symbol,
     rid: RuleId,
     tau: TermId,
+    want: crate::kb::fill_derive::DomainMember,
 ) -> Option<Rc<NodeOccurrence>> {
     let tau = Value::term(tau);
-    clause_requirement_reads(kb, fd, &kb.rule_body_nodes(rid).to_vec())
-        .into_iter()
-        .find(|read| domain_type_read_type(kb, read).is_some_and(|(_, own)| views_structurally_equal(kb, &own, &tau)))
-        .and_then(|read| requirement_read_out(kb, fd, &read).cloned())
+    let mut held: Vec<(Rc<NodeOccurrence>, crate::kb::fill_derive::DomainMember)> = Vec::new();
+    for read in clause_requirement_reads(kb, fd, &kb.rule_body_nodes(rid).to_vec()) {
+        let Some((spec, own)) = domain_type_read_type(kb, &read) else { continue };
+        if views_structurally_equal(kb, &own, &tau) {
+            let of = domain_read_member(kb, spec);
+            held.extend(requirement_read_out(kb, fd, &read).cloned().map(|out| (out, of)));
+        }
+    }
+    let (out, of) = best_domain_evidence(held.into_iter().map(|(out, of)| (of, out)), want)?;
+    domain_evidence_node(kb, out, of, want)
+}
+
+/// Which of the two specs `spec`, that of a domain read, is.
+pub(super) fn domain_read_member(kb: &KnowledgeBase, spec: Symbol) -> crate::kb::fill_derive::DomainMember {
+    crate::kb::fill_derive::DomainMember::of_spec(kb, spec)
+        .expect("a domain read is of `SortDomainFill` or of `SortDomain`")
+}
+
+/// Proposal 077.1 — of the evidence `held` at one type, that of `want`'s spec, or the `SortDomain`
+/// one, which holds the `SortDomainFill` too. `None` where only a `SortDomainFill` is held and
+/// `SortDomain` is wanted.
+fn best_domain_evidence<T>(
+    held: impl Iterator<Item = (crate::kb::fill_derive::DomainMember, T)>,
+    want: crate::kb::fill_derive::DomainMember,
+) -> Option<(T, crate::kb::fill_derive::DomainMember)> {
+    use crate::kb::fill_derive::DomainMember;
+    let mut brings = None;
+    for (of, out) in held {
+        if of == want {
+            return Some((out, of));
+        }
+        if of == DomainMember::Check && brings.is_none() {
+            brings = Some((out, of));
+        }
+    }
+    brings
+}
+
+/// The variable `out` of a clause's read of `of`'s spec, as the evidence of `want`'s
+/// ([`domain_evidence_as`]): itself, or `__domain_fill(out)`.
+fn domain_evidence_node(
+    kb: &KnowledgeBase,
+    out: Rc<NodeOccurrence>,
+    of: crate::kb::fill_derive::DomainMember,
+    want: crate::kb::fill_derive::DomainMember,
+) -> Option<Rc<NodeOccurrence>> {
+    if of == want {
+        return Some(out);
+    }
+    if want == crate::kb::fill_derive::DomainMember::Check {
+        return None;
+    }
+    let functor = kb.try_resolve_symbol(crate::kb::fill_derive::DOMAIN_FILL_OF)?;
+    let (span, owner) = (out.span, out.owner);
+    let part = Expr::Apply {
+        recv_type: None,
+        functor,
+        pos_args: vec![out],
+        named_args: Vec::new(),
+        type_args: Vec::new(),
+    };
+    Some(NodeOccurrence::new_expr(part, span, owner))
 }
 
 /// `ty` with each type parameter it names by its name (`B`, as a bracket writes it) at its

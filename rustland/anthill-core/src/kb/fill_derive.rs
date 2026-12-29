@@ -295,8 +295,8 @@ pub(crate) fn declared_params(kb: &mut KnowledgeBase, sort: Symbol) -> Vec<Domai
         .collect()
 }
 
-/// 077 S4 step 6 — the layout of `sort`'s `SortDomain` provider ([`DomainLayout`]), or `None`
-/// where it has no domain.
+/// 077 S4 step 6 — the layout of `sort`'s provider of `member`'s spec ([`DomainLayout`]), or
+/// `None` where it provides that spec not.
 ///
 /// ITS CONDITIONS ARE ITS PROVISION'S. A provision the program writes has the conditions its
 /// row writes (`load::written_domain_conditions`). One the load makes is conditional on the
@@ -307,7 +307,8 @@ pub(crate) fn declared_params(kb: &mut KnowledgeBase, sort: Symbol) -> Vec<Domai
 /// `T` value). A sort checked only at load has NO CONDITION, whatever parameters it has: nothing
 /// at run time reads the type its provider is for, so it holds no provider of a parameter —
 /// `Marker provides SortDomain[T = Marker[T = T]]`, with no `:- SortDomain[T = T]` (the user:
-/// "Why SortDomain[Marker[T]].check should ask T ?").
+/// "Why SortDomain[Marker[T]].check should ask T ?"). Nor has a sort whose `fill` gives no value
+/// ([`crate::kb::SearchAnswer::NoValue`]): that `fill` reads nothing.
 ///
 /// THEY START WHERE THE TYPER PLACES THEM (`typing::sort_domain_sub_offset`), for every sort.
 /// Until step 6 the copy kept for a sort that rules answer said 0 where the provision had no
@@ -409,10 +410,10 @@ impl NamesRead {
 ///    (`KnowledgeBase::condition_provides_clauses`); its caller is followed by that same
 ///    invalidation, as every producer of a provision is.
 ///  * WHO ANSWERS THE DOMAIN, as far as a layout tells them apart: rules or the search with
-///    the conditions of a provision the load makes, a sort checked only at load, a provision
-///    the program writes. A sort with no domain is NOT KEPT, and a sort that has one keeps its
-///    kind: the two writers refuse the other kind beside it
-///    (`KnowledgeBase::record_made_domain`, `record_written_domain`).
+///    the conditions of a provision the load makes, a sort with none (checked only at load, or
+///    with a `fill` that gives no value), a provision the program writes. A spec that a sort does
+///    not provide is NOT KEPT, and a sort that has a domain keeps its kind: the two writers refuse
+///    the other kind beside it (`KnowledgeBase::record_made_domain`, `record_written_domain`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DomainLayoutCache {
     names: NamesRead,
@@ -462,7 +463,10 @@ pub(crate) fn domain_layouts_computed_by_this_thread() -> usize {
 /// [`domain_layout`]'s computation, off the sort's declaration and its provision as they stand.
 fn compute_domain_layout(kb: &mut KnowledgeBase, sort: Symbol, member: DomainMember) -> Option<DomainLayout> {
     use crate::kb::{DomainAnswer, SearchAnswer};
-    let answer = kb.domain_answer(sort)?;
+    let answer = match member {
+        DomainMember::Fill => kb.fill_answer(sort)?,
+        DomainMember::Check => kb.domain_answer(sort)?,
+    };
     let params = declared_params(kb, sort);
     // A provision the load makes asks its own spec of each parameter; a made `fill` asks
     // `SortDomain` of one that the type of a field needs it at ([`record_checks_fields_need`]).
@@ -478,7 +482,7 @@ fn compute_domain_layout(kb: &mut KnowledgeBase, sort: Symbol, member: DomainMem
         DomainAnswer::MadeRules | DomainAnswer::Search(SearchAnswer::TypeTest | SearchAnswer::Effect) => {
             own(condition_params(kb, sort, &params).into_iter().collect())
         }
-        DomainAnswer::Search(SearchAnswer::TyperOnly) => own(Vec::new()),
+        DomainAnswer::Search(SearchAnswer::TyperOnly | SearchAnswer::NoValue) => own(Vec::new()),
         // As admitted where the domain was recorded (`load::derive_sort_domains`).
         DomainAnswer::WrittenRules(_) => super::load::written_domain_conditions(kb, sort, &params, member)
             .into_iter()
@@ -520,9 +524,18 @@ pub(crate) fn check_domain_layouts(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         .filter(|&s| !kb.type_param_syms_of(s).is_empty())
         .collect();
     for s in sorts {
-        // Each of the sort's two dictionaries (proposal 077.1).
+        // Each of the sort's dictionaries (proposal 077.1): of `SortDomainFill`, and of
+        // `SortDomain` where it provides it.
         for member in DomainMember::BOTH {
-            let layout = domain_layout(kb, s, member).expect("listed as a sort with a domain");
+            let Some(layout) = domain_layout(kb, s, member) else {
+                assert!(
+                    member == DomainMember::Check && !kb.has_sort_domain(s),
+                    "`{}` provides `{}`, and has no layout of it",
+                    kb.qualified_name_of(s),
+                    member.spec_name(),
+                );
+                continue;
+            };
             if layout.conditions.is_empty() {
                 continue;
             }
@@ -577,6 +590,20 @@ struct Candidate {
     fields: Vec<Vec<(Symbol, TermId)>>,
 }
 
+/// Proposal 077.1 §7 — a sort with constructors that writes its `fill` rules and no `check`: the
+/// load makes its `check` from those rules, where each `fill` goal of them has a `check` goal to
+/// become ([`Domains::check_fixpoint`]).
+struct WrittenFill {
+    job: DomainJob,
+    params: Vec<DomainParam>,
+    self_type: TermId,
+    /// The `fill` rules as the sort writes them, with no `check`.
+    rules: crate::kb::DomainRules,
+    check_unconditional: bool,
+    /// `X` of each goal `SortDomainFill[X].fill(…)` those rules, and the rules they reach, write.
+    filled_at: Vec<TermId>,
+}
+
 /// Derive the `SortDomain` of every sort in `pending` — a sort with constructors, each with
 /// its `SortDomain` block when it writes one, and a sort with no constructors
 /// ([`derive_no_constructors`]). A primitive type's is its block's, as any sort's is; one that
@@ -608,6 +635,7 @@ pub(crate) fn run(
     // ([`NO_RULE_TO_FILE_UNDER`]), not skipped.
     let no_rule_to_file_under = kb.sort_domain_member_syms().is_none();
     let mut candidates: Vec<Candidate> = Vec::new();
+    let mut written_fills: Vec<WrittenFill> = Vec::new();
     for (job, written) in pending {
         // ONE LIST: the clauses made here are written over the parameters the sort's declaration
         // has, the list its provider's layout is read off afterwards ([`domain_layout`]).
@@ -629,7 +657,7 @@ pub(crate) fn run(
                  the declaration's",
                 kb.qualified_name_of(stray.decl),
             );
-            decline(kb, job.sort, reason);
+            fill_gives_no_value(kb, job.sort, reason);
             continue;
         }
         if written.is_none() && job.ctors.is_empty() {
@@ -654,32 +682,27 @@ pub(crate) fn run(
             // 077 S3b — its `check`: the waiting clause, in front of the block's own `check` or
             // of the cases derived from `fill` (decision (A)). A written `check` waits as a
             // derived one does (§5.3: `check` generates nothing).
-            let check_rel = check_symbol(kb, job.sort);
-            let cases = match check {
-                Some(written) => written,
-                None => check_case_symbol(kb, job.sort),
+            let Some(cases) = check else {
+                // Proposal 077.1 §7 — THE LOAD MAKES ITS `check` from the `fill` rules, below,
+                // once every domain of the load is known (`load::derive_sort_domains` hands such
+                // a domain only for a sort with constructors).
+                let rules = crate::kb::DomainRules { fill, check: None, written_in };
+                kb.record_written_domain(job.sort, rules);
+                let filled_at = types_filled_by(kb, fill);
+                let self_type = domain_self_type(kb, job.sort, &params);
+                written_fills.push(WrittenFill { job, params, self_type, rules, check_unconditional, filled_at });
+                continue;
             };
-            let unconditional = check_unconditional;
-            let rules = crate::kb::DomainRules { fill, check: check_rel, cases, written_in };
+            let of_check = crate::kb::CheckRules { check: check_symbol(kb, job.sort), cases };
+            let rules = crate::kb::DomainRules { fill, check: Some(of_check), written_in };
             kb.record_written_domain(job.sort, rules);
-            // Proposal 077.1 §7 — where the sort writes no `check`, the load makes its
-            // `SortDomain` provision too, from the `fill` rules: recorded, since it stands as no
-            // row (`KnowledgeBase::made_checks`). `load::derive_sort_domains` hands such a
-            // domain only for a sort with constructors.
-            if check.is_none() {
-                let at = crate::kb::eq_derive::carrier_at_own_params(kb, job.sort);
-                kb.record_made_check(job.sort, at);
-            }
-            match check {
-                None => derive_written_check(kb, job.sort, rules),
-                Some(written) => wait_in_written_check(kb, fill, written, check_rel),
-            }
+            wait_in_written_check(kb, fill, of_check);
             // The waiting clause calls the cases by name where the provision has no condition;
             // where it has one, the clause reaches them through the provider, and is emitted with
             // the typer's pass over the block ([`emit_written_check_waits`]).
-            if unconditional {
+            if check_unconditional {
                 let wait = WaitSyms::resolve(kb);
-                emit_check_wait(kb, &wait, None, rules, job.domain, Some(job.span), false);
+                emit_check_wait(kb, &wait, None, of_check, job.domain, Some(job.span), false);
             }
             continue;
         }
@@ -712,7 +735,7 @@ pub(crate) fn run(
             } else {
                 String::new()
             };
-            decline(
+            fill_gives_no_value(
                 kb,
                 job.sort,
                 format!(
@@ -731,7 +754,7 @@ pub(crate) fn run(
             fields,
         });
     }
-    if candidates.is_empty() {
+    if candidates.is_empty() && written_fills.is_empty() {
         return errors;
     }
     // 077 S3b.6b++ — EVERY PARAMETER IS A CONDITION, one no field fills (a phantom, `Ph[T]`'s)
@@ -739,10 +762,13 @@ pub(crate) fn run(
     // 2026-12-13, "WE CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"), so the type read off it names each
     // of them, and the whole-type test tells `Ph[T = Int64]` from `Ph[T = String]`. Before, the
     // conditions were the parameters some field fills, a least fixpoint over the batch.
-    let conditions: HashMap<Symbol, BTreeSet<usize>> = candidates
-        .iter()
-        .map(|c| (kb.canonical_sort_sym(c.job.sort), condition_params(kb, c.job.sort, &c.params)))
-        .collect();
+    let mut conditions: HashMap<Symbol, Conditions> = HashMap::new();
+    for c in &candidates {
+        conditions.insert(kb.canonical_sort_sym(c.job.sort), Conditions::made(kb, c.job.sort, &c.params));
+    }
+    for w in &written_fills {
+        conditions.insert(kb.canonical_sort_sym(w.job.sort), Conditions::written(kb, w));
+    }
     let Some(syms) = ClauseSyms::resolve(kb) else {
         errors.push(LoadError::Other {
             message: "WI-20260925-SHED7: `apply_domain`, the resolver primitive the derived \
@@ -768,7 +794,7 @@ pub(crate) fn run(
     if no_rule_to_file_under || syms.reads.is_none() {
         for c in &candidates {
             let canon = kb.canonical_sort_sym(c.job.sort);
-            let parametric = conditions.get(&canon).is_some_and(|s| !s.is_empty());
+            let parametric = !conditions[&canon].at.is_empty();
             let fielded = c.fields.iter().any(|fs| !fs.is_empty());
             let why = if no_rule_to_file_under {
                 NO_RULE_TO_FILE_UNDER
@@ -783,48 +809,59 @@ pub(crate) fn run(
             declined.insert(canon);
         }
     }
-    let alive = fillable_fixpoint(kb, &candidates, &conditions, &declined);
-    // Record every surviving entry BEFORE emitting any clause: a field of a later sort in
+    // Proposal 077.1 §3 — WHICH SORTS GET A `fill`, AND WHICH OF THEM A `check`: two questions of
+    // the types of the fields, asked over the whole load, since a field's type can be a sort of
+    // it. Every sort left without rules has its answer recorded by the first.
+    let domains = Domains::decide(kb, conditions, &candidates, &declined, &written_fills);
+    candidates.retain(|c| domains.filled.contains(&kb.canonical_sort_sym(c.job.sort)));
+    // Record every entry BEFORE emitting any clause: a field of a later sort in
     // this batch is filled through an earlier one's `fill`, and the other way round.
     for c in &candidates {
         let canon = kb.canonical_sort_sym(c.job.sort);
-        if !alive.contains(&canon) {
-            continue;
-        }
         let fill = internal_fill_symbol(kb, c.job.sort);
-        let (check, cases) = (check_symbol(kb, c.job.sort), check_case_symbol(kb, c.job.sort));
+        let check = domains.checked.contains(&canon).then(|| made_check_rules(kb, c.job.sort));
         let at = crate::kb::eq_derive::carrier_at_own_params(kb, c.job.sort);
         let rules = crate::kb::DomainRules {
             fill,
             check,
-            cases,
             written_in: crate::kb::WrittenIn::Made,
         };
         kb.record_made_domain(c.job.sort, at, Ok(rules));
+        kb.record_made_fill_checks(c.job.sort, domains.conditions[&canon].checks.clone());
     }
-    let made: Vec<&Candidate> =
-        candidates.iter().filter(|c| alive.contains(&kb.canonical_sort_sym(c.job.sort))).collect();
-    record_checks_fields_need(kb, &made);
-    for c in &candidates {
-        let canon = kb.canonical_sort_sym(c.job.sort);
-        if !alive.contains(&canon) {
+    for w in &written_fills {
+        if !domains.checked.contains(&kb.canonical_sort_sym(w.job.sort)) {
             continue;
         }
+        let check = made_check_rules(kb, w.job.sort);
+        let rules = crate::kb::DomainRules { check: Some(check), ..w.rules };
+        let at = crate::kb::eq_derive::carrier_at_own_params(kb, w.job.sort);
+        kb.record_made_check(w.job.sort, at, rules);
+        derive_written_check(kb, w.job.sort, rules, check);
+        // As where the sort writes its `check` (above).
+        if w.check_unconditional {
+            let wait = WaitSyms::resolve(kb);
+            emit_check_wait(kb, &wait, None, check, w.job.domain, Some(w.job.span), false);
+        }
+    }
+    for c in &candidates {
+        let canon = kb.canonical_sort_sym(c.job.sort);
         let rules = kb
             .domain_rules(c.job.sort)
             .expect("recorded in the loop above");
-        let conditional = conditions.get(&canon).is_some_and(|s| !s.is_empty());
+        let conditional = !domains.conditions[&canon].at.is_empty();
         emit_fill_clauses(kb, c, rules.fill, conditional);
+        let Some(check) = rules.check else { continue };
         // 077 S4 step 5 — ITS `check` IS COPIED FROM ITS `fill`, as a written domain's is
         // (decided with the user 2026-12-24, of the two ways a `check` was made: "We need to
         // remove one"): the derivation walked the constructors twice until then, once for `fill`
         // and once for `check`'s cases. The waiting clause calls the cases by name where the
         // sort has no condition; where it has one, the clause reaches them through the provider,
         // and is emitted with the typer's pass over the block ([`emit_written_check_waits`]).
-        derive_written_check(kb, c.job.sort, rules);
+        derive_written_check(kb, c.job.sort, rules, check);
         if !conditional {
             let wait = WaitSyms::resolve(kb);
-            emit_check_wait(kb, &wait, None, rules, c.job.domain, Some(c.job.span), false);
+            emit_check_wait(kb, &wait, None, check, c.job.domain, Some(c.job.span), false);
         }
     }
     errors
@@ -835,6 +872,23 @@ pub(crate) fn run(
 /// program declares a sort of that name with no rule `fill` or no rule `check`.
 const NO_RULE_TO_FILE_UNDER: &str = "the rules of a sort's domain are the sort's rules for `SortDomain`'s `fill` and \
      `check`, and this KB declares no `anthill.reflect.SortDomain` with those two rules";
+
+/// The two relations of a `check` the load makes for `sort`.
+fn made_check_rules(kb: &mut KnowledgeBase, sort: Symbol) -> crate::kb::CheckRules {
+    crate::kb::CheckRules { check: check_symbol(kb, sort), cases: check_case_symbol(kb, sort) }
+}
+
+/// Proposal 077.1 §1 — `sort`, a sort of values for which the load makes no `fill` rules, provides
+/// `SortDomainFill` all the same, with a `fill` that gives no value
+/// ([`crate::kb::SearchAnswer::NoValue`]), and no `SortDomain`, for `reason`. A KB that declares no
+/// `SortDomainFill` to provide leaves the sort with neither.
+pub(crate) fn fill_gives_no_value(kb: &mut KnowledgeBase, sort: Symbol, reason: String) {
+    decline(kb, sort, reason);
+    if kb.sort_domain_member_syms().is_some() {
+        let at = crate::kb::eq_derive::carrier_at_own_params(kb, sort);
+        kb.record_made_domain(sort, at, Err(crate::kb::SearchAnswer::NoValue));
+    }
+}
 
 /// Record that `sort` has no `SortDomain`, and why ([`KnowledgeBase::sort_domain_decline_reason`]).
 fn decline(kb: &mut KnowledgeBase, sort: Symbol, reason: String) {
@@ -896,12 +950,12 @@ fn decline_primitives_that_write_no_domain(kb: &mut KnowledgeBase, written: &Has
             continue;
         };
         if !kb.has_kind(sort, SymbolKind::Sort)
-            || kb.has_sort_domain(sort)
+            || kb.fill_answer(sort).is_some()
             || written.contains(&kb.canonical_sort_sym(sort))
         {
             continue;
         }
-        decline(
+        fill_gives_no_value(
             kb,
             sort,
             format!(
@@ -942,6 +996,12 @@ fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob) {
 /// Is `sort` checked only at load ([`crate::kb::SearchAnswer::TyperOnly`])?
 pub(crate) fn is_typer_only_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
     kb.domain_answer(sort) == Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::TyperOnly))
+}
+
+/// Proposal 077.1 §1 — does `sort` provide `SortDomainFill` alone, with a `fill` that gives no
+/// value ([`crate::kb::SearchAnswer::NoValue`])?
+pub(crate) fn fill_of_no_value(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    kb.fill_answer(sort) == Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::NoValue))
 }
 
 /// 077 S3b.6b++ — does the `SortDomain` of `sort` compare a value's whole type with the type
@@ -1035,11 +1095,23 @@ fn why_no_domain_with_no_constructors(kb: &KnowledgeBase, sort: Symbol) -> Optio
 /// (`load::derive_sort_domains`' first pass): a domain written there would stand beside a value
 /// no test was measured on. A citation at such a sort is refused at load, as before
 /// (proposal 077 S3.5d).
+///
+/// Proposal 077.1 §1 — IT PROVIDES `SortDomainFill` WHERE IT IS A TYPE A TYPED VARIABLE MAY HAVE:
+/// a sort with values of its own (`sort Handle = ?`, `Set`, `Stream`). A spec whose value is its
+/// provider (`Additive`, `Ticker`) is no such type, and a type constructor (`Concat`) reduces to
+/// another type, which has the `fill`.
 pub(crate) fn declined_with_no_constructors(kb: &mut KnowledgeBase, sort: Symbol) -> bool {
+    use crate::kb::typing::SortClass;
     let Some(why) = why_no_domain_with_no_constructors(kb, sort) else {
         return false;
     };
-    decline(kb, sort, format!("a sort with no constructors has no domain when {why}"));
+    let reason = format!("a sort with no constructors has no domain when {why}");
+    if crate::kb::typing::is_type_ctor_sort(kb, sort) || crate::kb::typing::sort_class(kb, sort) == SortClass::Dictionary
+    {
+        decline(kb, sort, reason);
+    } else {
+        fill_gives_no_value(kb, sort, reason);
+    }
     true
 }
 
@@ -1067,7 +1139,7 @@ pub(crate) fn refuse_no_constructor_domains_given_an_operation(kb: &mut Knowledg
         .filter_map(|(s, made)| match made.search {
             Some(crate::kb::SearchAnswer::TypeTest) => Some((s.sym(), "whole-type test")),
             Some(crate::kb::SearchAnswer::TyperOnly) => Some((s.sym(), "check made only at load")),
-            Some(crate::kb::SearchAnswer::Effect) | None => None,
+            Some(crate::kb::SearchAnswer::Effect | crate::kb::SearchAnswer::NoValue) | None => None,
         })
         .collect();
     sorts.sort_by_key(|(s, _)| s.to_bits());
@@ -1101,198 +1173,422 @@ fn condition_params(kb: &mut KnowledgeBase, sort: Symbol, params: &[DomainParam]
     (0..params.len()).filter(|&j| !binders.contains(&params[j].key)).collect()
 }
 
-/// The candidates that CAN be filled, as a GREATEST fixpoint: a sort drops out when some
-/// field of some entity names a type with no `SortDomain` — a function type, a sort with no
-/// constructors that is no primitive, a sort that itself dropped out, or a tuple holding one
-/// — at a position `fill` reads. Mutually recursive sorts keep each other.
-fn fillable_fixpoint(
-    kb: &mut KnowledgeBase,
-    candidates: &[Candidate],
-    conds: &HashMap<Symbol, BTreeSet<usize>>,
-    declined: &HashSet<Symbol>,
-) -> HashSet<Symbol> {
-    let mut alive: HashSet<Symbol> = candidates
-        .iter()
-        .map(|c| kb.canonical_sort_sym(c.job.sort))
-        .filter(|s| !declined.contains(s))
-        .collect();
-    let params_of: HashMap<Symbol, Vec<DomainParam>> = candidates
-        .iter()
-        .map(|c| (kb.canonical_sort_sym(c.job.sort), c.params.clone()))
-        .collect();
-    loop {
-        let mut dropped: Vec<(Symbol, String)> = Vec::new();
+/// The conditions of a sort's two provisions, as indices into its parameters, while the load's
+/// domains are being decided ([`Domains`]).
+struct Conditions {
+    /// The sort's parameters.
+    params: Vec<DomainParam>,
+    /// The parameters its provisions ask a domain of.
+    at: BTreeSet<usize>,
+    /// Those at which its `fill` asks `SortDomain` ([`Domains::checks_a_type_needs`], or as the
+    /// program writes them); it asks `SortDomainFill` of the others.
+    checks: BTreeSet<usize>,
+}
+
+impl Conditions {
+    /// A sort-level `requires SortDomain[E]` is a condition of the sort's made `fill` too, as it
+    /// is of one the sort writes (kernel-language §8.7): `Tag[Set[Int64]]` has no value where
+    /// `sort Tag[E] requires SortDomain[E]`.
+    fn made(kb: &mut KnowledgeBase, sort: Symbol, params: &[DomainParam]) -> Self {
+        let at = condition_params(kb, sort, params);
+        let checks = crate::kb::typing::domain_requirements_at_params(kb, sort, params)
+            .into_iter()
+            .filter(|(j, of)| *of == DomainMember::Check && at.contains(j))
+            .map(|(j, _)| j)
+            .collect();
+        Conditions { params: params.to_vec(), at, checks }
+    }
+
+    fn written(kb: &KnowledgeBase, w: &WrittenFill) -> Self {
+        let asked = super::load::written_domain_conditions(kb, w.job.sort, &w.params, DomainMember::Fill);
+        Conditions {
+            params: w.params.clone(),
+            at: asked.iter().map(|&(j, _)| j).collect(),
+            checks: asked.iter().filter(|(_, of)| *of == DomainMember::Check).map(|&(j, _)| j).collect(),
+        }
+    }
+
+    /// Which spec the provision of `want`'s spec asks of parameter `j`: a `check` asks
+    /// `SortDomain` of each.
+    fn asked(&self, want: DomainMember, j: usize) -> DomainMember {
+        if want == DomainMember::Check || self.checks.contains(&j) {
+            DomainMember::Check
+        } else {
+            DomainMember::Fill
+        }
+    }
+}
+
+/// The sort whose rules a type is read in, while the load's domains are being decided: a type
+/// there that is the sort's own, or a parameter of it, is answered by the rules themselves.
+#[derive(Clone, Copy)]
+struct Reader<'a> {
+    self_type: TermId,
+    params: &'a [DomainParam],
+    /// Are the rules the program's? A type that a program writes in a rule can hold a variable of
+    /// the rule that is no parameter, which is judged where the rule is read
+    /// (`typing::refuse_unread_brackets`), and not here.
+    written: bool,
+}
+
+/// Proposal 077.1 §3 — WHICH SORTS OF THE LOAD GET `fill` RULES, AND WHICH A `check`, while it is
+/// being decided. A sort of an earlier load, or one whose domain is recorded already, is read off
+/// the KB ([`domain_layout`]).
+struct Domains {
+    /// Of every sort of the load that gets rules, or writes `fill` rules and no `check`.
+    conditions: HashMap<Symbol, Conditions>,
+    /// The sorts whose `fill` rules the load makes.
+    filled: HashSet<Symbol>,
+    /// The sorts whose `check` the load makes.
+    checked: HashSet<Symbol>,
+    /// Sorts of `filled` read as left out of it, with a `fill` that asks nothing
+    /// ([`Self::decide`]).
+    left_out: HashSet<Symbol>,
+}
+
+impl Domains {
+    /// THE TWO SETS, DECIDED TOGETHER: whether a field can be filled can turn on a `check` (a sort
+    /// that writes its `fill` rules can ask `SortDomain[E]` for them, so `LBox[Colour]` has a
+    /// `fill` where `Colour` has a `check`), and a sort left without a `fill` has no `check`
+    /// either. Each set starts with every sort that can be in it and loses the ones that fail, so
+    /// a sort of this load is never read as one that provides nothing because its turn has not
+    /// come. The order of `candidates` decides nothing.
+    ///
+    /// The sorts whose `fill` rules the load makes are those each field of which has a type that
+    /// provides `SortDomainFill`. Every type that a typed variable may have provides it, so a sort
+    /// is left out only for a field at a type that is none — a spec whose value is its provider, a
+    /// row of effects left open —, or at one whose own written conditions its arguments do not
+    /// meet. A sort left out has a `fill` that gives no value ([`fill_gives_no_value`]) and asks
+    /// nothing of its parameters. So the conditions of the others are drawn again after it
+    /// ([`Self::draw_checks`]), and a sort that fails only through the conditions of others that
+    /// fail beside it waits for them to be left out first.
+    fn decide(
+        kb: &mut KnowledgeBase,
+        conditions: HashMap<Symbol, Conditions>,
+        candidates: &[Candidate],
+        declined: &HashSet<Symbol>,
+        written: &[WrittenFill],
+    ) -> Self {
+        let filled: HashSet<Symbol> = candidates
+            .iter()
+            .map(|c| kb.canonical_sort_sym(c.job.sort))
+            .filter(|s| !declined.contains(s))
+            .collect();
+        let mut checked = filled.clone();
+        checked.extend(written.iter().map(|w| kb.canonical_sort_sym(w.job.sort)));
+        let required: HashMap<Symbol, BTreeSet<usize>> =
+            conditions.iter().map(|(&s, of)| (s, of.checks.clone())).collect();
+        let mut domains = Domains { conditions, filled, checked, left_out: HashSet::new() };
+        loop {
+            domains.check_fixpoint(kb, candidates, written);
+            for (s, of) in &mut domains.conditions {
+                of.checks = required[s].clone();
+            }
+            domains.draw_checks(kb, candidates);
+            let failing = domains.not_filled(kb, candidates);
+            if failing.is_empty() {
+                return domains;
+            }
+            domains.left_out = failing.iter().map(|(s, _)| kb.canonical_sort_sym(*s)).collect();
+            let alone = domains.not_filled(kb, candidates);
+            domains.left_out.clear();
+            for (sort, why) in if alone.is_empty() { failing } else { alone } {
+                let canon = kb.canonical_sort_sym(sort);
+                domains.filled.remove(&canon);
+                domains.checked.remove(&canon);
+                fill_gives_no_value(kb, sort, why);
+            }
+        }
+    }
+
+    /// The sorts of [`Self::filled`] with a field whose type provides no `SortDomainFill`, each
+    /// with the reason.
+    fn not_filled(&self, kb: &mut KnowledgeBase, candidates: &[Candidate]) -> Vec<(Symbol, String)> {
+        let mut failing = Vec::new();
         for c in candidates {
-            let canon = kb.canonical_sort_sym(c.job.sort);
-            if !alive.contains(&canon) {
+            if !self.filled.contains(&kb.canonical_sort_sym(c.job.sort)) {
                 continue;
             }
-            'fields: for (ci, fs) in c.fields.iter().enumerate() {
-                for &(f, t) in fs {
-                    if !field_fillable(kb, t, c, &alive, conds, &params_of) {
-                        let field = kb.qualified_name_of(f);
-                        let ctor = kb.qualified_name_of(c.job.ctors[ci].ctor);
+            if let Some((ctor, field)) = self.field_with_none(kb, c, DomainMember::Fill) {
+                let why = format!(
+                    "field `{}` of constructor `{}` has a type with no `SortDomainFill`, so the \
+                     field cannot be filled",
+                    kb.qualified_name_of(field),
+                    kb.qualified_name_of(ctor),
+                );
+                failing.push((c.job.sort, why));
+            }
+        }
+        failing
+    }
+
+    /// WHERE A MADE `fill` ASKS `SortDomain` OF A PARAMETER ([`Conditions::checks`]). The `fill`
+    /// that the load makes asks `SortDomainFill` of each parameter of its sort, and fills each
+    /// field by the `fill` of the field's type. A field's type can need more: a sort that writes
+    /// its `fill` rules can write the condition `SortDomain[E]`, on the provision or on the sort,
+    /// because a rule of its block reads one (a goal at a rule with a variable typed at `E`). Over
+    /// `sort Crate[T] { entity crate(b: LBox[T]) }`, where `LBox` is such a sort, `Crate`'s own
+    /// `fill` then has a `SortDomain[T]` to hand on: its condition at `T` is `SortDomain[T]`,
+    /// which holds a `SortDomainFill[T]` too. Without it `Crate` is refused at load for a rule
+    /// that nobody wrote. A LEAST fixpoint from the conditions the sorts require themselves, since
+    /// a field's type can be a sort of the load.
+    fn draw_checks(&mut self, kb: &mut KnowledgeBase, candidates: &[Candidate]) {
+        loop {
+            let mut moved = false;
+            for c in candidates {
+                let canon = kb.canonical_sort_sym(c.job.sort);
+                if !self.filled.contains(&canon) {
+                    continue;
+                }
+                let mut needs = BTreeSet::new();
+                for &(_, t) in c.fields.iter().flatten() {
+                    self.checks_a_type_needs(kb, t, DomainMember::Fill, c.reader(), &mut needs);
+                }
+                let checks = &mut self.conditions.get_mut(&canon).expect("a candidate's conditions").checks;
+                let before = checks.len();
+                checks.extend(needs);
+                moved |= checks.len() != before;
+            }
+            if !moved {
+                return;
+            }
+        }
+    }
+
+    /// Takes out of [`Self::checked`] the sorts whose `check` the load cannot make, as a GREATEST fixpoint: a sort with `fill` rules
+    /// drops out where a `check` made from them would ask the test of a type that has none — a
+    /// field's at a made `fill`, the type of a `fill` goal at a written one. Mutually recursive
+    /// sorts keep each other. A sort that drops out provides `SortDomainFill` alone, and the
+    /// reason is recorded ([`KnowledgeBase::sort_domain_decline_reason`]).
+    fn check_fixpoint(&mut self, kb: &mut KnowledgeBase, candidates: &[Candidate], written: &[WrittenFill]) {
+        loop {
+            let mut dropped: Vec<(Symbol, String)> = Vec::new();
+            for c in candidates {
+                if !self.checked.contains(&kb.canonical_sort_sym(c.job.sort)) {
+                    continue;
+                }
+                if let Some((ctor, field)) = self.field_with_none(kb, c, DomainMember::Check) {
+                    let why = format!(
+                        "field `{}` of constructor `{}` has a type with no `SortDomain`, so a \
+                         value of the field cannot be tested",
+                        kb.qualified_name_of(field),
+                        kb.qualified_name_of(ctor),
+                    );
+                    dropped.push((c.job.sort, why));
+                }
+            }
+            for w in written {
+                if !self.checked.contains(&kb.canonical_sort_sym(w.job.sort)) {
+                    continue;
+                }
+                let reader = Reader { self_type: w.self_type, params: &w.params, written: true };
+                for &t in &w.filled_at {
+                    if !self.provides(kb, t, DomainMember::Check, reader) {
+                        let shown = crate::kb::typing::type_display_name(kb, t);
                         let why = format!(
-                            "field `{field}` of constructor `{ctor}` has a type with no \
-                             `SortDomain`, so the field cannot be filled",
+                            "its `fill` rules write the goal `SortDomainFill[{shown}].fill`, and \
+                             `{shown}` provides no `SortDomain`, so no `check` is made from them",
                         );
-                        dropped.push((c.job.sort, why));
-                        break 'fields;
+                        dropped.push((w.job.sort, why));
+                        break;
                     }
                 }
             }
-        }
-        if dropped.is_empty() {
-            return alive;
-        }
-        for (s, reason) in dropped {
-            alive.remove(&kb.canonical_sort_sym(s));
-            decline(kb, s, reason);
-        }
-    }
-}
-
-/// Can a field of type `t` of candidate `c` be filled, given the sorts still `alive`?
-fn field_fillable(
-    kb: &mut KnowledgeBase,
-    t: TermId,
-    c: &Candidate,
-    alive: &HashSet<Symbol>,
-    conds: &HashMap<Symbol, BTreeSet<usize>>,
-    params_of: &HashMap<Symbol, Vec<DomainParam>>,
-) -> bool {
-    // 077 S3b.6b++ — a value in a type's bracket (`3` in `Vec[T = T, N = 3]`, a `Denoted` type)
-    // has its one-value provider.
-    if t == c.self_type
-        || param_index(kb, t, &c.params).is_some()
-        || crate::kb::typing::is_denoted_type(kb, &t)
-    {
-        return true;
-    }
-    // 077 S3b.6b++ — an arrow is `Function` applied, and is filled as any sort's application is:
-    // through its provider, built from its arguments' (a marker's the same way). A closed effect
-    // row can be where each of its effects can; an open one cannot.
-    if let Some(applied) = crate::kb::typing::arrow_as_function_term(kb, t) {
-        return field_fillable(kb, applied, c, alive, conds, params_of);
-    }
-    match crate::kb::typing::effect_row_of(kb, &t) {
-        Some(crate::kb::typing::EffectRow::Closed(labels)) => {
-            return labels.iter().all(|label| {
-                !crate::kb::typing::effect_leaves_a_parameter_open(kb, label)
-                    && crate::kb::node_occurrence::value_to_term(kb, label)
-                        .is_ok_and(|l| field_fillable(kb, l, c, alive, conds, params_of))
-            })
-        }
-        Some(crate::kb::typing::EffectRow::Tail(var)) => return field_fillable(kb, var, c, alive, conds, params_of),
-        Some(crate::kb::typing::EffectRow::Open) => return false,
-        None => {}
-    }
-    // A tuple can be filled where each of its components can.
-    if let Some(components) = tuple_components(kb, t) {
-        return components
-            .into_iter()
-            .all(|(_, component)| field_fillable(kb, component, c, alive, conds, params_of));
-    }
-    let Some(head) = type_head(kb, t) else {
-        return false;
-    };
-    let hc = kb.canonical_sort_sym(head);
-    let (params, filled): (Vec<DomainParam>, Vec<usize>) = if alive.contains(&hc) {
-        (
-            params_of.get(&hc).cloned().unwrap_or_default(),
-            conds
-                .get(&hc)
-                .map(|s| s.iter().copied().collect())
-                .unwrap_or_default(),
-        )
-    } else if let Some(layout) = domain_layout(kb, hc, DomainMember::Fill) {
-        (layout.params, layout.conditions)
-    } else {
-        return false;
-    };
-    filled.into_iter().all(|j| match condition_arg_term(kb, t, &params[j]) {
-        Some(arg) => field_fillable(kb, arg, c, alive, conds, params_of),
-        // An argument the type does not write is a fresh type — filled when something pins
-        // it, as `[]`'s element is.
-        None => true,
-    })
-}
-
-/// Proposal 077.1 — WHERE A MADE `fill` ASKS `SortDomain` OF A PARAMETER. The `fill` that the
-/// load makes asks `SortDomainFill` of each parameter of its sort, and fills each field by the
-/// `fill` of the field's type. A field's type can need more: a sort that writes its `fill` rules
-/// can write the condition `SortDomain[E]`, on the provision or on the sort, because a rule of
-/// its block reads one (a goal at a rule with a variable typed at `E`). Over
-/// `sort Crate[T] { entity crate(b: LBox[T]) }`, where `LBox` is such a sort, `Crate`'s own
-/// `fill` then has a `SortDomain[T]` to hand on: its condition at `T` is `SortDomain[T]`, which
-/// holds a `SortDomainFill[T]` too. A LEAST fixpoint over the batch, since a field's type can be
-/// a sort of the batch: a condition is moved to `SortDomain` where a field needs it, and never
-/// back. Without it `Crate` is refused at load for a rule that nobody wrote.
-fn record_checks_fields_need(kb: &mut KnowledgeBase, made: &[&Candidate]) {
-    loop {
-        let mut moved = false;
-        for c in made.iter().filter(|c| !c.params.is_empty()) {
-            let mut needs = BTreeSet::new();
-            for &(_, t) in c.fields.iter().flatten() {
-                checks_a_type_needs(kb, t, DomainMember::Fill, c, &mut needs);
+            if dropped.is_empty() {
+                return;
             }
-            moved |= kb.record_made_fill_checks(c.job.sort, needs);
-        }
-        if !moved {
-            return;
+            for (s, reason) in dropped {
+                self.checked.remove(&kb.canonical_sort_sym(s));
+                kb.record_sort_domain_declined(s, reason);
+            }
         }
     }
-}
 
-/// The parameters of `c`'s sort at which `want`'s provider of the type `t` is built from a
-/// `SortDomain` one, added to `needs` ([`record_checks_fields_need`]): the walk of
-/// [`field_fillable`], each part asked as the layout of the sort around it says.
-fn checks_a_type_needs(
-    kb: &mut KnowledgeBase,
-    t: TermId,
-    want: DomainMember,
-    c: &Candidate,
-    needs: &mut BTreeSet<usize>,
-) {
-    if let Some(j) = param_index(kb, t, &c.params) {
-        if want == DomainMember::Check {
-            needs.insert(j);
+    /// The first field of `c` whose type provides `want`'s spec not, with its constructor. A type
+    /// written with a variable that is no parameter of the sort (`a: Box[?x]`) is one: a rule of
+    /// the sort is passed no dictionary for the variable.
+    fn field_with_none(&self, kb: &mut KnowledgeBase, c: &Candidate, want: DomainMember) -> Option<(Symbol, Symbol)> {
+        for (ci, fields) in c.fields.iter().enumerate() {
+            for &(f, t) in fields {
+                let holds_another_variable = kb.mentions_var(&crate::kb::term_view::TermIdView(t), &|v| {
+                    !c.params.iter().any(|p| matches!(kb.get_term(p.var), Term::Var(pv) if *pv == v))
+                });
+                if holds_another_variable || !self.provides(kb, t, want, c.reader()) {
+                    return Some((c.job.ctors[ci].ctor, f));
+                }
+            }
         }
-        return;
+        None
     }
-    if crate::kb::typing::is_denoted_type(kb, &t) {
-        return;
+
+    /// The parameters of `head`'s provision of `want`'s spec that are its conditions, each with the
+    /// spec asked of it; `None` where `head` provides none.
+    fn conditions_of(
+        &self,
+        kb: &mut KnowledgeBase,
+        head: Symbol,
+        want: DomainMember,
+    ) -> Option<Vec<(DomainParam, DomainMember)>> {
+        let head = kb.canonical_sort_sym(head);
+        if want == DomainMember::Fill && self.left_out.contains(&head) {
+            return Some(Vec::new());
+        }
+        let decided_here = match want {
+            DomainMember::Fill => self.filled.contains(&head),
+            DomainMember::Check => self.checked.contains(&head),
+        };
+        if decided_here {
+            let of = &self.conditions[&head];
+            return Some(of.at.iter().map(|&j| (of.params[j], of.asked(want, j))).collect());
+        }
+        let layout = domain_layout(kb, head, want)?;
+        Some(layout.conditions.iter().map(|&j| layout.params[j]).zip(layout.condition_members).collect())
     }
-    if let Some(applied) = crate::kb::typing::arrow_as_function_term(kb, t) {
-        return checks_a_type_needs(kb, applied, want, c, needs);
+
+    /// Does the type `t`, written in the rules of `reader`, provide `want`'s spec?
+    fn provides(&self, kb: &mut KnowledgeBase, t: TermId, want: DomainMember, reader: Reader<'_>) -> bool {
+        // 077 S3b.6b++ — a value in a type's bracket (`3` in `Vec[T = T, N = 3]`, a `Denoted` type)
+        // has its one-value provider.
+        if t == reader.self_type
+            || param_index(kb, t, reader.params).is_some()
+            || crate::kb::typing::is_denoted_type(kb, &t)
+        {
+            return true;
+        }
+        if reader.written && matches!(kb.get_term(t), Term::Var(_)) {
+            return true;
+        }
+        // 077 S3b.6b++ — an arrow is `Function` applied, and is filled as any sort's application is:
+        // through its provider, built from its arguments' (a marker's the same way). A closed effect
+        // row can be where each of its effects can; an open one cannot.
+        if let Some(applied) = crate::kb::typing::arrow_as_function_term(kb, t) {
+            return self.provides(kb, applied, want, reader);
+        }
+        match crate::kb::typing::effect_row_of(kb, &t) {
+            Some(crate::kb::typing::EffectRow::Closed(labels)) => {
+                return labels.iter().all(|label| {
+                    !crate::kb::typing::effect_leaves_a_parameter_open(kb, label)
+                        && crate::kb::node_occurrence::value_to_term(kb, label)
+                            .is_ok_and(|l| self.provides(kb, l, want, reader))
+                })
+            }
+            Some(crate::kb::typing::EffectRow::Tail(var)) => return self.provides(kb, var, want, reader),
+            Some(crate::kb::typing::EffectRow::Open) => return false,
+            None => {}
+        }
+        // A tuple can be filled where each of its components can.
+        if let Some(components) = tuple_components(kb, t) {
+            return components
+                .into_iter()
+                .all(|(_, component)| self.provides(kb, component, want, reader));
+        }
+        let Some(asked) = type_head(kb, t).and_then(|head| self.conditions_of(kb, head, want)) else {
+            return false;
+        };
+        asked.into_iter().all(|(param, of)| match condition_arg_term(kb, t, &param) {
+            Some(arg) => self.provides(kb, arg, of, reader),
+            // An argument the type does not write is a fresh type — filled when something pins
+            // it, as `[]`'s element is.
+            None => true,
+        })
     }
-    match crate::kb::typing::effect_row_of(kb, &t) {
-        Some(crate::kb::typing::EffectRow::Closed(labels)) => {
-            for label in &labels {
-                let label = crate::kb::node_occurrence::value_to_term(kb, label)
-                    .expect("an effect of a field that can be filled is a term (`field_fillable`)");
-                checks_a_type_needs(kb, label, want, c, needs);
+
+    /// The parameters of `reader`'s sort at which `want`'s provider of the type `t` is built from a
+    /// `SortDomain` one, added to `needs` ([`Self::draw_checks`]): the walk of
+    /// [`Self::provides`], each part asked as the provision of the sort around it says. A part
+    /// with no provider needs nothing here: the sort is left out for it ([`Self::not_filled`]).
+    fn checks_a_type_needs(
+        &self,
+        kb: &mut KnowledgeBase,
+        t: TermId,
+        want: DomainMember,
+        reader: Reader<'_>,
+        needs: &mut BTreeSet<usize>,
+    ) {
+        if let Some(j) = param_index(kb, t, reader.params) {
+            if want == DomainMember::Check {
+                needs.insert(j);
             }
             return;
         }
-        Some(crate::kb::typing::EffectRow::Tail(var)) => return checks_a_type_needs(kb, var, want, c, needs),
-        Some(crate::kb::typing::EffectRow::Open) => return,
-        None => {}
-    }
-    if let Some(components) = tuple_components(kb, t) {
-        for (_, component) in components {
-            checks_a_type_needs(kb, component, want, c, needs);
+        if crate::kb::typing::is_denoted_type(kb, &t) {
+            return;
         }
-        return;
-    }
-    let layout = type_head(kb, t)
-        .and_then(|head| domain_layout(kb, head, want))
-        .expect("the type of a field that can be filled has a head with a domain (`field_fillable`)");
-    for (&j, &asked) in layout.conditions.iter().zip(&layout.condition_members) {
-        if let Some(arg) = condition_arg_term(kb, t, &layout.params[j]) {
-            checks_a_type_needs(kb, arg, asked, c, needs);
+        if let Some(applied) = crate::kb::typing::arrow_as_function_term(kb, t) {
+            return self.checks_a_type_needs(kb, applied, want, reader, needs);
+        }
+        match crate::kb::typing::effect_row_of(kb, &t) {
+            Some(crate::kb::typing::EffectRow::Closed(labels)) => {
+                for label in &labels {
+                    if let Ok(label) = crate::kb::node_occurrence::value_to_term(kb, label) {
+                        self.checks_a_type_needs(kb, label, want, reader, needs);
+                    }
+                }
+                return;
+            }
+            Some(crate::kb::typing::EffectRow::Tail(var)) => {
+                return self.checks_a_type_needs(kb, var, want, reader, needs)
+            }
+            Some(crate::kb::typing::EffectRow::Open) => return,
+            None => {}
+        }
+        if let Some(components) = tuple_components(kb, t) {
+            for (_, component) in components {
+                self.checks_a_type_needs(kb, component, want, reader, needs);
+            }
+            return;
+        }
+        let Some(asked) = type_head(kb, t).and_then(|head| self.conditions_of(kb, head, want)) else {
+            return;
+        };
+        for (param, of) in asked {
+            if let Some(arg) = condition_arg_term(kb, t, &param) {
+                self.checks_a_type_needs(kb, arg, of, reader, needs);
+            }
         }
     }
+}
+
+impl Candidate {
+    fn reader(&self) -> Reader<'_> {
+        Reader { self_type: self.self_type, params: &self.params, written: false }
+    }
+}
+
+/// `X` of each goal `SortDomainFill[X].fill(…)`, at any depth, of the clauses of `fill` and of the
+/// rules they reach that reach `fill` back: the goals a `check` made from `fill` copies to
+/// `SortDomain[X].check(…)` ([`derive_written_check`]). `X` as the clause's own frame holds it: a
+/// type parameter by its variable.
+fn types_filled_by(kb: &mut KnowledgeBase, fill: Symbol) -> Vec<TermId> {
+    let member = MemberRename::resolve(kb);
+    let mut types = Vec::new();
+    let relations: Vec<Symbol> = std::iter::once(fill).chain(rules_reaching(kb, fill)).collect();
+    let clauses: Vec<crate::kb::RuleId> = relations.into_iter().flat_map(|r| kb.rules_by_functor(r)).collect();
+    for rid in clauses {
+        // De Bruijn slot `i` is the frame's variable counted from its end (`copy_clause`).
+        let slots: Vec<VarId> = kb.rule_globals(rid).iter().rev().copied().collect();
+        let mut nodes: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+        while let Some(node) = nodes.pop() {
+            let Some(expr) = node.as_expr() else { continue };
+            crate::kb::node_occurrence::for_each_child(expr, |c| nodes.push(std::rc::Rc::clone(c)));
+            let crate::kb::node_occurrence::Expr::Apply { functor, recv_type: Some(recv), .. } = expr else {
+                continue;
+            };
+            if member.target(kb, *functor, Some(recv)).is_none() {
+                continue;
+            }
+            // Its one type parameter's argument, as [`MemberRename::check_recv`] reads it.
+            let written = crate::kb::node_occurrence::value_to_term(kb, recv)
+                .expect("the type parameter list of a `fill` goal is a term");
+            if let Term::Fn { named_args, .. } = kb.get_term(written).clone() {
+                for (_, at) in named_args {
+                    let at = kb.term_from_debruijn(at, &slots);
+                    types.push(crate::kb::typing::dealias_type(kb, at));
+                }
+            }
+        }
+    }
+    types
 }
 
 /// What the derivation is spelled with.
@@ -1477,7 +1773,7 @@ fn emit_check_wait(
     kb: &mut KnowledgeBase,
     wait: &WaitSyms,
     reads: Option<&ReadSyms>,
-    rules: crate::kb::DomainRules,
+    rules: crate::kb::CheckRules,
     domain: Symbol,
     span: Option<crate::span::SourceSpan>,
     through_the_provider: bool,
@@ -1637,10 +1933,15 @@ fn pos_fn(kb: &mut KnowledgeBase, f: Symbol, args: &[TermId]) -> TermId {
 /// The cases are typed by the typer as the clauses they copy are, and a conditional block's are
 /// lowered with them (`typing::block_members`); the waiting clause is emitted by the caller
 /// (unconditional) or once the cases are lowered ([`emit_written_check_waits`]).
-fn derive_written_check(kb: &mut KnowledgeBase, sort: Symbol, rules: crate::kb::DomainRules) {
+fn derive_written_check(
+    kb: &mut KnowledgeBase,
+    sort: Symbol,
+    rules: crate::kb::DomainRules,
+    check: crate::kb::CheckRules,
+) {
     let mut renames: HashMap<Symbol, Symbol> = HashMap::new();
-    renames.insert(kb.canonical_sym(rules.fill), rules.check);
-    let mut copies: Vec<(Symbol, Symbol)> = vec![(rules.fill, rules.cases)];
+    renames.insert(kb.canonical_sym(rules.fill), check.check);
+    let mut copies: Vec<(Symbol, Symbol)> = vec![(rules.fill, check.cases)];
     for r in rules_reaching(kb, rules.fill) {
         // Printed as the rule it copies is.
         let shown = kb.local_name_of(r).to_string();
@@ -1741,8 +2042,9 @@ fn call_graph(kb: &KnowledgeBase, roots: &[Symbol]) -> HashMap<Symbol, Vec<Symbo
 /// own, and no name outside the block reaches them (kernel-language §8.7). A conditional block's
 /// calls are read through its dictionary after this, as calls of its own member
 /// (`typing::block_members`, `Lowered::Own`).
-fn wait_in_written_check(kb: &mut KnowledgeBase, fill: Symbol, written: Symbol, check_rel: Symbol) {
-    let written = kb.canonical_sym(written);
+fn wait_in_written_check(kb: &mut KnowledgeBase, fill: Symbol, of_check: crate::kb::CheckRules) {
+    let check_rel = of_check.check;
+    let written = kb.canonical_sym(of_check.cases);
     let graph = call_graph(kb, &[fill, written]);
     let mut callers: Vec<Symbol> = graph
         .iter()
@@ -2005,20 +2307,23 @@ fn rename_goals(
 /// not emitted again; a domain with no condition has its clause from [`run`].
 pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
     // Every sort whose domain rules answer.
-    let mut todo: Vec<(Symbol, crate::kb::DomainRules)> = kb
+    let mut todo: Vec<(Symbol, Symbol, crate::kb::CheckRules)> = kb
         .sorts_whose_domain_rules_answer()
         .into_iter()
-        .filter_map(|(sort, _)| Some((sort, kb.domain_rules(sort)?)))
-        .filter(|(_, rules)| kb.rules_by_functor(rules.check).is_empty())
+        .filter_map(|(sort, _)| {
+            let rules = kb.domain_rules(sort)?;
+            Some((sort, rules.fill, rules.check?))
+        })
+        .filter(|(_, _, rules)| kb.rules_by_functor(rules.check).is_empty())
         .collect();
     if todo.is_empty() {
         return;
     }
-    todo.sort_by_key(|(_, rules)| rules.check.to_bits());
+    todo.sort_by_key(|(_, _, rules)| rules.check.to_bits());
     // A domain's `check` was derived, so the drain resolved these (`run`).
     let syms = ClauseSyms::resolve(kb).expect("a derived `check` was built where `apply_domain` is registered");
     let wait = WaitSyms::resolve(kb);
-    for (sort, rules) in todo {
+    for (sort, fill, rules) in todo {
         // A provision with a condition: its cases are reached through the provider, which hands
         // each of their reads what the load lays out for it — a read the routing gives a case
         // after this pass among them (a case's call of a typed rule of its sort).
@@ -2033,7 +2338,7 @@ pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
         // clause has no value, and nothing waits in front of no case.
         let Some(first) = kb.rules_by_functor(rules.cases).first().copied() else {
             assert!(
-                kb.rules_by_functor(rules.fill).is_empty(),
+                kb.rules_by_functor(fill).is_empty(),
                 "077 S3b: the domain whose `check` is `{}` has no case, and its `fill` has clauses",
                 kb.qualified_name_of(rules.check),
             );

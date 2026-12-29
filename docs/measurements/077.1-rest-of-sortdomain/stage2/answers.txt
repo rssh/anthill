@@ -1,0 +1,30 @@
+BEFORE STAGE 2. Measured 2026-12-28 on the build of commit 4ca9243c5 (stage 1 built, stage 2 not).
+
+one-type-two-answers.anthill
+  written(?p)   one conditional answer, ?p has no value
+  passed(?p)    pair(first: red, second: ?) and pair(first: green, second: ?), each conditional
+
+typed-variables-at-interface-types.anthill
+  anySet(?s)    refused as a query: it "needs a value whose sort provides `Set`"
+  anyStream(?s) refused as a query, the same way for `Stream`
+  openSet()     one conditional answer
+  openStream()  one conditional answer
+  anyTagged(?t) one conditional answer, ?t has no value
+
+AFTER STAGE 2. Measured 2026-12-29 on that commit with stage 2 built on it.
+
+one-type-two-answers.anthill
+  written(?p)   pair(first: red, second: ?) and pair(first: green, second: ?), each conditional
+  passed(?p)    the same two
+
+typed-variables-at-interface-types.anthill
+  anySet(?s), anyStream(?s), viaSet(?s)
+                refused as a query, as before
+  openSet()     one conditional answer
+  openStream()  one conditional answer
+  anyTagged(?t) tagged(b: true, s: ?) and tagged(b: false, s: ?), each conditional
+
+a-field-that-cannot-be-listed.anthill
+  anyHandle(?h) one conditional answer, ?h has no value
+  anySlot(?s)   slot(c: red, h: ?) and slot(c: green, h: ?), each conditional
+  anyFlags(?f)  flags(c: red, s: ?) and flags(c: green, s: ?), each conditional

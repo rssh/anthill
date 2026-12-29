@@ -1,0 +1,17 @@
+namespace st2
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Handle = ?
+
+  sort Pair[A, B]
+    entity pair(first: A, second: B)
+  end
+
+  rule written(?p: Pair[Colour, Handle]) :- true
+
+  rule anyPair[A, B](?p: Pair[A, B]) :- true
+  rule passed(?p: Pair[Colour, Handle]) :- anyPair(?p)
+end

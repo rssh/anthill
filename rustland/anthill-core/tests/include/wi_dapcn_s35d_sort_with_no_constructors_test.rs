@@ -171,13 +171,12 @@ fn its_fill_holds_of_a_value_the_typer_took() {
     );
 }
 
-/// ITS `fill` GENERATES NOTHING AND TESTS NOTHING (077 S3b.6b++): asked of an unbound value, it is
-/// one answer, the value left unbound, with no goal left; and a citation that counts the values of
-/// a column at `Base` counts that one answer. THE CONTROL: `Int64`'s `fill` waits on an unbound
-/// value, one answer conditional on its test, and its count raises the flounder. Until 6b++ the
-/// `Base` twin was the same as the `Int64` one: `domain(?, Base)` left, and the count's flounder
-/// held `__domain_guard(?_, Base)` and `domain(?_, Base)`. FAILS under [N]: the program is refused
-/// at load; and under 6b++'s [TO], where `Base` takes the outer-type test again.
+/// ITS `fill` GIVES NO VALUE (proposal 077.1 §1): asked of a variable with no value it is one
+/// answer, the variable as it was, and the `fill` left waiting, as at every type whose values cannot
+/// be listed; and a citation that counts the values of a column at `Base` raises the flounder. THE
+/// CONTROL is `Int64`, whose `fill` waits with its test. From 077 S3b.6b++ to 077.1's stage 2 the
+/// `fill` held, so the answer had no goal left and the count was 1. No TEST waits here: that is
+/// `its_fill_holds_of_a_value_the_typer_took`. FAILS under [N]: the program is refused at load.
 ///
 /// Since 077 S4 `Int64`'s domain is the one its declaration writes
 /// (`stdlib/anthill/prelude/int64.anthill`), so what waits is the test that block's `fill` is
@@ -188,7 +187,7 @@ fn its_fill_holds_of_a_value_the_typer_took() {
 /// back-out [F] of `wi_v69ps_s4_primitive_domains_test`, whose header names the others that fail
 /// this row: [J], [H] and [U]).
 #[test]
-fn its_fill_generates_nothing_and_tests_nothing() {
+fn its_fill_gives_no_value() {
     let src = program(
         "  rule generated(?x) :- SortDomainFill[T = Base].fill(?x)\n  \
          rule generatedInt(?x) :- SortDomainFill[T = Int64].fill(?x)\n",
@@ -196,7 +195,10 @@ fn its_fill_generates_nothing_and_tests_nothing() {
          operation generatedAtInt() -> Int64 effects {Error} = countAt[X = Int64]()\n",
     );
     let mut kb = crate::common::load_kb_with(&src);
-    assert_eq!(answers(&mut kb, "q9.generated"), vec![("?".to_string(), vec![])]);
+    assert_eq!(
+        answers(&mut kb, "q9.generated"),
+        vec![("?".to_string(), vec!["apply_domain(Dictionary(impl: Base), ?)".to_string()])]
+    );
     // THE CONTROL: `Int64`'s waiting check.
     assert_eq!(
         answers(&mut kb, "q9.generatedInt"),
@@ -212,7 +214,8 @@ fn its_fill_generates_nothing_and_tests_nothing() {
             other => panic!("`{entry}` raises, got {other:?}"),
         }
     };
-    assert_eq!(crate::common::run_int64(&src, "q9.Driver.generatedAtBase"), Ok(1), "one answer, unbound");
+    let at_base = raised("q9.Driver.generatedAtBase");
+    assert!(at_base.starts_with("relation_floundered(goals: [apply_domain("), "{at_base}");
     assert_eq!(
         raised("q9.Driver.generatedAtInt"),
         "relation_floundered(goals: [__domain_guard(?_, Int64), is_int64(?_)])"

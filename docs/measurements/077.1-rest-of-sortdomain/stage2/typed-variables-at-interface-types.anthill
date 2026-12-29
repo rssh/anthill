@@ -1,0 +1,12 @@
+namespace st3
+  import anthill.prelude.{Bool, Set, Stream, Map, Int64, List}
+  sort Tagged
+    entity tagged(b: Bool, s: Stream[Bool])
+  end
+  rule anySet(?s: Set[Bool]) :- true
+  rule anyStream(?s: Stream[Bool]) :- true
+  rule viaSet(?s: Set[Bool]) :- anySet(?s)
+  rule openSet() :- anySet(?s)
+  rule openStream() :- anyStream(?s)
+  rule anyTagged(?t: Tagged) :- true
+end

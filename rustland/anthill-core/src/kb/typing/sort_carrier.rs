@@ -683,6 +683,23 @@ fn binds_its_own_parameters(kb: &KnowledgeBase, sort: Symbol, binding: &Value) -
         .all(|&p| argument_at(kb, p, binding) != ArgumentAt::Another)
 }
 
+/// The parameters of `provider`, canonical, that the type of its provision `spec_view` of a
+/// domain names as themselves: `E` in `SortDomainFill[Two[E]]`, none in `SortDomainFill[Two]`.
+pub(super) fn parameters_named_by_domain(kb: &KnowledgeBase, provider: Symbol, spec_view: &Value) -> Vec<Symbol> {
+    let binding = spec_base_functor(kb, spec_view)
+        .map(|spec| kb.canonical_sort_sym(spec))
+        .and_then(|spec| sort_carrier(kb, spec).type_vars.first().copied())
+        .and_then(|tv| carrier_binding(kb, tv, spec_view));
+    let Some(binding) = binding else {
+        return Vec::new();
+    };
+    kb.type_param_syms_of(provider)
+        .iter()
+        .filter(|&&p| argument_at(kb, p, &binding) == ArgumentAt::Itself)
+        .map(|&p| kb.canonical_sym(p))
+        .collect()
+}
+
 /// What the type `binding`, headed by a sort, writes at that sort's parameter `p`.
 #[derive(PartialEq, Eq)]
 enum ArgumentAt {

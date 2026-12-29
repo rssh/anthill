@@ -40,6 +40,7 @@
 
 use super::*;
 use crate::kb::{Decl, MemberRead};
+use crate::kb::fill_derive::DomainMember;
 
 /// The pass that stamps the goals [`lower_block_condition_goals`] writes.
 const BLOCK_CONDITION_PASS: &str = "anthill.kb.passes.block_condition_goals";
@@ -208,7 +209,7 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
             }
             let rules = kb
                 .domain_rules(sort)
-                .expect("a sort whose `fill` is filed has the three");
+                .expect("a sort whose `fill` is filed has rules");
             // Proposal 077.1 — TWO BLOCKS, each with a dictionary of its own spec: the
             // `SortDomainFill` block's `fill` rules, and the `SortDomain` block's `check` —
             // written, or made from `fill` — with the cases it stands in front of (077 S3b). A
@@ -220,9 +221,10 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
             if conditional(kb, DomainMember::Fill) {
                 add(sort, fill_spec, rules.fill, fill);
             }
-            if conditional(kb, DomainMember::Check) {
-                add(sort, sort_domain, rules.check, check);
-                add(sort, sort_domain, rules.cases, check);
+            // A sort that provides no `SortDomain` has the first alone.
+            if let Some(of_check) = rules.check.filter(|_| conditional(kb, DomainMember::Check)) {
+                add(sort, sort_domain, of_check.check, check);
+                add(sort, sort_domain, of_check.cases, check);
             }
         }
     }
@@ -830,7 +832,7 @@ pub(super) fn route_member_reads(kb: &mut KnowledgeBase) -> Vec<(TypeError, Opti
         let member = of_check.unwrap_or(member);
         // The provision's `SortDomain` conditions, by the type each is at, laid out where a read
         // first asks for one.
-        let mut conditions: Option<Result<Vec<(Value, usize)>, String>> = None;
+        let mut conditions: Option<Result<DomainConditions, String>> = None;
         let mut reads: Vec<MemberRead> = Vec::new();
         let qn = kb.qualified_name_of(filed.relation).to_string();
         for rid in kb.rule_ids_by_qn(&qn) {
@@ -840,10 +842,10 @@ pub(super) fn route_member_reads(kb: &mut KnowledgeBase) -> Vec<(TypeError, Opti
                 && kb.written_check_copy_of(rid).is_none();
             let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
             for read in clause_requirement_reads(kb, fd, &body) {
-                let domain_read = match domain_param_read_slot(kb, &read) {
-                    Some(p) => DomainRead::Column(p),
+                let (domain_read, want) = match domain_param_read_slot(kb, &read) {
+                    Some(p) => (DomainRead::Column(p), domain_param_read_member(kb, &read)),
                     None => match domain_type_read_type(kb, &read) {
-                        Some((_, at)) => DomainRead::Goal(at),
+                        Some((of, at)) => (DomainRead::Goal(at), domain_read_member(kb, of)),
                         None => {
                             let of_the_spec = block && read_spec(kb, &read) == Some(spec);
                             reads.push(if of_the_spec { MemberRead::Spec } else { MemberRead::Unrouted });
@@ -858,6 +860,7 @@ pub(super) fn route_member_reads(kb: &mut KnowledgeBase) -> Vec<(TypeError, Opti
                     member,
                     rid,
                     read: domain_read,
+                    want,
                 };
                 let Some(at) = at_provider_params(kb, provider, rid, &at) else {
                     if judged {
@@ -868,13 +871,27 @@ pub(super) fn route_member_reads(kb: &mut KnowledgeBase) -> Vec<(TypeError, Opti
                 };
                 let slots = conditions.get_or_insert_with(|| sort_domain_conditions(kb, provider, spec, sort_domain));
                 let miss = match slots {
-                    Ok(slots) => match slots.iter().find(|(at_type, _)| views_structurally_equal(kb, at_type, &at)) {
-                        Some(&(_, sub)) => {
-                            reads.push(MemberRead::Condition(sub));
-                            continue;
+                    // The condition of the read's own spec, or a `SortDomain` one, which holds the
+                    // `SortDomainFill` (proposal 077.1).
+                    Ok(slots) => {
+                        let sub_of = |kb: &KnowledgeBase, of: DomainMember| {
+                            slots
+                                .iter()
+                                .find(|(at_type, _, asks)| *asks == of && views_structurally_equal(kb, at_type, &at))
+                                .map(|&(_, sub, _)| sub)
+                        };
+                        let handed = match sub_of(kb, want) {
+                            Some(sub) => Some(MemberRead::Condition(sub)),
+                            None => sub_of(kb, DomainMember::Check).map(MemberRead::ConditionFill),
+                        };
+                        match handed {
+                            Some(handed) => {
+                                reads.push(handed);
+                                continue;
+                            }
+                            None => MemberMiss::NoCondition { at, why: None },
                         }
-                        None => MemberMiss::NoCondition { at, why: None },
-                    },
+                    }
                     Err(why) => MemberMiss::NoCondition {
                         at,
                         why: Some(why.clone()),
@@ -933,7 +950,11 @@ fn at_provider_params(kb: &mut KnowledgeBase, provider: Symbol, rid: RuleId, at:
     Some(placed.unwrap_or_else(|| at.clone()))
 }
 
-/// The `SortDomain` requirements `provider`'s dictionary of `spec` holds: the type each is at,
+/// The domain conditions of a provider's dictionary ([`sort_domain_conditions`]): the type each is
+/// at, the sub it is at, and which of the two specs it asks.
+type DomainConditions = Vec<(Value, usize, DomainMember)>;
+
+/// The `SortDomain` and `SortDomainFill` requirements `provider`'s dictionary of `spec` holds: the type each is at,
 /// each parameter of `provider` at its canonical variable ([`type_params_as_vars`]), and the sub
 /// of the dictionary it is at. Those of the provider's sort-level `requires`, which condition
 /// every provision (kernel-language §8.7), after the spec's own chain; then the provision's
@@ -946,10 +967,10 @@ fn sort_domain_conditions(
     provider: Symbol,
     spec: Symbol,
     sort_domain: Option<Symbol>,
-) -> Result<Vec<(Value, usize)>, String> {
-    let Some(sort_domain) = sort_domain else {
+) -> Result<DomainConditions, String> {
+    if sort_domain.is_none() {
         return Ok(Vec::new());
-    };
+    }
     let mut at = Vec::new();
     let spec_half = direct_requires_chain_rc(kb, kb.canonical_sort_sym(spec)).len();
     let sort_level = provider_dict_entries(kb, provider, None).entries;
@@ -960,11 +981,12 @@ fn sort_domain_conditions(
     // Any other spec's provider is built by the dispatch alone, which fills every sort-level slot.
     let padded = crate::kb::fill_derive::DomainMember::of_spec(kb, spec).is_some();
     for (i, entry) in sort_level.iter().enumerate() {
-        if kb.canonical_sort_sym(entry.required_sort) != sort_domain || (padded && entry.binder.is_none()) {
+        let Some(of) = DomainMember::of_spec(kb, entry.required_sort).filter(|_| !padded || entry.binder.is_some())
+        else {
             continue;
-        }
+        };
         if let Some(ty) = sole_binding(kb, &entry.spec) {
-            at.push((type_params_as_vars(kb, &ty), spec_half + i));
+            at.push((type_params_as_vars(kb, &ty), spec_half + i, of));
         }
     }
     // Where the typer lays the dictionary out otherwise (alternatives), no slot is assumed. Said
@@ -980,11 +1002,11 @@ fn sort_domain_conditions(
         let crate::kb::ProvisionCondition::Spec(c) = condition else {
             continue;
         };
-        if spec_base_functor(kb, c).map(|s| kb.canonical_sort_sym(s)) != Some(sort_domain) {
+        let Some(of) = spec_base_functor(kb, c).and_then(|s| DomainMember::of_spec(kb, s)) else {
             continue;
-        }
+        };
         if let Some(ty) = sole_binding(kb, c) {
-            at.push((type_params_as_vars(kb, &ty), sub_offset + k));
+            at.push((type_params_as_vars(kb, &ty), sub_offset + k, of));
         }
     }
     Ok(at)
@@ -1025,6 +1047,8 @@ struct MemberSite {
     member: Symbol,
     rid: RuleId,
     read: DomainRead,
+    /// Which of the two specs the read is of (proposal 077.1).
+    want: DomainMember,
 }
 
 /// Why a call through the spec would hand a member's `SortDomain` read nothing.
@@ -1051,6 +1075,10 @@ impl MemberSite {
             Some(name) => format!("its column `?{}`", kb.local_name_of(*name)),
             None => "a typed column of it".to_string(),
         };
+        let read_of = match self.want {
+            DomainMember::Fill => "SortDomainFill",
+            DomainMember::Check => "SortDomain",
+        };
         let answers = format!("`{provider}`'s rule `{member}` answers `{spec}`'s `{member}`");
         let (expected, actual) = match (miss, &self.read) {
             (MemberMiss::OwnVariable, DomainRead::Column(_)) => {
@@ -1076,7 +1104,7 @@ impl MemberSite {
                         "{answers}, and the type of {shown} — written in its head, or worked out \
                          from its body where the head writes none — has a type variable of \
                          `{member}`'s own. A call through `{spec}` fixes `{provider}`'s parameters \
-                         and no other type, so nothing hands that variable a `SortDomain`: write \
+                         and no other type, so nothing hands that variable a `{read_of}`: write \
                          the column's type in the head with `{provider}`'s parameters{example}"
                     ),
                 )
@@ -1085,13 +1113,13 @@ impl MemberSite {
             // introduced only in a column's type, and the column is refused first.
             (MemberMiss::OwnVariable, DomainRead::Goal(_)) => (
                 format!(
-                    "a goal of `{member}` that needs a `SortDomain` at no type variable but \
+                    "a goal of `{member}` that needs a `{read_of}` at no type variable but \
                      `{provider}`'s parameters, which a call through `{spec}` fixes"
                 ),
                 format!(
-                    "{answers}, and a goal of it needs the `SortDomain` at a type with a type \
+                    "{answers}, and a goal of it needs the `{read_of}` at a type with a type \
                      variable of `{member}`'s own. A call through `{spec}` fixes `{provider}`'s \
-                     parameters and no other type, so nothing hands that variable a `SortDomain`"
+                     parameters and no other type, so nothing hands that variable a `{read_of}`"
                 ),
             ),
             (MemberMiss::NoCondition { at, why }, read) => {
@@ -1099,17 +1127,17 @@ impl MemberSite {
                 let why = why.map(|why| format!(" ({why})")).unwrap_or_default();
                 let needs = match read {
                     DomainRead::Column(_) => format!("{shown} is typed at `{provider}`'s parameter `{at}`"),
-                    DomainRead::Goal(_) => format!("a goal of it needs the `SortDomain` at `{at}`"),
+                    DomainRead::Goal(_) => format!("a goal of it needs the `{read_of}` at `{at}`"),
                 };
                 (
                     format!(
-                        "a condition `SortDomain[T = {at}]` on `{provider}`'s provision of \
-                         `{spec}`, which a call through `{spec}` hands `{at}`'s `SortDomain` from"
+                        "a condition `{read_of}[T = {at}]` on `{provider}`'s provision of \
+                         `{spec}`, which a call through `{spec}` hands `{at}`'s `{read_of}` from"
                     ),
                     format!(
-                        "{answers}, and {needs}. A call through `{spec}` hands it the `SortDomain` \
+                        "{answers}, and {needs}. A call through `{spec}` hands it the `{read_of}` \
                          at `{at}` only from the provision's condition{why}: write \
-                         `:- SortDomain[T = {at}]` on the provision"
+                         `:- {read_of}[T = {at}]` on the provision"
                     ),
                 )
             }

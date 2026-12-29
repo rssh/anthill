@@ -2223,12 +2223,38 @@ pub(crate) fn condition_spec_provisions_on_their_provider(kb: &mut KnowledgeBase
 /// the `SortDomainFill` provision the sort writes and of the `SortDomain` one, at the spec the
 /// requirement names. A `SortDomain` provision that the load makes from the sort's `fill` rules
 /// takes its conditions from the `SortDomainFill` clause (`load::written_domain_conditions`).
+///
+/// AND A `SortDomainFill` PROVISION IS CONDITIONED ON EACH OF ITS SORT'S TYPE PARAMETERS
+/// (proposal 077.1 §4, §7): a rule of a block is a rule, and for each type parameter of a rule
+/// the requirement `SortDomainFill` is added and not written. So `provides
+/// SortDomainFill[Two[E]] where …` is the provision that writes `:- SortDomainFill[E]`. The
+/// provision a sort's constructors give is conditioned so by itself. Not a parameter that the
+/// provision's type leaves out (`provides SortDomainFill[Two]`: the bare name does not name `E`,
+/// kernel-language §5.3), nor one the sort requires a provider under a name at. A block of
+/// `SortDomain` writes its conditions: it tests a value, which not every type can.
 pub(crate) fn condition_domain_provisions_on_sort_level_requirements(kb: &mut KnowledgeBase) {
     for member in crate::kb::fill_derive::DomainMember::BOTH {
         if let Some(spec) = member.spec(kb).map(|s| kb.canonical_sort_sym(s)) {
             condition_provisions_of_a_domain_spec(kb, spec);
         }
     }
+}
+
+/// The parameters of `sort`, as indices into `params`, at which it writes a sort-level `requires`
+/// of a spec of a domain, each with which spec: `requires SortDomain[E]`. Not one with a binder.
+pub(crate) fn domain_requirements_at_params(
+    kb: &mut KnowledgeBase,
+    sort: Symbol,
+    params: &[crate::kb::fill_derive::DomainParam],
+) -> Vec<(usize, crate::kb::fill_derive::DomainMember)> {
+    let entries: Vec<RequiresEntry> = provider_dict_entries(kb, sort, None).entries().to_vec();
+    entries
+        .into_iter()
+        .filter(|entry| entry.binder.is_none())
+        .filter_map(|entry| {
+            crate::kb::load::sort_domain_condition_param(kb, &ProvisionCondition::Spec(entry.spec), params)
+        })
+        .collect()
 }
 
 /// [`condition_domain_provisions_on_sort_level_requirements`] for the written provisions of the
@@ -2256,20 +2282,37 @@ fn condition_provisions_of_a_domain_spec(kb: &mut KnowledgeBase, sort_domain: Sy
             crate::kb::load::sort_domain_condition_param(kb, condition, &params)
         };
         // Each sort-level requirement of a spec of a domain at a parameter, with which spec.
-        let required: Vec<(usize, crate::kb::fill_derive::DomainMember)> = provider_dict_entries(kb, row.carrier, None)
-            .entries()
-            .iter()
-            .filter(|entry| entry.binder.is_none())
-            .filter_map(|entry| at_param(kb, &ProvisionCondition::Spec(entry.spec.clone())))
-            .collect();
-        for (j, asked) in required {
+        let mut required = domain_requirements_at_params(kb, row.carrier, &params);
+        // And each parameter of a `SortDomainFill` provision, after them: one at which either spec
+        // is asked already holds the `SortDomainFill`.
+        let of_fill = crate::kb::fill_derive::DomainMember::of_spec(kb, sort_domain)
+            == Some(crate::kb::fill_derive::DomainMember::Fill);
+        let implied_from = required.len();
+        if of_fill {
+            let named = super::sort_carrier::parameters_named_by_domain(kb, row.carrier, &row.spec_view);
+            let binders: Vec<Symbol> = sort_domain_binder_slots(kb, row.carrier, crate::kb::fill_derive::DomainMember::Fill)
+                .into_iter()
+                .map(|(key, _, _)| key)
+                .collect();
+            required.extend(
+                (0..params.len())
+                    .filter(|&j| named.contains(&kb.canonical_sym(params[j].decl)) && !binders.contains(&params[j].key))
+                    .map(|j| (j, crate::kb::fill_derive::DomainMember::Fill)),
+            );
+        }
+        for (i, (j, asked)) in required.into_iter().enumerate() {
+            let implied = i >= implied_from;
             let asked_spec = asked.spec(kb).expect("read off a requirement of it");
             // Read again for each parameter: the one before may have filed the clause.
             let groups = clause_groups_at_row(kb, &row);
             let outright = groups.is_empty() || kb.provides_unconditioned_clause(row.carrier, row.base);
             let lacking: Vec<i64> = groups
                 .iter()
-                .filter(|(_, conditions)| !conditions.iter().any(|c| at_param(kb, c) == Some((j, asked))))
+                .filter(|(_, conditions)| {
+                    !conditions
+                        .iter()
+                        .any(|c| at_param(kb, c).is_some_and(|(k, of)| k == j && (implied || of == asked)))
+                })
                 .map(|(clause, _)| *clause)
                 .collect();
             if lacking.is_empty() && !outright {

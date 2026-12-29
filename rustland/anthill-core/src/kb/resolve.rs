@@ -10415,9 +10415,22 @@ impl KnowledgeBase {
         for route in routes {
             dicts.push(match *route {
                 super::MemberRead::Spec => d.clone(),
-                super::MemberRead::Condition(sub) => match self.walk_arg(d.pos_arg(self, sub), subst) {
+                super::MemberRead::Condition(sub) | super::MemberRead::ConditionFill(sub) => match self
+                    .walk_arg(d.pos_arg(self, sub), subst)
+                {
                     Some(held) if self.value_is_unbound_var(&held) => return Err(ApplyDomainLowering::NotYet),
-                    Some(held) => held.carried().clone(),
+                    Some(held) => match *route {
+                        super::MemberRead::ConditionFill(_) => {
+                            let held = held.carried().clone();
+                            match self.domain_fill_of(held, subst) {
+                                DomainEvidence::Dict { value, .. } => value,
+                                DomainEvidence::NoDomainType(ty) => ty,
+                                DomainEvidence::NotYet(_) => return Err(ApplyDomainLowering::NotYet),
+                                DomainEvidence::NoDomain(why) => return Err(ApplyDomainLowering::Error(why)),
+                            }
+                        }
+                        _ => held.carried().clone(),
+                    },
                     None => {
                         return Err(ApplyDomainLowering::Error(format!(
                             "the dictionary handed to `{}` has no sub-dictionary {sub}, where its \
@@ -10491,7 +10504,10 @@ impl KnowledgeBase {
             // (`Wrap[T = Marker[T = Int64]].el(…)`). MEASURED before (the typer's part switched
             // off): the conform refused `1` there and passed `stag(s: "a")`.
             if super::typing::typer_only_type(self, &bound) {
-                return ApplyDomainLowering::Holds { pin: None };
+                return match self.fill_waits(member, &x_now) {
+                    true => ApplyDomainLowering::NotYet,
+                    false => ApplyDomainLowering::Holds { pin: None },
+                };
             }
             // 077 S3.5e — THE CONFORM IS A VERDICT: the value is of the bound at some instance of
             // its variables, or the goal fails, and none of them is bound to the type read off
@@ -10581,6 +10597,18 @@ impl KnowledgeBase {
             super::fill_derive::DomainMember::Fill if typed_head_form => self.domain_fill_of(evidence, scratch),
             _ => self.domain_evidence(evidence, scratch, member),
         };
+        // Proposal 077.1 — A TYPED COLUMN'S FILL WHERE ITS TYPE PROVIDES NO `SortDomain`
+        // (`typing::install_typed_head_domain_goals`) GIVES VALUES AND TESTS NOTHING: a value with
+        // no part left open has nothing to be given, and what tests it is the conformance check in
+        // front of the clause's body.
+        if self.is_untested_column_fill(goal) {
+            let whole = self
+                .walk_arg(goal.pos_arg(self, 1), scratch)
+                .is_some_and(|x| self.value_is_ground(&x, scratch));
+            if whole {
+                return ApplyDomainLowering::Holds { pin };
+            }
+        }
         // A CONDITION'S TYPE NOTHING HAS PINNED — an argument a field's type leaves unwritten
         // (`holder(p: Pair2[A = Int64])`'s `B`): no citation can pass it, since the sort has no
         // parameter for it. 077 S3.5e (question 8 (a), user 2026-12-09: "Any type there") — a
@@ -10635,13 +10663,31 @@ impl KnowledgeBase {
             // provider and a ROW's hold no value: a bound one fails, an unbound one waits — the
             // test reads them, and runs neither (`crate::kb::SearchAnswer::Effect`).
             // 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only") — A SORT CHECKED
-            // ONLY AT LOAD (`crate::kb::SearchAnswer::TyperOnly`): `check` and `fill` hold of
-            // any value, bound or not, and bind nothing. The typer refused at load what is not of
+            // ONLY AT LOAD (`crate::kb::SearchAnswer::TyperOnly`): `check` holds of
+            // any value, bound or not, and binds nothing. The typer refused at load what is not of
             // the type; nothing here reads a value's sort, and nothing waits, since nothing would
             // be tested once the value is bound (the user: "I'm not sure, that check should
             // wait").
-            DomainEvidence::Dict { impl_sort, .. } if super::fill_derive::is_typer_only_sort(self, impl_sort) => {
-                ApplyDomainLowering::Holds { pin }
+            //
+            // Proposal 077.1 §1 — ITS `fill`, AND THAT OF A SORT WHOSE VALUES CANNOT BE LISTED
+            // (`crate::kb::SearchAnswer::NoValue`), GIVES NO VALUE: a variable with no value
+            // waits, since it is still without one, and a value is left as it is — a `fill` tests
+            // nothing there. The second provides no `check`: evidence of one is not built, and a
+            // dictionary handed for it is the fault said below.
+            DomainEvidence::Dict { impl_sort, .. }
+                if super::fill_derive::is_typer_only_sort(self, impl_sort)
+                    || (member == super::fill_derive::DomainMember::Fill
+                        && super::fill_derive::fill_of_no_value(self, impl_sort)) =>
+            {
+                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
+                    return ApplyDomainLowering::Error(
+                        "apply_domain: the goal carries no value operand".to_string(),
+                    );
+                };
+                match self.fill_waits(member, &x_now) {
+                    true => ApplyDomainLowering::NotYet,
+                    false => ApplyDomainLowering::Holds { pin },
+                }
             }
             // 077 S3b.6b++ — A VALUE'S ONE-VALUE PROVIDER (decided with the user 2026-12-13, "By
             // structure"): `check` holds for that value alone, by structure (`===`), and waits on
@@ -10788,7 +10834,7 @@ impl KnowledgeBase {
                     None => {
                         let cases_behind = match member {
                             super::fill_derive::DomainMember::Check if !cases => {
-                                self.domain_rules(impl_sort).map(|rules| rules.cases)
+                                self.domain_rules(impl_sort).and_then(|rules| rules.check).map(|rules| rules.cases)
                             }
                             _ => None,
                         };
@@ -10854,6 +10900,20 @@ impl KnowledgeBase {
                 ApplyDomainLowering::Error(format!("apply_domain: {why}"))
             }
         }
+    }
+
+    /// Does a `fill` that gives no value wait at `x`: a variable with no value? A `check` does
+    /// not wait there (`crate::kb::SearchAnswer::TyperOnly`).
+    fn fill_waits(&self, member: super::fill_derive::DomainMember, x: &Value) -> bool {
+        member == super::fill_derive::DomainMember::Fill && self.value_is_unbound_var(x)
+    }
+
+    /// Is `goal` the fill of a typed column whose type provides no `SortDomain`
+    /// (`typing::UNTESTED_COLUMN_LABEL`)?
+    fn is_untested_column_fill(&self, goal: &Value) -> bool {
+        self.symbols
+            .lookup(super::typing::UNTESTED_COLUMN_LABEL)
+            .is_some_and(|label| goal.named_arg(self, label).is_some())
     }
 
     /// WI-20260925-SHED7 — read a `SortDomain` evidence value: a dictionary, or a TYPE whose
@@ -10977,9 +11037,10 @@ impl KnowledgeBase {
     ///    type's bracket, holds the `SortDomainFill` one in the first slot of its chain
     ///    (`typing::domain_chain_slots`), and that slot is read;
     ///  * a TYPE handed as evidence is built as the dictionary of whichever spec reads it, so
-    ///    it stands for itself.
+    ///    it stands for itself — one that provides no `SortDomain` too, and has a
+    ///    `SortDomainFill` all the same (proposal 077.1 §1).
     ///
-    /// Evidence that is not there yet, or that names no domain, is answered as it is.
+    /// Evidence that is not there yet is answered as it is.
     pub(crate) fn domain_fill_of(&mut self, inner: Value, subst: &Substitution) -> DomainEvidence {
         use super::fill_derive::DomainMember;
         let inner = match self.bound_evidence(inner, subst) {
@@ -10997,6 +11058,7 @@ impl KnowledgeBase {
         }
         let (impl_sort, value) = match self.domain_evidence(inner, subst, DomainMember::Check) {
             DomainEvidence::Dict { impl_sort, value } => (impl_sort, value),
+            DomainEvidence::NoDomainType(ty) => return self.domain_evidence_of_type(ty, subst, DomainMember::Fill),
             other => return other,
         };
         match value.pos_arg(self, 0).map(|s| s.to_value()) {
@@ -11020,7 +11082,9 @@ impl KnowledgeBase {
         match self.domain_answer(impl_sort)? {
             DomainAnswer::Search(SearchAnswer::TypeTest) => Some(true),
             DomainAnswer::Search(SearchAnswer::Effect) => Some(false),
-            DomainAnswer::MadeRules | DomainAnswer::WrittenRules(_) | DomainAnswer::Search(SearchAnswer::TyperOnly) => None,
+            DomainAnswer::MadeRules
+            | DomainAnswer::WrittenRules(_)
+            | DomainAnswer::Search(SearchAnswer::TyperOnly | SearchAnswer::NoValue) => None,
         }
     }
 
@@ -11106,8 +11170,12 @@ impl KnowledgeBase {
         // 077 S3b.6b++ — a sort checked only at load holds no provider at its parameters
         // (`SearchAnswer::TyperOnly`): the type read off it is the bare sort, every
         // parameter open, so a whole-type test around it (`(Marker[T = Int64]) -> Int64`) tests
-        // nothing there, as nothing at run time tests a value of it.
-        if super::fill_derive::is_typer_only_sort(self, impl_sort) {
+        // nothing there, as nothing at run time tests a value of it. Nor does a sort whose `fill`
+        // gives no value (`SearchAnswer::NoValue`), which only a `fill` reads: its value, a
+        // function among them, was tested by the goal in front of the body.
+        if super::fill_derive::is_typer_only_sort(self, impl_sort)
+            || super::fill_derive::fill_of_no_value(self, impl_sort)
+        {
             return ProviderType::Type(self.make_sort_ref(impl_sort));
         }
         let binders = super::typing::sort_domain_binder_slots(self, impl_sort, member);
@@ -21049,12 +21117,13 @@ fn bind_param_carrier(kb: &mut KnowledgeBase, read: &Rc<NodeOccurrence>, passed:
         Some((c, _)) => Value::Node(Rc::clone(c)),
         None => unreachable!("a parameter read names its type variable"),
     };
+    let member = super::typing::domain_param_read_member(kb, read);
     let passed = kb
         .walk_arg(Some(ViewItem::Owned(passed.clone())), merged)
         .expect("an owned item walks to a value");
     let ty = match crate::eval::dictionary::Dictionary::from_view(kb, &passed) {
         Some(dict) => {
-            let (term, open) = super::typing::sort_domain_dictionary_carrier_type(kb, &dict);
+            let (term, open) = super::typing::sort_domain_dictionary_carrier_type(kb, &dict, member);
             if open == 0 {
                 Value::term(term)
             } else {

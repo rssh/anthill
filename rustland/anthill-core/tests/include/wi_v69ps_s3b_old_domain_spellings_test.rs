@@ -175,7 +175,7 @@ end
 }
 
 /// A SORT WITH NO DOMAIN SAYS WHY where a `SortDomain` is asked of it. `Hs[T]`'s field holds a
-/// `Map`, which has no domain, so the derivation declines `Hs` and records why. The value face
+/// `Map`, which provides no `SortDomain`, so the derivation makes `Hs` none and records why. The value face
 /// carried that reason (`Hs.domain(?x)` was refused naming the field); with the face removed, the
 /// refusal of `SortDomain[Hs[T = Int64]]` says it, where it said only "no impl provides
 /// `SortDomain`; declare `provides …`", advice that cannot repair a field.
@@ -189,15 +189,15 @@ fn a_sort_with_no_domain_says_why() {
         format!(
             "namespace s3b.olddomain.why\n  import anthill.prelude.{{Map, Unit, Int64, Bool}}\n  \
              import anthill.reflect.{{SortDomain, SortDomainFill}}\n  sort Hs[T]\n    entity hs(m: {field})\n  end\n  \
-             rule s(?x) :- SortDomainFill[Hs[T = Int64]].fill(?x)\nend\n"
+             rule s(?x) :- SortDomainFill[Hs[T = Int64]].fill(?x)\n  \
+             rule t(?x) :- SortDomain[Hs[T = Int64]].check(?x)\nend\n"
         )
     };
     let errs = crate::common::load_errors_of(&program("Map[K = T, V = Unit]"));
     assert!(
         errs.len() == 1
             && errs[0].contains(
-                "`s3b.olddomain.why.Hs` has no domain, so no provider answers \
-                 `anthill.reflect.SortDomainFill` at it: field `m` of constructor \
+                "`s3b.olddomain.why.Hs` provides no `anthill.reflect.SortDomain`: field `m` of constructor \
                  `s3b.olddomain.why.Hs.hs` has a type with no `SortDomain`"
             ),
         "{errs:#?}"
