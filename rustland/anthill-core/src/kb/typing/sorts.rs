@@ -125,9 +125,6 @@ pub(super) fn type_check_sorts_collect(
     // memoizes is read off the provisions as they now stand.
     kb.invalidate_resolve_cache();
     kb.invalidate_rule_goal_columns();
-    // Proposal 077 S3b.6b++ — what the run's bodies say of the parameters an operation relies
-    // on, judged once every body is typed (`settle_typer_only_calls`, below).
-    let outer_typer_only = begin_typer_only_run(kb);
     let oracle = oracle_on();
     if oracle {
         oracle_reset();
@@ -439,10 +436,7 @@ pub(super) fn type_check_sorts_collect(
     sources.resize(errors.len(), None);
     type_constraint_goals(kb, &mut errors, &mut sources);
 
-    // Proposal 077 S3b.6b++ — every body of the run typed: each operation it typed relies on
-    // what its body says, and each call is held to what its callee relies on.
-    settle_typer_only_calls(kb, outer_typer_only, &run_ops, &mut errors, &mut sources);
-    // …and the equation of each operation whose body waited for its typing can be stored.
+    // The equation of each operation whose body waited for its typing can be stored.
     crate::kb::load::store_pending_equations(kb);
 
     // WI-745: `sources` stays parallel to `errors` — the sealed-code passes below push in
@@ -483,12 +477,9 @@ fn type_contracts_ahead(kb: &mut KnowledgeBase, ops: &[Symbol], region_sorts: &H
         .collect();
     let parked = kb.unsuppliable_requirements.len();
     let waiting = kb.pending_citation_routes.len();
-    let noted = typer_only_run_mark(kb);
     let (mut errors, mut sources) = (Vec::new(), Vec::new());
     check_operation_bodies(kb, OpBodyPass::ContractsOnly, &ops, &mut errors, &mut sources, region_sorts);
     kb.unsuppliable_requirements.truncate(parked);
-    // What the pass recorded of a call or a citation, the body's pass records again.
-    truncate_typer_only_run(kb, noted);
     // A citation the pass queued is of a copy it typed: nothing routes it (the pass routes
     // none, its rules not elaborated), and the body's pass queues its own.
     kb.pending_citation_routes.truncate(waiting);

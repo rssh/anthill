@@ -218,6 +218,8 @@ namespace anthill.reflect
      `BigInt`, `Float` and `String`, whose values are without end, write a `fill` that gives
      no value: it leaves the variable free and tests it once something binds it, with the
      type's own test (`is_int64` and the three beside it, below; `prelude/int64.anthill`).
+     A type whose values can be neither listed nor tested has a `fill` that gives no value
+     and waits until its variable has one (proposal 077.1 §1).
 
      The relation a provider's `fill` runs is derived beside the sort, a clause per
      constructor — the constructor in its head, so a bound value selects one clause and an
@@ -253,20 +255,22 @@ namespace anthill.reflect
      `BigInt`, `Float`, `String` and `Bool` write their own, each in a block `provides
      SortDomain[…] where … end` beside its `SortDomainFill` block.
 
-     A sort with no constructors and no type parameter, with no operation declared on it
-     or on a sort it requires (`sort Base end`, whose values are those of the sorts that
-     require it), is checked only at load: its `fill` gives no value and runs no test
-     (proposal 077 question 9), a provision at itself (`provides PartialEq[T = Base]`) or
-     not. A spec, a sort whose own operation returns or receives its value, an opaque sort
-     and a sort with a type parameter have none yet. >}
+     A type whose values cannot be tested when the program runs provides none (proposal 077.1
+     §1): a function type, an opaque sort, a sort whose own operation returns or receives its
+     value, a sort with no constructors that writes no `SortDomain` block (`sort Base end`),
+     and a sort with a field of such a type. Such a type provides `SortDomainFill` alone. The
+     load typechecks a value there, and refuses a rule that would have to test one (§2). A
+     rule that tests a value at its type parameter `E` writes the requirement
+     `SortDomain[E]` (§4). >}
   sort SortDomain
     sort T = ?
     requires SortDomainFill[T = T]
     {< `?x` is a `T` (proposal 077 §9): a bound value is walked, constructor by
        constructor, and an unbound part is waited on — `check` generates nothing. Its one
        clause waits, `check(?x) :- nonvar(?x), checkCase(?x)`, and its cases are `fill`'s,
-       the constructor in the head. Derived beside `fill` for a sort with constructors; a
-       sort's with no constructors runs no test. A `SortDomain` block may write its own, as
+       the constructor in the head. Derived beside `fill` for a sort with constructors. A
+       sort with no constructors has the `check` that it writes, and no other. A `SortDomain`
+       block may write its own, as
        `Int64`'s does, over the type's own test, and as `Bool`'s does, a rule per literal. A
        RULE, and so in the dictionary of `SortDomain`, as `fill` is in `SortDomainFill`'s. >}
     rule check(?x)

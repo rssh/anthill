@@ -690,7 +690,7 @@ fn a_converted_argument_routes_as_the_typer_instantiates() {
         "  sort Util2\n    \
          operation f[A, B](x: Option[T = A], y: A, z: B) -> Int64 requires Cmp[T = A] = Cmp.cmp(y, y)\n  \
          end\n  \
-         rule viaOpt(?a: Shape, ?b, ?z, ?c) :- Util2.f(?a, ?b, ?z, ?c)\n  \
+         rule viaOpt(?a: Shape, ?b: Shape, ?z, ?c) :- Util2.f(?a, ?b, ?z, ?c)\n  \
          sort Driver3\n    \
          operation cite(s: Shape, t: Shape) -> Int64 effects {Error, Error[EmptyStream]}\n      \
          requires Cmp[T = Shape] = viaOpt(s, t, 0).head.c\n    \

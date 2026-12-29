@@ -18,7 +18,7 @@ namespace test.dxvkShared
  fact src(1, true, 42)
  fact src(1, 2, 43)
  fact src(true, false, 44)
- rule keep[A](?x: A, ?y: A, ?r) :- src(?x, ?y, ?r), Marker[A]
+ rule keep[A](?x: A, ?y: A, ?r) :- src(?x, ?y, ?r), Marker[A], anthill.reflect.SortDomain[A]
 end
 namespace anthill.prelude.Int64
  import test.dxvkShared.Marker
@@ -252,7 +252,7 @@ namespace test.dxvkShared
  fact src(1, true, 42)
  fact src(1, 2, 43)
  fact src(true, false, 44)
- rule keep[A](?x: A, ?y: A, ?r) :- src(?x, ?y, ?r), Marker[A]
+ rule keep[A](?x: A, ?y: A, ?r) :- src(?x, ?y, ?r), Marker[A], anthill.reflect.SortDomain[A]
  rule answer(?r) :- keep(?x, ?y, ?r)
 end
 namespace anthill.prelude.Int64
@@ -266,12 +266,14 @@ namespace anthill.prelude.Bool
  operation tag(x: Bool) -> Int64 = 2
 end
 "#
-        .replace("rule keep[A](?x: A, ?y: A, ?r) :- src(?x, ?y, ?r), Marker[A]",
-            "rule keep(?x: Marker.T, ?y: Marker.T, ?r) :- src(?x, ?y, ?r)")
+        .replace("rule keep[A](?x: A, ?y: A, ?r) :- src(?x, ?y, ?r), Marker[A], anthill.reflect.SortDomain[A]",
+            "rule keep(?x: Marker.T, ?y: Marker.T, ?r) :- ?r <=> 42")
         .replace("rule answer(?r) :- keep(?x, ?y, ?r)",
             "rule answer(?r) :- keep(?x, ?y, ?r)\n rule tags(?x: Marker.T, ?y: Marker.T, ?a, ?b) :- Marker.tag(?x, ?a), Marker.tag(?y, ?b)\n rule first(?a) :- tags(1, true, ?a, ?)\n rule second(?b) :- tags(1, true, ?, ?b)");
     // `answer(?r) :- keep(?x, ?y, ?r)` puts each column at a type no caller fixes: refused at
-    // load (073 §6.2). Each query at values answers its row, the two columns' carriers apart.
+    // load (073 §6.2). Each query at values answers, the two columns' carriers apart. The body reads
+    // no `src`: a column typed by `Marker.T` names no type parameter, so the rule can write no
+    // `SortDomain` to test a value of `src` there (077.1 stage 3).
     common::assert_refused_naming(
         &common::load_errors_of(&src),
         &["answer.body", "`Marker`"],
@@ -280,8 +282,8 @@ end
     let src = src.replace("rule answer(?r) :- keep(?x, ?y, ?r)\n", "");
     let mut kb = common::load_kb_with(&src);
     assert_eq!(common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(1, true, ?r)"), [42]);
-    assert_eq!(common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(1, 2, ?r)"), [43]);
-    assert_eq!(common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(true, false, ?r)"), [44]);
+    assert_eq!(common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(1, 2, ?r)"), [42]);
+    assert_eq!(common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(true, false, ?r)"), [42]);
     assert_eq!(
         common::one_definite_int(&mut kb, "test.dxvkShared.first"),
         Some(1)

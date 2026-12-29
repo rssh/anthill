@@ -21252,6 +21252,9 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // The sorts whose job this pass reads as far as what the sort WRITES for its domain: every
     // other sort that writes one is refused below ([`refuse_written_domains_not_read`]).
     let mut reached: HashSet<Symbol> = HashSet::new();
+    // Of those, the sorts that this pass refuses nothing of: a line of theirs with no `check`
+    // behind it is judged after the second pass ([`refuse_lines_with_no_check`]).
+    let mut admitted: HashSet<Symbol> = HashSet::new();
     for job in jobs {
         if !queued.insert(kb.canonical_sort_sym(job.sort)) {
             continue;
@@ -21567,22 +21570,6 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                     (_, Err(why)) => Some(format!("`{sort_qn}`'s `SortDomain` provision: {why}")),
                 }
             };
-            // Proposal 077.1 §7 — "A sort with no constructors gets no `SortDomain` block from
-            // its `fill` rules": the `fill` rules of such a sort need not give every value of
-            // it, so a `check` made from them would refuse a value of the sort. A sort that
-            // provides `SortDomainFill` and no `SortDomain` is NOT BUILT (the next stages of the
-            // proposal: a type that provides no `SortDomain` has no test): refused, loudly.
-            let refusal = refusal.or_else(|| {
-                (job.ctors.is_empty() && block_check.is_none()).then(|| {
-                    format!(
-                        "`{sort_qn}` has no constructors and writes its `fill` rules and no `check`: \
-                         the compiler makes a `check` from `fill` rules only for a sort with \
-                         constructors (proposal 077.1 §7), and a sort that provides \
-                         `SortDomainFill` and no `SortDomain` is not built yet — write its \
-                         `check` too, in a block `provides SortDomain[…] where … end`"
-                    )
-                })
-            });
             // A `provides SortDomain` LINE WITH NO `check` BEHIND IT, beside `fill` rules the
             // sort writes: the compiler adds the `SortDomain` provision of such a sort
             // (proposal 077.1 §7), with the conditions of its `SortDomainFill` clause, and the
@@ -21590,6 +21577,14 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             let refusal = refusal.or_else(|| {
                 (block_check.is_none() && provides_sort_domain_on_a_line(kb, job.sort, super::fill_derive::DomainMember::Check))
                     .then(|| {
+                        if job.ctors.is_empty() {
+                            return format!(
+                                "`{sort_qn}` writes its `fill` rules and a `provides SortDomain` \
+                                 line with no rule `check`: a sort with no constructors provides \
+                                 `SortDomain` by the `check` it writes (proposal 077.1 §7) — write \
+                                 the `check`, or leave the line out"
+                            );
+                        }
                         format!(
                             "`{sort_qn}` writes its `fill` rules and a `provides SortDomain` line \
                              with no rule `check`: the compiler adds the `SortDomain` provision \
@@ -21613,6 +21608,7 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 continue;
             }
         }
+        admitted.insert(kb.canonical_sort_sym(job.sort));
         // Proposal 077 S4 — a primitive type's job carries its WRITTEN domain and nothing else:
         // one that writes none has none, and `fill_derive::run` says so
         // (`decline_primitives_that_write_no_domain`).
@@ -21632,6 +21628,7 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // (`kb::fill_derive`). Every sort's parameters are recorded now, so a field naming a
     // parameterised sort bare can be repaired against its declaration.
     errors.extend(super::fill_derive::run(kb, pending));
+    errors.extend(refuse_lines_with_no_check(kb, &admitted));
     errors.extend(super::fill_derive::refuse_no_constructor_domains_given_an_operation(kb));
     errors
 }
@@ -21653,9 +21650,10 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 /// constructors that HAS a domain — no operation, as `sort Abs[T]` — is reached, and its block
 /// read.)
 ///
-/// NOT ASKED of a sort that HAS a domain: a later load's clause for a sort of an earlier load
-/// leaves that domain as it is (`docs/design/077-s4-plan.md` 13.4, finding 4, not decided). Nor
-/// of a sort whose job the first pass read: what that pass refuses it says, and what the second
+/// NOT ASKED of a sort that HAS what the clause's own spec says ([`clause_has_its_rules`]): a later
+/// load's clause for a sort of an earlier load leaves that domain as it is
+/// (`docs/design/077-s4-plan.md` 13.4, finding 4, not decided), and a source presented again
+/// (kernel-language §8.3) writes what the earlier load read. Nor of a sort whose job the first pass read: what that pass refuses it says, and what the second
 /// pass declines is recorded with its reason (`fill_derive::run`).
 fn refuse_written_domains_not_read(kb: &KnowledgeBase, reached: &HashSet<Symbol>) -> Vec<LoadError> {
     // One refusal a sort, at its first clause.
@@ -21666,7 +21664,7 @@ fn refuse_written_domains_not_read(kb: &KnowledgeBase, reached: &HashSet<Symbol>
         // Of either spec of a domain (proposal 077.1): a `SortDomainFill` clause, a `SortDomain` one.
         if super::fill_derive::DomainMember::of_spec(kb, clause.spec).is_none()
             || reached.contains(&sort)
-            || kb.has_sort_domain(sort)
+            || clause_has_its_rules(kb, clause)
             || !said.insert(sort)
         {
             continue;
@@ -21681,6 +21679,78 @@ fn refuse_written_domains_not_read(kb: &KnowledgeBase, reached: &HashSet<Symbol>
                 "`{sort_qn}` writes its own `{spec}` (at {at}), and {why}. A domain written \
                  for such a sort is not read yet (not built)",
                 spec = kb.local_name_of(kb.canonical_sort_sym(clause.spec)),
+                at = render_decl_site(kb, clause.span),
+            ),
+        });
+    }
+    errors
+}
+
+/// Did an earlier load give the provider of `clause`, a clause of either spec of a domain, the
+/// rules that the clause is for? For a `SortDomain` clause, a `check`. For a `SortDomainFill`
+/// clause, the `fill` the sort writes, whether or not it has a `check` beside it (proposal 077.1
+/// §7): `sort Level provides SortDomainFill[Level] where rule fill(?x) :- ?x <=> low end end` has
+/// none, and the clause read of its `SortDomain` was refused when the source was presented again.
+/// A `SortDomainFill` LINE of a sort that writes no `fill` states what the load makes, so it is
+/// for that. A sort declined before its clauses are read (`sort Handle = ?`) is refused at every
+/// load, as at the first.
+fn clause_has_its_rules(kb: &KnowledgeBase, clause: &crate::kb::WrittenProvidesClause) -> bool {
+    use super::fill_derive::DomainMember;
+    use crate::kb::{DomainAnswer, SearchAnswer};
+    let sort = kb.canonical_sort_sym(clause.provider);
+    if kb.has_sort_domain(sort) {
+        return true;
+    }
+    if DomainMember::of_spec(kb, clause.spec) != Some(DomainMember::Fill) {
+        return false;
+    }
+    match kb.fill_answer(sort) {
+        Some(DomainAnswer::WrittenRules(_)) => true,
+        Some(DomainAnswer::MadeRules | DomainAnswer::Search(SearchAnswer::TyperOnly)) => {
+            clause.block_rules.is_none() && own_rule_of(kb, kb.qualified_name_of(sort), "fill").is_none()
+        }
+        Some(DomainAnswer::Search(SearchAnswer::Function | SearchAnswer::Effect | SearchAnswer::NoValue)) | None => false,
+    }
+}
+
+/// Proposal 077.1, items 2 and 3 — A LINE `provides SortDomain[…]` WITH NO `check` BEHIND IT IS
+/// REFUSED where the load makes no `check` for the sort: a sort with no constructors (`sort Base
+/// end`), and a sort with a field whose type has no test (`entity slot(c: Colour, h: Handle)`).
+/// The line stands as a provision, so the sort would provide a `SortDomain` that no rule answers.
+/// MEASURED before: over `sort Base provides SortDomain[Base] end`, `rule ch(?x) :-
+/// SortDomain[Base].check(?x)` loaded, and its goal could not be evaluated. Where the load makes
+/// the `check`, the line says what the load does, and stays.
+///
+/// Asked after the second pass, which decides who has a `check`, of the sorts of which the first
+/// refused nothing (`admitted`), so that one fault is said once. Not asked where `SortDomain`
+/// declares no rule (`fill_derive::run`): such a line owes none.
+fn refuse_lines_with_no_check(kb: &KnowledgeBase, admitted: &HashSet<Symbol>) -> Vec<LoadError> {
+    use super::fill_derive::DomainMember;
+    if kb.sort_domain_member_syms().is_none() {
+        return Vec::new();
+    }
+    let mut said: HashSet<Symbol> = HashSet::new();
+    let mut errors = Vec::new();
+    for clause in kb.written_provides_clauses() {
+        let sort = kb.canonical_sort_sym(clause.provider);
+        if DomainMember::of_spec(kb, clause.spec) != Some(DomainMember::Check)
+            || clause.block_rules.is_some()
+            || !admitted.contains(&sort)
+            || kb.has_sort_domain(sort)
+            || !said.insert(sort)
+        {
+            continue;
+        }
+        let sort_qn = kb.qualified_name_of(sort);
+        let why = match kb.sort_domain_decline_reason(sort) {
+            Some(why) => format!("the compiler makes no `check` for it: {why}"),
+            None => "the compiler makes no `check` for it".to_string(),
+        };
+        errors.push(LoadError::Other {
+            message: format!(
+                "`{sort_qn}` writes `provides SortDomain[…]` (at {at}) and no `check`, and {why}. \
+                 Leave the line out, or write the sort's `fill` and `check`, each in its block \
+                 (kernel-language §8.7)",
                 at = render_decl_site(kb, clause.span),
             ),
         });

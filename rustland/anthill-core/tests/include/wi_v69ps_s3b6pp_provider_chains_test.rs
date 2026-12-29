@@ -9,9 +9,9 @@
 //! provider holds one at each parameter, one no field fills included: `SortDomain`'s at a type,
 //! the row's at an effect row, the constructor's own at a constructor parameter (`F`), the
 //! one-value provider at a value written in a bracket (`N = 3`), and at a parameter a named
-//! requirement introduces (`SortedSet`'s `O`) the provider it names. The whole-type test reads the
-//! type off the provider it is given, each parameter off the provider held there
-//! (`resolve::provider_type`). Two more parts of the step: a spec goal at a sort's own parameter
+//! requirement introduces (`SortedSet`'s `O`) the provider it names. A goal over facts reads the
+//! type it selects them by off the provider it is given, each parameter off the provider held there
+//! (`fact_goals::sort_domain_dictionary_type`). Two more parts of the step: a spec goal at a sort's own parameter
 //! holds by the requirement the sort states, `SortDomain` there by the domain the rule takes with
 //! no line written, and is refused where the sort states nothing; and a goal on the `.domain` of a
 //! sort with no domain was refused, with the reason (077 S3b removed the `.domain` name: such a
@@ -34,18 +34,17 @@
 //! `wi_dapcn_s35d_refused_at_load_test::a_requirement_of_another_spec_leaves_a_parameters_slot_to_it`
 //! too (measured 2026-12-15, the first run that selected that file).
 //!
-//! THE ROWS TELL TYPES APART THROUGH A FUNCTION TYPE. They were written over a marker (`sort
-//! Marker[T]`, its values those of the sorts that require it), and the same step made a marker
-//! checked only at load ("No, typer only", 2026-12-14): its provider tests nothing at run time, so a test
-//! there cannot tell two types apart. A function value's type is read at run time (step 6a), and
-//! `Function`'s provider is built from its parameters' as a marker's was: the rows put the type
-//! they tell apart in an operation's parameter, `operation fI(x: Ph[T = Int64]) -> Int64`, and test
-//! the operation's reference at the arrow. Each row was measured at the marker before (the runs in
-//! the design doc), and again at the arrow (2026-12-15, "S3b.6b++ — the rows rewritten").
+//! THE ROWS TELL TYPES APART THROUGH THE FACTS A GOAL SELECTS. `Sel[A]`'s rule `at` reads the facts
+//! of `FH` whose operation takes an `A`, and the type it selects them by is read off the provider
+//! the citation passes for `A`: `Sel[Ph[Int64]].at(?t)` answers the operation over `Ph[Int64]` and
+//! not the one over `Ph[String]`. The rows were written over a marker first, then over a `check` at
+//! the arrow; a function type provides no `SortDomain` since proposal 077.1 stage 3, and a `check`
+//! there is refused at load (`wi_c0gk0_no_test_without_sort_domain_test`). The back-outs named at
+//! the rows were measured in those older forms.
 
 use crate::common::{assert_refused_naming, load_errors_of, load_kb_with, shown_rows};
 
-/// A rule written once for every type, `el`. Each row loads this base with its own
+/// A rule written once for every type, `at`. Each row loads this base with its own
 /// part ([`program`]), so a back-out that refuses one part fails the row that loads it, and no
 /// other.
 const BASE: &str = r#"
@@ -53,11 +52,12 @@ namespace s3b6pp
   import anthill.prelude.{Int64, String, Float, Bool, List, Option, Error, Delay, WeakOrd, SortedSet}
   import anthill.prelude.Option.{some}
   import anthill.prelude.Delay.{delayed}
-  import anthill.reflect.{SortDomain, Term, TypeValue}
-  sort Wrap
-    sort T = ?
-    entity w
-    rule el(?x: T) :- true
+  import anthill.reflect.{SortDomain, SortDomainFill, Term, TypeValue}
+  sort FH[E]
+    entity fh(t: String, h: E)
+  end
+  sort Sel[A]
+    rule at(?t: String) :- SortDomainFill[A], FH[E = (A) -> Int64].fh(t: ?t)
   end
 PART
 end
@@ -80,10 +80,9 @@ fn answers_in(kb: &mut anthill_core::kb::KnowledgeBase, name: &str) -> Vec<Strin
 }
 
 /// A PARAMETER NO FIELD FILLS TELLS TWO TYPES APART. `Ph[T]`'s one constructor `ph` has no field,
-/// so its `fill` reads nothing at `T`; its provider holds `T`'s all the same, and the test at
-/// `(Ph[T = Int64]) -> Int64` reads `Ph[T = Int64]` off it. `fI` takes a `Ph[T = Int64]`, `fS` a
-/// `Ph[T = String]`: each test answers its own, and so does a column at the arrow and `el` cited
-/// there. At a type with no domain, `Ph[T = Term]`, there is no provider to hold, and the test is
+/// so its `fill` reads nothing at `T`; its provider holds `T`'s all the same, and
+/// `Ph[T = Int64]` is read off it. `fI` takes a `Ph[T = Int64]`, `fS` a `Ph[T = String]`: each
+/// citation answers its own. At a type with no domain, `Ph[T = Term]`, there is no provider to hold, and a `check` is
 /// refused at load, as `Box[T = Term]`'s is.
 ///
 /// Measured at the marker: FAILS under [C] (no condition at `T`: `atInt` answered `pi` and `ps`,
@@ -96,19 +95,14 @@ fn a_parameter_no_field_fills_tells_two_types_apart() {
   end
   operation fI(x: Ph[T = Int64]) -> Int64 = 1
   operation fS(x: Ph[T = String]) -> Int64 = 2
-  fact m("fI", fI)
-  fact m("fS", fS)
-  rule atInt(?t) :- m(?t, ?f), SortDomain[T = (Ph[T = Int64]) -> Int64].check(?f)
-  rule atStr(?t) :- m(?t, ?f), SortDomain[T = (Ph[T = String]) -> Int64].check(?f)
-  rule colInt(?f: (Ph[T = Int64]) -> Int64) :- true
-  rule viaCol(?t) :- m(?t, ?f), colInt(?f)
-  rule elInt(?t) :- m(?t, ?f), Wrap[T = (Ph[T = Int64]) -> Int64].el(?f)
+  fact fh(t: "fI", h: fI)
+  fact fh(t: "fS", h: fS)
+  rule atInt(?t) :- Sel[A = Ph[T = Int64]].at(?t)
+  rule atStr(?t) :- Sel[A = Ph[T = String]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "atInt"), ["\"fI\""]);
     assert_eq!(answers_in(&mut kb, "atStr"), ["\"fS\""]);
-    assert_eq!(answers_in(&mut kb, "viaCol"), ["\"fI\""]);
-    assert_eq!(answers_in(&mut kb, "elInt"), ["\"fI\""]);
     let errs = load_errors_of(&program(
         "  sort Ph[T]\n    entity ph\n  end\n  rule atTerm(?x) :- ?x <=> Ph.ph, SortDomain[T = Ph[T = Term]].check(?x)\n",
     ));
@@ -122,7 +116,7 @@ fn a_parameter_no_field_fills_tells_two_types_apart() {
 /// A CONSTRUCTOR PARAMETER TELLS TWO TYPES APART. `Tag[F[T]]` has a constructor, and its
 /// provider holds the constructor's own at `F`, `List`'s or `Option`'s with its `T` unwritten:
 /// `(Tag[F = List]) -> Int64` and `(Tag[F = Option]) -> Int64` are two types. `fL` takes the first
-/// argument, `fO` the second, and each test answers its own.
+/// argument, `fO` the second, and each citation answers its own.
 ///
 /// Measured at the marker: FAILS under [K] (nothing held at `F`: `atList` answered `tl` and
 /// `to`), [C] (the same, neither definite) and [P]. At the arrow (2026-12-15): the same three.
@@ -134,10 +128,10 @@ fn a_constructor_parameter_tells_two_types_apart() {
   end
   operation fL(x: Tag[F = List]) -> Int64 = 1
   operation fO(x: Tag[F = Option]) -> Int64 = 2
-  fact m("fL", fL)
-  fact m("fO", fO)
-  rule atList(?t) :- m(?t, ?f), SortDomain[T = (Tag[F = List]) -> Int64].check(?f)
-  rule atOpt(?t) :- m(?t, ?f), SortDomain[T = (Tag[F = Option]) -> Int64].check(?f)
+  fact fh(t: "fL", h: fL)
+  fact fh(t: "fO", h: fO)
+  rule atList(?t) :- Sel[A = Tag[F = List]].at(?t)
+  rule atOpt(?t) :- Sel[A = Tag[F = Option]].at(?t)
   rule own(?x) :- ?x <=> tag(n: 1), SortDomain[T = Tag[F = List]].check(?x)
 "#;
     let mut kb = load_kb_with(&program(part));
@@ -165,10 +159,10 @@ fn a_named_requirements_parameter_is_read_off_its_own_slot() {
   end
   operation fB(x: SortedSet[T = String, O = ByLength]) -> Int64 = 1
   operation fD(x: SortedSet[T = String, O = String]) -> Int64 = 2
-  fact m("fB", fB)
-  fact m("fD", fD)
-  rule atBL(?t) :- m(?t, ?f), SortDomain[T = (SortedSet[T = String, O = ByLength]) -> Int64].check(?f)
-  rule atDF(?t) :- m(?t, ?f), SortDomain[T = (SortedSet[T = String, O = String]) -> Int64].check(?f)
+  fact fh(t: "fB", h: fB)
+  fact fh(t: "fD", h: fD)
+  rule atBL(?t) :- Sel[A = SortedSet[T = String, O = ByLength]].at(?t)
+  rule atDF(?t) :- Sel[A = SortedSet[T = String, O = String]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "atBL"), ["\"fB\""]);
@@ -197,16 +191,16 @@ fn a_value_in_a_bracket_tells_two_types_apart() {
   operation fz(x: Vec[T = Int64, N = 0.0]) -> Int64 = 0
   operation fnz(x: Vec[T = Int64, N = -0.0]) -> Int64 = 0
   operation fs(x: Vec[T = Int64, N = "c"]) -> Int64 = 5
-  fact m("f3", f3)
-  fact m("f4", f4)
-  fact m("fz", fz)
-  fact m("fnz", fnz)
-  fact m("fs", fs)
+  fact fh(t: "f3", h: f3)
+  fact fh(t: "f4", h: f4)
+  fact fh(t: "fz", h: fz)
+  fact fh(t: "fnz", h: fnz)
+  fact fh(t: "fs", h: fs)
   rule own(?x) :- ?x <=> vec(items: [1]), SortDomain[T = Vec[T = Int64, N = 3]].check(?x)
-  rule at3(?t) :- m(?t, ?f), SortDomain[T = (Vec[T = Int64, N = 3]) -> Int64].check(?f)
-  rule at4(?t) :- m(?t, ?f), SortDomain[T = (Vec[T = Int64, N = 4]) -> Int64].check(?f)
-  rule atZ(?t) :- m(?t, ?f), SortDomain[T = (Vec[T = Int64, N = 0.0]) -> Int64].check(?f)
-  rule atS(?t) :- m(?t, ?f), SortDomain[T = (Vec[T = Int64, N = "c"]) -> Int64].check(?f)
+  rule at3(?t) :- Sel[A = Vec[T = Int64, N = 3]].at(?t)
+  rule at4(?t) :- Sel[A = Vec[T = Int64, N = 4]].at(?t)
+  rule atZ(?t) :- Sel[A = Vec[T = Int64, N = 0.0]].at(?t)
+  rule atS(?t) :- Sel[A = Vec[T = Int64, N = "c"]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "own"), ["vec(items: [1])"]);
@@ -217,18 +211,12 @@ fn a_value_in_a_bracket_tells_two_types_apart() {
 }
 
 /// A RECURSION AT A LARGER TYPE OVER A FUNCTION TYPE LOADS, and answers at each depth. `polyN`'s
-/// goal is at `(A) -> Int64`, whose provider is built from `A`'s, so the rule takes its domain at
-/// `A`, and the recursion at `Option[T = A]` builds its own from it, as one over `Option[T = A]`
-/// does. Since 077 S3b ("Refuse go2 too") the clause declares `?f: (A) -> Int64` in its head, the
-/// proof that `named`'s value has that type; FAILS under [B] of `wi_v69ps_s3b_clause_params_test`
-/// (MEASURED 2026-12-19): at `(Option[T = Int64]) -> Int64`, no answer where "fO" is one. Before, the read was taken whole and grew with each turn: refused at load, "a larger type
-/// than its own". A type with no domain is still taken whole, and still grows
+/// goal selects the facts at `(A) -> Int64`, a type read off `A`'s provider, and the recursion at
+/// `Option[T = A]` builds the provider it passes from `A`'s. A type with no domain is taken whole, and grows
 /// (`wi_v69ps_s3b6p_implicit_domain_test`'s `HashSet[T = A]`).
 ///
-/// Measured at `Marker[T = A]`, before the typer-only rule moved the row: FAILS under [W] (refused
-/// at load, "a larger type than its own") and [P]. At `(A) -> Int64` (2026-12-15): FAILS under [P]
-/// alone. It passes [W]: that switch took a read whole at a sort whose test is the whole type, a
-/// marker, and an arrow's read does not reach it.
+/// Before stage 3 of proposal 077.1 the goal was `el` at `(A) -> Int64`, over a value of an untyped
+/// table: `el`'s column takes a value of its type alone now, and nothing tests one there.
 #[test]
 fn a_recursion_at_a_larger_type_over_a_function_type_loads() {
     let part = r#"
@@ -238,17 +226,15 @@ fn a_recursion_at_a_larger_type_over_a_function_type_loads() {
   end
   operation fI(x: Int64) -> Int64 = 1
   operation fO(x: Option[T = Int64]) -> Int64 = 2
-  fact named("fI", fI)
-  fact named("fO", fO)
-  sort Fwd
-    sort A = ?
-    entity fw
-    rule polyN(?f: (A) -> Int64, ?t, ?d) :- ?d <=> Nat.zero, named(?t, ?f), Wrap[T = (A) -> Int64].el(?f)
-    rule polyN(?, ?t, ?d) :- ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].polyN(?, ?t, ?n)
+  fact fh(t: "fI", h: fI)
+  fact fh(t: "fO", h: fO)
+  sort Fwd[A]
+    rule polyN(?t: String, ?d: Nat) :- SortDomainFill[A], ?d <=> Nat.zero, FH[E = (A) -> Int64].fh(t: ?t)
+    rule polyN(?t: String, ?d: Nat) :- SortDomainFill[A], ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].polyN(?t, ?n)
   end
-  rule depth0(?t) :- Fwd[A = Int64].polyN(?, ?t, Nat.zero)
-  rule depth1(?t) :- Fwd[A = Int64].polyN(?, ?t, Nat.succ(p: Nat.zero))
-  rule depth2(?t) :- Fwd[A = Int64].polyN(?, ?t, Nat.succ(p: Nat.succ(p: Nat.zero)))
+  rule depth0(?t) :- Fwd[A = Int64].polyN(?t, Nat.zero)
+  rule depth1(?t) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.zero))
+  rule depth2(?t) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.succ(p: Nat.zero)))
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "depth0"), ["\"fI\""], "at `(Int64) -> Int64`");
@@ -256,71 +242,82 @@ fn a_recursion_at_a_larger_type_over_a_function_type_loads() {
     assert_eq!(answers_in(&mut kb, "depth2"), Vec::<String>::new(), "one level deeper");
 }
 
-/// A FUNCTION FIELD OVER A SORT'S PARAMETERS HAS A DOMAIN. `Delay[T, E]`'s one field is `thunk: ()
-/// -> T @ E`, a function type over both parameters, its row the one variable `E`: its provider is
-/// built from `T`'s and `E`'s, and `check` at `Delay[T = Int64, E = {}]` tests the thunk's type.
-/// Before, `Delay` had no domain, and the test was refused at load, "no provider answers".
+/// A SORT WITH A FUNCTION FIELD OVER ITS PARAMETERS HAS A PROVIDER OF `SortDomainFill` ALONE.
+/// `Delay[T, E]`'s one field is `thunk: () -> T @ E`, a function type over both parameters. Two
+/// types over it are told apart by what the citation passes: the operation over `Delay[T = Int64,
+/// E = {}]` is answered, and the one over `Delay[T = String, E = {}]` is not. A `check` at `Delay`
+/// is refused at load: a function cannot be tested, so neither can a value that holds one
+/// (proposal 077.1 stage 3; before it the check tested the thunk's type).
 ///
-/// FAILS under [R] (refused at load, as before) and [P].
+/// The two answers passed before the stage's repair of a goal over facts, which read the facts at
+/// both (measured 2026-12-29); the refusal FAILS under [C] of
+/// `wi_c0gk0_no_test_without_sort_domain_test`.
 #[test]
-fn a_function_field_over_a_sorts_parameters_has_a_domain() {
+fn a_function_field_over_a_sorts_parameters_has_a_fill_alone() {
     let part = r#"
-  operation mkI() -> Delay[T = Int64, E = {}] = delayed(lambda () -> 5)
-  operation mkS() -> Delay[T = String, E = {}] = delayed(lambda () -> "a")
-  rule vals(?t, ?v) :- ?t <=> "i", ?v <=> mkI()
-  rule vals(?t, ?v) :- ?t <=> "s", ?v <=> mkS()
-  rule atInt(?t) :- vals(?t, ?v), SortDomain[T = Delay[T = Int64, E = {}]].check(?v)
-  rule atStr(?t) :- vals(?t, ?v), SortDomain[T = Delay[T = String, E = {}]].check(?v)
+  operation hI(x: Delay[T = Int64, E = {}]) -> Int64 = 1
+  operation hS(x: Delay[T = String, E = {}]) -> Int64 = 2
+  fact fh(t: "hI", h: hI)
+  fact fh(t: "hS", h: hS)
+  rule atInt(?t) :- Sel[A = Delay[T = Int64, E = {}]].at(?t)
+  rule atStr(?t) :- Sel[A = Delay[T = String, E = {}]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
-    assert_eq!(answers_in(&mut kb, "atInt"), ["\"i\""]);
-    assert_eq!(answers_in(&mut kb, "atStr"), ["\"s\""]);
+    assert_eq!(answers_in(&mut kb, "atInt"), ["\"hI\""]);
+    assert_eq!(answers_in(&mut kb, "atStr"), ["\"hS\""]);
+    let errs = load_errors_of(&program(
+        "  operation mkI() -> Delay[T = Int64, E = {}] = delayed(lambda () -> 5)\n  \
+         rule at(?v) :- ?v <=> mkI(), SortDomain[T = Delay[T = Int64, E = {}]].check(?v)\n",
+    ));
+    assert_refused_naming(&errs, &["no provider answers `anthill.reflect.SortDomain[T = "], "a check at `Delay`");
 }
 
-/// AN EFFECT ROW HAS A PROVIDER WHERE EACH OF ITS EFFECTS HAS ONE, built from the effect's
-/// parameters' (`Error[T = String]`'s from `String`'s). `EHS`'s field is at `(Int64) -> Int64 @
-/// {Error[T = String]}`: `EHS` has a domain, and its check tests the field at that type, passing
-/// `inc`, `boom` and `boomS` and refusing `boomI`, which raises `Error[T = Int64]`. A row whose
-/// effect leaves its payload open, `{Error}`, has none (decided with the user 2026-12-13): `EH`,
-/// whose field is at `(Int64) -> Int64 @ {Error}`, has no domain, so its check is refused at load,
-/// and a column there keeps its guard alone, which passes every function of that type.
+/// AN EFFECT ROW IS PART OF THE TYPE A GOAL SELECTS FACTS BY, built from the effect's parameters'
+/// (`Error[T = String]`'s from `String`'s). `kI` takes a function with no effect, `kE` one that may
+/// raise `Error[T = String]`, `kO` one whose effect leaves its payload open: `at` cited at the
+/// first two answers each its own, by its row.
 ///
-/// FAILS under [E] (`EHS` has no domain: refused at load) and [X] (`EH` has one). Passes [P] by
-/// design: the field's type is closed, and the test is at the type itself.
+/// A SORT WITH A FUNCTION FIELD PROVIDES NO `SortDomain`, whatever its row: `EHS`, whose field is at
+/// `(Int64) -> Int64 @ {Error[T = String]}`, had one before stage 3 of proposal 077.1, and `EH`,
+/// whose row leaves its payload open, had none. A check at each is refused at load. A column at
+/// the open row takes every function of that type, judged at load.
 #[test]
-fn an_effect_row_has_a_provider_where_each_effect_has_one() {
+fn an_effect_row_tells_two_types_apart() {
     let part = r#"
   operation inc(x: Int64) -> Int64 = x + 1
   operation boom(x: Int64) -> Int64 effects {Error} = x
   operation boomS(x: Int64) -> Int64 effects {Error[T = String]} = x
-  operation boomI(x: Int64) -> Int64 effects {Error[T = Int64]} = x
-  fact named("inc", inc)
-  fact named("boom", boom)
-  fact named("boomS", boomS)
-  fact named("boomI", boomI)
+  operation kI(f: (Int64) -> Int64) -> Int64 = 1
+  operation kE(f: (Int64) -> Int64 @ {Error[T = String]}) -> Int64 = 2
+  fact fh(t: "kI", h: kI)
+  fact fh(t: "kE", h: kE)
+  rule atPure(?t) :- Sel[A = (Int64) -> Int64].at(?t)
+  rule atStr(?t) :- Sel[A = (Int64) -> Int64 @ {Error[T = String]}].at(?t)
   sort EHS
     entity ehs(f: (Int64) -> Int64 @ {Error[T = String]})
   end
   sort EH
     entity eh(f: (Int64) -> Int64 @ {Error})
   end
-  rule atStr(?t) :- named(?t, ?f), SortDomain[T = EHS].check(ehs(f: ?f))
   rule anyErr(?f: (Int64) -> Int64 @ {Error}) :- true
-  rule atAny(?t) :- named(?t, ?f), anyErr(?f)
+  rule atAny(?t) :- anyErr(inc), anyErr(boom), anyErr(boomS), ?t <=> 1
 "#;
     let mut kb = load_kb_with(&program(part));
-    assert_eq!(answers_in(&mut kb, "atStr"), ["\"inc\"", "\"boom\"", "\"boomS\""]);
-    assert_eq!(answers_in(&mut kb, "atAny"), ["\"inc\"", "\"boom\"", "\"boomS\"", "\"boomI\""]);
-    let eh = kb.try_resolve_symbol("s3b6pp.EH").expect("`EH` is declared");
-    assert!(!kb.has_sort_domain(eh), "`EH` has no domain");
-    let errs = load_errors_of(&program(&format!(
-        "{part}  rule atOpen(?t) :- named(?t, ?f), SortDomain[T = EH].check(eh(f: ?f))\n"
-    )));
-    assert_refused_naming(
-        &errs,
-        &["no provider answers `anthill.reflect.SortDomain[T = s3b6pp.EH]`"],
-        "a check at a sort whose field's row leaves a payload open",
-    );
+    assert_eq!(answers_in(&mut kb, "atPure"), ["\"kI\""]);
+    assert_eq!(answers_in(&mut kb, "atStr"), ["\"kE\""]);
+    assert_eq!(answers_in(&mut kb, "atAny"), ["1"]);
+    for (sort, value) in [("EHS", "ehs(f: inc)"), ("EH", "eh(f: inc)")] {
+        let sym = kb.try_resolve_symbol(&format!("s3b6pp.{sort}")).expect("the sort is declared");
+        assert!(!kb.has_sort_domain(sym), "`{sort}` has no domain");
+        let errs = load_errors_of(&program(&format!(
+            "{part}  rule atField(?n) :- SortDomain[T = {sort}].check({value}), ?n <=> 1\n"
+        )));
+        assert_refused_naming(
+            &errs,
+            &[&format!("no provider answers `anthill.reflect.SortDomain[T = s3b6pp.{sort}]`")],
+            sort,
+        );
+    }
 }
 
 /// A SPEC GOAL AT A SORT'S OWN PARAMETER HOLDS BY THE REQUIREMENT THE SORT STATES. `States[T]`
@@ -331,16 +328,10 @@ fn an_effect_row_has_a_provider_where_each_effect_has_one() {
 /// parameter is no type at run time, and the goal searched for one. A rule's own type parameter
 /// holds its guard as before (`own`).
 ///
-/// FAILS under [G] (`s1` answers nothing, as before) and [H] (`d4`, at `Spec1`, which has no
-/// domain, answers).
+/// FAILS under [G] (`s1` answers nothing, as before).
 #[test]
 fn a_spec_goal_at_a_sorts_own_parameter_holds_by_its_requirement() {
     let part = r#"
-  sort Opaque
-  end
-  sort Spec1[T]
-    operation f(x: T) -> Int64
-  end
   rule own[B](?x: B, ?d) :- WeakOrd[T = B], ?d <=> 1
   sort States[T]
     requires WeakOrd[T = T]
@@ -362,8 +353,6 @@ fn a_spec_goal_at_a_sorts_own_parameter_holds_by_its_requirement() {
   rule s3(?d) :- States[T = Int64].innerB(?d)
   rule d1(?d) :- Silent[T = Int64].dom(?d)
   rule d2(?d) :- Silent[T = Int64].domOpt(?d)
-  rule d3(?d) :- Silent[T = Opaque].dom(?d)
-  rule d4(?d) :- Silent[T = Spec1[T = Int64]].dom(?d)
   rule r1(?d) :- Req[A = Int64].tv(?d)
 "#;
     let mut kb = load_kb_with(&program(part));
@@ -374,14 +363,23 @@ fn a_spec_goal_at_a_sorts_own_parameter_holds_by_its_requirement() {
         ("s3", "1"),
         ("d1", "1"),
         ("d2", "2"),
-        ("d3", "1"),
         ("r1", "3"),
     ] {
         assert_eq!(answers_in(&mut kb, name), [want], "{name}");
     }
-    // A spec has no domain: `SortDomain[T = Spec1[T = Int64]]` holds nowhere, written whole as
-    // through the rule.
-    assert_eq!(answers_in(&mut kb, "d4"), Vec::<String>::new(), "at a spec");
+    // A sort with no constructors provides no `SortDomain`, a spec or not, so `dom` cannot be cited
+    // there: refused at load. Before proposal 077.1 stage 3 the goal held at `Opaque` and answered
+    // nothing at `Spec1`.
+    for (decl, at) in [
+        ("sort Opaque end", "Opaque"),
+        ("sort Spec1[T]\n    operation f(x: T) -> Int64\n  end", "Spec1[T = Int64]"),
+    ] {
+        let errs = load_errors_of(&program(&format!(
+            "  {decl}\n  sort Silent[T]\n    rule dom(?d) :- SortDomain[T = T], ?d <=> 1\n  end\n  \
+             rule at(?d) :- Silent[T = {at}].dom(?d)\n"
+        )));
+        assert_refused_naming(&errs, &[&format!("requirement `SortDomain[{at}]` of `s3b6pp.Silent.dom`")], at);
+    }
 }
 
 /// A SPEC GOAL AT A SORT'S OWN PARAMETER THAT THE SORT DOES NOT STATE IS REFUSED AT LOAD, naming

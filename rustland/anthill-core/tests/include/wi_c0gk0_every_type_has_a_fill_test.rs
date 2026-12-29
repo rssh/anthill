@@ -145,8 +145,8 @@ fn a_type_answers_alike_written_and_passed() {
 #[test]
 fn a_type_parameter_brings_its_fill() {
     let rest = "  rule halves[A](?p: Pair[A, Handle]) :- true
-  rule atColour(?p) :- halves[Colour](?p)
-  rule atHandle(?p) :- halves[Handle](?p)\n";
+  rule atColour(?p: Pair[Colour, Handle]) :- halves[Colour](?p)
+  rule atHandle(?p: Pair[Handle, Handle]) :- halves[Handle](?p)\n";
     assert_eq!(
         rows(rest, "atColour(?p)"),
         conditional(&[
@@ -250,7 +250,7 @@ fn an_operation_passes_the_fill_alone() {
 #[test]
 fn a_fill_keeps_the_value_that_is_there() {
     let rest = "  rule anySlot(?s: Slot) :- true
-  rule redSlot(?h) :- anySlot(slot(c: red, h: ?h))\n";
+  rule redSlot(?h: Handle) :- anySlot(slot(c: red, h: ?h))\n";
     assert_no_value(&rows(rest, "redSlot(?h)"), "the handle of a red slot");
 }
 

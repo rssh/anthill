@@ -137,7 +137,7 @@ namespace test.r1w5a.eff
 
   -- A relation that applies the function in its column; it loads, the function its caller
   -- hands it is judged where it is handed.
-  rule applies(?f, ?r) :- applyThunk(?f, ?r)
+  rule applies[Rho](?f: () -> String @ {Rho}, ?r) :- applyThunk(?f, ?r)
   rule holds(?b, ?r) :- ?r <=> "x"
   -- A relation whose column holds such a function: it gives it, and can apply none.
   rule giveF(?f) :- ?f <=> (lambda () -> now())
@@ -369,7 +369,7 @@ fn an_effectful_call_written_in_a_rule_body_is_refused_at_load() {
 fn a_callback_writing_its_own_parameter_is_refused_at_the_argument() {
     for (clause, slot, label) in [
         (
-            "rule writesOwnParam(?c, ?u) :- useVia(?c, lambda (x) -> Cell.set(x, 9), ?u)",
+            "rule writesOwnParam(?c: Cell[Int64], ?u) :- useVia(?c, lambda (x) -> Cell.set(x, 9), ?u)",
             "useVia.k (op-arg)",
             "Modify[T = x]",
         ),
@@ -410,7 +410,7 @@ fn two_functions_handed_in_one_goal_are_two_refusals() {
 fn a_function_the_call_does_not_apply_loads() {
     load_kb_with(&with(
         "operation op2[R1, R2](f: () -> Int64 @ {R1}, g: () -> Int64 @ {R2}) -> Int64 effects {R1} = f()\n  \
-         rule unapplied(?f, ?x) :- op2(?f, lambda () -> stamp(), ?x)",
+         rule unapplied(?f: () -> Int64, ?x) :- op2(?f, lambda () -> stamp(), ?x)",
     ));
 }
 
@@ -492,7 +492,7 @@ fn a_pure_function_handed_over_loads() {
     load_kb_with(&with(
         "rule handsPure(?r) :- applies(lambda () -> \"x\", ?r)\n  \
          rule handsPureColumn(?r) :- pureThunk(?f), applies(?f, ?r)\n  \
-         rule pureCallback(?c, ?u) :- useVia(?c, lambda (x) -> (), ?u)\n  \
+         rule pureCallback(?c: Cell[Int64], ?u) :- useVia(?c, lambda (x) -> (), ?u)\n  \
          rule pureHolder(?r) :- ?b <=> pbox(f: lambda () -> \"x\"), holds(?b, ?r)\n  \
          rule pureParamHolder(?r) :- ?b <=> box2(f: lambda () -> \"x\"), holds(?b, ?r)",
     ));
@@ -504,7 +504,7 @@ fn a_pure_function_handed_over_loads() {
 fn a_function_value_and_an_open_row_load() {
     let mut kb = load_kb_with(&with(
         "rule fnValue(?f) :- ?f <=> (lambda () -> now())\n  \
-         rule viaVar(?f, ?r) :- applyThunk(?f, ?r)",
+         rule viaVar(?f: () -> String, ?r) :- applyThunk(?f, ?r)",
     ));
     let rows = query_unary(&mut kb, "test.r1w5a.eff.fnValue");
     assert!(matches!(rows.as_slice(), [(_, true)]), "one definite answer: {rows:?}");

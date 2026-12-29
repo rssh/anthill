@@ -194,7 +194,7 @@ namespace s3b2.r2
 
   sort Wrap[T]
     entity wrap(v: T)
-    rule isT(?x) :- SortDomain[T = T].check(?x)
+    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)
   end
 
   fact holds(true)
@@ -250,8 +250,8 @@ fn a_check_at_the_sorts_parameter_reads_the_citations_dictionary() {
 #[test]
 fn fill_at_the_sorts_parameter_names_the_typed_column() {
     let errors = load_errors_of(&ROW2.replace(
-        "    rule isT(?x) :- SortDomain[T = T].check(?x)\n",
-        "    rule isT(?x) :- SortDomain[T = T].check(?x)\n    rule fl(?x) :- SortDomainFill[T = T].fill(?x)\n",
+        "    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)\n",
+        "    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)\n    rule fl(?x) :- SortDomainFill[T = T].fill(?x)\n",
     ));
     assert_refused_naming(
         &errors,

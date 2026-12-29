@@ -1,0 +1,15 @@
+Stage 3 of docs/design/077.1-build-plan.md. Measured 2026-12-29: "before" is the build of stage 2
+(7fde19580), "after" is the build with stage 3.
+
+file                                   query           before                after
+choice-at-a-sorts-type-parameter       k1(?k)          no answer             no answer        (should be "a")
+                                       k2(?k)          "a", "b"              "a", "b"         (should be "b")
+                                       k3(?k)          "a"                   "a"
+                                       k4(?k)          "a", "s"              "a", "s"         (should be "s")
+generic-operation                      r1(?n)          1                     1
+                                       r2(?n)          1                     1
+                                       atFunction()    true                  true
+  with atBase written                  atBase          1                     refused at load
+constructor-field                      packTyped(?h)   ha(f: inc)            ha(f: inc)
+                                       packHead(?h)    ha(f: 5), ha(f: inc)  ha(f: 5), ha(f: inc)
+  with pack written                    pack(?h)        ha(f: inc)            refused at load

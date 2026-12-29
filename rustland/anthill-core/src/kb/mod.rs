@@ -1362,43 +1362,32 @@ pub(crate) struct CheckRules {
     pub(crate) cases: Symbol,
 }
 
-/// 077 S4 step 6 — how the search answers a `SortDomain` goal at a sort THAT NO RULE ANSWERS
-/// ([`MadeDomain::search`]): a sort with no constructors that has a domain. `fill` and `check` at
-/// one run no relation (`resolve`'s `lower_apply_domain`).
+/// Proposal 077.1 §1 — A SORT WHOSE `fill` NO RULE ANSWERS ([`MadeDomain::search`]): one with no
+/// constructors that writes no block. It provides `SortDomainFill` alone, and no `SortDomain`
+/// ([`KnowledgeBase::domain_answer`] answers `None`), so a `check` goal at it, and a requirement
+/// of its `SortDomain`, are refused at load. Its `fill` runs no relation (`resolve`'s
+/// `lower_apply_domain`) and gives no value: a variable with no value stays without one, the goal
+/// undecided, and a value is left as it is, since a `fill` tests nothing there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SearchAnswer {
-    /// Proposal 077 S3b step 6b — the WHOLE-TYPE TEST of `Function`: its values are function
-    /// values, whose type the test reads (step 6a). Its provider holds the `SortDomain`
-    /// provider of each of `A`, `B` and `E` (`Function provides SortDomain[T = Function[A = A,
-    /// B = B, E = E]] :- SortDomain[T = A], …`; S3b.6b++, decided with the user 2026-12-13: "WE
-    /// CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"), and the search reads the type off them and tests
-    /// a bound value against it, waiting on an unbound one.
-    TypeTest,
-    /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only", "Refuse at
-    /// load", "Into 6b++") — a sort with no constructors on which no operation is declared, with
-    /// or without type parameters (`sort Base end`, `sort Marker[T] end`): IT IS CHECKED ONLY AT
-    /// LOAD. Its values are those of the sorts that require it, and it cannot give them; a
-    /// run-time test could tell `Marker[T = Int64]` from `Marker[T = String]` only by reading a
-    /// value's sort, which nothing at run time does. So the typer refuses at load a value whose
-    /// sort does not require the type, and one whose type it does not know there
-    /// (`typing::typer_only_type`), and nothing tests the value at run time: its provider has no
-    /// condition, and its `check` and `fill` hold of any value, bound or not (the user: "I'm not
-    /// sure, that check should wait"). A column typed at one gets no goal
-    /// (`typing::install_typed_head_domain_goals`).
+    /// Its values are those of the sorts that require it, and it declares no operation, with or
+    /// without type parameters (`sort Base end`, `sort Marker[T] end`): `SortClass::OperationFree`.
+    /// Nothing reads a value's sort when the program runs, so a column at one gets no goal in
+    /// front of the body (077 S3b.6b++, decided with the user 2026-12-14): the typer refuses at
+    /// load a value whose sort does not require the type (`typing::typer_only_type`). Its provider
+    /// holds no provider of a parameter.
     TyperOnly,
-    /// Proposal 077 S3b.6b++ — the provider of an EFFECT KIND with no constructors
-    /// (`typing::is_registered_effect_kind`: `Error`, `Modify`): a function type's provider holds
-    /// one at each effect of its row, built from the effect's parameters' (`Error`'s from `T`'s),
-    /// and the whole-type test reads the row off them. No value has an effect's type, so its
-    /// `check` holds for no value and its `fill` waits; the test reads the provider and never
-    /// runs it.
+    /// `Function`, whose values are function values. Its provider holds the `SortDomainFill`
+    /// provider of each of `A`, `B` and `E`, so that it names the whole type: a goal over facts
+    /// that a clause's type variable is at finds the facts of that function type by it
+    /// (`typing::fact_goals::dictionary_named_type`).
+    Function,
+    /// An EFFECT KIND (`typing::is_registered_effect_kind`: `Error`, `Modify`): a function type's
+    /// provider holds one at each effect of its row, built from the effect's parameters'. No value
+    /// has an effect's type, so nothing runs its `fill`.
     Effect,
-    /// Proposal 077.1 §1 — A SORT WHOSE VALUES CANNOT BE LISTED AND THAT WRITES NO DOMAIN: an
-    /// opaque sort (`sort Handle = ?`), an interface type (`Set`, `Stream`), a sort with values of
-    /// its own. It provides `SortDomainFill` alone. Its `fill` gives no value: a variable with no
-    /// value stays without one, the goal undecided, and a value is left as it is, since a `fill`
-    /// tests nothing there. It has no `check` ([`KnowledgeBase::domain_answer`] answers `None`
-    /// for it), and its provider holds no provider of a parameter: nothing reads one.
+    /// Any other: an opaque sort (`sort Handle = ?`), an interface type (`Set`, `Stream`), a sort
+    /// with values of its own. Its provider holds no provider of a parameter.
     NoValue,
 }
 
@@ -2409,29 +2398,6 @@ pub struct KnowledgeBase {
     /// `fill_derive::record_checks_fields_need` alone, which has the reason.
     pub(crate) made_fill_checks: HashMap<Decl, std::collections::BTreeSet<usize>>,
 
-    /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the citation") — for a
-    /// clause of a sort that narrows a value of some type only with a test at its sort's
-    /// parameters (`rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` in `sort Fwd[A]`), those
-    /// parameters. Written by the clause's typing (`typing::rule_constraints`), and taken out
-    /// when a typing finds none. A citation that fixes one at a type with a part checked only at
-    /// load is refused: the test holds of any value there ([`Self::typer_only_reliance_routed`]).
-    pub(crate) typer_only_reliance: HashMap<RuleId, Vec<(Symbol, crate::kb::typing::TestDepth)>>,
-
-    /// Proposal 077 S3b.6b++ — [`Self::typer_only_reliance`] carried to the clauses that pass a
-    /// parameter of their own sort on to such a clause (`rule go2(?t) :- go(?t)` in `sort Fwd`),
-    /// as the routing of each load finds them (`typing::rule_goal_routes`). What a citation is
-    /// held to, a query's included.
-    pub(crate) typer_only_reliance_routed: HashMap<RuleId, Vec<(Symbol, crate::kb::typing::TestDepth)>>,
-
-    /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the call") — for an
-    /// operation whose body hands a parameter of its own, or of its sort, to a clause that relies
-    /// on it ([`Self::typer_only_reliance_routed`]), or to an operation that does, those
-    /// parameters, by their variables: its own as its signature holds them, its sort's the
-    /// canonical ones. Written where a typer run has typed every body
-    /// (`typing::settle_typer_only_calls`). A call that fixes one at a type with a part checked
-    /// only at load is refused: the test the clause narrows with holds of any value there.
-    pub(crate) typer_only_op_reliance: HashMap<Symbol, Vec<(VarId, crate::kb::typing::TestDepth)>>,
-
     /// 077 S4 step 6 — THE WAY BACK FROM A RELATION TO THE RULE MEMBER WHOSE CODE IT IS
     /// ([`Self::rule_members`], by its key): the relation filed for the member, and a relation
     /// that holds a part of its code under a name of its own — a copy of a rule a domain's
@@ -3272,11 +3238,6 @@ pub struct KnowledgeBase {
     /// WI-20261117-8J8NG — the bodies the typer run in progress types, while it types them
     /// ([`typing::body_readiness`]). `None` outside a run.
     pub(crate) bodies_in_run: Option<typing::BodiesInRun>,
-    /// Proposal 077 S3b.6b++ — what the bodies of the typer run in progress say of the
-    /// parameters an operation relies on, judged once every body is typed
-    /// ([`typing::settle_typer_only_calls`]). `None` outside a run: a call typed there is judged
-    /// where it is.
-    pub(crate) typer_only_run: Option<typing::TyperOnlyRun>,
 
     // WI-226 Cache A — memoized FLATTENED direct `requires` chain per sort.
     // WI-657(12) revived this (WI-230 → WI-657 it was dormant): it now caches the
@@ -3955,9 +3916,6 @@ impl KnowledgeBase {
             hk_row_members: HashSet::new(),
             run_time_pattern_slot: None,
             domain_params: HashMap::new(),
-            typer_only_reliance: HashMap::new(),
-            typer_only_reliance_routed: HashMap::new(),
-            typer_only_op_reliance: HashMap::new(),
             rule_member_code: HashMap::new(),
             written_check_copies: HashMap::new(),
             domain_jobs: Vec::new(),
@@ -4039,7 +3997,6 @@ impl KnowledgeBase {
             pending_citation_routes: Vec::new(),
             rules_elaborated: true,
             bodies_in_run: None,
-            typer_only_run: None,
             dispatch_rewrites: HashMap::new(),
             requires_chain_cache: RefCell::new(HashMap::new()),
             requires_tree_cache: RefCell::new(HashMap::new()),
@@ -4929,7 +4886,10 @@ impl KnowledgeBase {
     pub(crate) fn domain_answer(&self, sort: Symbol) -> Option<DomainAnswer> {
         let answer = self.fill_answer(sort)?;
         let tested = match answer {
-            DomainAnswer::Search(search) => search != SearchAnswer::NoValue,
+            // Written out, so that a new answer says here whether its type has a test.
+            DomainAnswer::Search(
+                SearchAnswer::TyperOnly | SearchAnswer::Function | SearchAnswer::Effect | SearchAnswer::NoValue,
+            ) => false,
             DomainAnswer::MadeRules | DomainAnswer::WrittenRules(_) => {
                 let DomainSyms { check_spec, check, .. } = self.sort_domain_member_syms()?;
                 self.rule_member(sort, check_spec, check).is_some()

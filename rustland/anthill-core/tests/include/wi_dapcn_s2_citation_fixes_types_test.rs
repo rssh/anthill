@@ -359,7 +359,7 @@ fn a_construction_meets_a_spec_through_its_provision() {
          sort Bag\n    sort E = ?\n    operation first(b: Self) -> Int64 = 0\n  end\n  \
          sort IntBag\n    sort N = ?\n    entity intBag(n: N)\n    provides Bag[E = N]\n    \
          operation first(b: Self) -> Int64 = 7\n  end\n  \
-         rule dict2(?x, ?r) :- Bag.first(?x, ?r)\n  \
+         rule dict2(?x: Bag, ?r) :- Bag.first(?x, ?r)\n  \
          rule viaDict(?r) :- dict2(intBag(n: 1), ?r)\nend\n"
     );
     assert_eq!(ints(&src, &format!("{ns}.viaDict")), [7]);
@@ -372,7 +372,7 @@ fn a_construction_meets_a_spec_through_its_provision() {
 fn a_lambda_in_a_goal_is_typed_by_its_body() {
     let ns = "dapcn.s2.lambda";
     let base = "  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()\n  \
-                rule cc(?f, ?r) :- applyThunk(?f, ?r)\n";
+                rule cc(?f: () -> String, ?r) :- applyThunk(?f, ?r)\n";
     let mut kb = load_kb_with(&program(ns, &format!("{base}  rule viaLambda(?r) :- cc(lambda () -> \"x\", ?r)\n")));
     let rows = query_unary(&mut kb, &format!("{ns}.viaLambda"));
     assert!(
@@ -617,13 +617,13 @@ fn a_lambda_at_a_column_is_checked_as_an_argument_is() {
         ns,
         "  import anthill.prelude.{Stream}\n  \
          operation applyE(f: () -> String @ {Error}) -> String effects {Error} = f()\n  \
-         rule ce(?f, ?r) :- applyE(?f, ?r)\n  \
+         rule ce(?f: () -> String @ {Error}, ?r) :- applyE(?f, ?r)\n  \
          rule viaClosed(?r) :- ce(lambda () -> \"x\", ?r)\n  \
          operation applyER[Rho](f: () -> String @ {Error, Rho}) -> String effects {Error, Rho} = f()\n  \
-         rule cer(?f, ?r) :- applyER(?f, ?r)\n  \
+         rule cer(?f: () -> String @ {Error}, ?r) :- applyER(?f, ?r)\n  \
          rule viaOpen(?r) :- cer(lambda () -> \"y\", ?r)\n  \
          operation firstOf(f: () -> Stream[T = Int64, E = {}]) -> Int64 = 1\n  \
-         rule cf(?f, ?r) :- firstOf(?f, ?r)\n  \
+         rule cf(?f: () -> Stream[Int64, {}], ?r) :- firstOf(?f, ?r)\n  \
          rule viaList(?r) :- cf(lambda () -> [1, 2], ?r)\n",
     );
     let mut kb = load_kb_with(&src);
@@ -638,7 +638,7 @@ fn a_lambda_at_a_column_is_checked_as_an_argument_is() {
     let errs = load_errors_of(&program(
         ns,
         "  operation applyER[Rho](f: () -> String @ {Error, Rho}) -> String effects {Error, Rho} = f()\n  \
-         rule cer(?f, ?r) :- applyER(?f, ?r)\n  \
+         rule cer(?f: () -> String @ {Error}, ?r) :- applyER(?f, ?r)\n  \
          rule wrong(?r) :- cer(lambda () -> 1, ?r)\n",
     ));
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
@@ -656,7 +656,7 @@ fn a_lambda_in_a_collection_is_typed_by_its_body() {
     let src = program(
         ns,
         "  operation applyAny[X](f: () -> X) -> X = f()\n  \
-         rule firstOf(?fs, ?r) :- ?fs <=> [?f], applyAny(?f, ?r)\n  \
+         rule firstOf[X](?fs: List[() -> X], ?r) :- ?fs <=> [?f], applyAny(?f, ?r)\n  \
          rule viaList(?n) :- firstOf([lambda () -> 5], ?r), ?n <=> 1\n",
     );
     assert_eq!(ints(&src, &format!("{ns}.viaList")), [1]);
@@ -776,7 +776,7 @@ fn a_written_querys_lambda_is_held_to_its_column() {
     let ns = "dapcn.s2.qlambda";
     let mut kb = load_kb_with(&program(
         ns,
-        "  operation applyThunk(f: () -> String) -> String = f()\n  rule cc2(?f, ?r) :- applyThunk(?f, ?r)\n",
+        "  operation applyThunk(f: () -> String) -> String = f()\n  rule cc2(?f: () -> String, ?r) :- applyThunk(?f, ?r)\n",
     ));
     let refused = query_pattern_refusals(&mut kb, &format!("{ns}.cc2(lambda () -> 1, ?r)"));
     assert_eq!(refused.len(), 1, "one refusal: {refused:?}");
@@ -848,7 +848,7 @@ fn the_refusal_names_the_slot_that_is_open() {
     let errs = load_errors_of(&program(
         ns,
         "  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()\n  \
-         rule cc(?f, ?r) :- applyThunk(?f, ?r)\n  \
+         rule cc(?f: () -> String @ {?Rho}, ?r) :- applyThunk(?f, ?r)\n  \
          rule viaLocal(?n) :- cc(?f, ?r), ?n <=> 1\n",
     ));
     assert_refused_naming(&errs, &["`() -> String @ {?Rho}`", "nothing fixes its effect row"], "the open row");
@@ -992,10 +992,10 @@ fn each_citation_fixes_a_rules_type_parameter_or_is_refused() {
     assert_refused_naming(
         &load_errors_of(&program(
             ns,
-            "  fact anyV(1)\n  fact anyV(\"a\")\n  rule whole[A](?a: A) :- anyV(?a)\n  \
+            "  fact anyV(1)\n  fact anyV(\"a\")\n  rule whole[A](?a: A) :- anthill.reflect.SortDomain[A], anyV(?a)\n  \
              rule viaWhole(?n) :- whole(?a), ?n <=> 1\n",
         )),
-        &["nothing fixes `whole`'s type parameter `A`"],
+        &["`SortDomain` at `whole`'s `A`", "the goal puts it at a type nothing fixes"],
         "a column whose whole type is the parameter",
     );
 }
@@ -1028,9 +1028,9 @@ fn a_sigil_free_column_is_the_rules_type_parameter() {
     let src = program(
         ns,
         "  fact pair(1, [1])\n  fact pair(\"a\", [\"a\"])\n  \
-         rule g[A](a: A, ?l: List[T = A]) :- pair(a, ?l)\n  \
-         rule gs[A](?a: A, ?l: List[T = A]) :- pair(?a, ?l)\n  \
-         fact anyV(1)\n  fact anyV(\"a\")\n  rule whole[A](a: A) :- anyV(a)\n",
+         rule g[A](a: A, ?l: List[T = A]) :- anthill.reflect.SortDomain[A], pair(a, ?l)\n  \
+         rule gs[A](?a: A, ?l: List[T = A]) :- anthill.reflect.SortDomain[A], pair(?a, ?l)\n  \
+         fact anyV(1)\n  fact anyV(\"a\")\n  rule whole[A](a: A) :- anthill.reflect.SortDomain[A], anyV(a)\n",
     );
     let mut kb = load_kb_with(&src);
     for rel in ["g", "gs"] {
@@ -1318,15 +1318,15 @@ fn a_cycle_goals_misfit_is_reported() {
 #[test]
 fn a_base_clause_at_an_instance_leaves_the_column_open() {
     let ns = "dapcn.s2.instance";
-    for body in [
-        "  rule tag2(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  fact tag2(wrap(v: 7))\n  rule viaNone(?n) :- tag2(?x), ?n <=> 1\n",
-        "  import anthill.prelude.List.{cons}\n  \
-         rule allV(?l: List[T = Wrap[T = ?t]]) :- ?l <=> cons(?h, ?r), holder(h: ?h), allV(?r)\n  \
-         rule allV(?l) :- ?l <=> nil()\n  rule viaNone(?n) :- allV(?l), ?n <=> 1\n",
+    for (body, says) in [
+        ("  rule tag2(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  fact tag2(wrap(v: 7))\n  rule viaNone(?n) :- tag2(?x), ?n <=> 1\n", "left open at this goal"),
+        ("  import anthill.prelude.List.{cons}\n  \
+         rule allV[t](?l: List[T = Wrap[T = t]]) :- anthill.reflect.SortDomain[t], ?l <=> cons(?h, ?r), holder(h: ?h), allV(?r)\n  \
+         rule allV(?l: List) :- ?l <=> nil()\n  rule viaNone(?n) :- allV(?l), ?n <=> 1\n", "the goal puts it at a type nothing fixes"),
     ] {
         let errs = load_errors_of(&program(ns, body));
         assert_eq!(errs.len(), 1, "{body}: one refusal: {errs:?}");
-        assert_refused_naming(&errs, &["left open at this goal"], body);
+        assert_refused_naming(&errs, &[says], body);
     }
 }
 

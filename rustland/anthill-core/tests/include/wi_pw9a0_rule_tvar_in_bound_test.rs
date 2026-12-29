@@ -139,7 +139,7 @@ end
 fn the_control_a_bare_introducer_drives() {
     let mut kb = crate::common::load_kb_with(&scalar_src(
         "control",
-        "rule g[A](?a: A, ?b: Int64) :- src(?a, ?b), Summable[A]",
+        "rule g[A](?a: A, ?b: Int64) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(answers(&mut kb, "test.pw9a0.control.ungated(?a, ?b)"), 2);
     // `?a: A` ≡ `?a: Summable`: `1` is an `Int64`, which provides it; `true` a `Bool`,
@@ -155,8 +155,8 @@ fn the_control_a_bare_introducer_drives() {
 fn a_compound_bound_filters_by_the_introducers_bound() {
     let mut kb = crate::common::load_kb_with(&list_src(
         "sigil",
-        "rule g[A](?a: List[T = A], ?b: Int64) :- src(?a, ?b), Summable[A]\n  \
-         rule bare[A](?a: A, ?b: Int64) :- src(?a, ?b), Summable[A]",
+        "rule g[A](?a: List[T = A], ?b: Int64) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]\n  \
+         rule bare[A](?a: A, ?b: Int64) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(answers(&mut kb, "test.pw9a0.sigil.ungated(?a, ?b)"), 2);
     // THE BOUND'S OWN CONTRAST, on the same two rows: the BARE spelling of the same
@@ -181,7 +181,7 @@ fn a_compound_bound_filters_by_the_introducers_bound() {
 fn the_sigil_free_spelling_answers_identically() {
     let mut kb = crate::common::load_kb_with(&list_src(
         "param",
-        "rule g[A](a: List[T = A], b: Int64) :- src(a, b), Summable[A]",
+        "rule g[A](a: List[T = A], b: Int64) :- src(a, b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(answers(&mut kb, "test.pw9a0.param.ungated(?a, ?b)"), 2);
     assert_eq!(answers(&mut kb, "test.pw9a0.param.g([1, 2], 7)"), 1);
@@ -197,7 +197,7 @@ fn the_sigil_free_spelling_answers_identically() {
 fn the_sigil_free_bare_spelling_was_a_dead_clause() {
     let mut kb = crate::common::load_kb_with(&scalar_src(
         "parambare",
-        "rule g[A](a: A, b: Int64) :- src(a, b), Summable[A]",
+        "rule g[A](a: A, b: Int64) :- src(a, b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(
         answers(&mut kb, "test.pw9a0.parambare.g(1, ?b)"),
@@ -219,7 +219,7 @@ fn an_introducer_denotes_its_bound_at_any_depth() {
     // (silently widening the bound to `List`) would fail.
     let mut kb = crate::common::load_kb_with(&list_src(
         "nested",
-        "rule g[A](?a: List[T = List[T = A]], ?b: Int64) :- src(?a, ?b), Summable[A]",
+        "rule g[A](?a: List[T = List[T = A]], ?b: Int64) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(answers(&mut kb, "test.pw9a0.nested.ungated(?a, ?b)"), 2);
     // A list of lists fixes `A` and holds no row; the table's own `[1, 2]` does not fit the
@@ -233,7 +233,7 @@ fn an_introducer_denotes_its_bound_at_any_depth() {
     // S3.4 (kernel-language §5.3).
     let mut kb = crate::common::load_kb_with(&list_src(
         "two",
-        "rule g[A, B](?a: List[T = A], ?c: B, ?b) :- src(?a, ?b), Summable[A], Summable[B]",
+        "rule g[A, B](?a: List[T = A], ?c: B, ?b) :- src(?a, ?b), Summable[A], Summable[B], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(answers(&mut kb, "test.pw9a0.two.g([1, 2], 5, 7)"), 1);
     refused(&mut kb, "test.pw9a0.two.g([true], 5, 8)");
@@ -248,7 +248,7 @@ fn an_introducer_denotes_its_bound_at_any_depth() {
     // refuses everything.
     let mut kb = crate::common::load_kb_with(&scalar_src(
         "applied",
-        "rule g[A](?a: A[T = Int64], ?b: Int64) :- src(?a, ?b), Summable[A]",
+        "rule g[A](?a: A[T = Int64], ?b: Int64) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(answers(&mut kb, "test.pw9a0.applied.ungated(?a, ?b)"), 2);
     assert_eq!(answers(&mut kb, "test.pw9a0.applied.g(1, 7)"), 1);
@@ -365,11 +365,11 @@ fn an_introducer_may_not_shadow_a_name_in_scope() {
     for (ns, rule) in [
         (
             "shadow_depth",
-            "rule g[Bool](?a: List[T = Bool], ?b: Int64) :- src(?a, ?b), Summable[Bool]",
+            "rule g[Bool](?a: List[T = Bool], ?b: Int64) :- Summable[Bool]",
         ),
         (
             "shadow_whole",
-            "rule g[Bool](?a: Bool, ?b: Int64) :- src(?a, ?b), Summable[Bool]",
+            "rule g[Bool](?a: Bool, ?b: Int64) :- Summable[Bool]",
         ),
     ] {
         crate::common::expect_load_errors(
@@ -380,7 +380,7 @@ fn an_introducer_may_not_shadow_a_name_in_scope() {
     // CONTROL 1 — the same bound, a name that resolves to nothing. Loads, and filters.
     let mut kb = crate::common::load_kb_with(&list_src(
         "noshadow",
-        "rule g[A](?a: List[T = A], ?b: Int64) :- src(?a, ?b), Summable[A]",
+        "rule g[A](?a: List[T = A], ?b: Int64) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(answers(&mut kb, "test.pw9a0.noshadow.g([1, 2], 7)"), 1);
     // CONTROL 2 — the same annotation with NO introducer, which is the reading the
@@ -494,8 +494,9 @@ end
 /// AN INTRODUCER NO GUARD BOUNDS IS THE RULE'S TYPE PARAMETER, in all three spellings — the
 /// bound bare (`?a: A`), inside a parameter's type (`?a: List[T = A]`), sigil-free — since 060.1
 /// §9 item 1 (WI-20261127-DAPCN S2): each loads, and each citation fixes `A` by its bracket or is
-/// refused naming it. `g[A = Int64]` (or `[A = List[T = Int64]]`, bare) answers the `[1, 2]` row
-/// alone, the bound's check keeping the `[true]` one out; `g(?a, ?b)` fixes nothing and is refused.
+/// refused naming it. `g[A = Int64]` (or `[A = List[T = Int64]]`, bare) takes `[1, 2]`, and
+/// `[true]` is refused at load; `g(?a, ?b)` fixes nothing and is refused. The rule reads no value
+/// of `src`: that test would need `SortDomain[A]`, a requirement at `A` (077.1 stage 3).
 ///
 /// Until §9 the three were refused by WI-582 ("no bounding guard"), and this row held that the
 /// fault was reported ONCE: the three spellings reach the three resolution funnels by three
@@ -505,16 +506,21 @@ end
 #[test]
 fn an_unbounded_introducer_is_fixed_at_each_citation() {
     for (ns, rule, at) in [
-        ("ub_bare", "rule g[A](?a: A, ?b: Int64) :- src(?a, ?b)", "List[T = Int64]"),
-        ("ub_param", "rule g[A](?a: List[T = A], ?b: Int64) :- src(?a, ?b)", "Int64"),
-        ("ub_sigilfree", "rule g[A](a: List[T = A], b: Int64) :- src(a, b)", "Int64"),
+        ("ub_bare", "rule g[A](?a: A, ?b: Int64) :- ?b <=> 7", "List[T = Int64]"),
+        ("ub_param", "rule g[A](?a: List[T = A], ?b: Int64) :- ?b <=> 7", "Int64"),
+        ("ub_sigilfree", "rule g[A](a: List[T = A], b: Int64) :- b <=> 7", "Int64"),
     ] {
-        let tail = format!("{rule}\n  rule at(?b) :- g[A = {at}](?a, ?b)");
-        let mut kb = crate::common::load_kb_with(&list_src(ns, &tail));
+        let at_row = |row: &str| format!("{rule}\n  rule at(?b) :- g[A = {at}]({row}, ?b)");
+        let mut kb = crate::common::load_kb_with(&list_src(ns, &at_row("[1, 2]")));
         let rows = crate::common::query_unary(&mut kb, &format!("test.pw9a0.{ns}.at"));
         assert!(
             matches!(rows.as_slice(), [(anthill_core::eval::Value::Int(7), true)]),
-            "{ns}: the `[1, 2]` row alone, got {rows:?}"
+            "{ns}: `[1, 2]` is at the bracket's type, got {rows:?}"
+        );
+        crate::common::assert_refused_naming(
+            &crate::common::load_errors_of(&list_src(ns, &at_row("[true]"))),
+            &["expected Int64, got Bool"],
+            &format!("{ns}: `[true]` is not"),
         );
         crate::common::assert_refused_naming(
             &crate::common::load_errors_of(&list_src(ns, &format!("{rule}\n  rule none(?b) :- g(?a, ?b)"))),
@@ -524,44 +530,29 @@ fn an_unbounded_introducer_is_fixed_at_each_citation() {
     }
 }
 
-/// `domain` RESTRICTS — a bound with no nominal head is DECIDED, not suspended.
+/// A BOUND WITH NO NOMINAL HEAD IS DECIDED, not suspended: `(x: Int64)` keeps neither list. Until
+/// WI-20260908-PW9A0 the clause returned both rows as conditional answers, a list's type and the
+/// bound both determined. At the arrow `(Int64) -> Int64`, which provides no `SortDomain`, nothing
+/// tests a value of `src`, and the rule is refused at load (077.1 stage 3; it kept neither list).
 ///
-/// This row is about `typing::type_bound_verdict`, not about the introducer, and it is
-/// the second thing this ticket changed. That predicate withheld a verdict whenever
-/// either side was not a NOMINAL sort, which is a much wider set than "not determined":
-/// an arrow and a tuple are fully determined types that `types_compatible` has arms for.
-/// MEASURED before, on ground data with nothing undetermined anywhere — `?a` bound to a
-/// concrete `[1, 2]`, its carried type `List[T = Int64]`, the bound written out — the
-/// clause returned BOTH rows as conditional answers rather than rejecting either. Now it
-/// rejects both, which is what a guard is for.
-///
-/// NO INTRODUCER APPEARS HERE: this is the CONCRETE spelling, so it isolates the
-/// verdict change from everything else in this file.
+/// NO INTRODUCER APPEARS HERE: this is the CONCRETE spelling, so it isolates the verdict from
+/// everything else in this file.
 #[test]
 fn a_concrete_bound_with_no_nominal_head_restricts() {
-    for (ns, rule) in [
-        (
+    let mut kb = crate::common::load_kb_with(&list_src(
+        "tuple_concrete",
+        "rule g(?a: (x: Int64), ?b: Int64) :- src(?a, ?b)",
+    ));
+    assert_eq!(answers(&mut kb, "test.pw9a0.tuple_concrete.ungated(?a, ?b)"), 2, "the FACTS admit both rows");
+    assert_eq!(answers(&mut kb, "test.pw9a0.tuple_concrete.g(?a, ?b)"), 0, "neither list is a tuple");
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&list_src(
             "arrow_concrete",
             "rule g(?a: (Int64) -> Int64, ?b: Int64) :- src(?a, ?b)",
-        ),
-        (
-            "tuple_concrete",
-            "rule g(?a: (x: Int64), ?b: Int64) :- src(?a, ?b)",
-        ),
-    ] {
-        let mut kb = crate::common::load_kb_with(&list_src(ns, rule));
-        assert_eq!(
-            answers(&mut kb, &format!("test.pw9a0.{ns}.ungated(?a, ?b)")),
-            2,
-            "{ns}: the FACTS admit both rows"
-        );
-        assert_eq!(
-            answers(&mut kb, &format!("test.pw9a0.{ns}.g(?a, ?b)")),
-            0,
-            "{ns}: neither list is a function or a tuple — the guard must reject both, \
-             where it used to hand both back as residuals"
-        );
-    }
+        )),
+        &["`Int64 -> Int64` provides no `SortDomain`", "it comes from `src`"],
+        "the arrow",
+    );
 }
 
 /// THE OTHER HALF OF THAT PREDICATE, and the reason the row above cannot stand alone: a
@@ -674,11 +665,11 @@ fn so_does_one_with_an_introducer_substituted_into_it() {
     for (ns, rule) in [
         (
             "arrow_tvar",
-            "rule g[A](?a: (A) -> Int64, ?b: Int64) :- src(?a, ?b), Summable[A]",
+            "rule g[A](?a: (A) -> Int64, ?b: Int64) :- ?b <=> 7, Summable[A]",
         ),
         (
             "tuple_tvar",
-            "rule g[A](?a: (x: A), ?b: Int64) :- src(?a, ?b), Summable[A]",
+            "rule g[A](?a: (x: A), ?b: Int64) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
         ),
     ] {
         let mut kb = crate::common::load_kb_with(&list_src(ns, rule));

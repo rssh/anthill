@@ -641,7 +641,7 @@ fn a_call_inside_a_quantifier_reads_its_condition_in_the_body() {
 /// columns): `sign` is decided at load and the citation at `A` is refused.
 #[test]
 fn a_woven_slot_call_that_waits_keeps_its_slots() {
-    let driver = "  rule same2(?x, ?y) :- ?x <=> ?y\n  \
+    let driver = "  rule same2(?x: ?t, ?y: ?t) :- ?x <=> ?y\n  \
                   rule late[A](?b: A, ?e: A, ?c) :- WeakOrd[T = A], Util.sign(?b, ?a, ?c), same2(?e, ?a)\n  \
                   sort Driver\n    \
                   operation citeLate[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
@@ -662,7 +662,7 @@ fn a_woven_slot_call_that_waits_keeps_its_slots() {
 /// caller chose `Descending` (`-4`). FAILS with `op_slot_route` reading `resolve_as_value`.
 #[test]
 fn a_slot_routes_whichever_parameter_pins_it() {
-    let driver = "  rule same2(?x, ?y) :- ?x <=> ?y\n  \
+    let driver = "  rule same2(?x: ?t, ?y: ?t) :- ?x <=> ?y\n  \
                   rule rOrder[A](?b: A, ?y: A, ?c) :- WeakOrd[T = A], same2(?y, ?a), Util.sign(?a, ?b, ?c)\n  \
                   sort Driver\n    \
                   operation citeOrder[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
@@ -1021,7 +1021,7 @@ fn a_subtype_argument_does_not_block_a_slot_route() {
                   operation sign2[A](x: A, y: A, s: Shape) -> Int64 requires WeakOrd[T = A] =\n      \
                   WeakOrd.compare(x, y)\n  \
                   end\n  \
-                  rule viaS[A](?a: A, ?b: A, ?s, ?c) :- WeakOrd[T = A], Util2.sign2(?a, ?b, ?s, ?c)\n  \
+                  rule viaS[A](?a: A, ?b: A, ?s: Shape, ?c) :- WeakOrd[T = A], Util2.sign2(?a, ?b, ?s, ?c)\n  \
                   sort Driver\n    \
                   operation citeS[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
                   requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = viaS(x, y, circle()).head.c\n    \

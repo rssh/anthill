@@ -60,7 +60,7 @@ namespace test.c76kzn
   operation dbl(x: Int64) -> Int64 = x
   operation plainStamp() -> String effects {Clock} = now()
   operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
-  rule applies(?f, ?r) :- applyThunk(?f, ?r)
+  rule applies(?f: () -> String, ?r) :- applyThunk(?f, ?r)
 "#;
 
 fn program(constraint: &str) -> String {

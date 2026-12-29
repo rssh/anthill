@@ -68,7 +68,7 @@ namespace test.y6
   rule apply3(?p, ?a, ?b, ?r) :- ?p(?a, ?b, ?r)
   rule viaOpRef(?r) :- apply3(applyAt, pureAt, 1, ?r)
   rule direct(?r) :- apply1(inc, 4, ?r)
-  fact handler(inc)
+  rule handler(?f: (Int64) -> Int64) :- ?f <=> inc
   rule viaFact(?r) :- handler(?f), apply1(?f, 4, ?r)
   rule viaBound(?r) :- ?f <=> inc, apply1(?f, 10, ?r)
   rule member2(?r) :- use_pair(contains, 2, [1, 2, 3], ?r)

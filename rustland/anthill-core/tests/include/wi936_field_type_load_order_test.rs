@@ -155,7 +155,7 @@ namespace test.wi936.untyped
   -- desugars`, which is the same shape for the positive case).
   fact bagged(Bagged(tags: [1, 2, 3]))
 
-  rule set_whole(?s) :- bagged(Bagged(tags: ?s))
+  rule set_whole(?s: Set[T = Int64]) :- bagged(Bagged(tags: ?s))
 
   entity Bagged(tags: Set[T = Int64])
 end

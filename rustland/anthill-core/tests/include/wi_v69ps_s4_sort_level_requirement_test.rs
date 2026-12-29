@@ -82,7 +82,7 @@ use anthill_core::kb::load::LoadOptions;
 fn boxes(block: &str, rest: &str) -> String {
     format!(
         "namespace slr
-  import anthill.prelude.{{Int64, List, Set}}
+  import anthill.prelude.{{Int64, List, Set, String}}
   import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
@@ -257,19 +257,26 @@ fn a_provider_built_from_a_type_holds_the_parameters_provider() {
     assert_eq!(all(&mut kb, "slr.free(?x: slr.LBox[slr.Colour])"), TWO_BOXES);
 }
 
-/// THE TYPE IS READ BACK OFF THE PROVIDER, which the test of a function value does: the column
-/// at `(LBox[Colour]) -> Colour` takes `unbox` and refuses `other`. FAILS under [P] (refused at
+/// THE TYPE IS READ BACK OFF THE PROVIDER, which a goal that selects facts by a type does: `at` is
+/// cited at `LBox[Colour]`, and answers the fact that holds a function over it, `unbox`, and not
+/// `other`. (Until proposal 077.1 stage 3 the row was the test of a function value.) FAILS under [P] (refused at
 /// load) and under [B]: the answer is not definite, "the provider holds no provider at `LBox`'s
 /// parameter `E`". It passes under [L]: the test reads the condition's slot, and no routed read.
 #[test]
 fn the_type_is_read_back_off_the_provider() {
     let rest = "  operation unbox(b: LBox[Colour]) -> Colour = red
   operation other(c: Colour) -> Colour = c
-  fact named(\"unbox\", unbox)
-  fact named(\"other\", other)
-  rule fnCol(?n, ?f: (LBox[Colour]) -> Colour) :- named(?n, ?f)
+  sort FH[E]
+    entity fh(n: String, h: E)
+  end
+  fact fh(n: \"unbox\", h: unbox)
+  fact fh(n: \"other\", h: other)
+  sort Sel[A]
+    rule at(?n: String) :- SortDomain[A], FH[E = (A) -> Colour].fh(n: ?n)
+  end
+  rule fnCol(?n) :- Sel[LBox[Colour]].at(?n)
 ";
-    assert_eq!(answers(&boxes(BARE, rest), "slr.fnCol(?n, ?f)"), ["\"unbox\""]);
+    assert_eq!(answers(&boxes(BARE, rest), "slr.fnCol(?n)"), ["\"unbox\""]);
 }
 
 /// A GOAL AT THE TYPE answers what it answered: the dispatch builds its provider, and held the

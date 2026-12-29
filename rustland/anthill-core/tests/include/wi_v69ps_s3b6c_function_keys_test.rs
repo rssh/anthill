@@ -54,7 +54,7 @@ fn program(body: &str) -> String {
     format!(
         "namespace s3b6c.keys
   import anthill.prelude.{{Int64, String, Error}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort FH[E]
     entity fholder(h: E)
   end
@@ -127,8 +127,9 @@ fn a_parameter_list_meets_another_by_label_or_by_position() {
 /// THE FUNCTION TYPE A TYPE PARAMETER NAMES WHEN THE GOAL RUNS. The key is read off the
 /// `SortDomain` dictionary the citation passes, which names `Function[A, B, E]` and its parameter
 /// list's components. Through a column at the parameter (`go(?t: A)`), an arrow the clause writes
-/// around it (`goArrow`), and a guard with no column to check the answer (`goR`), each citation
-/// answers what the same goal written with the type does. Control: `7` at `Int64`. FAILS under
+/// around it (`goArrow`), and a rule's own parameter with its written condition (`goR`; a function
+/// type provides no `SortDomain` since proposal 077.1 stage 3, so the condition is
+/// `SortDomainFill[A]`), each citation answers what the same goal written with the type does. Control: `7` at `Int64`. FAILS under
 /// [N] and [F] (`Fwd[A = (Int64) -> Int64].go(?t)` finds nothing), [P] (`pairSum` is not found at
 /// `(a: Int64, b: Int64) -> Int64`), [T] (`goR` answers `inc` and `dbl` at `(Int64, Int64) ->
 /// Int64` too) and [W] (`goArrow` finds `pairSum` alone at `A = (Int64, Int64)`). Passes [D].
@@ -139,14 +140,14 @@ fn a_type_parameter_names_the_function_type_when_the_goal_runs() {
     rule go(?t: A) :- FH[E = A].fholder(h: ?t)
     rule goArrow(?t: (A) -> Int64) :- FH[E = (A) -> Int64].fholder(h: ?t)
   end
-  rule goR[A](?t) :- SortDomain[T = A], FH[E = A].fholder(h: ?t)
-  rule atColumnPure(?t) :- Fwd[A = (Int64) -> Int64].go(?t)
-  rule atColumnAB(?t) :- Fwd[A = (a: Int64, b: Int64) -> Int64].go(?t)
-  rule atArrowTwo(?t) :- Fwd[A = (Int64, Int64)].goArrow(?t)
-  rule atGuardPure(?t) :- goR[A = (Int64) -> Int64](?t)
-  rule atGuardError(?t) :- goR[A = (Int64) -> Int64 @ {Error}](?t)
-  rule atGuardTwo(?t) :- goR[A = (Int64, Int64) -> Int64](?t)
-  rule atGuardPQ(?t) :- goR[A = (p: Int64, q: Int64) -> Int64](?t)
+  rule goR[A](?t: A) :- SortDomainFill[T = A], FH[E = A].fholder(h: ?t)
+  rule atColumnPure(?t: (Int64) -> Int64) :- Fwd[A = (Int64) -> Int64].go(?t)
+  rule atColumnAB(?t: (a: Int64, b: Int64) -> Int64) :- Fwd[A = (a: Int64, b: Int64) -> Int64].go(?t)
+  rule atArrowTwo(?t: ((Int64, Int64)) -> Int64) :- Fwd[A = (Int64, Int64)].goArrow(?t)
+  rule atGuardPure(?t: (Int64) -> Int64) :- goR[A = (Int64) -> Int64](?t)
+  rule atGuardError(?t: (Int64) -> Int64 @ {Error}) :- goR[A = (Int64) -> Int64 @ {Error}](?t)
+  rule atGuardTwo(?t: (Int64, Int64) -> Int64) :- goR[A = (Int64, Int64) -> Int64](?t)
+  rule atGuardPQ(?t: (p: Int64, q: Int64) -> Int64) :- goR[A = (p: Int64, q: Int64) -> Int64](?t)
   rule atGuardInt(?t) :- goR[A = Int64](?t)",
     );
     assert_eq!(found(&src, "s3b6c.keys.atColumnPure"), ["inc", "dbl"]);

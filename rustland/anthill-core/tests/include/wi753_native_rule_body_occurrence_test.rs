@@ -201,7 +201,7 @@ const REFLECT_PATTERNS: [&str; 1] = [
   import anthill.reflect.{NodeOccurrence, occurrence_term}
   import anthill.reflect.Expr.{if_expr, var_ref}
 
-  rule probe(?e) :- occurrence_term(?e, if_expr(cond: ?c, then_branch: var_ref(name: a), else_branch: var_ref(name: a)))
+  rule probe(?e: NodeOccurrence) :- occurrence_term(?e, if_expr(cond: ?c, then_branch: var_ref(name: a), else_branch: var_ref(name: a)))
 end
 "#,
 ];

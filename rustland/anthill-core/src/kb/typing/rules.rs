@@ -2009,7 +2009,7 @@ pub(super) fn ground_domain_dictionary(
 ) -> Option<TermId> {
     debug_assert!(
         schema_fields(kb, &Value::term(bound)).is_some()
-            || type_test_type(kb, &Value::term(bound)).is_some()
+            || arrow_as_function_term(kb, bound).is_some()
             || type_term_head_sym(kb, bound).is_some_and(|h| kb.fill_answer(h).is_some()),
         "a fillable bound is a tuple, an arrow or has a head with a domain",
     );
@@ -2178,7 +2178,7 @@ pub(crate) fn typed_query_variable_of(
 /// [`install_inferred_column_bounds`] leave to the domain derivation. `None` for any other
 /// clause. Read off the table of rule members; until 077 S4 step 6 the table of domains
 /// answered it (`own_fill_kind`).
-fn own_domain_code(kb: &KnowledgeBase, rid: crate::kb::RuleId) -> Option<crate::kb::WrittenIn> {
+pub(super) fn own_domain_code(kb: &KnowledgeBase, rid: crate::kb::RuleId) -> Option<crate::kb::WrittenIn> {
     kb.rule_head_value(rid)
         .head(kb)
         .functor_sym()
@@ -2339,23 +2339,6 @@ pub(crate) fn arrow_as_function_term(kb: &mut KnowledgeBase, ty: TermId) -> Opti
     )
 }
 
-/// Proposal 077 S3b step 6b — the sort whose WHOLE-TYPE TEST checks the type `ty`, and `ty` as the
-/// test reads it, where its domain is one (`SearchAnswer::TypeTest`): a marker or
-/// `Function` applied, or an ARROW, read as the `Function` application it is (kernel-language
-/// §4.4: `(Int64) -> Int64` is `Function[A = Int64, B = Int64, E = {}]`). `None` for any other
-/// type.
-pub(crate) fn type_test_type(kb: &KnowledgeBase, ty: &Value) -> Option<(Symbol, Value)> {
-    let ty = arrow_as_function(kb, ty).unwrap_or_else(|| ty.clone());
-    let head = match ty.head(kb) {
-        ViewHead::Functor { functor, .. } => functor,
-        ViewHead::Ident(s) => s,
-        _ => return None,
-    };
-    let head = kb.canonical_sort_sym(head);
-    (kb.domain_answer(head)? == crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::TypeTest))
-        .then_some((head, ty))
-}
-
 /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only") — is `ty` a type
 /// checked only at load: a sort with no constructors on which no operation is declared, bare
 /// or applied (`Base`, `Marker[T = Int64]`; `SearchAnswer::TyperOnly`)? A column
@@ -2378,38 +2361,21 @@ pub(crate) enum TestDepth {
     /// value.
     Value,
     /// As a type, inside a type whose test compares a value's whole type: a function type's, an
-    /// effect's ([`fill_derive::tests_the_whole_type`]). A sort checked only at load is told
-    /// apart there by its name, and not by its parameters (decided with the user 2026-12-15,
-    /// "Check at load"; `resolve::provider_type`): `(Marker[T = Int64]) -> Int64` holds of a
-    /// function of `(Marker[T = String]) -> Int64`, and `(Base) -> Int64` does not hold of one of
-    /// `(Other) -> Int64`.
+    /// effect's ([`fill_derive::compared_as_a_whole_type`]). A value of some type is refused there
+    /// at a sort checked only at load that has type parameters (decided with the user 2026-12-15,
+    /// "Check at load"): when it was decided, the run-time test read the sort's name alone. It
+    /// reads the parameters too since proposal 077.1 stage 3 (`(Marker[Int64]) -> Int64` does not
+    /// hold of a function of `(Marker[String]) -> Int64`), and stays only until the load chooses
+    /// between the rules of a relation, so the refusal is kept.
     WholeType,
 }
 
 impl TestDepth {
     /// The depth of a part read inside a type read at `self` whose head is `base`.
     pub(crate) fn inside(self, kb: &KnowledgeBase, base: Symbol) -> TestDepth {
-        match crate::kb::fill_derive::tests_the_whole_type(kb, base) {
+        match crate::kb::fill_derive::compared_as_a_whole_type(kb, base) {
             true => TestDepth::WholeType,
             false => self,
-        }
-    }
-
-    /// The stricter of two depths: a part read at both is held to the reading at [`Self::Value`],
-    /// which refuses what [`Self::WholeType`] does, and more.
-    pub(crate) fn stricter(self, other: TestDepth) -> TestDepth {
-        match (self, other) {
-            (TestDepth::WholeType, TestDepth::WholeType) => TestDepth::WholeType,
-            _ => TestDepth::Value,
-        }
-    }
-
-    /// The depth a part is read at where a type read at `self` holds it at `within`: inside a
-    /// whole-type test, if either is.
-    pub(crate) fn then(self, within: TestDepth) -> TestDepth {
-        match (self, within) {
-            (TestDepth::Value, TestDepth::Value) => TestDepth::Value,
-            _ => TestDepth::WholeType,
         }
     }
 }
@@ -2423,9 +2389,8 @@ pub(crate) fn typer_only_part(kb: &KnowledgeBase, ty: &Value) -> Option<Value> {
 
 /// [`typer_only_part`] of `ty` read at `depth`. At [`TestDepth::Value`], a part at a sort
 /// checked only at load: `Marker[T = Int64]` of `List[T = Marker[T = Int64]]`, `Base` of
-/// `List[T = Base]`. At [`TestDepth::WholeType`], one at such a sort with type parameters, whose
-/// parameters the test does not read: `Marker[T = Int64]` of `(Marker[T = Int64]) -> Int64`, and
-/// not `Base` of `(Base) -> Int64`.
+/// `List[T = Base]`. At [`TestDepth::WholeType`], one at such a sort with type parameters:
+/// `Marker[T = Int64]` of `(Marker[T = Int64]) -> Int64`, and not `Base` of `(Base) -> Int64`.
 pub(crate) fn typer_only_part_at(kb: &KnowledgeBase, ty: &Value, depth: TestDepth) -> Option<Value> {
     typer_only_part_found(kb, ty, depth).map(|(part, _)| part)
 }
@@ -2465,7 +2430,7 @@ pub(crate) fn typer_only_part_words(depth: TestDepth) -> &'static str {
     match depth {
         TestDepth::Value => "when the program runs, no test reads a value there",
         TestDepth::WholeType => {
-            "when the program runs, the test of a function type reads its name there, and not its parameters"
+            "a function type provides no `SortDomain`, so no test tells such a value apart when the program runs"
         }
     }
 }

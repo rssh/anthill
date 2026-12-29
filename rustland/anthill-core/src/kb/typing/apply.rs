@@ -3229,9 +3229,6 @@ fn check_apply_call(
         if sorts_declare_goals(kb) {
             check_call_sort_goals(kb, &subst, &op, span)?;
         }
-        // Proposal 077 S3b.6b++ — and what it binds them to held to the parameters the callee
-        // relies on, once every body is typed ([`note_typer_only_call`]).
-        note_typer_only_call(kb, env, &subst, fn_sym, span, occ.span.source)?;
         // WI-20261124-H31PJ — and what it binds the callee's effect-row parameters to, held to
         // their `EffectsRuntime` anchor, which holds no slot (proposal 073 §6.3).
         check_call_effect_rows(

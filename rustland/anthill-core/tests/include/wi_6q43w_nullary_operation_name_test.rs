@@ -73,7 +73,7 @@ namespace test.nq
   fact q(t: anthill.reflect.quoted(term: seven))
   fact isSeven(7)
   fact holdsName(seven)
-  rule relHolds(?f, ?r) :- applyThunk(?f, ?r)
+  rule relHolds(?f: () -> Int64, ?r) :- applyThunk(?f, ?r)
 
   rule bareValue(?r) :- ?r <=> seven
   rule atTypeParameter(?r) :- ?r <=> applyAny(seven)

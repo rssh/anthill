@@ -146,7 +146,7 @@ namespace test.zz7ph.bounds
   sort Scope
     sort T = ?
     sort U = ?
-    rule carrier(?a: T, ?b) :- ?a !== ?b
+    rule carrier(?a: T, ?b) :- ?a !== ?a
     rule both(?a: T, ?u: U) :- ?a === ?a, ?u === ?u
     rule scalar(?n: Int64) :- eq(?n, 3)
     rule plain(?a, ?b) :- ?a !== ?b

@@ -140,21 +140,21 @@ fn any(kb: &mut KnowledgeBase, name: &str) -> usize {
 /// attributable to the SURFACE and not to the elements.
 const TWIN_SRC: &str = r#"
 namespace wi1099.twin
-  import anthill.reflect.{Expr, ListLiteral, occurrence_term}
+  import anthill.reflect.{Expr, ListLiteral, NodeOccurrence, occurrence_term}
   import anthill.reflect.Expr.{int_lit, if_expr}
   import anthill.prelude.{Int64}
   import anthill.prelude.List.{cons, nil}
 
-  rule synth_lit(?e, 1)   :- occurrence_term(?e, ListLiteral(?a, ?b))
-  rule synth_cons(?e, 1)  :- occurrence_term(?e, cons(head: ?h, tail: ?t))
-  rule synth_seven(?e, 1) :- occurrence_term(?e, ListLiteral(7, ?b))
-  rule synth_nine(?e, 1)  :- occurrence_term(?e, ListLiteral(9, ?b))
-  rule synth_one(?e, 1)   :- occurrence_term(?e, ListLiteral(?a))
-  rule synth_empty(?e, 1) :- occurrence_term(?e, ListLiteral())
-  rule synth_named(?e, 1) :- occurrence_term(?e, ListLiteral(elements: ?a))
-  rule synth_wrapped(?e, 1) :- occurrence_term(?e, ListLiteral(int_lit(value: ?), ?b))
-  rule synth_int(?e, 1)   :- occurrence_term(?e, int_lit(value: ?))
-  rule synth_if(?e, 1)    :- occurrence_term(?e, if_expr(cond: ?c, then_branch: ?t, else_branch: ?el))
+  rule synth_lit(?e: NodeOccurrence, 1)   :- occurrence_term(?e, ListLiteral(?a, ?b))
+  rule synth_cons(?e: NodeOccurrence, 1)  :- occurrence_term(?e, cons(head: ?h, tail: ?t))
+  rule synth_seven(?e: NodeOccurrence, 1) :- occurrence_term(?e, ListLiteral(7, ?b))
+  rule synth_nine(?e: NodeOccurrence, 1)  :- occurrence_term(?e, ListLiteral(9, ?b))
+  rule synth_one(?e: NodeOccurrence, 1)   :- occurrence_term(?e, ListLiteral(?a))
+  rule synth_empty(?e: NodeOccurrence, 1) :- occurrence_term(?e, ListLiteral())
+  rule synth_named(?e: NodeOccurrence, 1) :- occurrence_term(?e, ListLiteral(elements: ?a))
+  rule synth_wrapped(?e: NodeOccurrence, 1) :- occurrence_term(?e, ListLiteral(int_lit(value: ?), ?b))
+  rule synth_int(?e: NodeOccurrence, 1)   :- occurrence_term(?e, int_lit(value: ?))
+  rule synth_if(?e: NodeOccurrence, 1)    :- occurrence_term(?e, if_expr(cond: ?c, then_branch: ?t, else_branch: ?el))
 
   rule by_name_lit(?n)  :- synth_lit(ListLiteral(1, 2), ?n)
   rule by_name_cons(?n) :- synth_cons(ListLiteral(1, 2), ?n)
@@ -182,7 +182,7 @@ end
 /// by name or the body-term check refuses them outright.
 const VOCAB_SRC: &str = r#"
 namespace wi1099.vocab
-  import anthill.reflect.{Expr, occurrence_term}
+  import anthill.reflect.{Expr, NodeOccurrence, occurrence_term}
   import anthill.reflect.Expr.{apply, constructor}
   import anthill.prelude.{Int64}
   -- DATA, by declaration (WI-20260926-K4JGC): an OPERATION call written in a goal's
@@ -192,9 +192,9 @@ namespace wi1099.vocab
     entity foo(x: Int64)
   end
 
-  rule synth_twin(?e, 1)  :- occurrence_term(?e, foo(?x))
-  rule synth_apply(?e, 1) :- occurrence_term(?e, apply(fn: ?f, args: ?a))
-  rule synth_ctor(?e, 1)  :- occurrence_term(?e, constructor(name: ?c, args: ?a))
+  rule synth_twin(?e: NodeOccurrence, 1)  :- occurrence_term(?e, foo(?x))
+  rule synth_apply(?e: NodeOccurrence, 1) :- occurrence_term(?e, apply(fn: ?f, args: ?a))
+  rule synth_ctor(?e: NodeOccurrence, 1)  :- occurrence_term(?e, constructor(name: ?c, args: ?a))
 
   rule twin_row(?n)  :- synth_twin(foo(1), ?n)
   rule apply_row(?n) :- synth_apply(foo(1), ?n)

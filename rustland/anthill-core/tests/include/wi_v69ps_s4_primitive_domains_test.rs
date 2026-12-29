@@ -392,7 +392,10 @@ fn library_with(file_holds: &str, old: &str, new: &str, program: &str) -> Result
     };
     let source: &str = &library[*at].source;
     assert_eq!(source.matches(old).count(), 1, "the edit's text stands once in the file: {old:?}");
-    let changed = parse::parse(&source.replacen(old, new, 1)).expect("the changed library file parses");
+    // `Int64`'s induction rule compares its two ends, which no caller types: where `Int64` provides
+    // no `SortDomain` it is refused (proposal 077.1 stage 3), so it writes their type here.
+    let source = source.replacen(old, new, 1).replace("rule induction(?P, ?lo, ?hi)", "rule induction(?P, ?lo: Int64, ?hi: Int64)");
+    let changed = parse::parse(&source).expect("the changed library file parses");
     let user = parse::parse(program).expect("the program parses");
     let mut files = library;
     files[*at] = &changed;

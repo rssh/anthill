@@ -186,14 +186,14 @@ fn a_goal_in_a_connective_is_handed_on() {
 fn a_recursive_goal_hands_on_what_its_clause_took() {
     let ns = "atvc1.rec";
     let body = "  \
-        rule sorted(?l) :- ?l <=> nil()\n  \
-        rule sorted(?l) :- ?l <=> cons(?h, nil())\n  \
+        rule sorted(?l: List) :- ?l <=> nil()\n  \
+        rule sorted(?l: List) :- ?l <=> cons(?h, nil())\n  \
         rule sorted[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r), WeakOrd.compare(?h, ?h2, ?c), \
              Int64.lte(?c, 0), sorted(?t)\n  \
-        rule evenS(?l) :- ?l <=> nil()\n  \
+        rule evenS(?l: List) :- ?l <=> nil()\n  \
         rule evenS[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r), WeakOrd.compare(?h, ?h2, ?c), \
              Int64.lte(?c, 0), oddS(?t)\n  \
-        rule oddS(?l) :- ?l <=> cons(?h, nil())\n  \
+        rule oddS(?l: List) :- ?l <=> cons(?h, nil())\n  \
         rule oddS[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r), WeakOrd.compare(?h, ?h2, ?c), \
              Int64.lte(?c, 0), evenS(?t)\n  \
         operation isSorted[A](l: List[T = A]) -> Int64 effects {Error}\n    \
@@ -237,7 +237,7 @@ namespace atvc1.br
   end
   sort Wrap[T]
     entity wrap(v: T)
-    rule el(?x: T) :- src(?x)
+    rule el(?x: T) :- src(?x), SortDomain[T]
   end
   sort WI = Wrap[T = Int64]
   fact src(1)
@@ -260,7 +260,8 @@ fn bracket(rules: &str) -> String {
 /// The bare goal `bare(?x) :- Wrap.el(?x)` answered all three under every axis, each value read
 /// at its own type. Since 077 S3.5d it is refused at load (question 6 (a) of its design doc): it
 /// cites `el` at the type of its untyped column, which no citation of `bare` can say. The repair
-/// the refusal names, `bare[A](?x: A)`, answers one instance a citation, as the bracket does.
+/// the refusal names, `bare[A](?x: A)`, answers one instance a citation, as the bracket does; `el`
+/// tests a value at its parameter, so `bare` writes `SortDomain[A]` (proposal 077.1 stage 3).
 #[test]
 fn a_bracket_on_a_rule_body_goal_is_read() {
     crate::common::assert_refused_naming(
@@ -274,7 +275,7 @@ fn a_bracket_on_a_rule_body_goal_is_read() {
          rule negated(1) :- not(Wrap[T = Int64].el(\"a\"))\n  \
          rule alias(?x) :- WI.el(?x)\n  \
          rule dotted(?x) :- (Wrap[T = Int64]).el(?x)\n  \
-         rule bare[A](?x: A) :- Wrap.el(?x)\n  \
+         rule bare[A](?x: A) :- anthill.reflect.SortDomain[A], Wrap.el(?x)\n  \
          rule bareInt(?x) :- bare[A = Int64](?x)\n  \
          rule op(?m) :- Map[K = String, V = Int64].empty(?m)\n",
     ));
@@ -350,7 +351,7 @@ namespace atvc1.free
     rule again(?y) :- dom(?y)
     rule againT(?y: Wrap[T = T]) :- dom(?y)
     rule again2(?z) :- again(?z)
-    rule el(?x: T) :- src(?x)
+    rule el(?x: T) :- src(?x), SortDomain[T]
     rule twice(?y) :- dom(?y), dom(?y)
     rule twice(?y) :- dom(?y)
   end
@@ -621,8 +622,8 @@ namespace atvc1.pat
       requires TypeValue[T = P] =
     Error.reify[T1 = P](lambda () -> raiseEither(p, n))
 
-  rule either[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchP(?p, ?n, ?r)
-  rule outer[P](?p: P, ?n, ?r) :- TypeValue[T = P], either(?p, ?n, ?r)
+  rule either[P](?p: P, ?n: Int64, ?r: Result[E = P, T = Int64]) :- TypeValue[T = P], catchP(?p, ?n, ?r)
+  rule outer[P](?p: P, ?n: Int64, ?r: Result[E = P, T = Int64]) :- TypeValue[T = P], either(?p, ?n, ?r)
 
   operation viaEither[P](p: P, n: Int64) -> Int64 effects {Error}
       requires TypeValue[T = P], SortDomain[T = P] = either(p, n).takeN(5).length()
@@ -633,8 +634,8 @@ namespace atvc1.pat
   operation outerCaught() -> Int64 effects {Error} = viaOuter[P = List[T = Int64]]([], 0 - 1)
   operation outerDeclined() -> Int64 effects {Error} = viaOuter[P = List[T = Int64]]([], 7)
 
-  operation wideDirect() -> Int64 effects {Error} = viaEither[P = Base](boom("b"), 7)
-  operation wideOuter() -> Int64 effects {Error} = viaOuter[P = Base](boom("b"), 7)
+  operation wideDirect() -> Int64 effects {Error} = either[P = Base](boom("b"), 7).takeN(5).length()
+  operation wideOuter() -> Int64 effects {Error} = outer[P = Base](boom("b"), 7).takeN(5).length()
   operation narrowOuter() -> Int64 effects {Error} = viaOuter[P = Boom](boom("b"), 7)
 end
 "#;
@@ -669,7 +670,9 @@ fn other_escapes(interp: &mut anthill_core::eval::Interpreter, ns: &str, op: &st
 }
 
 /// A PATTERN WIDER THAN THE PAYLOAD'S TYPE: `Boom` and `Other` both refine `Base`, and the
-/// caller chooses `P = Base` with the payload `boom("b")`. At `n = 7` the thunk raises
+/// caller chooses `P = Base` with the payload `boom("b")` (each operation cites the rule at `Base`
+/// itself: `viaEither` is callable only at a type that provides `SortDomain`, which `Base` does not
+/// since proposal 077.1 stage 3). At `n = 7` the thunk raises
 /// `other(n: 7)`, which `Base` admits and `Boom` does not: caught cited directly and through
 /// `outer`, and the caught `err(error: other(n: 7))` is a `Result[E = Base]`, the clause's `P`
 /// being the citation's (060.1 §8.10). FAILS under [P] and [D]: through `outer` the clause reads

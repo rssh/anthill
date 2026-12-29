@@ -63,7 +63,6 @@ pub(super) fn route_rule_goal_requirements(
     };
     lower_own_parameter_spec_goals(kb, routing.syms.fd, &mut refused);
     install_sort_requirement_reads(kb, routing.syms.fd);
-    route_typer_only_reliance(kb);
     // The clauses this run routes, by relation.
     let mut clauses: Vec<(RuleId, Symbol)> = Vec::new();
     for rid in kb.live_rule_ids() {
@@ -1958,23 +1957,30 @@ enum FactKeyParam {
 /// ([`domain_param_read_slot`]), or a `SortDomain` guard at it (`SortDomain[T = T]`) — which the
 /// resolver reads as the type the dictionary names (default 3 of the S3 design). `Err` with the
 /// first parameter no such read names (§9 item 6).
+///
+/// A `SortDomainFill` names a type too, and not always the whole of it: that of `Set[Int64]` holds
+/// nothing at its parameter. A clause that holds one alone has taken a `SortDomain` read for the
+/// key ([`take_reads_for_fact_keys`]).
 fn fact_key_in_run_terms(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, key: TermId) -> Result<TermId, FactKeyParam> {
     let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
     let reads = clause_requirement_reads(kb, fd, &body);
+    use crate::kb::fill_derive::DomainMember;
     let mut dictionaries: Vec<(u32, u32)> = Vec::new();
     for read in &reads {
+        // A requirement that a sort's rule writes at the sort's parameter (`SortDomain[A]`).
+        let of_type = domain_type_read_type(kb, read).and_then(|(spec, at)| match at.head(kb) {
+            ViewHead::Var(Var::DeBruijn(d)) => Some((d, domain_read_member(kb, spec))),
+            _ => None,
+        });
         let at = match domain_param_read_slot(kb, read) {
-            // A `SortDomainFill` names a type too, and the resolver reads a key off a `SortDomain`
-            // alone (`sort_domain_dictionary_type`).
-            Some(d) => {
-                (domain_param_read_member(kb, read) == crate::kb::fill_derive::DomainMember::Check).then_some(d)
-            }
+            Some(d) => Some((d, domain_param_read_member(kb, read))),
+            None if of_type.is_some() => of_type,
             None => guard_read_parts(kb, read).and_then(|(spec, carrier, instance)| {
-                (is_sort_domain_spec(kb, spec) && debruijn_vars(kb, instance.expect_term()) == [carrier])
-                    .then_some(carrier)
+                let member = DomainMember::of_spec(kb, spec)?;
+                (debruijn_vars(kb, instance.expect_term()) == [carrier]).then_some((carrier, member))
             }),
         };
-        let Some(d) = at else { continue };
+        let Some((d, DomainMember::Check)) = at else { continue };
         let Some(Expr::Var(Var::DeBruijn(out))) = requirement_read_out(kb, fd, read).and_then(|o| o.as_expr()) else {
             continue;
         };
@@ -1982,13 +1988,27 @@ fn fact_key_in_run_terms(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, key: T
             dictionaries.push((d, *out));
         }
     }
-    fn walk(kb: &mut KnowledgeBase, t: TermId, dictionaries: &[(u32, u32)]) -> Result<TermId, FactKeyParam> {
+    // The key was written before the clause took its reads: a parameter of the clause's sort that
+    // no column names is the sort's variable in it, and a slot of the frame since such a read.
+    let globals = kb.rule_globals(rid).to_vec();
+    let slot_of = move |v: VarId| globals.iter().position(|g| *g == v).map(|at| (globals.len() - 1 - at) as u32);
+    fn walk(
+        kb: &mut KnowledgeBase,
+        t: TermId,
+        slot_of: &dyn Fn(VarId) -> Option<u32>,
+        dictionaries: &[(u32, u32)],
+    ) -> Result<TermId, FactKeyParam> {
+        let read_at = |d: u32| dictionaries.iter().find(|(p, _)| *p == d).map(|&(_, out)| out);
         match kb.get_term(t).clone() {
-            Term::Var(Var::DeBruijn(d)) => match dictionaries.iter().find(|(p, _)| *p == d) {
-                Some(&(_, out)) => Ok(kb.alloc(Term::Var(Var::DeBruijn(out)))),
-                None => Err(FactKeyParam::Slot(d)),
-            },
-            Term::Var(Var::Global(v)) => Err(FactKeyParam::Unheld(v)),
+            Term::Var(v @ (Var::DeBruijn(_) | Var::Global(_))) => {
+                let (slot, unread) = match v {
+                    Var::DeBruijn(d) => (Some(d), FactKeyParam::Slot(d)),
+                    Var::Global(v) => (slot_of(v), FactKeyParam::Unheld(v)),
+                    Var::Rigid(_) => unreachable!("matched above"),
+                };
+                let Some(out) = slot.and_then(read_at) else { return Err(unread) };
+                Ok(kb.alloc(Term::Var(Var::DeBruijn(out))))
+            }
             Term::Fn {
                 functor,
                 pos_args,
@@ -1996,11 +2016,11 @@ fn fact_key_in_run_terms(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, key: T
             } => {
                 let mut pos: SmallVec<[TermId; 4]> = SmallVec::with_capacity(pos_args.len());
                 for a in pos_args {
-                    pos.push(walk(kb, a, dictionaries)?);
+                    pos.push(walk(kb, a, slot_of, dictionaries)?);
                 }
                 let mut named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::with_capacity(named_args.len());
                 for (k, a) in named_args {
-                    named.push((k, walk(kb, a, dictionaries)?));
+                    named.push((k, walk(kb, a, slot_of, dictionaries)?));
                 }
                 Ok(kb.alloc(Term::Fn {
                     functor,
@@ -2011,7 +2031,7 @@ fn fact_key_in_run_terms(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, key: T
             _ => Ok(t),
         }
     }
-    walk(kb, key, &dictionaries)
+    walk(kb, key, &slot_of, &dictionaries)
 }
 
 /// 060.1 §9 item 6 — the refusal of a goal over `functor`'s facts, in clause `rid` of `relation`,
@@ -2026,6 +2046,10 @@ fn fact_goal_without_domain(
     site: &Rc<NodeOccurrence>,
     param: FactKeyParam,
 ) -> TypeError {
+    let of_var = |v: VarId| {
+        let name = kb.type_param_of_canonical_var(v).unwrap_or(v.name());
+        short_name_of(kb.local_name_of(name)).to_owned()
+    };
     let name = match param {
         FactKeyParam::Slot(d) => kb
             .rule_type_params(rid)
@@ -2034,10 +2058,9 @@ fn fact_goal_without_domain(
             .map(|(name, _)| short_name_of(kb.local_name_of(*name)).to_owned())
             .unwrap_or_else(|| {
                 let globals = kb.rule_globals(rid);
-                let v = globals[globals.len() - 1 - d as usize];
-                kb.local_name_of(v.name()).to_owned()
+                of_var(globals[globals.len() - 1 - d as usize])
             }),
-        FactKeyParam::Unheld(v) => short_name_of(kb.local_name_of(v.name())).to_owned(),
+        FactKeyParam::Unheld(v) => of_var(v),
     };
     TypeError::Other {
         site: TypeError::here(),
@@ -2090,10 +2113,6 @@ fn route_goal(
             return None;
         }
     };
-    if let Some(refusal) = typer_only_citation_refusal(kb, writer, site, callee) {
-        refused.push((refusal, Some(site.span.source)));
-        return None;
-    }
     let counts = routing.layout(kb, callee);
     let total: usize = counts.iter().map(|(_, n)| n).sum();
     if total == 0 && packed.is_none() {
@@ -2170,14 +2189,18 @@ fn route_goal(
             // goal fixes it ([`domain_param_route`]).
             if let Some(p) = domain_param_read_slot(kb, &read) {
                 let want = domain_param_read_member(kb, &read);
-                return domain_param_route(kb, fd, writer.clause(), site, callee, crid, p, want);
+                let route = domain_param_route(kb, fd, writer.clause(), site, callee, crid, p, want);
+                return match is_written_test(kb, fd, crid, &read) {
+                    true => written_test_route(kb, fd, writer.clause(), route, bracketed),
+                    false => route,
+                };
             }
             // 077 S3b.6b+ — the callee's implicit `SortDomain` read: the `SortDomain` of its type
             // at the types the goal fixes, routed as a typed column's read is, the caller's own
             // implicit read of it where it takes one.
             if let Some((read_of, tau)) = domain_type_read_type(kb, &read) {
                 let want = domain_read_member(kb, read_of);
-                return match domain_type_at_goal(kb, writer.clause(), site, callee, crid, &tau) {
+                let route = match domain_type_at_goal(kb, writer.clause(), site, callee, crid, &tau) {
                     Ok(Some(at)) => match (
                         stamped_type_route(kb, fd, writer.clause(), &at, want, &|kb, part| {
                             let shown = part.unwrap_or_else(|| type_display_name_value(kb, &at));
@@ -2203,6 +2226,10 @@ fn route_goal(
                     // fault, one refusal.
                     Err(DomainTypeMiss::Unfixed(_)) if bracketed => GuardRoute::NoGuard,
                     Err(DomainTypeMiss::Unfixed(why)) => GuardRoute::UnfixedType(why),
+                };
+                return match is_written_test(kb, fd, crid, &read) {
+                    true => written_test_route(kb, fd, writer.clause(), route, bracketed),
+                    false => route,
                 };
             }
             let Some((spec, carrier, instance)) = guard_read_parts(kb, &read) else {
@@ -4219,6 +4246,115 @@ pub(super) fn concrete_domain_or_type(
     Some(ground_part_dictionary(kb, &syms, spec, ty).unwrap_or(ty))
 }
 
+/// Proposal 077.1 §4 — why the closed type `ty` provides no `SortDomain`, which a clause that is
+/// called at it reads; `None` where it provides one.
+pub(super) fn no_sort_domain_at(kb: &mut KnowledgeBase, ty: TermId) -> Option<String> {
+    let spec = crate::kb::fill_derive::DomainMember::Check.spec(kb)?;
+    let ty = Value::term(ty);
+    let instance = spec_at_its_carrier(kb, spec, &ty)?;
+    fetch_at_goal(kb, &instance, &ty).err()
+}
+
+/// Proposal 077.1 §4 — is `read`, a `SortDomain` read of clause `rid` for a type that its callers
+/// fix, the requirement of a test that the clause WRITES: a goal `SortDomain[T]` or
+/// `SortDomain[T].check(?x)` at its sort's parameter? A typed column's read, and one taken for a
+/// goal, are not: at a type that provides none, the typer has checked the column's value.
+pub(super) fn is_written_test(kb: &KnowledgeBase, fd: Symbol, rid: RuleId, read: &Rc<NodeOccurrence>) -> bool {
+    fn asks(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, tests: &[Symbol], d: u32) -> bool {
+        let Some(expr) = occ.as_expr() else { return false };
+        if let Some((functor, [of, ..], _)) = expr_call_parts(expr) {
+            if tests.contains(&functor) && matches!(of.as_expr(), Some(Expr::Var(Var::DeBruijn(k))) if *k == d) {
+                return true;
+            }
+        }
+        let mut found = false;
+        for_each_child(expr, |c| found = found || asks(kb, c, tests, d));
+        found
+    }
+    let Some(Expr::Var(Var::DeBruijn(d))) = requirement_read_out(kb, fd, read).and_then(|o| o.as_expr()) else {
+        return false;
+    };
+    let tests: Vec<Symbol> =
+        [HAS_DOMAIN_GOAL, APPLY_CHECK_GOAL].iter().filter_map(|qn| kb.try_resolve_symbol(qn)).collect();
+    kb.rule_body_nodes(rid).iter().any(|goal| asks(kb, goal, &tests, *d))
+}
+
+/// `route` of a goal's read of the `SortDomain` that its callee's test WRITES ([`is_written_test`]).
+/// Refused at a type that provides none, for which `route` passes the type itself, and in a caller
+/// that passes what it takes with no line written: its own caller would learn nothing of the test.
+/// Where the goal writes a type argument (`bracketed`), it is a citation, which refused the type
+/// (`relation::domain_route_at`): one fault, one refusal.
+fn written_test_route(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    caller: Option<RuleId>,
+    route: GuardRoute,
+    bracketed: bool,
+) -> GuardRoute {
+    let Some(spec) = kb.try_resolve_symbol(SORT_DOMAIN_SPEC) else { return route };
+    let passed: Vec<u32> = match &route {
+        GuardRoute::Concrete(passed) => {
+            let passed = passed.expect_term();
+            let dictionary = crate::kb::term_view::dictionary_view_syms(kb).map(|(ctor, _)| ctor);
+            if kb.head_functor(passed) != dictionary {
+                return match no_sort_domain_at(kb, passed) {
+                    Some(_) if bracketed => GuardRoute::NoGuard,
+                    Some(why) => GuardRoute::Unbuilt(spec, why),
+                    None => route,
+                };
+            }
+            debruijn_vars(kb, passed)
+        }
+        GuardRoute::Declared(out) => match out.as_expr() {
+            Some(Expr::Var(Var::DeBruijn(d))) => vec![*d],
+            _ => return route,
+        },
+        _ => return route,
+    };
+    let Some(caller) = caller else { return route };
+    let reads = clause_requirement_reads(kb, fd, &kb.rule_body_nodes(caller).to_vec());
+    for read in &reads {
+        let out = match requirement_read_out(kb, fd, read).and_then(|o| o.as_expr()) {
+            Some(Expr::Var(Var::DeBruijn(d))) => *d,
+            _ => continue,
+        };
+        let at = domain_param_read_slot(kb, read)
+            .map(|p| vec![p])
+            .or_else(|| domain_type_read_type(kb, read).map(|(_, tau)| debruijn_vars(kb, tau.expect_term())));
+        let Some(at) = at.filter(|_| passed.contains(&out)) else { continue };
+        for slot in at {
+            if !clause_writes_sort_domain_at(kb, fd, caller, slot, &reads) {
+                return GuardRoute::Undeclared(spec, None);
+            }
+        }
+    }
+    route
+}
+
+/// Does clause `rid`, whose reads are `reads`, hold the `SortDomain` of its frame slot `slot` by a
+/// line that it or its sort writes?
+fn clause_writes_sort_domain_at(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    rid: RuleId,
+    slot: u32,
+    reads: &[Rc<NodeOccurrence>],
+) -> bool {
+    let tested = reads.iter().any(|read| {
+        let at = domain_param_read_slot(kb, read)
+            .map(|p| vec![p])
+            .or_else(|| domain_type_read_type(kb, read).map(|(_, tau)| debruijn_vars(kb, tau.expect_term())));
+        at.is_some_and(|at| at == [slot]) && is_written_test(kb, fd, rid, read)
+    });
+    let (Some(spec), Some(site)) = (kb.try_resolve_symbol(SORT_DOMAIN_SPEC), kb.rule_body_nodes(rid).first().cloned())
+    else {
+        return tested;
+    };
+    let at = Value::term(kb.alloc(Term::Var(Var::DeBruijn(slot))));
+    let spec = kb.canonical_sort_sym(spec);
+    tested || clause_holds_spec_at(kb, rid, spec, &at, &site)
+}
+
 /// WI-20261216-N0XG2 (kernel-language §5.3, 060.1 §8.20) — what of clause `rid` a citation leaves
 /// at every instance, where the clause reads the `SortDomain` of its frame slot `p`: a type
 /// parameter its head declares, which the citation's bracket writes, or a variable of its
@@ -4543,7 +4679,7 @@ pub(super) fn instance_is_concrete(kb: &mut KnowledgeBase, ty: &Value) -> bool {
 
 /// Does `ty` name no variable and no wildcard? A slot it leaves unwritten is neither
 /// (`Duo[A = Bool]`, `Duo`'s `B` unwritten).
-pub(super) fn instance_names_no_variable(kb: &mut KnowledgeBase, ty: &Value) -> bool {
+pub(super) fn instance_names_no_variable(kb: &KnowledgeBase, ty: &Value) -> bool {
     fn names_a_variable<V: TermView>(kb: &KnowledgeBase, ty: &V) -> bool {
         if type_var_name_of_view(kb, ty).is_some() {
             return true;
@@ -5071,218 +5207,11 @@ fn own_parameter_requirement_read(
     }
 }
 
-/// 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the citation") — WHAT A CLAUSE RELIES
-/// ON, CARRIED TO ITS CALLERS IN ITS SORT: a clause that narrows a value of some type only with a
-/// test at a parameter of its sort ([`KnowledgeBase::typer_only_reliance`], written by its typing)
-/// is passed that test's `SortDomain` by its citation, so a clause that cites it at a type naming
-/// its own parameter — `rule go2(?t) :- go(?t)` in `sort Fwd`, a goal with no bracket being at the
-/// clause's own — relies on that parameter in turn. To a fixed point, over every clause; written
-/// on [`KnowledgeBase::typer_only_reliance_routed`], which a citation is held to
-/// ([`typer_only_citation_refusal`]).
-fn route_typer_only_reliance(kb: &mut KnowledgeBase) {
-    let mut routed: HashMap<RuleId, Vec<(Symbol, TestDepth)>> = kb.typer_only_reliance.clone();
-    if !routed.is_empty() {
-        loop {
-            let mut grew = false;
-            for rid in kb.live_rule_ids() {
-                if kb.is_fact(rid) || kb.has_equational_head(rid) {
-                    continue;
-                }
-                for (site, callee) in cited_goals(kb, rid) {
-                    let callee_clauses: Vec<RuleId> = kb.rules_by_functor_iter(callee).collect();
-                    for crid in callee_clauses {
-                        let Some(params) = routed.get(&crid).cloned() else { continue };
-                        for (param, depth) in params {
-                            let Some(at) = sort_param_value_at_goal(kb, Some(rid), &site, callee, crid, param) else {
-                                continue;
-                            };
-                            // A slot of the caller's frame, the variable it holds: a parameter a
-                            // head's bound put there (`rule go3(?t, ?y: B) :- Fwd[A = B].go(?t)`).
-                            // MEASURED before: read as naming no parameter, and
-                            // `Fwd3[B = Marker[T = Int64]].go3(?t, ?)` loaded.
-                            let at = frame_slots_opened(kb, rid, &at);
-                            let domain = kb.rule_domain(rid);
-                            // Read inside the callee's test at `depth`, and inside `at` at its own.
-                            let found: Vec<(Symbol, TestDepth)> =
-                                super::rule_constraints::own_sort_params_in(kb, domain, &[], &at)
-                                    .into_iter()
-                                    .map(|(own, within)| (own, depth.then(within)))
-                                    .collect();
-                            let entry = routed.entry(rid).or_default();
-                            let before = entry.clone();
-                            super::rule_constraints::relies_on(entry, found);
-                            grew |= *entry != before;
-                        }
-                    }
-                }
-            }
-            if !grew {
-                break;
-            }
-        }
-    }
-    kb.typer_only_reliance_routed = routed;
-}
-
 /// `ty`, a type in clause `rid`'s frame, with each of its slots the variable the frame holds there
 /// ([`frame_slot_of`] read backwards).
 fn frame_slots_opened(kb: &mut KnowledgeBase, rid: RuleId, ty: &Value) -> Value {
     let by_slot: Vec<VarId> = kb.rule_globals(rid).iter().rev().copied().collect();
     crate::kb::node_occurrence::open_value_type(kb, ty, &by_slot).0
-}
-
-/// 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the citation") — A CITATION THAT FIXES
-/// A PARAMETER ITS CALLEE RELIES ON AT A TYPE CHECKED ONLY AT LOAD, refused: the callee narrows
-/// a value of some type only with a test at the parameter ([`KnowledgeBase::typer_only_reliance_routed`]),
-/// and at a type with a part checked only at load that test holds of any value. Over `sort
-/// Fwd[A]` with `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`, `Fwd[A = Marker[T =
-/// Int64]].go(?t)` is refused, and `Fwd[A = Int64].go(?t)` loads. MEASURED before: the first
-/// answered every row of `vals`, where 6b+'s whole-type test answered the one that is a `Tag`.
-/// A goal of a rule body or of a query; a citation in an operation's body is held to the same
-/// rule where it is typed ([`typer_only_functional_citation`]).
-fn typer_only_citation_refusal(
-    kb: &mut KnowledgeBase,
-    writer: GoalWriter,
-    site: &Rc<NodeOccurrence>,
-    callee: Symbol,
-) -> Option<TypeError> {
-    let caller = writer.clause();
-    let misfit = typer_only_reliance_misfit(kb, callee, |kb, crid, param| {
-        sort_param_value_at_goal(kb, caller, site, callee, crid, param)
-    })?;
-    let relation = match writer {
-        GoalWriter::Clause { relation, .. } => relation,
-        GoalWriter::Query => callee,
-    };
-    let (expected, actual) = misfit.words(kb, callee);
-    Some(TypeError::Other {
-        site: TypeError::here(),
-        span: Some(site.span.span),
-        context: TypeErrorContext::rule(relation, RuleField::Body),
-        expected,
-        actual,
-    })
-}
-
-/// 077 S3b.6b++ — [`typer_only_citation_refusal`] at a citation in an operation's body or a
-/// const's (`Fwd[A = Marker[T = Int64]].go.takeN(5)`), typed where the routing of every rule
-/// has run (`elaborate_rules`): `at` is what the citation fixes each parameter of `sym`'s sort
-/// at, by the parameter's canonical variable. MEASURED before: `Fwd[A = Marker[T =
-/// Int64]].go.takeN(5).length()` answered 3, `Fwd[A = Int64]`'s 1.
-pub(super) fn typer_only_functional_citation(
-    kb: &mut KnowledgeBase,
-    sym: Symbol,
-    span: Option<Span>,
-    at: &[(VarId, Value)],
-) -> Result<(), TypeError> {
-    let Some(misfit) = typer_only_reliance_misfit(kb, sym, |kb, _, param| {
-        let g = type_param_global_var(kb, param)?;
-        at.iter().find(|(v, _)| v.raw() == g.raw()).map(|(_, value)| value.clone())
-    }) else {
-        return Ok(());
-    };
-    let (expected, actual) = misfit.words(kb, sym);
-    Err(TypeError::Other {
-        site: TypeError::here(),
-        span,
-        context: TypeErrorContext::rule(sym, RuleField::Whole),
-        expected,
-        actual,
-    })
-}
-
-/// A parameter a clause relies on, put at a type with a part checked only at load
-/// ([`typer_only_reliance_misfit`]).
-struct RelianceMisfit {
-    /// The sort the clause is written in, and the parameter.
-    sort: Symbol,
-    param: Symbol,
-    /// What the citation puts the parameter at, the part of it checked only at load, and the depth
-    /// the test at run time reads that part at.
-    at: Value,
-    part: Value,
-    depth: TestDepth,
-}
-
-impl RelianceMisfit {
-    /// What a citation of `callee` was expected to write, and what it wrote.
-    fn words(&self, kb: &KnowledgeBase, callee: Symbol) -> (String, String) {
-        let sort = kb.local_name_of(self.sort);
-        let param = kb.local_name_of(self.param);
-        (
-            format!(
-                "a type for `{sort}`'s `{param}` that a test can check when the program runs, where \
-                 `{}` reads a value of some type at `{param}` alone",
-                kb.local_name_of(callee),
-            ),
-            format!(
-                "`{}`, whose part `{}` is checked only at load: {}",
-                type_display_name_value(kb, &self.at),
-                type_display_name_value(kb, &self.part),
-                typer_only_part_words(self.depth),
-            ),
-        )
-    }
-}
-
-/// 077 S3b.6b++ — the first parameter a clause of `callee` relies on
-/// ([`KnowledgeBase::typer_only_reliance_routed`]) that a citation puts at a type with a part
-/// checked only at load; `at` is what the citation puts parameter `param` of clause `crid`'s sort
-/// at, `None` where it fixes nothing for it. `None` where no clause relies on one so put.
-fn typer_only_reliance_misfit(
-    kb: &mut KnowledgeBase,
-    callee: Symbol,
-    mut at: impl FnMut(&mut KnowledgeBase, RuleId, Symbol) -> Option<Value>,
-) -> Option<RelianceMisfit> {
-    if kb.typer_only_reliance_routed.is_empty() {
-        return None;
-    }
-    let callee_clauses: Vec<RuleId> = kb.rules_by_functor_iter(callee).collect();
-    for crid in callee_clauses {
-        let Some(params) = kb.typer_only_reliance_routed.get(&crid).cloned() else { continue };
-        for (param, depth) in params {
-            let Some(value) = at(kb, crid, param) else { continue };
-            if let Some((part, depth)) = typer_only_part_found(kb, &value, depth) {
-                return Some(RelianceMisfit {
-                    sort: kb.rule_domain(crid),
-                    param,
-                    at: value,
-                    part,
-                    depth,
-                });
-            }
-        }
-    }
-    None
-}
-
-/// 077 S3b.6b++ — the type goal `site` of clause `caller` (`None` for a query's) puts `param`, a
-/// parameter of the sort `callee_clause` is written in, at: where the clause's frame holds the
-/// parameter, as an implicit `SortDomain` read at it is put ([`domain_type_at_goal`]) — a column
-/// that carries it at the goal's column type, else the goal's bracket —; where it does not, what
-/// the goal's bracket writes, or, in a goal with no bracket written in a clause of the sort, the
-/// caller's own. `None` where the goal fixes nothing for it: that goal is refused where it is
-/// routed.
-fn sort_param_value_at_goal(
-    kb: &mut KnowledgeBase,
-    caller: Option<RuleId>,
-    site: &Rc<NodeOccurrence>,
-    callee: Symbol,
-    callee_clause: RuleId,
-    param: Symbol,
-) -> Option<Value> {
-    let g = type_param_global_var(kb, param)?;
-    if let Some(slot) = frame_slot_of(kb.rule_globals(callee_clause), g) {
-        let tau = Value::term(kb.alloc(Term::Var(Var::DeBruijn(slot))));
-        return domain_type_at_goal(kb, caller, site, callee, callee_clause, &tau).ok().flatten();
-    }
-    let at_callers =
-        call_recv_type_of(site).is_none() && caller.is_some_and(|rid| sort_encloses(kb, kb.rule_domain(rid), param));
-    if at_callers {
-        return Some(Value::Var(Var::Global(g)));
-    }
-    let params = goal_sort_param_values(kb, site, callee).ok()?;
-    cited_param_written(&params, param).map(|written| type_params_as_vars(kb, &written))
 }
 
 /// 060.1 §1, §8.2 — A REQUIREMENT THE CLAUSE'S SORT STATES, HANDED ON TO A GOAL. A rule of a
@@ -5314,6 +5243,11 @@ fn install_sort_requirement_reads(kb: &mut KnowledgeBase, fd: Symbol) {
                 || (holds_goal_marker(kb, rid) && !holds_stale_marker(kb, rid))
             {
                 continue;
+            }
+            if grown.is_none() && take_reads_for_fact_keys(kb, fd, rid, pass) {
+                if let Value::Term { id, .. } = kb.rule_head_value(rid).clone() {
+                    grew.extend(kb.head_functor(id));
+                }
             }
             for (site, callee) in cited_goals(kb, rid) {
                 if grown.as_ref().is_some_and(|grown| !grown.contains(&callee)) {
@@ -5365,6 +5299,36 @@ fn install_sort_requirement_reads(kb: &mut KnowledgeBase, fd: Symbol) {
         }
         grown = Some(grew);
     }
+}
+
+/// Proposal 077.1 — a goal of clause `rid` over a parametrized relation's facts selects them by a
+/// type, and each type parameter in it is named by its `SortDomain` ([`fact_key_in_run_terms`]).
+/// Where the clause holds the parameter's `SortDomainFill` alone — its column is at `(A) -> Int64`,
+/// a type that is not tested — the clause takes the `SortDomain` read with no line written: at a
+/// type that provides none, a citation passes the type itself. MEASURED with the key read off the
+/// `SortDomainFill`: over facts at `(Set[Int64]) -> Int64` and `(Set[String]) -> Int64`, `rule
+/// go(?f: (A) -> Int64) :- FH[E = (A) -> Int64].fh(h: ?f)` answered both at `A = Set[Int64]`.
+/// Where it holds neither the goal is refused ([`fact_goal_without_domain`]).
+fn take_reads_for_fact_keys(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    rid: RuleId,
+    pass: crate::kb::occurrence::PassId,
+) -> bool {
+    use crate::kb::fill_derive::DomainMember;
+    let mut taken = false;
+    let keys: Vec<TermId> = goal_sites(kb, rid).iter().filter_map(|site| site.fact_key()).collect();
+    for key in keys {
+        for v in type_vars_of(kb, &Value::term(key)) {
+            let at = frame_slots_opened(kb, rid, &Value::Var(v));
+            if callers_own_domain(kb, fd, rid, &at, DomainMember::Check).is_none()
+                && callers_own_domain(kb, fd, rid, &at, DomainMember::Fill).is_some()
+            {
+                taken |= add_domain_type_read(kb, rid, fd, pass, &at, DomainMember::Check);
+            }
+        }
+    }
+    taken
 }
 
 /// Each goal of clause `rid` that cites a relation, with the relation: a goal as written, or the
@@ -5796,7 +5760,7 @@ struct HandedOn {
 }
 
 /// What the sort a clause is written in states of a requirement ([`sort_states_requirement`]).
-enum SortStates {
+pub(super) enum SortStates {
     /// Nothing at that instance.
     No,
     /// One requirement: its instance in the clause's frame, each of the sort's parameters at the
@@ -5815,7 +5779,7 @@ enum SortStates {
 /// One `instance` leaves unwritten the sort may fix: a guard's omitted element restricts nothing,
 /// and the read the clause takes is the sort's requirement as stated. Two such requirements
 /// under two names are two (§8.6); one beside unnamed ones is that one.
-fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, instance: &Value) -> SortStates {
+pub(super) fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, instance: &Value) -> SortStates {
     let written = named_bindings(kb, instance);
     let globals = kb.rule_globals(rid).to_vec();
     // The frame slot of the sort's parameter a binding names.

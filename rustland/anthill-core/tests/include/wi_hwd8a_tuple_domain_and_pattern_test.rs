@@ -325,12 +325,12 @@ fn what_was_refused_as_no_tuple_pattern_answers() {
 
 /// A tuple with an arrow component that has no instance has none: a pattern at one whose arrow
 /// takes `s.V`, the slot `Src`'s type leaves unwritten in a parameter's type, which has no
-/// `TypeValue`, is refused at load naming `s.V`, and a `SortDomain` at one whose arrow takes
-/// `Term`, which has no `SortDomain`, naming `Term` (WI-20261021-VF8GT). The pattern's row was at
+/// `TypeValue`, is refused at load naming `s.V`, and a `SortDomain` at one, naming the arrow
+/// (WI-20261021-VF8GT; no function type provides a `SortDomain` since proposal 077.1 stage 3). The pattern's row was at
 /// `Term` too until 077 S3b gave every sort a `TypeValue`, an opaque one included: it answers now,
 /// in [`a_pattern_at_a_tuple_holding_an_arrow_admits_its_type`].
 ///
-/// Fails under 077 S3b step 6b's back-out `a`: the pattern's dispatch names the arrow, which then
+/// Until that stage: fails under 077 S3b step 6b's back-out `a`: the pattern's dispatch names the arrow, which then
 /// has no instance, and not its part (measured over `Term`); under its [Q] and [U], where the
 /// arrow has no `SortDomain` and the refusal names the arrow; and under its [T], where it names
 /// `SortDomain[T = Term]`. An arrow whose parts have a `TypeValue` has
@@ -354,8 +354,8 @@ fn a_tuple_holding_an_arrow_with_no_instance_is_refused() {
             "  operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el.takeN(9).length()\n  \
              operation g() -> Int64 effects {Error} = countAt[X = (Int64, (Term) -> Int64)]()\n",
             &[
-                "a provision answers it, but `anthill.reflect.SortDomain[T = anthill.reflect.Term]` beneath it \
-                 does not hold",
+                "requirement `anthill.reflect.SortDomain[T = (_1: Int64, _2: Term -> Int64)]` cannot be supplied",
+                "nothing provides it at its component `Term -> Int64`",
             ][..],
         ),
     ] {

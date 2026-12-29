@@ -136,8 +136,8 @@ fn program(ns: &str, param: bool, rules: &str) -> String {
 }
 
 /// The ticket's two relations.
-const SIZED: &str = "  rule sized(?s, ?x) :- Sp.size(?s, ?x)\n";
-const DFLTED: &str = "  rule dflted(?s, ?x) :- Sp.dflt(?s, ?x)\n";
+const SIZED: &str = "  rule sized(?s: Sp, ?x) :- Sp.size(?s, ?x)\n";
+const DFLTED: &str = "  rule dflted(?s: Sp, ?x) :- Sp.dflt(?s, ?x)\n";
 
 /// The solutions of the query `pattern`, typed where it is read.
 fn ask(kb: &mut KnowledgeBase, pattern: &str) -> Vec<Solution> {
@@ -208,6 +208,9 @@ fn the_first_program_answers_the_body_less_member() {
     assert_eq!(
         crate::common::body_calls(&kb, "test.gfs6a.one.sized"),
         vec![
+            // The two goals of the typed column `?s: Sp`.
+            ("apply_domain".to_string(), false, Vec::new()),
+            ("domain".to_string(), false, Vec::new()),
             ("find_dictionary".to_string(), false, Vec::new()),
             ("size".to_string(), true, Vec::new()),
         ],

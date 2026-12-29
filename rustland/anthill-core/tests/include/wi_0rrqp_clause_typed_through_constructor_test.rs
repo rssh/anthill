@@ -930,13 +930,13 @@ fn an_inferred_column_is_checked_as_a_written_one() {
         ns,
         &format!(
             "{WRAP}{TWO_INSTANCES}{SAME}  \
-             rule p2(?w, ?x: Wrap[T = ?e]) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)\n  \
+             rule p2[e](?w, ?x: Wrap[T = e]) :- anthill.reflect.SortDomain[e], holder(h: ?x), ?z <=> same(a: ?w, b: ?x)\n  \
              rule p3(?w: Wrap[T = ?e], ?x: Wrap[T = ?e]) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)\n  \
              operation n2() -> Int64 effects {{Error}} = p2(wrap(red)).takeN(5).length()\n  \
              operation n3() -> Int64 effects {{Error}} = p3(wrap(red)).takeN(5).length()\n  \
              operation h2() -> Wrap[T = Colour] effects {{Error, Error[EmptyStream]}} = p2(wrap(red)).head.x\n  \
              fact bx(NS.Box2.b2(v: 5))\n  fact bx(NS.Box2.b2(v: \"s\"))\n  \
-             sort Box2[T]\n    entity b2(v: T)\n    rule pr(?x: Box2[T = T], ?y: Wrap[T = ?e]) :- bx(?x), holder(h: ?y)\n  end\n  \
+             sort Box2[T]\n    entity b2(v: T)\n    rule pr(?x: Box2[T = T], ?y: Wrap[T = ?e]) :- anthill.reflect.SortDomain[T], bx(?x), holder(h: ?y)\n  end\n  \
              operation n4() -> Int64 effects {{Error}} =\n    \
              let r: Relation[T = (x: Box2[T = Int64], y: Wrap[T = Colour]), E = {{Error}}] = Box2[T = Int64].pr\n    \
              r.takeN(5).length()\n"
@@ -1070,7 +1070,7 @@ namespace wi0rrqp.b1
     provides Bag[E = N]
     operation first(b: Self) -> Int64 = 7
   end
-  rule dict2(?x, ?r) :- Bag.first(?x, ?r)
+  rule dict2(?x: Bag, ?r) :- Bag.first(?x, ?r)
   rule viaDict(?r) :- dict2(intBag(n: 1), ?r)
   rule written(?x: Bag[E = ?e], ?r) :- Bag.first(?x, ?r)
   rule viaWritten(?r) :- written(intBag(n: 1), ?r)

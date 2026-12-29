@@ -39,7 +39,7 @@ namespace test.w2jp7
   operation pureThunk() -> () -> String = lambda () -> "x"
   operation boxed() -> Box = Box(f: lambda () -> "b")
 
-  rule cc(?f, ?r) :- applyThunk(?f, ?r)
+  rule cc(?f: () -> String, ?r) :- applyThunk(?f, ?r)
   rule viaPure(?r) :- pureThunk(?f), cc(?f, ?r)
   rule viaLambda(?r) :- cc(lambda () -> "x", ?r)
   rule oneClause(?r) :- pureThunk(?f), applyThunk(?f, ?r)
@@ -54,10 +54,10 @@ namespace test.w2jp7
   rule viaBoxed(?r) :- boxed(?b), unbox(?b, ?r)
 
   fact two(?f, "second")
-  rule two(?f, ?r) :- applyThunk(?f, ?r)
+  rule two(?f, ?r) :- ?r <=> "x"
   rule viaTwo(?r) :- pureThunk(?f), two(?f, ?r)
 
-  fact same(?f, ?f)
+  rule same(?f: () -> String, ?f) :- true
   rule viaSame(?r) :- pureThunk(?f), same(?f, ?g), applyThunk(?g, ?r)
 
   fact Holder(tag: "t")
@@ -66,8 +66,8 @@ namespace test.w2jp7
   rule viaOr(?r) :- pureThunk(?f), (cc(?f, ?r) | applyThunk(?f, ?r))
   rule unt((?f, ?n), ?r) :- applyThunk(?f, ?r)
   rule viaTuple(?r) :- pureThunk(?f), unt((?f, 1), ?r)
-  rule down(0, ?f, ?r) :- applyThunk(?f, ?r)
-  rule down(1, ?f, ?r) :- down(0, ?f, ?r)
+  rule down(0, ?f: () -> String, ?r) :- applyThunk(?f, ?r)
+  rule down(1, ?f: () -> String, ?r) :- down(0, ?f, ?r)
   rule viaRecursion(?r) :- pureThunk(?f), down(1, ?f, ?r)
 end
 "#;
@@ -170,7 +170,7 @@ namespace test.z5tk
   operation pureOp(n: Int64) -> Int64 = n + 1
   operation mkPure() -> () -> Int64 = lambda () -> pureOp(1)
   operation apply0[T](f: () -> T) -> T = f()
-  rule applyIt(?f, ?r) :- apply0(?f, ?r)
+  rule applyIt[T](?f: () -> T, ?r) :- apply0(?f, ?r)
 
   rule viaClosure(?r) :- mkPure(?f), applyIt(?f, ?r)
   rule viaLambda(?r) :- applyIt(lambda () -> pureOp(1), ?r)

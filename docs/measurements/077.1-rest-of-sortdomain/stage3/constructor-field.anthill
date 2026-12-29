@@ -1,0 +1,14 @@
+namespace s3.field
+  import anthill.prelude.{Int64}
+  sort Ha
+    entity ha(f: (Int64) -> Int64)
+  end
+  operation inc(n: Int64) -> Int64 = n + 1
+  fact raw(5)
+  fact raw(inc)
+  -- Refused at load by the stage. Before it, `pack(?h)` gave `ha(f: inc)` alone: the value was tested.
+  -- rule pack(?h) :- raw(?v), ?h <=> ha(f: ?v)
+  rule packTyped(?h) :- ?v <=> inc, ?h <=> ha(f: ?v)
+  -- Not read, before the stage too: a constructor in the rule's own head.
+  rule packHead(ha(f: ?v)) :- raw(?v)
+end

@@ -59,7 +59,7 @@ namespace test.bxmpk.ho
   operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
   operation pureThunk() -> () -> String = lambda () -> "x"
 
-  rule cc(?f, ?r) :- applyThunk(?f, ?r)
+  rule cc(?f: () -> String, ?r) :- applyThunk(?f, ?r)
   rule same(?n, ?r) :- ?r <=> ?n
   rule apply2(?p, ?f, ?r) :- ?p(?f, ?r)
 

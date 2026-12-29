@@ -175,10 +175,10 @@ namespace test.n31xx.rulebody
 
   operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = Cell[V = B]
 
-  rule names[B](?x: B, ?t) :- TypeValue[T = B], ?t = tyOf(?x)
-  rule asGoal[B](?x: B, ?t) :- TypeValue[T = B], tyOf(?x, ?t)
-  rule viaEq(?t) :- names(1, ?t)
-  rule viaGoal(?t) :- asGoal(1, ?t)
+  rule names[B](?x: B, ?t: Type) :- TypeValue[T = B], ?t = tyOf(?x)
+  rule asGoal[B](?x: B, ?t: Type) :- TypeValue[T = B], tyOf(?x, ?t)
+  rule viaEq(?t: Type) :- names(1, ?t)
+  rule viaGoal(?t: Type) :- asGoal(1, ?t)
 end
 "#,
     );
@@ -260,10 +260,10 @@ namespace test.n31xx.sortlevel
     operation get(x: U) -> Type = Cell[V = U]
   end
 
-  rule names[U](?x: U, ?t) :- TypeValue[T = U], ?t = Holder.get(?x)
-  rule asGoal[U](?x: U, ?t) :- TypeValue[T = U], Holder.get(?x, ?t)
-  rule viaEq(?t) :- names(1, ?t)
-  rule viaGoal(?t) :- asGoal(1, ?t)
+  rule names[U](?x: U, ?t: Type) :- TypeValue[T = U], ?t = Holder.get(?x)
+  rule asGoal[U](?x: U, ?t: Type) :- TypeValue[T = U], Holder.get(?x, ?t)
+  rule viaEq(?t: Type) :- names(1, ?t)
+  rule viaGoal(?t: Type) :- asGoal(1, ?t)
 end
 "#,
     );
@@ -511,7 +511,7 @@ namespace test.n31xx.rulebodyok
 
   operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = Cell[V = B]
 
-  rule names(?t) :- ?t = tyOf(5)
+  rule names(?t: Type) :- ?t = tyOf(5)
 end
 "#,
     );

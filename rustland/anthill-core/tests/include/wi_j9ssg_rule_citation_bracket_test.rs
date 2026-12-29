@@ -321,25 +321,25 @@ fn a_bracket_reaches_the_declared_rule_a_goal_calls() {
 fn a_recursion_passes_its_declared_requirement_at_every_turn() {
     let ns = "j9ssg.rec";
     let rules = format!(
-        "  rule evenS(?l) :- ?l <=> nil()\n  \
+        "  rule evenS(?l: List) :- ?l <=> nil()\n  \
          rule evenS[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t),\n      \
          ?t <=> cons(?h2, ?r), WeakOrd.compare(?h, ?h2, ?c), Int64.lte(?c, 0), oddS(?t)\n  \
-         rule oddS(?l) :- ?l <=> cons(?h, nil())\n  \
+         rule oddS(?l: List) :- ?l <=> cons(?h, nil())\n  \
          rule oddS[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t),\n      \
          ?t <=> cons(?h2, ?r), WeakOrd.compare(?h, ?h2, ?c), Int64.lte(?c, 0), evenS(?t)\n  \
          operation isEven[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          if evenS(l).isEmpty() then 0 else 1\n  \
          rule skipN[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), chkN(?t)\n  \
-         rule skipN(?l) :- ?l <=> nil()\n  \
+         rule skipN(?l: List) :- ?l <=> nil()\n  \
          rule chkN[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r),\n      \
          WeakOrd.compare(?h, ?h2, ?c), Int64.lte(?c, 0), skipN(?t)\n  \
-         rule chkN(?l) :- ?l <=> nil()\n  \
+         rule chkN(?l: List) :- ?l <=> nil()\n  \
          operation isSkip[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          if skipN(l).isEmpty() then 0 else 1\n  \
          rule triA[E](?l: List[T = E]) :- WeakOrd[T = E], triB(?l)\n  \
          rule triB[E](?l: List[T = E]) :- WeakOrd[T = E], triC(?l)\n  \
-         rule triC(?l) :- ?l <=> nil()\n  \
-         rule triC(?l) :- ?l <=> cons(?h, nil())\n  \
+         rule triC(?l: List) :- ?l <=> nil()\n  \
+         rule triC(?l: List) :- ?l <=> cons(?h, nil())\n  \
          rule triC[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r),\n      \
          WeakOrd.compare(?h, ?h2, ?c), Int64.lte(?c, 0), triA(?t)\n  \
          operation isTri[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \

@@ -287,7 +287,7 @@ fn a_form_name_not_imported_is_refused_as_any_unknown_name() {
             r#"
 namespace fsnz5.un
   import anthill.reflect.{{NodeOccurrence, Expr, occurrence_term}}
-  rule probe(?e) :- occurrence_term(?e, {pattern})
+  rule probe(?e: NodeOccurrence) :- occurrence_term(?e, {pattern})
 end
 "#
         );

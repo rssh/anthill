@@ -2922,5 +2922,7 @@ mod wi_jv9j6_function_value_in_a_construction_test;
 mod wi_c0gk0_two_sorts_of_a_domain_test;
 #[path = "include/wi_c0gk0_every_type_has_a_fill_test.rs"]
 mod wi_c0gk0_every_type_has_a_fill_test;
+#[path = "include/wi_c0gk0_no_test_without_sort_domain_test.rs"]
+mod wi_c0gk0_no_test_without_sort_domain_test;
 #[path = "include/wi_0h77h_some_coercion_by_type_test.rs"]
 mod wi_0h77h_some_coercion_by_type_test;

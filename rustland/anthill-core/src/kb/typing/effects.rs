@@ -146,12 +146,12 @@ pub(crate) fn effect_leaves_a_parameter_open(kb: &mut KnowledgeBase, label: &Val
         ViewHead::Ident(s) => s,
         _ => return false,
     };
-    if kb.domain_answer(head) != Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::Effect)) {
+    if kb.fill_answer(head) != Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::Effect)) {
         return false;
     }
     // An effect's provider is the search's own, laid out with the same conditions under both
     // specs of a domain (`fill_derive::compute_domain_layout`).
-    let Some(layout) = crate::kb::fill_derive::domain_layout(kb, head, crate::kb::fill_derive::DomainMember::Check) else {
+    let Some(layout) = crate::kb::fill_derive::domain_layout(kb, head, crate::kb::fill_derive::DomainMember::Fill) else {
         return false;
     };
     layout

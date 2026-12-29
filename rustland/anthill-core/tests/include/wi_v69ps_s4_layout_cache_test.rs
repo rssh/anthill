@@ -5,8 +5,10 @@
 //!
 //! Step 6 deleted the table of domains, and with it the copy of each sort's layout: where a
 //! provider holds the providers of its sort's parameters is computed where it is asked
-//! (`fill_derive::domain_layout`). One kind of goal asks while the search runs, a test of a value
-//! against a function type, three times a test for `(Int64) -> Int64`. In a release build one
+//! (`fill_derive::domain_layout`). One kind of goal asks while the search runs: since proposal
+//! 077.1 stage 3, a goal that selects facts by a type its rule's `SortDomain` names (`FH[E = (A) ->
+//! Int64].fh(…)`); until it, a test of a value against a function type, three times a test for
+//! `(Int64) -> Int64`, which the runs named below measured. In a release build one
 //! computation is 0.13 to 0.44 µs and one read of a kept layout 0.01 to 0.03 (MEASURED
 //! 2026-12-25, 14.3 of the plan). So the computation's answer is kept, by sort.
 //!
@@ -24,9 +26,12 @@
 //! `wi_rah0z`, `wi_shed7`, `wi_09e6m`, `wi_80zv8`, `wi_hwd8a`) and the 17 of `wi_4zrtg`: 546.
 //! Each row names the axes that fail it, and passes under every axis it does not name.
 //!
+//! The row of a function type asked for fifty TESTS then, and asks for fifty goals over facts
+//! since proposal 077.1 stage 3; its axis, [K], was measured again there (2026-12-29).
+//!
 //! | axis | the mutation | what fails |
 //! |---|---|---|
-//! | [K] | `fill_derive::domain_layout` never reads a kept layout | [`fifty_tests_of_a_function_value_compute_a_layout_once`], and the control of [`a_copy_of_the_kb_starts_with_no_layout_kept`] |
+//! | [K] | `fill_derive::domain_layout` never reads a kept layout | [`fifty_goals_at_a_function_type_compute_a_layout_once`], and the control of [`a_copy_of_the_kb_starts_with_no_layout_kept`] |
 //! | [F] | `KnowledgeBase::invalidate_requires_chain_cache` does not forget the kept layouts | [`a_later_load_that_adds_a_requirement_finds_no_layout_kept`] |
 //! | [S] | `DomainLayoutCache::read_under` compares nothing: a layout is read under any counts of the name table | the unit test |
 //! | [F+S] | both: nothing is ever forgotten | the two rows of a later load, and the unit test |
@@ -46,32 +51,34 @@ use crate::common::{load_in_a_later_call, load_kb_with, rendered_load_errors, sh
 use anthill_core::kb::KnowledgeBase;
 use anthill_core::kb::load::LoadOptions;
 
-/// Fifty facts that each hold a function value, and one rule that tests each of them against
-/// `(Int64) -> Int64`.
+/// Fifty facts that each hold a function value, and one rule that asks for each of them by its
+/// type, `(A) -> Int64` at `Int64`.
 fn fifty_function_values() -> String {
-    let facts: String = (0..50).map(|k| format!("  fact named({k}, inc)\n")).collect();
+    let facts: String = (0..50).map(|k| format!("  fact fh(t: {k}, h: inc)\n  fact key({k})\n")).collect();
     format!(
         "namespace lc1\n  import anthill.prelude.{{Int64}}\n  import anthill.reflect.{{SortDomain}}\n\n  \
-         operation inc(x: Int64) -> Int64 = x + 1\n{facts}  \
-         rule checkF(?t) :- named(?t, ?f), SortDomain[(Int64) -> Int64].check(?f)\nend\n"
+         operation inc(x: Int64) -> Int64 = x + 1\n  \
+         sort FH[E]\n    entity fh(t: Int64, h: E)\n  end\n{facts}  \
+         sort Sel[A]\n    rule at(?t: Int64) :- SortDomain[A], FH[E = (A) -> Int64].fh(t: ?t)\n  end\n  \
+         rule checkF(?t) :- key(?t), Sel[Int64].at(?t)\nend\n"
     )
 }
 
-/// THE CAPABILITY. Fifty tests of a function value against `(Int64) -> Int64` read the layout
-/// of `Function` once and of `Int64` twice each, 150 reads: at most the two layouts are
-/// computed, and a second search computes none.
+/// THE CAPABILITY. Fifty goals that select a fact by the type `(A) -> Int64` read `A` off the
+/// provider of `Int64`, at least 50 reads of its layout: at most two layouts are computed, and a
+/// second search computes none.
 ///
-/// Fails under [K]: 150 computed by each search. Passes under [F], [S] and [C], by design:
-/// nothing here changes a layout. The first search computes 2, MEASURED: the two sorts'.
+/// Fails under [K]: at least 50 computed by each search. Passes under [F], [S] and [C], by design:
+/// nothing here changes a layout.
 #[test]
-fn fifty_tests_of_a_function_value_compute_a_layout_once() {
+fn fifty_goals_at_a_function_type_compute_a_layout_once() {
     let mut kb = load_kb_with(&fifty_function_values());
     let at_start = KnowledgeBase::domain_layouts_computed_by_this_thread();
     assert_eq!(all(&mut kb, "lc1.checkF(?t)").len(), 50);
     let after_first = KnowledgeBase::domain_layouts_computed_by_this_thread();
     assert!(
         after_first - at_start <= 2,
-        "the first search computed {} layouts for 150 reads of two sorts' layouts",
+        "the first search computed {} layouts for 50 goals at one type",
         after_first - at_start,
     );
 
@@ -83,7 +90,8 @@ fn fifty_tests_of_a_function_value_compute_a_layout_once() {
     );
 }
 
-/// `Pair` has one type parameter, and a function over `Pair[Colour]` is tested against its type.
+/// `Pair` has one type parameter, and a fact that holds a function over `Pair[Colour]` is selected
+/// by its type.
 const A_PAIR_AND_A_FUNCTION_OVER_IT: &str = r#"
 namespace lc2
   import anthill.prelude.{Int64}
@@ -100,8 +108,14 @@ namespace lc2
   end
 
   operation size(p: Pair[Colour]) -> Int64 = 1
-  fact named(1, size)
-  rule checkP(?t) :- named(?t, ?f), SortDomain[(Pair[Colour]) -> Int64].check(?f)
+  sort FH[E]
+    entity fh(t: Int64, h: E)
+  end
+  fact fh(t: 1, h: size)
+  sort Sel[A]
+    rule at(?t: Int64) :- SortDomain[A], FH[E = (A) -> Int64].fh(t: ?t)
+  end
+  rule checkP(?t) :- Sel[Pair[Colour]].at(?t)
 end
 "#;
 
@@ -165,8 +179,8 @@ fn a_later_load_that_changes_a_layout_finds_none_kept() {
     assert_eq!(answers, shown_pattern_rows(&mut nothing_kept, "lc2.checkP(?t)"));
 }
 
-/// `Mark` has no type parameter and no requirement, and a function over it is tested against
-/// its type.
+/// `Mark` has no type parameter and no requirement, and a fact that holds a function over it is
+/// selected by its type.
 const A_MARK_AND_A_FUNCTION_OVER_IT: &str = r#"
 namespace lc3
   import anthill.prelude.{Int64}
@@ -182,8 +196,14 @@ namespace lc3
   end
 
   operation weight(m: Mark) -> Int64 = 1
-  fact named(1, weight)
-  rule checkM(?t) :- named(?t, ?f), SortDomain[(Mark) -> Int64].check(?f)
+  sort FH[E]
+    entity fh(t: Int64, h: E)
+  end
+  fact fh(t: 1, h: weight)
+  sort Sel[A]
+    rule at(?t: Int64) :- SortDomain[A], FH[E = (A) -> Int64].fh(t: ?t)
+  end
+  rule checkM(?t) :- Sel[Mark].at(?t)
 end
 "#;
 

@@ -154,14 +154,6 @@ namespace s3b1
     end
   end
 
-  -- A sort with no constructors, and a sort that requires it.
-  sort Base
-  end
-  sort Boom
-    requires Base
-    entity boom(why: String)
-  end
-
   import s3b1.Colour.{red, green, blue}
   import s3b1.Hue.{hr, hg, hb}
   import s3b1.Own.{oa, ob}
@@ -170,7 +162,6 @@ namespace s3b1
   import s3b1.Box.{nobox, box}
   import s3b1.Bx.{bx}
   import s3b1.Tr.{leaf, node}
-  import s3b1.Boom.{boom}
   import s3b1.Wc.{ws, wl}
 
   rule chkC(?x) :- SortDomain[T = Colour].check(?x)
@@ -184,7 +175,6 @@ namespace s3b1
   rule chkLB(?x) :- SortDomain[T = List[T = Bool]].check(?x)
   rule chkB(?x) :- SortDomain[T = Bool].check(?x)
   rule chkI(?x) :- SortDomain[T = Int64].check(?x)
-  rule chkBase(?x) :- SortDomain[T = Base].check(?x)
   rule chkT(?x) :- SortDomain[T = (a: Hue, b: Hue)].check(?x)
   rule chkWc(?x) :- SortDomain[T = Wc].check(?x)
 
@@ -426,8 +416,7 @@ fn a_waiting_checks_answer_names_its_cases_as_the_spec_does() {
 }
 
 /// A PRIMITIVE'S `check`: `Bool`'s is a case per literal and generates nothing; `Int64`'s is the
-/// one its block writes, over `is_int64` (077 S4), which waits for a value; a sort's with no
-/// constructors runs no test, and holds for a value of a sort that requires `Base`. FAILS under
+/// one its block writes, over `is_int64` (077 S4), which waits for a value. FAILS under
 /// [D] (`true` is refuted), [W] (`?b` is two definite answers) and [V].
 #[test]
 fn a_primitives_check() {
@@ -436,7 +425,26 @@ fn a_primitives_check() {
     assert_eq!(counts(&mut kb, "s3b1.chkB(?b)"), (0, 1));
     assert_eq!(counts(&mut kb, "s3b1.chkI(5)"), (1, 1));
     assert_eq!(counts(&mut kb, "s3b1.chkI(?n)"), (0, 1));
-    assert_eq!(counts(&mut kb, "s3b1.chkBase(s3b1.Boom.boom(why: \"b\"))"), (1, 1));
+}
+
+/// A SORT WITH NO CONSTRUCTORS HAS NO `check` (proposal 077.1 stage 3): a written one at `Base` is
+/// refused at load, whatever sorts require `Base`. Until the stage it loaded and held of any value.
+/// The control, `Colour` in its place, loads.
+#[test]
+fn a_check_at_a_sort_with_no_constructors_is_refused() {
+    let program = |at: &str| {
+        format!(
+            "namespace s3b1b\n  import anthill.reflect.{{SortDomain}}\n  sort Colour\n    entity red\n  end\n  \
+             sort Base\n  end\n  sort Boom\n    requires Base\n    entity boom\n  end\n  \
+             rule chk(?x) :- SortDomain[{at}].check(?x)\nend\n"
+        )
+    };
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program("Base")),
+        &["no provider answers `anthill.reflect.SortDomain[T = s3b1b.Base]`"],
+        "a check at `Base`",
+    );
+    assert_eq!(crate::common::load_errors_of(&program("Colour")), Vec::<String>::new());
 }
 
 /// A TUPLE'S `check` is each component's, read by label; at an unbound tuple it waits (a tuple

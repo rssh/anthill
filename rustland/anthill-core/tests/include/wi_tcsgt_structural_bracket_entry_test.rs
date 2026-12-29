@@ -590,7 +590,7 @@ fn a_match_arm_is_unfolded_past_the_entry() {
     for (tag, entry) in SHAPES {
         let ns = format!("tcsgtunfold{tag}");
         let body = format!(
-            "  sort Sel\n    entity one\n    entity two\n  end\n  operation pk(s: Sel) -> Type = match s\n    case one -> {}\n    case two -> Box[V = Bool]\n  rule r(?t) :- pk(?s) = ?t",
+            "  sort Sel\n    entity one\n    entity two\n  end\n  operation pk(s: Sel) -> Type = match s\n    case one -> {}\n    case two -> Box[V = Bool]\n  rule r(?t: Type) :- pk(?s) = ?t",
             boxed(entry)
         );
         let declared_params = format!("x: {}, y: Box[V = Bool]", boxed(entry));

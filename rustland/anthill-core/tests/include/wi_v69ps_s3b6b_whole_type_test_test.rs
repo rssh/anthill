@@ -64,6 +64,15 @@
 //! a sort with a rule; [BR] counts a provision block's rule as the sort's own, and fails
 //! `wi_v69ps_s3b3_trust_widened_test`'s two rows at `Shape`'s written domain, none here.
 
+//!
+//! NO `SortDomain` SINCE 077.1 STAGE 3 (`wi_c0gk0_no_test_without_sort_domain_test`). A marker and a
+//! function type provide none, and neither does a sort with a field at one. So a value that the load
+//! has not typechecked is refused there, and so are the written test and a call's requirement of the
+//! domain; the rows below state it. What they hold beside is the typer's: a typechecked value of the
+//! type is taken, at a column, in a field and in a list, and one of another type is refused. The
+//! back-outs above were measured before the stage, and those of the run-time test ([V], [N], [S],
+//! [F], [P], [K]) fail no row here any more.
+
 use crate::common::{assert_refused_naming, load_errors_of, load_kb_with, shown_rows};
 use anthill_core::kb::KnowledgeBase;
 
@@ -125,12 +134,10 @@ const FIELDS: &str = r#"
     entity handler(f: (Int64) -> Int64)
   end
   rule handled(?h: Handler) :- true
-  rule passFH(?t) :- named(?t, ?f), handled(handler(f: ?f))
   sort SHandler
     entity shandler(f: (Int64) -> Int64 @ {Error[T = String]})
   end
   rule shandled(?h: SHandler) :- true
-  rule passSH(?t) :- named(?t, ?f), shandled(shandler(f: ?f))
 "#;
 
 /// A field at a marker.
@@ -141,33 +148,19 @@ const HOLDER: &str = r#"
   rule held(?h: Holder) :- true
 "#;
 
-/// The written test at function types.
-const CHECKS: &str = r#"
-  rule checkF(?t) :- named(?t, ?f), SortDomain[T = (Int64) -> Int64].check(?f)
-  rule checkFS(?t) :- named(?t, ?f), SortDomain[T = (Int64) -> Int64 @ {Error[T = String]}].check(?f)
-  rule checkFn(?t) :- named(?t, ?f), SortDomain[T = Function[A = Int64, B = Int64]].check(?f)
-"#;
-
-/// A call's requirement of the domain.
-const DRIVER: &str = r#"
-  sort Driver
-    operation countAt[X]() -> Int64 requires SortDomain[T = X] = 1
-    operation atMarker() -> Int64 = countAt[X = Marker[T = Int64]]()
-    operation atListMarker() -> Int64 = countAt[X = Marker[T = List[T = Int64]]]()
-    operation atArrow() -> Int64 = countAt[X = (Int64) -> Int64]()
-    operation atRow() -> Int64 = countAt[X = (Int64) -> Int64 @ {Error[T = String]}]()
-    operation atTupleArrow() -> Int64 = countAt[X = (Int64, (Int64) -> Int64)]()
-  end
-"#;
+/// `op`, a call that requires the domain of a type.
+fn driver(op: &str) -> String {
+    format!(
+        "  sort Driver\n    operation countAt[X]() -> Int64 requires SortDomain[T = X] = 1\n    \
+         operation {op}\n  end\n"
+    )
+}
 
 /// Columns at function types.
 const COLUMNS: &str = r#"
   rule fnL(?l: List[T = (Int64) -> Int64]) :- true
-  rule passFL(?t) :- named(?t, ?f), fnL([?f])
   rule fnLS(?l: List[T = (Int64) -> Int64 @ {Error[T = String]}]) :- true
-  rule passFLS(?t) :- named(?t, ?f), fnLS([?f])
   rule fnD(?f: Function[A = Int64, B = Int64]) :- true
-  rule passFD(?t) :- named(?t, ?f), fnD(?f)
 "#;
 
 /// Columns at markers; the last at a marker over `Term`.
@@ -179,7 +172,7 @@ const MARKER_COLUMNS: &str = r#"
     entity ttag(n: Int64)
     requires Marker[T = Term]
   end
-  fact tmarkers("ttag", ttag(n: 3))
+  rule tmarkers("ttag", ?m: TTag) :- ?m <=> ttag(n: 3)
   rule anyTermMarked(?m: Marker[T = Term]) :- true
 "#;
 
@@ -221,6 +214,17 @@ fn refused(part: &str, words: &[&str], label: &str) {
     assert_refused_naming(&load_errors_of(&program(part)), words, label);
 }
 
+/// `goal`, whose value the load has typechecked, holds beside `part`.
+fn taken(part: &str, goal: &str) {
+    let mut kb = load_kb_with(&program(&format!("{part}  rule taken(?n) :- {goal}, ?n <=> 1\n")));
+    assert_eq!(answers(&mut kb, "taken"), holds(), "{goal}");
+}
+
+/// `goal` is refused at load beside `part`, naming each of `words`.
+fn goal_refused(part: &str, goal: &str, words: &[&str]) {
+    refused(&format!("{part}  rule bad(?n) :- {goal}, ?n <=> 1\n"), words, goal);
+}
+
 /// The words of the typer's refusal of a value of some type at `ty`, a type checked only at load.
 fn of_some_type(ty: &str) -> [String; 2] {
     [
@@ -229,20 +233,25 @@ fn of_some_type(ty: &str) -> [String; 2] {
     ]
 }
 
-/// A FIELD AT A FUNCTION TYPE IS CHECKED AT THE WHOLE TYPE. `Handler`'s field is at `(Int64) ->
-/// Int64`, which `shout` (a `(String) -> String`) and `boom` (which raises `Error`) are not. A row
-/// at `Error[T = String]` passes `boom` and `boomS` beside `inc`, as the type test reads `boom`'s
-/// row at an instance of `Error` (step 6a). Before, `Handler` had no domain ("field `f` … has a
-/// type with no `SortDomain`"), so a column at one tested its outer sort alone: `passFH` answered
-/// every function value. The row held a field at a marker too until 077 S3b.6b++, which moved it
-/// to [`a_field_at_a_marker_is_checked_by_the_typer_alone`].
-///
-/// FAILS under [U] and [F] (`passFH` answers all four function values: `Handler` has no domain).
+/// A FIELD AT A FUNCTION TYPE IS CHECKED AT THE WHOLE TYPE, at load. `Handler`'s field is at
+/// `(Int64) -> Int64`, which `inc` is, and `shout` (a `(String) -> String`) and `boom` (which raises
+/// `Error`) are not. A row at `Error[T = String]` takes `boomS` beside `inc`, and `boom` too, as the
+/// type test reads `boom`'s row at an instance of `Error` (step 6a). A value read from `named`,
+/// whose column has no type, is refused at each: `Handler` provides no `SortDomain`, and neither does
+/// its field's type (077.1 stage 3; until then the test picked `named`'s values when the program ran).
 #[test]
 fn a_field_at_a_function_type_is_checked_at_the_whole_type() {
-    let mut kb = load_kb_with(&program(FIELDS));
-    assert_eq!(answers(&mut kb, "passFH"), definite(&["inc"]));
-    assert_eq!(answers(&mut kb, "passSH"), definite(&["inc", "boom", "boomS"]));
+    taken(FIELDS, "handled(handler(f: inc))");
+    for op in ["shout", "boom"] {
+        goal_refused(FIELDS, &format!("handled(handler(f: {op}))"), &["expected Int64 -> Int64"]);
+    }
+    for op in ["inc", "boom", "boomS"] {
+        taken(FIELDS, &format!("shandled(shandler(f: {op}))"));
+    }
+    goal_refused(FIELDS, "shandled(shandler(f: shout))", &["expected Int64 -> Int64"]);
+    for goal in ["handled(handler(f: ?f))", "shandled(shandler(f: ?f))"] {
+        goal_refused(FIELDS, &format!("named(?, ?f), {goal}"), &["provides no `SortDomain`", "it comes from `named`"]);
+    }
 }
 
 /// A FIELD AT A MARKER IS CHECKED ONLY AT LOAD (077 S3b.6b++). `holder(m: tag(n: 1))` is a
@@ -273,90 +282,74 @@ fn a_field_at_a_marker_is_checked_by_the_typer_alone() {
     );
 }
 
-/// THE WRITTEN TEST RUNS AT A FUNCTION TYPE: at an arrow, `inc` alone, and at an arrow raising
-/// `Error[T = String]` the three that are one. At `Function[A = Int64, B = Int64]` the row is its
-/// default, `{}`: `inc` alone. Each was refused at load before: no provider answered `SortDomain`
-/// there. The row held the test at a marker too until 077 S3b.6b++, which moved it to
-/// [`the_written_test_at_a_marker_is_the_typers`].
-///
-/// FAILS under [Q] and [U] (refused at load: no provider answers `SortDomain` there), [T] (refused
-/// at load: none answers it at the row `{Error[T = String]}`), and [V] and [K] (the dictionary not
-/// read, or read with a sort's layout).
+/// THE WRITTEN TEST AT A FUNCTION TYPE AND AT A MARKER IS REFUSED (077.1 stage 3, §4): neither
+/// provides `SortDomain`, whatever the value is, `tag(n: 1)` at `Marker[T = Int64]` too, which the
+/// typer knows for one. Until then the test ran at a function type, and the typer answered it at a
+/// marker.
 #[test]
-fn the_written_test_runs_at_a_function_type() {
-    let mut kb = load_kb_with(&program(CHECKS));
-    assert_eq!(answers(&mut kb, "checkF"), definite(&["inc"]));
-    assert_eq!(answers(&mut kb, "checkFS"), definite(&["inc", "boom", "boomS"]));
-    assert_eq!(answers(&mut kb, "checkFn"), definite(&["inc"]));
-}
-
-/// THE WRITTEN TEST AT A MARKER IS THE TYPER'S (077 S3b.6b++). `SortDomain[T = Marker[T =
-/// Int64]].check(tag(n: 1))` holds, and so does `ltag(n: 2)`'s at `Marker[T = List[T = Int64]]`;
-/// `stag(s: "a")` at the first and `sltag(n: 3)` at the second are refused at load, as is a value
-/// read from `markers`. At 6b the test ran: it passed `tag` alone of `markers`' four values, and
-/// `ltag` alone at the list.
-///
-/// FAILS under [TT] and [TO] (the refused programs load, `stag` at `Marker[T = Int64]` first).
-#[test]
-fn the_written_test_at_a_marker_is_the_typers() {
-    let mut kb = load_kb_with(&program(
-        "  rule checkTag(?n) :- SortDomain[T = Marker[T = Int64]].check(tag(n: 1)), ?n <=> 1\n  \
-         rule checkLTag(?n) :- SortDomain[T = Marker[T = List[T = Int64]]].check(ltag(n: 2)), ?n <=> 1\n",
-    ));
-    assert_eq!(answers(&mut kb, "checkTag"), holds());
-    assert_eq!(answers(&mut kb, "checkLTag"), holds());
-    refused(
-        "  rule checkSTag(?n) :- SortDomain[T = Marker[T = Int64]].check(stag(s: \"a\")), ?n <=> 1\n",
-        &["expected Marker[T = Int64], got STag"],
-        "`stag` at `Marker[T = Int64]`",
-    );
-    refused(
-        "  rule checkSL(?n) :- SortDomain[T = Marker[T = List[T = Int64]]].check(sltag(n: 3)), ?n <=> 1\n",
-        &["expected Marker[T = List[T = Int64]], got SLTag"],
-        "`sltag` at `Marker[T = List[T = Int64]]`",
-    );
-    let words = of_some_type("Marker[T = Int64]");
-    refused(
-        "  rule checkM(?t) :- markers(?t, ?m), SortDomain[T = Marker[T = Int64]].check(?m)\n",
-        &[&words[0], &words[1]],
-        "a value of some type",
-    );
-}
-
-/// A CALL'S REQUIREMENT OF THE DOMAIN IS SUPPLIED at a marker and at a function type, a row with
-/// an effect in it too, and at a tuple holding an arrow: `countAt[X = Marker[T = Int64]]()` loads
-/// and runs. Refused at load before. Since 077 S3b.6b++ the marker's provider is the typer's test
-/// alone, and still answers the requirement.
-///
-/// FAILS under [Q] and [U] (refused at load), and [T] (`atRow` refused: no `SortDomain` at its
-/// row).
-#[test]
-fn a_calls_requirement_of_the_domain_is_supplied() {
-    for op in ["atMarker", "atListMarker", "atArrow", "atRow", "atTupleArrow"] {
-        assert_eq!(crate::common::run_int64(&program(DRIVER), &format!("s3b6b.Driver.{op}")), Ok(1), "{op}");
+fn the_written_test_at_a_type_with_no_domain_is_refused() {
+    for (goals, ty) in [
+        ("named(?, ?f), SortDomain[T = (Int64) -> Int64].check(?f)", "Int64 -> Int64]"),
+        ("SortDomain[T = (Int64) -> Int64 @ {Error[T = String]}].check(inc)", "Int64 -> Int64 @"),
+        ("SortDomain[T = Marker[T = Int64]].check(tag(n: 1))", "s3b6b.Marker[T = anthill.prelude.Int64]"),
+        (
+            "SortDomain[T = Marker[T = List[T = Int64]]].check(ltag(n: 2))",
+            "s3b6b.Marker[T = anthill.prelude.List[T = anthill.prelude.Int64]]",
+        ),
+    ] {
+        goal_refused("", goals, &[&format!("no provider answers `anthill.reflect.SortDomain[T = {ty}")]);
     }
 }
 
-/// A COLUMN AT A FUNCTION TYPE KEEPS ITS ANSWERS, now through the dictionary. Its conformance
-/// guard tested the whole type already, so each answer is the one it was: `inc` through a list, and
-/// the three raising `Error[T = String]`; `inc` at `Function[A = Int64, B = Int64]`, whose row is
-/// `{}`. The row held columns at markers too until 077 S3b.6b++, which moved them to
-/// [`a_column_at_a_marker_runs_nothing_and_holds_what_the_typer_knows`].
-///
-/// FAILS under [V] (the dictionary reaches the clause path, which has no clause: no answer).
-/// PASSES under [Q], [U] and [T] BY DESIGN: with no dictionary, the guard gives the same answers.
+/// A CALL'S REQUIREMENT OF THE DOMAIN IS REFUSED at a marker, at a function type, a row with an
+/// effect in it too, and at a tuple holding an arrow. Each loaded and ran from step 6b until 077.1
+/// stage 3. THE CONTROL: at a list of a sort that has one, `Plain`, the call runs.
+/// (`List[T = Tag]` would not do: a provider of `Tag` needs one of `Marker[Int64]`, which no sort
+/// here declares.)
 #[test]
-fn a_column_at_a_function_type_keeps_its_answers() {
-    let mut kb = load_kb_with(&program(COLUMNS));
-    assert_eq!(answers(&mut kb, "passFL"), definite(&["inc"]));
-    assert_eq!(answers(&mut kb, "passFLS"), definite(&["inc", "boom", "boomS"]));
-    assert_eq!(answers(&mut kb, "passFD"), definite(&["inc"]));
+fn a_calls_requirement_of_the_domain_is_refused_where_there_is_none() {
+    for ty in [
+        "Marker[T = Int64]",
+        "Marker[T = List[T = Int64]]",
+        "(Int64) -> Int64",
+        "(Int64) -> Int64 @ {Error[T = String]}",
+        "(Int64, (Int64) -> Int64)",
+    ] {
+        refused(
+            &driver(&format!("at() -> Int64 = countAt[X = {ty}]()")),
+            &["requirement `anthill.reflect.SortDomain[T = ", "cannot be supplied"],
+            ty,
+        );
+    }
+    let at_tag = program(&format!(
+        "  sort Plain\n    entity plain(n: Int64)\n  end\n{}",
+        driver("at() -> Int64 = countAt[X = List[T = Plain]]()"),
+    ));
+    assert_eq!(crate::common::run_int64(&at_tag, "s3b6b.Driver.at"), Ok(1));
+}
+
+/// A COLUMN AT A FUNCTION TYPE TAKES THE FUNCTIONS OF ITS TYPE, at load: `inc` in a list, and the
+/// three that raise no more than `Error[T = String]`; `inc` at `Function[A = Int64, B = Int64]`, whose
+/// row is `{}`. A value read from `named` is refused at each (077.1 stage 3; until then the column's
+/// test picked the same operations when the program ran).
+#[test]
+fn a_column_at_a_function_type_takes_the_functions_of_its_type() {
+    taken(COLUMNS, "fnL([inc])");
+    // `fnLS`'s list is at `{Error[T = String]}`; `boom`'s row, `{Error}`, is read at an instance.
+    taken(COLUMNS, "fnLS([boomS])");
+    taken(COLUMNS, "fnD(inc)");
+    for goal in ["fnL([shout])", "fnL([boom])", "fnLS([shout])", "fnD(shout)", "fnD(boom)"] {
+        goal_refused(COLUMNS, goal, &["expected "]);
+    }
+    for goal in ["fnL([?f])", "fnLS([?f])", "fnD(?f)"] {
+        goal_refused(COLUMNS, &format!("named(?, ?f), {goal}"), &["provides no `SortDomain`", "it comes from `named`"]);
+    }
 }
 
 /// A COLUMN AT A MARKER RUNS NOTHING, AND HOLDS WHAT THE TYPER KNOWS (077 S3b.6b++). The column
 /// has no goal: asked of an unbound value, `anyMarked` answers once, leaving it unbound. A value a
 /// column at `Tag` reads first is a `Marker[T = Int64]` (`tag`), and `tmarkers`' one value is a
-/// `TTag`, which requires `Marker[T = Term]` (`ttag`). A value read from `markers` is refused at
+/// `TTag`, by its column's type, which requires `Marker[T = Term]` (`ttag`). A value read from `markers` is refused at
 /// load at each of the three columns: at `Marker[T = Int64]`, at `Marker[T = List[T = Int64]]` and
 /// inside a list of markers. So is `stag(s: "a")` in a list at `List[T = Marker[T = Int64]]`. At
 /// 6b the run-time test answered `markers` with `tag`, `ltag` and `tag` there.
@@ -391,8 +384,7 @@ fn a_column_at_a_marker_runs_nothing_and_holds_what_the_typer_knows() {
 /// A FIELD AT A MARKER OVER ITS SORT'S OWN PARAMETER (`Box`'s `box(m: Marker[T = T])`) IS CHECKED
 /// BY THE TYPER at the type its position fixes (077 S3b.6b++): at `Box[T = Int64]`, `box(m: tag(n:
 /// 1))` is one, and `box(m: stag(s: "a"))` and a value read from `markers` are refused at load.
-/// `Box` has a domain, built from `T`'s, through `Marker`'s provider, which since 6b++ tests nothing
-/// at run time. In 6b the test read `T` as a type, which `Box`'s dictionary did not hold, and `Box`
+/// `Box` has no domain, as `Marker` has none (077.1 stage 3). In 6b the test read `T` as a type, which `Box`'s dictionary did not hold, and `Box`
 /// had none; at 6b++ before the typer-only rule, `Box`'s check answered `markers` with `tag`.
 ///
 /// FAILS under [TT] and [TO] (the first refused program, of some type, loads).
@@ -403,11 +395,8 @@ fn a_field_at_a_marker_over_its_sorts_parameter_is_checked_by_the_typer() {
     )));
     assert_eq!(answers(&mut kb, "boxTag"), holds());
     let box_sort = kb.try_resolve_symbol("s3b6b.Box").expect("`Box` is declared");
-    assert!(
-        kb.has_sort_domain(box_sort),
-        "`Box` has a domain: {:?}",
-        kb.sort_domain_decline_reason(box_sort)
-    );
+    let why = kb.sort_domain_decline_reason(box_sort).expect("`Box` has no domain").to_string();
+    assert!(!kb.has_sort_domain(box_sort) && why.contains("field `m`"), "{why}");
     refused(
         &format!("{BOX}  rule boxSTag(?n) :- anyBox(box(m: stag(s: \"a\"))), ?n <=> 1\n"),
         &["expected Marker[T = Int64], got STag"],
@@ -525,13 +514,12 @@ fn a_spec_with_rule_members_is_no_marker() {
 /// `SortDomain[T = Pickable].check(ptag(n: 1))` held. A rule of a provision's block is the
 /// provision's, and the sort keeps its written domain (`wi_v69ps_s3b3_trust_widened_test`'s
 /// `Shape`). A later load that adds a rule to a sort checked only at load is refused, as one that
-/// adds an operation is. THE CONTROL: `Base2`, with no rule, and `Base3`, which requires it, keep
-/// their domain: the check holds of `bt2(n: 1)`, whose sort requires `Base3`, and the call loads.
-/// `Base2Provider` is the provider a requirement of `Base2` finds, every `requires` searching for
-/// one (077 S3b, the step after 6b++: "Add a provider").
+/// adds an operation is. Beside it `Base2`, with no rule, and `Base3`, which requires it, have a
+/// `fill` and no `check` (077.1 stage 3): the check and the call are refused there too, and the
+/// reason is another. `Base2Provider` is the provider a requirement of `Base2` finds, every
+/// `requires` searching for one (077 S3b, the step after 6b++: "Add a provider").
 ///
-/// FAILS under [RU] (a rule not counted): each refusal loads, and so does the later rule. The
-/// control passes under every switch by design.
+/// FAILED under [RU] (a rule not counted) until 077.1 stage 3: each refusal loaded.
 #[test]
 fn a_sort_with_a_rule_is_a_spec_whatever_its_parameters() {
     const SORTS: &str = r#"
@@ -579,13 +567,15 @@ fn a_sort_with_a_rule_is_a_spec_whatever_its_parameters() {
             &format!("the call at `{sort}`"),
         );
     }
-    let mut kb = load_kb_with(&program(&with(
-        "  rule c2(?n) :- SortDomain[T = Base2].check(bt2(n: 1)), ?n <=> 1
-  rule c3(?n) :- SortDomain[T = Base3].check(bt2(n: 1)), ?n <=> 1
-  operation atBase2() -> Int64 = Driver2.countAt[X = Base2]()",
-    )));
-    assert_eq!(answers(&mut kb, "c2"), holds());
-    assert_eq!(answers(&mut kb, "c3"), holds());
+    for (part, sort) in [
+        ("  rule c(?n) :- SortDomain[T = Base2].check(bt2(n: 1)), ?n <=> 1", "Base2"),
+        ("  rule c(?n) :- SortDomain[T = Base3].check(bt2(n: 1)), ?n <=> 1", "Base3"),
+        ("  operation atBase2() -> Int64 = Driver2.countAt[X = Base2]()", "Base2"),
+    ] {
+        let why = format!("`s3b6b.{sort}` provides no `anthill.reflect.SortDomain`: it declares no constructor and no operation");
+        refused(&with(part), &[&why], part);
+    }
+    let mut kb = load_kb_with(&program(&with("")));
     let later = "namespace s3b6b.Base2\n  rule extra2(?x) :- true\nend\n";
     let errs = crate::common::rendered_load_errors(
         crate::common::load_in_a_later_call(&mut kb, later, Default::default())
@@ -601,47 +591,15 @@ fn a_sort_with_a_rule_is_a_spec_whatever_its_parameters() {
     );
 }
 
-/// A GENERIC OPERATION'S EVIDENCE BUILDS A FUNCTION TYPE'S DICTIONARY. `fwd[Y]` holds
-/// `SortDomain[T = Y]` and calls `countAt[X = (Y) -> Y]`, whose `SortDomain` dictionary is built
-/// from it, and `Wrap[T = X].el` checks each function value through that dictionary when it runs:
-/// at `Y = Int64` `inc` alone, at `Y = String` `shout` alone, where `el` itself answers all four.
-/// With `TypeValue[T = Y]` in its place the call is refused at load: 077 S3b.6b++ builds
-/// `Function`'s provider from `Y`'s `SortDomain`, and from no `TypeValue`. Until 6b++'s typer-only
-/// rule the row was over `Marker[T = Y]`, whose provider holds nothing from `Y` since; a citation
-/// of `el` at a marker is refused at load there (`wi_v69ps_s3b6pp_typer_only_test`).
-///
-/// Measured at the marker before 6b++ moved the row: FAILS with the dictionary not read at run time
-/// ([V], MEASURED by hand: `viaInt` answers 0). FAILS under 6b++'s [P] (the provider's sort read
-/// alone: each answers 4).
+/// A GENERIC OPERATION'S EVIDENCE BUILDS NO DICTIONARY AT A FUNCTION TYPE: `fwd[Y]` holds
+/// `SortDomain[T = Y]` and calls `countAt[X = (Y) -> Y]`, which is refused at load, as at a closed
+/// function type (077.1 stage 3; `Function`'s provider was built from `Y`'s until then).
 #[test]
-fn a_generic_operations_evidence_builds_a_function_types_dictionary() {
-    let src = program(
-        r#"
-  sort Wrap
-    sort T = ?
-    entity w
-    rule el(?x: T) :- named(?, ?x)
-  end
-  sort Driver
-    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el.takeN(9).length()
-    operation fwd[Y]() -> Int64 effects {Error} requires HELD[T = Y] = countAt[X = (Y) -> Y]()
-    operation viaInt() -> Int64 effects {Error} = fwd[Y = Int64]()
-    operation viaStr() -> Int64 effects {Error} = fwd[Y = String]()
-  end
-"#,
-    );
-    let held = src.replace("HELD", "SortDomain");
-    for op in ["viaInt", "viaStr"] {
-        assert_eq!(crate::common::run_int64(&held, &format!("s3b6b.Driver.{op}")), Ok(1), "{op}");
-    }
-    let errs = load_errors_of(&src.replace("HELD", "TypeValue"));
-    assert_refused_naming(
-        &errs,
-        &[
-            "requirement `anthill.reflect.SortDomain[T = ?Y -> ?Y]` cannot be supplied for call to `s3b6b.Driver.countAt`",
-            "`anthill.reflect.SortDomain[T = ?Y]` beneath it does not hold",
-        ],
-        "`fwd` holding `TypeValue`",
+fn a_generic_operations_evidence_builds_none_at_a_function_type() {
+    refused(
+        &driver("fwd[Y]() -> Int64 requires SortDomain[T = Y] = countAt[X = (Y) -> Y]()"),
+        &["requirement `anthill.reflect.SortDomain[T = ?Y -> ?Y]` cannot be supplied for call to `s3b6b.Driver.countAt`"],
+        "`fwd` holding `SortDomain`",
     );
 }
 
@@ -673,7 +631,7 @@ fn a_type_constructor_is_no_marker() {
 
 /// A MARKER A VALUE'S SORT PROVIDES HOLDS THAT VALUE (WI-20261113-2KSAA, `wi_8dxvk`'s column at the
 /// bare `Marker`). With `Int64 provides Marker[T = Int64]`, `1` is a `Marker[T = Int64]`, and the
-/// typer takes it at a head's bound, at a column and in the written test; it refuses `true` there,
+/// typer takes it at a head's bound and at a column; it refuses `true` there,
 /// and `1` at `Marker[T = Bool]`. A value read from `src`, which holds `1` and `true`, is refused at
 /// load. THE CONTROL: without the provision, `1` is refused at `Marker[T = Int64]`. At 6b the
 /// run-time test answered `src` with `1` at `Marker[T = Int64]` and nothing at `Marker[T = Bool]`.
@@ -691,12 +649,10 @@ fn a_marker_a_values_sort_provides_holds_that_value() {
     let mut kb = load_kb_with(&with(
         "  rule colMI(?x: Marker[T = Int64]) :- true\n  \
          rule oneMI(?x: Marker[T = Int64]) :- ?x <=> 1\n  \
-         rule litMI(?n) :- colMI(1), ?n <=> 1\n  \
-         rule chkMI(?n) :- SortDomain[T = Marker[T = Int64]].check(1), ?n <=> 1\n",
+         rule litMI(?n) :- colMI(1), ?n <=> 1\n",
     ));
     assert_eq!(answers(&mut kb, "oneMI"), holds());
     assert_eq!(answers(&mut kb, "litMI"), holds());
-    assert_eq!(answers(&mut kb, "chkMI"), holds());
     for (rule, words) in [
         ("rule trueMI(?x: Marker[T = Int64]) :- ?x <=> true", "expected Marker[T = Int64], got Bool"),
         ("rule oneMB(?x: Marker[T = Bool]) :- ?x <=> 1", "expected Marker[T = Bool], got Int64"),
@@ -718,7 +674,7 @@ fn a_marker_a_values_sort_provides_holds_that_value() {
 }
 
 /// A MARKER OVER A HIGHER-KINDED PARAMETER IS TOLD APART BY THE TYPER (077 S3b.6b++). `sort HK[F[T]]`
-/// takes a type constructor at `F`: `SortDomain[T = HK[F = Option]].check(otag(n: 1))` holds, as
+/// takes a type constructor at `F`: the column `anyOpt(?x: HK[F = Option])` takes `otag(n: 1)`, as
 /// `OptTag` requires `HK[F = Option]`, and `ltag2(n: 2)`, whose sort requires `HK[F = List]`, is
 /// refused there at load, as is a value read from `hs`, which holds both. At 6b the run-time test
 /// read `F` off the dictionary (`load`'s `type_test_params`) and answered `hs` with `otag`.
@@ -738,21 +694,22 @@ fn a_marker_over_a_higher_kinded_parameter_is_told_apart_by_the_typer() {
     entity ltag2(n: Int64)
     requires HK[F = List]
   end
+  rule anyOpt(?x: HK[F = Option]) :- true
   fact hs(otag(n: 1))
   fact hs(ltag2(n: 2))
 "#;
     let mut kb = load_kb_with(&program(&format!(
-        "{hk}  rule chkOt(?n) :- SortDomain[T = HK[F = Option]].check(otag(n: 1)), ?n <=> 1\n"
+        "{hk}  rule chkOt(?n) :- anyOpt(otag(n: 1)), ?n <=> 1\n"
     )));
     assert_eq!(answers(&mut kb, "chkOt"), holds());
     refused(
-        &format!("{hk}  rule chkOl(?n) :- SortDomain[T = HK[F = Option]].check(ltag2(n: 2)), ?n <=> 1\n"),
+        &format!("{hk}  rule chkOl(?n) :- anyOpt(ltag2(n: 2)), ?n <=> 1\n"),
         &["expected HK[F = Option], got ListTag"],
         "`ltag2` at `HK[F = Option]`",
     );
     let words = of_some_type("HK[F = Option]");
     refused(
-        &format!("{hk}  rule chkO(?x) :- hs(?x), SortDomain[T = HK[F = Option]].check(?x)\n"),
+        &format!("{hk}  rule chkO(?x) :- hs(?x), anyOpt(?x)\n"),
         &[&words[0], &words[1]],
         "a value of some type",
     );
@@ -793,17 +750,15 @@ fn a_sort_with_two_parameters_is_told_apart_by_the_typer_in_its_order() {
 "#;
     let mut kb = load_kb_with(&program(&format!(
         "{pair}  rule pIS(?n) :- anyPair(intStr(n: 1)), ?n <=> 1\n  \
-         rule hIS(?n) :- held2(holder2(m: intStr(n: 1))), ?n <=> 1\n  \
-         rule cIS(?n) :- SortDomain[T = Pair2[A = Int64, B = String]].check(intStr(n: 1)), ?n <=> 1\n"
+         rule hIS(?n) :- held2(holder2(m: intStr(n: 1))), ?n <=> 1\n"
     )));
-    for name in ["pIS", "hIS", "cIS"] {
+    for name in ["pIS", "hIS"] {
         assert_eq!(answers(&mut kb, name), holds(), "{name}");
     }
     let ty = "Pair2[A = Int64, B = String]";
     for rule in [
         "rule pSI(?n) :- anyPair(strInt(n: 2)), ?n <=> 1",
         "rule hSI(?n) :- held2(holder2(m: strInt(n: 2))), ?n <=> 1",
-        "rule cSI(?n) :- SortDomain[T = Pair2[A = Int64, B = String]].check(strInt(n: 2)), ?n <=> 1",
     ] {
         refused(&format!("{pair}  {rule}\n"), &[&format!("expected {ty}, got StrInt")], rule);
     }
@@ -811,7 +766,6 @@ fn a_sort_with_two_parameters_is_told_apart_by_the_typer_in_its_order() {
     for rule in [
         "rule passP2(?t) :- pairs(?t, ?x), anyPair(?x)",
         "rule passH2(?t) :- pairs(?t, ?x), held2(holder2(m: ?x))",
-        "rule checkP2(?t) :- pairs(?t, ?x), SortDomain[T = Pair2[A = Int64, B = String]].check(?x)",
     ] {
         refused(&format!("{pair}  {rule}\n"), &[&words[0], &words[1]], rule);
     }

@@ -1290,6 +1290,42 @@ pub(super) enum HeldMember {
     Types(usize),
 }
 
+/// The requirements that clause `rid` writes, each as what a goal at `site` reads it through.
+fn held_guards(kb: &KnowledgeBase, rid: RuleId, site: &Rc<NodeOccurrence>) -> Vec<HeldGuard> {
+    kb.rule_provider_requirements(rid)
+        .iter()
+        .filter_map(|r| {
+            let instance = Value::term(r.instance);
+            let spec = sort_functor_of_view(kb, &instance)?;
+            let out = NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(r.dictionary)), site.span, site.owner);
+            Some(HeldGuard { spec, carrier: r.carrier, instance, out, name: r.name })
+        })
+        .collect()
+}
+
+/// Does clause `rid` hold a requirement of `spec` at `at`, a type over its frame: one that it
+/// writes, one that such a requirement brings, or one that its sort states?
+pub(super) fn clause_holds_spec_at(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    spec: Symbol,
+    at: &Value,
+    site: &Rc<NodeOccurrence>,
+) -> bool {
+    let guards = held_guards(kb, rid, site);
+    let written = guards.iter().any(|g| {
+        same_sort_canonical(kb, g.spec, spec)
+            && matches!(at.head(kb), ViewHead::Var(Var::DeBruijn(slot)) if slot == g.carrier)
+    });
+    if written {
+        return true;
+    }
+    let Some(at) = spec_at_its_carrier(kb, spec, at) else { return false };
+    // Two that hold it under two names are refused where one is read.
+    !matches!(taken_from_guards(kb, &guards, spec, &at, site), TakenRequirement::None)
+        || !matches!(sort_states_requirement(kb, rid, spec, &at), SortStates::No)
+}
+
 /// Kernel-language §5.3 — the part of clause `rid`'s requirements that reads a goal of a rule of
 /// `owner`, a spec that one of them holds in its `requires` chain: `Low`'s, out of `High[T = A]`
 /// where `sort High` writes `requires Low[T]`. Asked of ALL the clause's requirements together, as
@@ -1305,18 +1341,14 @@ pub(super) fn held_member_part(
     owner: Symbol,
     site: &Rc<NodeOccurrence>,
 ) -> HeldMember {
-    let mut guards: Vec<HeldGuard> = Vec::new();
+    let guards = held_guards(kb, rid, site);
     let mut slots: Vec<u32> = Vec::new();
-    for r in kb.rule_provider_requirements(rid).to_vec() {
-        let instance = Value::term(r.instance);
-        let Some(spec) = sort_functor_of_view(kb, &instance) else { continue };
-        for slot in debruijn_vars(kb, r.instance) {
+    for guard in &guards {
+        for slot in debruijn_vars(kb, guard.instance.expect_term()) {
             if !slots.contains(&slot) {
                 slots.push(slot);
             }
         }
-        let out = NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(r.dictionary)), site.span, site.owner);
-        guards.push(HeldGuard { spec, carrier: r.carrier, instance, out, name: r.name });
     }
     let mut held: Vec<HeldMember> = Vec::new();
     for slot in slots {
@@ -1554,7 +1586,8 @@ struct ParameterReads {
 /// 077 S3b step 2 (proposal 077 §9, row 2) — `SortDomain[T = T].check(?x)` in a rule of `sort
 /// Wrap[T]`, `T` the clause's own sort's parameter: read through the dictionary the citation
 /// passes at `T`, as a typed column at `T` reads its own. `Wrap[T = Bool].isT(true)` over `rule
-/// isT(?x) :- SortDomain[T = T].check(?x)` holds.
+/// isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)` holds. The rule, or its sort, writes
+/// the requirement (proposal 077.1 §4, `unproved_values::undeclared_check`).
 ///
 /// The clause takes `T`'s canonical variable into its frame where no typed head put it there
 /// ([`sort_param_slots`] reads it then), and the PARAMETER READ a typed column's bound takes

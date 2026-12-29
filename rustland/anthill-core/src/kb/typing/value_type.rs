@@ -3131,6 +3131,25 @@ pub(crate) fn type_bound_verdict_view(
     value: &Value,
     bound: &Value,
 ) -> TypeBoundVerdict {
+    // Proposal 077.1 stage 3 — a reflect type takes at run time what its slot takes at load
+    // ([`reflect_slot_admits`]): a NAME is a `Symbol`, though the term of a constructor's name is
+    // its nullary instance too. MEASURED before (2026-12-29): over `EntityInfo(name: ?n)`, a rule
+    // whose column is written `?x: Symbol` answered nothing for `red`, read as a `Colour`.
+    let is_name = matches!(
+        value.head(kb),
+        ViewHead::Ident(_) | ViewHead::Functor { pos_arity: 0, named_arity: 0, .. }
+    );
+    // So with an occurrence, which a goal quotes at a column typed `NodeOccurrence` (`probe(42)`):
+    // its stamped type is what it stands for, `Int64`.
+    let is_occurrence = matches!(value, Value::Node(_)) && is_occurrence_type(kb, bound);
+    // And with a TYPE written as data, a `Type` (kernel-language.md §4.4): read as a term, a
+    // sort's name is no value of any sort.
+    let is_type = matches!(type_head(kb, bound), TypeHead::SortRef(s)
+        if kb.qualified_name_of(s) == "anthill.prelude.Type")
+        && is_type_written_as_data(kb, value);
+    if is_occurrence || is_type || reflect_slot_admits(kb, bound, is_name) {
+        return TypeBoundVerdict::Holds;
+    }
     let ty = value_type_term(kb, subst, value);
     // WI-20260908-PW9A0 — SUSPEND IS FOR AN UNDER-DETERMINED SIDE, NOT FOR A NON-NOMINAL
     // ONE, and either side may be the undetermined one. `domain` RESTRICTS: where both

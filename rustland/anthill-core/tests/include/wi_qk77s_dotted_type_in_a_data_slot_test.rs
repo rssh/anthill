@@ -90,7 +90,7 @@ fn a_dotted_sort_in_a_rule_body_is_its_type_value() {
     assert_eq!(by_path, by_alias);
     assert_eq!(by_path, vec!["Int64"]);
     assert_eq!(
-        load_errors_of(&program("rb3", "  rule r(?t) :- ?t = D.T\n")),
+        load_errors_of(&program("rb3", "  rule r(?t: Type) :- ?t = D.T\n")),
         Vec::<String>::new()
     );
 }

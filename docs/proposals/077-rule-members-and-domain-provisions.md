@@ -390,6 +390,26 @@ List provides SortDomain[T = List[T = T]] :- SortDomain[T = T] where
 end
 ```
 
+*SUPERSEDED IN PART (proposal 077.1; user, 2026-12-29): `check` has three parameters,
+`check(?x, ?rest, ?open)`. `?open` is the list `?rest`, with the parts of `?x` that have no value
+put in front of it. If `?x` has a value, a goal `SortDomain[T].check(?x, ?rest, ?open)` runs the
+`check` rules of `T`. If `?x` has no value, the goal puts one pair in front of `?rest`, `?x` and
+the `SortDomain` of `T`, and the test waits until `?x` has a value. So a `check` rule writes no
+goal `nonvar(?x)`, and `checkCase` is not needed. The block of `List` becomes:*
+
+```anthill
+List provides SortDomain[List[T]] :- SortDomain[T] where
+  rule check(nil, ?rest, ?rest) :- true
+  rule check(cons(?h, ?t), ?rest, ?open) :-
+    SortDomain[T].check(?h, ?ot, ?open), SortDomain[List[T]].check(?t, ?rest, ?ot)
+end
+```
+
+*`Int64` writes `rule check(?x, ?rest, ?rest) :- is_int64(?x)`, and `Bool` writes
+`rule check(true, ?rest, ?rest) :- true` and `rule check(false, ?rest, ?rest) :- true`. `narrow`
+runs the `check` with `[]` for `?rest`, and gives its `?open`. The blocks and goals of this
+proposal that write `check` with one argument stand as they were written.*
+
 - **A type is its check** (user, 2026-12-20). "`v` is a `T`" means that `SortDomain[T].check(v)`
   holds. It means the same when the program is loaded and when it runs. Where a program writes a
   value at a typed position, the load runs the check on it. If the check holds, the value is proven.

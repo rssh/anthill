@@ -43,7 +43,7 @@ namespace anthill.reflect.typing
   -- covers namespace-level entities, whose scope is a namespace rather than a
   -- parent sort.
 
-  rule is_entity_of(?A, ?B)
+  rule is_entity_of(?A: Symbol, ?B: Symbol)
     :- EntityInfo(name: ?A), scope(?A, ?B), SortInfo(name: ?B)
 
   -- entity_of with nonvar guard: delays if ?x is unbound,
@@ -59,7 +59,7 @@ namespace anthill.reflect.typing
   -- yields 0 solutions. Both args are bound here (?x by `nonvar`, ?sort by
   -- `scope`), so the native branch decides rather than delays; the written
   -- branch above independently requires the same parent to have SortInfo.
-  rule entity_of(?x, ?sort)
+  rule entity_of(?x: Symbol, ?sort: Symbol)
     :- nonvar(?x), EntityInfo(name: ?x), scope(?x, ?sort), is_entity_of(?x, ?sort)
 
   -- ================================================================

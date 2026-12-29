@@ -1,0 +1,24 @@
+namespace cn
+  import anthill.prelude.{Int64, List, Bool, Stream}
+  import anthill.reflect.SortDomain
+  sort Handle = ?
+  operation inc(n: Int64) -> Int64 = n + 1
+  operation app(f: (Int64) -> Int64) -> Int64 = f(1)
+  fact rawFn(inc)
+  fact raw(7)
+  fact raw(true)
+  fact rawList([true])
+  rule anyHandle(?h: Handle) :- true
+  rule anyInt(?n: Int64) :- true
+  rule fnFromRaw(?f: (Int64) -> Int64) :- rawFn(?f)
+  rule handler(?f: (Int64) -> Int64) :- ?f <=> inc
+  rule handleFromRaw(?h: Handle) :- raw(?h)
+  rule passHandle() :- raw(?v), anyHandle(?v)
+  rule passHead(?v) :- anyHandle(?v)
+  rule intsRaw(?n: Int64) :- raw(?n)
+  rule fromRaw[T](?x: T) :- raw(?x)
+  rule appRaw(?n) :- rawFn(?f), ?n <=> app(?f)
+  rule fine(?n: Int64) :- raw(?n), anyInt(?n)
+  rule chk(?f) :- rawFn(?f), SortDomain[(Int64) -> Int64].check(?f)
+  rule joined(?t) :- rawFn(?g), ?h <=> ?g, ?t <=> app(?h)
+end

@@ -1,0 +1,43 @@
+diff -r a0/realization/platform.anthill a1/realization/platform.anthill
+129c129
+<   rule needs_rebuild(?fs, ?input, ?output) :-
+---
+>   rule needs_rebuild(?fs: Filesystem, ?input, ?output) :-
+diff -r a0/reflect/feed.anthill a1/reflect/feed.anthill
+61,62c61,62
+<   rule reaches(?from, ?to) :- flow(kind: ?k, from: ?from, to: ?to)
+<   rule reaches(?from, ?to)
+---
+>   rule reaches(?from: Symbol, ?to: Symbol) :- flow(kind: ?k, from: ?from, to: ?to)
+>   rule reaches(?from: Symbol, ?to: Symbol)
+65c65
+<   rule origin(?place, ?src) :- reaches(?src, ?place)
+---
+>   rule origin(?place: Symbol, ?src: Symbol) :- reaches(?src, ?place)
+71c71
+<   rule keep_modify(?p, ?r) :- origin(?p, ?r), provenance(?r, input)
+---
+>   rule keep_modify(?p: Symbol, ?r: Symbol) :- origin(?p, ?r), provenance(?r, input)
+73c73
+<   rule keep_modify(?p, ?result)
+---
+>   rule keep_modify(?p: Symbol, ?result: Symbol)
+78c78
+<   rule keep_modify(?p, ?result)
+---
+>   rule keep_modify(?p: Symbol, ?result: Symbol)
+84,85c84,85
+<   rule keep_modify(?p, ?r) :- not(traced(to: ?p)), provenance(?r, input)
+<   rule keep_modify(?p, ?r) :- not(traced(to: ?p)), provenance(?r, op_result)
+---
+>   rule keep_modify(?p: Symbol, ?r: Symbol) :- not(traced(to: ?p)), provenance(?r, input)
+>   rule keep_modify(?p: Symbol, ?r: Symbol) :- not(traced(to: ?p)), provenance(?r, op_result)
+diff -r a0/reflect/typing.anthill a1/reflect/typing.anthill
+46c46
+<   rule is_entity_of(?A, ?B)
+---
+>   rule is_entity_of(?A: Symbol, ?B: Symbol)
+62c62
+<   rule entity_of(?x, ?sort)
+---
+>   rule entity_of(?x: Symbol, ?sort: Symbol)

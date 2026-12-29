@@ -1291,9 +1291,6 @@ impl KnowledgeBase {
             made_domains: plain(&self.made_domains),
             made_checks: plain(&self.made_checks),
             made_fill_checks: plain(&self.made_fill_checks),
-            typer_only_reliance: plain(&self.typer_only_reliance),
-            typer_only_reliance_routed: plain(&self.typer_only_reliance_routed),
-            typer_only_op_reliance: plain(&self.typer_only_op_reliance),
             rule_member_code: plain(&self.rule_member_code),
             written_check_copies: plain(&self.written_check_copies),
             domain_jobs: plain(&self.domain_jobs),
@@ -1377,7 +1374,6 @@ impl KnowledgeBase {
             pending_citation_routes: Vec::new(),
             rules_elaborated: self.rules_elaborated,
             bodies_in_run: None,
-            typer_only_run: None,
             // ── memo caches whose rows hold an `Rc` START EMPTY — see the module docs.
             requires_chain_cache: RefCell::new(HashMap::new()),
             requires_tree_cache: RefCell::new(HashMap::new()),
@@ -1462,7 +1458,6 @@ impl KnowledgeBase {
             ("citation_refusals", !self.citation_refusals.is_empty()),
             ("pending_citation_routes", !self.pending_citation_routes.is_empty()),
             ("bodies_in_run", self.bodies_in_run.is_some()),
-            ("typer_only_run", self.typer_only_run.is_some()),
         ];
         let in_flight = in_flight
             .into_iter()

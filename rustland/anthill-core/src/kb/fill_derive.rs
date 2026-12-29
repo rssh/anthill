@@ -386,8 +386,9 @@ impl NamesRead {
 /// the two afterwards. Here the comparison is with the computation itself, at every use of a
 /// row, in a build with debug assertions.
 ///
-/// WHY IT IS KEPT: a test of a value against a function type reads the layout of each sort in
-/// that type while the search runs (`resolve`'s `provider_type`), three for `(Int64) -> Int64`.
+/// WHY IT IS KEPT: a goal that selects facts by a type reads the layout of each sort in that type
+/// while the search runs (`typing::sort_domain_dictionary_type`), as the test of a value against a
+/// function type did until proposal 077.1 stage 3, three for `(Int64) -> Int64`.
 /// In a release build one computation is 0.13 to 0.44 µs and one read of a kept layout 0.01 to
 /// 0.03; a search that is mostly such tests is 10 % shorter (MEASURED 2026-12-25,
 /// `docs/design/077-s4-plan.md` 14.3).
@@ -479,7 +480,7 @@ fn compute_domain_layout(kb: &mut KnowledgeBase, sort: Symbol, member: DomainMem
         (conditions, members)
     };
     let (conditions, condition_members) = match answer {
-        DomainAnswer::MadeRules | DomainAnswer::Search(SearchAnswer::TypeTest | SearchAnswer::Effect) => {
+        DomainAnswer::MadeRules | DomainAnswer::Search(SearchAnswer::Function | SearchAnswer::Effect) => {
             own(condition_params(kb, sort, &params).into_iter().collect())
         }
         DomainAnswer::Search(SearchAnswer::TyperOnly | SearchAnswer::NoValue) => own(Vec::new()),
@@ -590,9 +591,9 @@ struct Candidate {
     fields: Vec<Vec<(Symbol, TermId)>>,
 }
 
-/// Proposal 077.1 §7 — a sort with constructors that writes its `fill` rules and no `check`: the
-/// load makes its `check` from those rules, where each `fill` goal of them has a `check` goal to
-/// become ([`Domains::check_fixpoint`]).
+/// Proposal 077.1 §7 — a sort that writes its `fill` rules and no `check`. For a sort with
+/// constructors the load makes the `check` from those rules, where each `fill` goal of them has a
+/// `check` goal to become; for one with none it makes no `check` ([`Domains::check_fixpoint`]).
 struct WrittenFill {
     job: DomainJob,
     params: Vec<DomainParam>,
@@ -683,9 +684,8 @@ pub(crate) fn run(
             // of the cases derived from `fill` (decision (A)). A written `check` waits as a
             // derived one does (§5.3: `check` generates nothing).
             let Some(cases) = check else {
-                // Proposal 077.1 §7 — THE LOAD MAKES ITS `check` from the `fill` rules, below,
-                // once every domain of the load is known (`load::derive_sort_domains` hands such
-                // a domain only for a sort with constructors).
+                // Proposal 077.1 §7 — whether THE LOAD MAKES ITS `check` from the `fill` rules is
+                // decided below, once every domain of the load is known.
                 let rules = crate::kb::DomainRules { fill, check: None, written_in };
                 kb.record_written_domain(job.sort, rules);
                 let filled_at = types_filled_by(kb, fill);
@@ -883,10 +883,15 @@ fn made_check_rules(kb: &mut KnowledgeBase, sort: Symbol) -> crate::kb::CheckRul
 /// ([`crate::kb::SearchAnswer::NoValue`]), and no `SortDomain`, for `reason`. A KB that declares no
 /// `SortDomainFill` to provide leaves the sort with neither.
 pub(crate) fn fill_gives_no_value(kb: &mut KnowledgeBase, sort: Symbol, reason: String) {
+    no_rule_fills(kb, sort, reason, crate::kb::SearchAnswer::NoValue);
+}
+
+/// [`fill_gives_no_value`], answered as `answer` says.
+fn no_rule_fills(kb: &mut KnowledgeBase, sort: Symbol, reason: String, answer: crate::kb::SearchAnswer) {
     decline(kb, sort, reason);
     if kb.sort_domain_member_syms().is_some() {
         let at = crate::kb::eq_derive::carrier_at_own_params(kb, sort);
-        kb.record_made_domain(sort, at, Err(crate::kb::SearchAnswer::NoValue));
+        kb.record_made_domain(sort, at, Err(answer));
     }
 }
 
@@ -967,35 +972,27 @@ fn decline_primitives_that_write_no_domain(kb: &mut KnowledgeBase, written: &Has
     }
 }
 
-/// Proposal 077 question 9 (decided 2026-11-27) — the `SortDomain` of a sort with no
-/// constructors that has one ([`why_no_domain_with_no_constructors`]): `load::derive_sort_domains` declined
-/// every other ([`declined_with_no_constructors`]). It has no constructor to walk, so NO RULE
-/// ANSWERS IT, and the search does by itself ([`crate::kb::SearchAnswer`]): an effect kind takes
-/// the effect's provider, `Function` the whole-type test, and every other such sort, one on
-/// which no operation is declared, is checked only at load (S3b.6b++, decided with the user
-/// 2026-12-14). It names no relation: until 077 S4 step 6 its entry in the table of domains
-/// named `<Sort>.__fill`, which had no clause and which nothing ran.
+/// Proposal 077.1 §1 — a sort with no constructors on which no operation is declared, and that
+/// writes no block (`sort Base end`): its `fill` gives no value, and its values are checked only
+/// at load ([`crate::kb::SearchAnswer::TyperOnly`]).
 fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob) {
-    use crate::kb::SearchAnswer;
     debug_assert!(
         why_no_domain_with_no_constructors(kb, job.sort).is_none(),
-        "a sort with no constructors that has no domain is declined before it is derived",
+        "a sort with no constructors and values of its own is declined before it is derived",
     );
-    let answer = if crate::kb::typing::is_registered_effect_kind(kb, job.sort) {
-        SearchAnswer::Effect
-    } else if kb.qualified_name_of(kb.canonical_sort_sym(job.sort)) == crate::kb::typing::FUNCTION_SPEC_QNAME {
-        SearchAnswer::TypeTest
-    } else {
-        SearchAnswer::TyperOnly
-    };
-    // Its provider's layout is read where it is asked, as every sort's ([`domain_layout`]).
-    let at = crate::kb::eq_derive::carrier_at_own_params(kb, job.sort);
-    kb.record_made_domain(job.sort, at, Err(answer));
+    no_rule_fills(
+        kb,
+        job.sort,
+        "it declares no constructor and no operation: its values are those of the sorts that require \
+         it, and nothing tests one when the program runs"
+            .to_string(),
+        crate::kb::SearchAnswer::TyperOnly,
+    );
 }
 
 /// Is `sort` checked only at load ([`crate::kb::SearchAnswer::TyperOnly`])?
 pub(crate) fn is_typer_only_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
-    kb.domain_answer(sort) == Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::TyperOnly))
+    kb.fill_answer(sort) == Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::TyperOnly))
 }
 
 /// Proposal 077.1 §1 — does `sort` provide `SortDomainFill` alone, with a `fill` that gives no
@@ -1004,21 +1001,11 @@ pub(crate) fn fill_of_no_value(kb: &KnowledgeBase, sort: Symbol) -> bool {
     kb.fill_answer(sort) == Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::NoValue))
 }
 
-/// 077 S3b.6b++ — does the `SortDomain` of `sort` compare a value's whole type with the type
-/// tested ([`crate::kb::SearchAnswer::TypeTest`], [`crate::kb::SearchAnswer::Effect`]):
-/// `Function`'s, which reads a function value's type, its parts included.
-pub(crate) fn tests_the_whole_type(kb: &KnowledgeBase, sort: Symbol) -> bool {
-    use crate::kb::{DomainAnswer, SearchAnswer};
-    matches!(
-        kb.domain_answer(sort),
-        Some(DomainAnswer::Search(SearchAnswer::TypeTest | SearchAnswer::Effect))
-    )
-}
-
-/// Proposal 077 question 9 — why `sort`, a sort with no constructors, has NO domain
-/// ([`derive_no_constructors`]); `None` where it has one. `Function` has one (077 S3b step 6b),
-/// and an effect kind (S3b.6b++). Every other has one where its values are those of the sorts that
-/// require it, which is checked only at load (S3b.6b++, [`crate::kb::SearchAnswer::TyperOnly`]): its chain
+/// Proposal 077 question 9 — why the load reads no `fill` and `check` rules that `sort`, a sort
+/// with no constructors, writes; `None` where it reads them. A sort that writes none provides no
+/// `SortDomain` either way (proposal 077.1 §2), and where the answer is `None` its `fill` gives no
+/// value ([`derive_no_constructors`], [`crate::kb::SearchAnswer::TyperOnly`]). `None` is for a
+/// sort whose values are those of the sorts that require it: its chain
 /// declares no operation (`SortClass::OperationFree`), or its values of its own come from a
 /// provision at itself alone (`typing::own_values_by_a_provision_alone`: `Handle provides
 /// PartialEq[T = Handle]`, which makes no value; user, 2026-12-08). A spec (`SortClass::Dictionary`)
@@ -1030,16 +1017,11 @@ pub(crate) fn tests_the_whole_type(kb: &KnowledgeBase, sort: Symbol) -> bool {
 /// exactly where it has it in two.
 fn why_no_domain_with_no_constructors(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static str> {
     use crate::kb::typing::SortClass;
-    // 077 S3b step 6b — `Function`'s values are function values, whose type the type test reads
-    // (step 6a): it takes the whole-type test, though it declares `apply`.
-    if kb.qualified_name_of(kb.canonical_sort_sym(sort)) == crate::kb::typing::FUNCTION_SPEC_QNAME {
-        return None;
+    if is_function_sort(kb, sort) {
+        return Some("its values are functions: whether one is of a function type is typechecked at load");
     }
-    // 077 S3b.6b++ — an effect kind takes the effect's provider (`SearchAnswer::Effect`),
-    // which a function type's provider holds at its row: no value has its type, whatever
-    // operations it declares.
     if crate::kb::typing::is_registered_effect_kind(kb, sort) {
-        return None;
+        return Some("it is an effect, and no value has its type");
     }
     // 077 S3b step 6b — a type constructor (`Concat`, `Without`, …) is no marker: a type written
     // with it reduces to another type, whose values are the ones it holds. The whole-type test
@@ -1089,6 +1071,22 @@ fn why_no_domain_with_no_constructors(kb: &KnowledgeBase, sort: Symbol) -> Optio
     }
 }
 
+/// 077 S3b.6b++ — is a type headed by `sort` compared with a value's type whole, its parts
+/// included: a function type ([`crate::kb::SearchAnswer::Function`]), and an effect of its row
+/// ([`crate::kb::SearchAnswer::Effect`])?
+pub(crate) fn compared_as_a_whole_type(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    use crate::kb::{DomainAnswer, SearchAnswer};
+    matches!(
+        kb.fill_answer(sort),
+        Some(DomainAnswer::Search(SearchAnswer::Function | SearchAnswer::Effect))
+    )
+}
+
+/// Is `sort` the prelude's `Function`, the sort of a function type (kernel-language §4.4)?
+fn is_function_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    kb.qualified_name_of(kb.canonical_sort_sym(sort)) == crate::kb::typing::FUNCTION_SPEC_QNAME
+}
+
 /// Proposal 077 question 9 — does `sort`, a sort with no constructors, have NO domain
 /// ([`why_no_domain_with_no_constructors`])? Then the reason is recorded and `true` is answered, before a
 /// `SortDomain` block of it is read as its domain
@@ -1106,7 +1104,12 @@ pub(crate) fn declined_with_no_constructors(kb: &mut KnowledgeBase, sort: Symbol
         return false;
     };
     let reason = format!("a sort with no constructors has no domain when {why}");
-    if crate::kb::typing::is_type_ctor_sort(kb, sort) || crate::kb::typing::sort_class(kb, sort) == SortClass::Dictionary
+    if is_function_sort(kb, sort) {
+        no_rule_fills(kb, sort, reason, crate::kb::SearchAnswer::Function);
+    } else if crate::kb::typing::is_registered_effect_kind(kb, sort) {
+        no_rule_fills(kb, sort, reason, crate::kb::SearchAnswer::Effect);
+    } else if crate::kb::typing::is_type_ctor_sort(kb, sort)
+        || crate::kb::typing::sort_class(kb, sort) == SortClass::Dictionary
     {
         decline(kb, sort, reason);
     } else {
@@ -1116,30 +1119,33 @@ pub(crate) fn declined_with_no_constructors(kb: &mut KnowledgeBase, sort: Symbol
 }
 
 /// Proposal 077 question 9 — A SORT WITH NO CONSTRUCTORS WHOSE DOMAIN WAS DERIVED IS GIVEN NO
-/// OPERATION LATER. Its test — the whole-type test, or since S3b.6b++ the
-/// check made only at load — was derived where the sort took it
+/// OPERATION LATER. Its answer, that nothing tests a value of it when the program runs
+/// ([`crate::kb::SearchAnswer::TyperOnly`]), was derived where the sort took it
 /// ([`why_no_domain_with_no_constructors`]: its chain declared no operation), and a domain once
 /// derived is not derived again
 /// (`load::derive_sort_domains`). A later load that declares one — a secondary entry's operation
 /// (`namespace q9.Base operation tick() -> Int64 = 1 end`), or one on a sort it requires — makes
 /// the sort a spec, whose value is its provider, or a sort an operation of its own makes values
-/// of, and the test checks neither. So that load is refused, naming the sort, and so is every load
+/// of, and that answer is for neither. So that load is refused, naming the sort, and so is every load
 /// after it while the sort stands so (`/code-review`). No primitive type is among them: its
 /// domain is the one its declaration writes (077 S4).
 ///
 /// A later PROVISION at the sort itself is not refused (`namespace Handle provides PartialEq[T =
-/// Handle] end`, `wi_szkv7`'s abstract `Handle` given an equality): the sort still takes the test,
-/// by the same rule that gives it the test when the provision is in its own load. MEASURED, the
+/// Handle] end`, `wi_szkv7`'s abstract `Handle` given an equality): the sort keeps that
+/// answer, by the same rule that gives it where the provision is in its own load. MEASURED, the
 /// refusal's first form, any change of the sort's class, failed two of `wi_szkv7`'s rows.
 pub(crate) fn refuse_no_constructor_domains_given_an_operation(kb: &mut KnowledgeBase) -> Vec<LoadError> {
-    // 077 S3b step 6b — a marker's whole-type test is held to the same rule.
     let mut sorts: Vec<(Symbol, &'static str)> = kb
         .made_domains
         .iter()
         .filter_map(|(s, made)| match made.search {
-            Some(crate::kb::SearchAnswer::TypeTest) => Some((s.sym(), "whole-type test")),
             Some(crate::kb::SearchAnswer::TyperOnly) => Some((s.sym(), "check made only at load")),
-            Some(crate::kb::SearchAnswer::Effect | crate::kb::SearchAnswer::NoValue) | None => None,
+            Some(
+                crate::kb::SearchAnswer::Function
+                | crate::kb::SearchAnswer::Effect
+                | crate::kb::SearchAnswer::NoValue,
+            )
+            | None => None,
         })
         .collect();
     sorts.sort_by_key(|(s, _)| s.to_bits());
@@ -1357,7 +1363,8 @@ impl Domains {
 
     /// Takes out of [`Self::checked`] the sorts whose `check` the load cannot make, as a GREATEST fixpoint: a sort with `fill` rules
     /// drops out where a `check` made from them would ask the test of a type that has none — a
-    /// field's at a made `fill`, the type of a `fill` goal at a written one. Mutually recursive
+    /// field's at a made `fill`, the type of a `fill` goal at a written one —, and so does a sort with
+    /// no constructors that writes its `fill` rules (§7). Mutually recursive
     /// sorts keep each other. A sort that drops out provides `SortDomainFill` alone, and the
     /// reason is recorded ([`KnowledgeBase::sort_domain_decline_reason`]).
     fn check_fixpoint(&mut self, kb: &mut KnowledgeBase, candidates: &[Candidate], written: &[WrittenFill]) {
@@ -1379,6 +1386,12 @@ impl Domains {
             }
             for w in written {
                 if !self.checked.contains(&kb.canonical_sort_sym(w.job.sort)) {
+                    continue;
+                }
+                if w.job.ctors.is_empty() {
+                    let why = "it has no constructors and writes its `fill` rules and no `check`: those rules need \
+                               not give every value of the sort, so no `check` is made from them";
+                    dropped.push((w.job.sort, why.to_string()));
                     continue;
                 }
                 let reader = Reader { self_type: w.self_type, params: &w.params, written: true };

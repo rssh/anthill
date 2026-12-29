@@ -66,10 +66,6 @@ pub(super) struct ClauseConstraints {
     /// 077 S3b — the clause's frame as its typing opens it ([`clause_type_frame`]): what a
     /// check's bracket at a frame slot reads ([`constrain_check_test`]). Empty for a query.
     pub(super) type_frame: Vec<VarId>,
-    /// 077 S3b.6b++ — the parameters of the clause's sort a value of some type is narrowed at
-    /// alone, each with the depth the test reads it at ([`SomeTypeVerdict::ReliesOn`]), which the
-    /// clause's typing writes on the KB ([`KnowledgeBase::typer_only_reliance`]).
-    pub(super) relies_on: Vec<(Symbol, TestDepth)>,
     /// Where a term the walk reads was written, for a term that carries no place of its own
     /// (a head's, a fact's).
     pub(super) at: Option<crate::span::SourceSpan>,
@@ -200,7 +196,6 @@ impl ClauseConstraints {
             value_reads: Vec::new(),
             domain_guard: None,
             type_frame: Vec::new(),
-            relies_on: Vec::new(),
             at: None,
             placeholder_clashes: Vec::new(),
             uncommitted: false,
@@ -241,7 +236,6 @@ impl ClauseConstraints {
             value_reads: self.value_reads.clone(),
             domain_guard: self.domain_guard.clone(),
             type_frame: self.type_frame.clone(),
-            relies_on: self.relies_on.clone(),
             at: self.at,
             checks_constructions: self.checks_constructions,
             placeholder_clashes: self.placeholder_clashes.clone(),
@@ -282,7 +276,6 @@ impl ClauseConstraints {
         self.some_args = trial.some_args;
         self.some_typed = trial.some_typed;
         self.value_reads = trial.value_reads;
-        self.relies_on = trial.relies_on;
         self.placeholder_clashes = trial.placeholder_clashes;
         self.uncommitted_vars = trial.uncommitted_vars;
         self.every_instance = trial.every_instance;
@@ -674,9 +667,8 @@ impl ClauseDisagreement {
                 {
                     format!(
                         "a value of some type: `{}.{}` has no type its clauses share, and `{}` is \
-                         checked only at load: {}; a test at a type with no such part narrows `{}` \
-                         first — a head's bound, `SortDomain[T = X].check`, `<=>` against a \
-                         construction",
+                         checked only at load: {}; pass it through a rule that writes a type for \
+                         `{}` in its head, at a type that has a test",
                         kb.local_name_of(*relation),
                         kb.local_name_of(*label),
                         type_display_name_value(kb, &part),
@@ -706,7 +698,11 @@ impl ClauseDisagreement {
                 let head = format!("declare it in the head, `{var}: {expected}`");
                 let proof = match proof {
                     ProofToWrite::Check => {
-                        format!("check it first, `SortDomain[T = {expected}].check({var})`, or {head}")
+                        format!(
+                            "check it first, `SortDomain[T = {expected}].check({var})`, or {head}; \
+                             either tests the value, and needs the requirement \
+                             `SortDomain[{expected}]` in the body or on the sort"
+                        )
                     }
                     ProofToWrite::GuardCheck => format!("check it first, `SortDomain.check({var})`, or {head}"),
                     ProofToWrite::HeadBound => head,
@@ -2159,7 +2155,7 @@ fn holds_a_lambda(value: &Rc<NodeOccurrence>) -> bool {
 /// as the call it was written as. A later load reads the stored clause, whose calls are woven:
 /// read apart, the result column of `WeakOrd.compare(?x, ?y, ?c)` typed `?c` at the clause's
 /// own load and nothing at a later one's citation.
-fn clause_call_parts(
+pub(super) fn clause_call_parts(
     expr: &Expr,
 ) -> Option<(
     Symbol,
@@ -3405,7 +3401,7 @@ fn says_nothing_of_a_value(kb: &KnowledgeBase, ty: &Value) -> bool {
 /// Whether `expr` is a type written as a term whose interior is no data: an application of
 /// one of `TypeExtractor`'s structural forms, or a sort's type face (`Box[…]` written as a
 /// value). An arrow is not one: what it holds is data ([`rule_body_type_term`]).
-fn type_written_as_term(kb: &KnowledgeBase, expr: &Expr) -> bool {
+pub(super) fn type_written_as_term(kb: &KnowledgeBase, expr: &Expr) -> bool {
     let (Expr::Apply { functor, .. } | Expr::Ref(functor)) = expr else {
         return false;
     };
@@ -3501,7 +3497,7 @@ impl ClauseSite<'_> {
     }
 
     /// The clause's body goals.
-    fn body(self, kb: &KnowledgeBase) -> Vec<Rc<NodeOccurrence>> {
+    pub(super) fn body(self, kb: &KnowledgeBase) -> Vec<Rc<NodeOccurrence>> {
         match self {
             Self::Rule { rid, .. } => kb.rule_body_nodes(rid).to_vec(),
             Self::Query { goals, .. } => goals.to_vec(),
@@ -3839,7 +3835,6 @@ pub(super) fn settle_late_positions(
             mark_refused_goals(&mut column_types, disagreements, &st.found);
             // 077 S3.5c — and the goals it does not commit to, each in its scope.
             let scoped = std::mem::take(&mut st.scoped);
-            let mut relied_on = Vec::new();
             let (keys, scoped_columns) = settle_scoped_goals(
                 kb,
                 site,
@@ -3848,25 +3843,12 @@ pub(super) fn settle_late_positions(
                 &frame,
                 &rigids,
                 disagreements,
-                &mut relied_on,
                 &mut settled,
             );
-            relies_on(&mut st.relies_on, relied_on);
             st.fact_keys.extend(keys);
             column_types.extend(scoped_columns);
             st.column_types = column_types;
             st.settled.extend(settled);
-            // 077 S3b.6b++ — what a citation of the clause is held to ([`SomeTypeVerdict::ReliesOn`]).
-            if let ClauseSite::Rule { rid, .. } = site {
-                match st.relies_on.is_empty() {
-                    true => {
-                        kb.typer_only_reliance.remove(&rid);
-                    }
-                    false => {
-                        kb.typer_only_reliance.insert(rid, st.relies_on.clone());
-                    }
-                }
-            }
         }
         // The typed variables' check: the query's own typing read the columns.
         ClauseSite::Query { refuse: false, .. } => {}
@@ -3927,8 +3909,7 @@ pub(super) fn settle_late_positions(
             // 077 S3b.6b++ — a value of some type at a part checked only at load, as a rule
             // body's is refused ([`demands_on_some_type`]): the query's goals are read here, past
             // that reading.
-            // A query has no sort, so no parameter of one to rely on.
-            disagreements.extend(typer_only_at_some_type(kb, site, &copy, &rigids).0.into_iter().map(|(_, misfit)| misfit));
+            disagreements.extend(typer_only_at_some_type(kb, site, &copy, &rigids).into_iter().map(|(_, misfit)| misfit));
             // 077 S3.5e — at what each callee's guards say there.
             disagreements.extend(meet_guard_elements(kb, &mut copy, &cited));
             refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
@@ -3961,7 +3942,6 @@ pub(super) fn settle_late_positions(
                 &frame,
                 &rigids,
                 disagreements,
-                &mut Vec::new(),
                 &mut settled,
             );
             st.fact_keys.extend(keys);
@@ -4005,7 +3985,6 @@ fn settle_scoped_goals(
     frame: &[VarId],
     rigids: &[(VarId, VarId)],
     disagreements: &mut Vec<ClauseDisagreement>,
-    relied_on: &mut Vec<(Symbol, TestDepth)>,
     // 077 S3b.6b++ — where each scope's nullary names read as their function values go
     // ([`ClauseConstraints::settled_values`]).
     settled: &mut Vec<SettledValue>,
@@ -4032,7 +4011,7 @@ fn settle_scoped_goals(
         let mut cited: Vec<CitedGoal> = Vec::new();
         // What the scope refuses, as against what the typing around it refused.
         let refused_around: HashSet<u32> =
-            typer_only_at_some_type(kb, site, &scope, rigids).0.into_iter().map(|(d, _)| d).collect();
+            typer_only_at_some_type(kb, site, &scope, rigids).into_iter().map(|(d, _)| d).collect();
         for (_, functor, goal) in goals.iter().filter(|(s, ..)| *s == n) {
             let Some(GoalColumns {
                 columns,
@@ -4123,9 +4102,8 @@ fn settle_scoped_goals(
                 scope.commit(trial);
             }
         }
-        let (found, at_params) = typer_only_at_some_type(kb, site, &scope, rigids);
+        let found = typer_only_at_some_type(kb, site, &scope, rigids);
         disagreements.extend(found.into_iter().filter(|(d, _)| !refused_around.contains(d)).map(|(_, misfit)| misfit));
-        relied_on.extend(at_params);
         // 077 S3.5e — at what each callee's guards say there; what does not meet is dropped, as
         // above.
         drop(meet_guard_elements(kb, &mut scope, &cited));
@@ -5315,7 +5293,7 @@ fn settle_equality_sides(
 }
 
 /// The source name of a clause's variable `d`, a De Bruijn index into its frame.
-fn clause_var_name(kb: &KnowledgeBase, rid: RuleId, d: u32) -> Symbol {
+pub(super) fn clause_var_name(kb: &KnowledgeBase, rid: RuleId, d: u32) -> Symbol {
     let globals = kb.rule_globals(rid);
     globals
         .get(globals.len().wrapping_sub(1).wrapping_sub(d as usize))
@@ -5325,7 +5303,7 @@ fn clause_var_name(kb: &KnowledgeBase, rid: RuleId, d: u32) -> Symbol {
 
 /// The source name of the variable `arg` is: a clause's, by its frame, or one a binder in the
 /// body names.
-fn occurrence_var_name(kb: &KnowledgeBase, site: ClauseSite<'_>, arg: &Rc<NodeOccurrence>) -> Symbol {
+pub(super) fn occurrence_var_name(kb: &KnowledgeBase, site: ClauseSite<'_>, arg: &Rc<NodeOccurrence>) -> Symbol {
     match arg.as_expr() {
         Some(Expr::Var(Var::DeBruijn(d))) => match site {
             ClauseSite::Rule { rid, .. } => clause_var_name(kb, rid, *d),
@@ -6295,7 +6273,6 @@ fn demands_on_some_type(
             match judge_some_type_value(kb, site, st, rigids, d, &arg, column) {
                 SomeTypeVerdict::Narrowed => {}
                 SomeTypeVerdict::Refused(misfit) => st.found.push(misfit),
-                SomeTypeVerdict::ReliesOn(params) => relies_on(&mut st.relies_on, params),
             }
         }
     }
@@ -6347,10 +6324,6 @@ pub(super) enum SomeTypeVerdict {
     Narrowed,
     /// Refused here.
     Refused(ClauseDisagreement),
-    /// Narrowed by a test at these parameters of the clause's sort alone, each read at its depth:
-    /// refused where a citation fixes one at a type with a part checked only at load, read at
-    /// that depth ([`KnowledgeBase::typer_only_reliance`]).
-    ReliesOn(Vec<(Symbol, TestDepth)>),
 }
 
 /// 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, in 6b++") — A VALUE OF SOME TYPE AT A
@@ -6373,15 +6346,9 @@ pub(super) enum SomeTypeVerdict {
 /// the list). At 6b+ the run time's whole-type test answered the `Tag` alone (nothing, for the
 /// second).
 ///
-/// AT A PARAMETER OF THE CLAUSE'S SORT (decided with the user 2026-12-14, "Yes, at the
-/// citation"): a test there reads the value with the `SortDomain` a citation passes, at the type
-/// it fixes, so the value is narrowed where that type has no part checked only at load. Where
-/// no test at another type narrows it — `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` in
-/// `sort Fwd[A]` —, the clause RELIES ON the parameter, and a citation that fixes it at such a
-/// type is refused (`Fwd[A = Marker[T = Int64]].go(?t)`, `rule_goal_routes`). So does a value the
-/// clause leaves at a type that names the parameter with no test on it (`?y <=> ?x`, then a test
-/// on `?y`). MEASURED before: `Fwd[A = Marker[T = Int64]].go(?t)` answered all three, where 6b+'s
-/// whole-type test answered the `Tag` alone.
+/// AT A PARAMETER OF THE CLAUSE'S SORT a test reads the value with the `SortDomain` a citation
+/// passes, which the clause requires; a type with a part checked only at load provides none, so a
+/// citation at one is refused where it is routed (proposal 077.1 §4).
 fn judge_some_type_value(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
@@ -6401,10 +6368,8 @@ fn judge_some_type_value(
     if let Some(refused) = unproved_at_clause_param(kb, site, st, rigids, d, arg, column, &ty) {
         return SomeTypeVerdict::Refused(refused);
     }
-    let domain = site.domain(kb);
     let mut short: Option<&Demand> = None;
     let mut typer_only: Option<&Demand> = None;
-    let mut at_params: Vec<(Symbol, TestDepth)> = Vec::new();
     for (_, read) in st.value_reads.iter().filter(|(v, _)| *v == d) {
         let (tested, at) = match read {
             ValueRead::Test { demand, .. } => (walk_type_deep_value(kb, &st.subst, &demand.expected), Some(demand)),
@@ -6419,24 +6384,13 @@ fn judge_some_type_value(
             // The value's other name: its type is the value's own, read below.
             ValueRead::Alias(_) | ValueRead::Misfit => continue,
         };
-        if typer_only_part(kb, &tested).is_some() {
-            short = short.or(at);
-            continue;
-        }
-        let params = own_sort_params_in(kb, domain, rigids, &tested);
-        if params.is_empty() {
+        if typer_only_part(kb, &tested).is_none() {
             return SomeTypeVerdict::Narrowed;
         }
-        relies_on(&mut at_params, params);
+        short = short.or(at);
     }
     if typer_only_part(kb, &ty).is_none() {
-        if at_params.is_empty() {
-            at_params = own_sort_params_in(kb, domain, rigids, &ty);
-        }
-        return match at_params.is_empty() {
-            true => SomeTypeVerdict::Narrowed,
-            false => SomeTypeVerdict::ReliesOn(at_params),
-        };
+        return SomeTypeVerdict::Narrowed;
     }
     let (span, context, expected) = match short.or(typer_only) {
         Some(demand) => (
@@ -6577,7 +6531,7 @@ fn unproved_at_clause_param(
 
 /// The type parameters of a clause `ty` names: each `(rigid, parameter)` of `rigids`
 /// ([`settle_head_bounds`]) whose rigid or variable it holds, once each, in the order met.
-fn clause_params_in(kb: &KnowledgeBase, rigids: &[(VarId, VarId)], ty: &Value) -> Vec<(VarId, VarId)> {
+pub(super) fn clause_params_in(kb: &KnowledgeBase, rigids: &[(VarId, VarId)], ty: &Value) -> Vec<(VarId, VarId)> {
     let mut out: Vec<(VarId, VarId)> = Vec::new();
     params_in_type(kb, ty, TestDepth::Value, &mut |_, var, _| {
         let pair = match var {
@@ -6588,43 +6542,6 @@ fn clause_params_in(kb: &KnowledgeBase, rigids: &[(VarId, VarId)], ty: &Value) -
         if let Some(&pair) = pair {
             if !out.iter().any(|(x, _)| x.raw() == pair.0.raw()) {
                 out.push(pair);
-            }
-        }
-    });
-    out
-}
-
-/// `params` added to `into`, each once, at the stricter of the depths it is read at
-/// ([`TestDepth::stricter`]).
-pub(super) fn relies_on(into: &mut Vec<(Symbol, TestDepth)>, params: Vec<(Symbol, TestDepth)>) {
-    for (p, depth) in params {
-        match into.iter_mut().find(|(q, _)| *q == p) {
-            Some((_, at)) => *at = at.stricter(depth),
-            None => into.push((p, depth)),
-        }
-    }
-}
-
-/// 077 S3b.6b++ — the parameters of `domain`'s sort (or a sort around it) that `ty` names, by
-/// their variable or by the rigid a head's bound read them at (`rigids`, rigid and variable), each
-/// with the depth a test at `ty` reads it at, as [`typer_only_part_at`] walks a type: inside a type
-/// whose test compares a value's whole type, at [`TestDepth::WholeType`] (`A` of `(A) -> Int64`).
-pub(super) fn own_sort_params_in(
-    kb: &KnowledgeBase,
-    domain: Symbol,
-    rigids: &[(VarId, VarId)],
-    ty: &Value,
-) -> Vec<(Symbol, TestDepth)> {
-    let mut out = Vec::new();
-    params_in_type(kb, ty, TestDepth::Value, &mut |kb, var, depth| {
-        let v = match var {
-            Var::Global(g) => Some(g),
-            Var::Rigid(r) => rigids.iter().find(|(x, _)| x.raw() == r.raw()).map(|(_, v)| *v),
-            _ => None,
-        };
-        if let Some(param) = v.and_then(|v| kb.type_param_of_canonical_var(v)) {
-            if super::rule_goal_routes::sort_encloses(kb, domain, param) {
-                relies_on(&mut out, vec![(param, depth)]);
             }
         }
     });
@@ -6683,16 +6600,14 @@ fn is_open_type_variable(kb: &KnowledgeBase, ty: &Value) -> bool {
 /// type gives a value — the typing's own goals over facts (`some_args`), or the clause's, which
 /// nothing typed (`some_typed`) —, with its refusal: one only a demand types, at a demand at such a
 /// type; one other positions type, where no test narrows it short of the part
-/// ([`judge_some_type_value`]). Every other demand in a scope says nothing (S3.5c). And the
-/// parameters of the clause's sort such a value relies on ([`SomeTypeVerdict::ReliesOn`]).
+/// ([`judge_some_type_value`]). Every other demand in a scope says nothing (S3.5c).
 fn typer_only_at_some_type(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
     st: &ClauseConstraints,
     rigids: &[(VarId, VarId)],
-) -> (Vec<(u32, ClauseDisagreement)>, Vec<(Symbol, TestDepth)>) {
+) -> Vec<(u32, ClauseDisagreement)> {
     let mut found: Vec<(u32, ClauseDisagreement)> = Vec::new();
-    let mut at_params: Vec<(Symbol, TestDepth)> = Vec::new();
     let mut read: HashSet<u32> = HashSet::new();
     let mut some: Vec<(u32, Rc<NodeOccurrence>, (Symbol, Symbol))> = Vec::new();
     for SomeTypeArg { arg, column } in &st.some_args {
@@ -6738,15 +6653,14 @@ fn typer_only_at_some_type(
             match judge_some_type_value(kb, site, st, rigids, d, &arg, column) {
                 SomeTypeVerdict::Narrowed => {}
                 SomeTypeVerdict::Refused(misfit) => found.push((d, misfit)),
-                SomeTypeVerdict::ReliesOn(params) => relies_on(&mut at_params, params),
             }
         }
     }
-    (found, at_params)
+    found
 }
 
 /// The first occurrence in `occ` of the variable `d` ([`ConstrainedArg::var_key`]).
-fn var_occurrence_in(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, d: u32) -> Option<Rc<NodeOccurrence>> {
+pub(super) fn var_occurrence_in(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, d: u32) -> Option<Rc<NodeOccurrence>> {
     if occ.var_key(kb) == Some(d) {
         return Some(Rc::clone(occ));
     }

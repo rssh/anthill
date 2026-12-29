@@ -1,0 +1,270 @@
+diff --git a/rustland/anthill-core/src/kb/typing.rs b/rustland/anthill-core/src/kb/typing.rs
+index 439bbd756..037ef9621 100644
+--- a/rustland/anthill-core/src/kb/typing.rs
++++ b/rustland/anthill-core/src/kb/typing.rs
+@@ -154,6 +154,7 @@ mod tuples;
+ mod trusted_columns;
+ mod typer_only_calls;
+ mod type_ctor;
++mod count_untested;
+ mod type_pattern;
+ mod type_receiver;
+ mod type_preds;
+diff --git a/rustland/anthill-core/src/kb/typing/count_untested.rs b/rustland/anthill-core/src/kb/typing/count_untested.rs
+new file mode 100644
+index 000000000..2a51b2a1b
+--- /dev/null
++++ b/rustland/anthill-core/src/kb/typing/count_untested.rs
+@@ -0,0 +1,228 @@
++//! MEASURING CODE, NOT PART OF THE BUILD (077.1 stage 3, the count): with `ANTHILL_COUNT_UNTESTED`
++//! set to a file, each clause and query that is typed writes one line for each value that the load
++//! has not typechecked and that stands at a type with no `SortDomain`. It changes no verdict.
++use super::rule_constraints::{ClauseConstraints, ClauseSite, ConstrainedArg};
++use super::*;
++use std::io::Write;
++
++fn log() -> Option<&'static std::sync::Mutex<std::fs::File>> {
++    static LOG: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
++    LOG.get_or_init(|| {
++        let path = std::env::var_os("ANTHILL_COUNT_UNTESTED")?;
++        let f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("the count's file");
++        Some(std::sync::Mutex::new(f))
++    })
++    .as_ref()
++}
++
++fn emit(line: String) {
++    let line = line.replace('\n', " ") + "\n";
++    log().unwrap().lock().unwrap().write_all(line.as_bytes()).unwrap();
++}
++
++/// "none": the type has no `SortDomain`; "yes": it has; "var": it is a variable; "any": `Term`.
++fn tested(kb: &mut KnowledgeBase, ty: &Value) -> &'static str {
++    match ty.head(kb) {
++        ViewHead::Var(_) => return "var",
++        _ if is_reflect_term_type(kb, ty) => return "any",
++        _ => {}
++    }
++    let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, ty) else {
++        return "unreadable";
++    };
++    if !bound_is_fillable(kb, t) {
++        return "none";
++    }
++    // provided today, and not after the stage: a function type, a sort checked only at load, and
++    // a type with a part, or a field, at one
++    lost_part(kb, ty, &mut HashSet::new()).unwrap_or("yes")
++}
++
++fn lost_part(kb: &KnowledgeBase, ty: &Value, seen: &mut HashSet<Symbol>) -> Option<&'static str> {
++    if typer_only_type(kb, ty) {
++        return Some("marker");
++    }
++    let sort = match extract_type(kb, ty) {
++        TypeExtractor::Arrow { .. } => return Some("function"),
++        TypeExtractor::NamedTuple(fields) => return fields.iter().find_map(|(_, v)| lost_part(kb, v, seen)),
++        TypeExtractor::Parameterized { base, bindings } => {
++            if let Some(found) = bindings.iter().find_map(|(_, v)| lost_part(kb, v, seen)) {
++                return Some(found);
++            }
++            base
++        }
++        TypeExtractor::SortRef(s) => s,
++        _ => return None,
++    };
++    let sort = kb.canonical_sort_sym(sort);
++    if kb.qualified_name_of(sort) == FUNCTION_SPEC_QNAME {
++        return Some("function");
++    }
++    if !seen.insert(sort) {
++        return None;
++    }
++    let mut of = kb.constructors_of_sort(sort);
++    of.push(sort);
++    let fields: Vec<Value> = of
++        .into_iter()
++        .filter_map(|c| kb.entity_field_types(c))
++        .flat_map(|fs| fs.iter().map(|(_, t)| t.clone()))
++        .collect();
++    fields.iter().find_map(|t| lost_part(kb, t, seen))
++}
++
++fn vars_in(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, out: &mut Vec<u32>) {
++    if let Some(d) = occ.var_key(kb) {
++        out.push(d);
++        return;
++    }
++    if let Some(expr) = occ.as_expr() {
++        for_each_child(expr, |c| vars_in(kb, c, out));
++    }
++}
++
++#[derive(Default)]
++struct Read {
++    /// a variable, and the relation whose column with no written type gives it a value
++    unwritten: Vec<(u32, String)>,
++    /// a variable, the kind of position, what declares it, and the type written there
++    typed: Vec<(u32, &'static str, String, Value)>,
++    /// variables that `<=>` or `===` joins
++    joined: Vec<Vec<u32>>,
++}
++
++fn walk(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, r: &mut Read) {
++    let Some(expr) = occ.as_expr() else { return };
++    if let Expr::Apply { functor, pos_args, named_args, .. } = expr {
++        use crate::kb::resolve::BuiltinTag;
++        if matches!(kb.builtin_of(*functor), Some(BuiltinTag::Unify | BuiltinTag::StructEq)) {
++            let mut vs = Vec::new();
++            for a in pos_args {
++                vars_in(kb, a, &mut vs);
++            }
++            r.joined.push(vs);
++        } else if let Some(op) = crate::kb::op_info::lookup_operation_info(kb, *functor) {
++            for (i, (name, ty)) in op.params.iter().enumerate() {
++                let arg = pos_args.get(i).or_else(|| {
++                    named_args
++                        .iter()
++                        .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*name))
++                        .map(|(_, a)| a)
++                });
++                if let Some(d) = arg.and_then(|a| a.var_key(kb)) {
++                    r.typed.push((d, "operation", kb.qualified_name_of(*functor).to_string(), ty.clone()));
++                }
++            }
++        } else if !kb.is_constructor_symbol(*functor) && kb.builtin_of(*functor).is_none() {
++            let rids: Vec<RuleId> = kb.rules_by_functor_iter(*functor).collect();
++            let name = kb.qualified_name_of(*functor).to_string();
++            for (i, arg) in pos_args.iter().enumerate() {
++                let mut written = !rids.is_empty();
++                for &rid in &rids {
++                    let head = kb.rule_head_value(rid);
++                    let bound = head.pos_arg(kb, i).and_then(|a| match a.head(kb) {
++                        ViewHead::Var(Var::DeBruijn(d)) => {
++                            kb.rule_type_bounds(rid).iter().find(|(v, _)| *v == d).map(|(_, b)| b.clone())
++                        }
++                        _ => None,
++                    });
++                    match (bound, arg.var_key(kb)) {
++                        (Some(b), Some(d)) => r.typed.push((d, "rule", name.clone(), b)),
++                        (Some(_), None) => {}
++                        (None, _) => written = false,
++                    }
++                }
++                if !written && !rids.is_empty() {
++                    let mut vs = Vec::new();
++                    vars_in(kb, arg, &mut vs);
++                    r.unwritten.extend(vs.into_iter().map(|v| (v, name.clone())));
++                }
++            }
++        }
++    }
++    for_each_child(expr, |c| walk(kb, c, r));
++}
++
++pub(super) fn count(kb: &mut KnowledgeBase, site: ClauseSite<'_>, st: &ClauseConstraints) {
++    if log().is_none() {
++        return;
++    }
++    let mut r = Read::default();
++    let (kind, body, source) = match site {
++        ClauseSite::Rule { rid, .. } => {
++            let bounds = kb.rule_type_bounds(rid).to_vec();
++            let me = site.name(kb);
++            let me = kb.qualified_name_of(me).to_string();
++            let head = kb.rule_head_value(rid).clone();
++            for i in 0..64 {
++                let Some(a) = head.pos_arg(kb, i) else { break };
++                if let ViewHead::Var(Var::DeBruijn(d)) = a.head(kb) {
++                    if !bounds.iter().any(|(v, _)| *v == d) {
++                        r.unwritten.push((d, "ITS OWN HEAD".to_string()));
++                    }
++                }
++            }
++            r.typed.extend(bounds.into_iter().map(|(d, b)| (d, "head", me.clone(), b)));
++            let source = kb.rule_head_span(rid).map(|s| format!("{}:{}", kb.source_name(s.source), s.span.start));
++            ("rule", kb.rule_body_nodes(rid).to_vec(), source)
++        }
++        ClauseSite::Query { goals, .. } => ("query", goals.to_vec(), None),
++    };
++    for g in &body {
++        walk(kb, g, &mut r);
++    }
++    let clause = site.name(kb);
++    let clause = kb.qualified_name_of(clause).to_string();
++    let test = std::thread::current().name().unwrap_or("?").to_string();
++    // what `<=>` joins with a variable that has no proof has none
++    let mut unwritten = r.unwritten.clone();
++    loop {
++        let before = unwritten.len();
++        for set in &r.joined {
++            if let Some((_, from)) = unwritten.iter().find(|(v, _)| set.contains(v)).cloned() {
++                for v in set {
++                    if !unwritten.iter().any(|(w, _)| w == v) {
++                        unwritten.push((*v, format!("{from} by <=>")));
++                    }
++                }
++            }
++        }
++        if unwritten.len() == before {
++            break;
++        }
++    }
++    let mut lines: Vec<String> = Vec::new();
++    for (d, how, by, ty) in &r.typed {
++        let given: Vec<&String> = unwritten.iter().filter(|(v, _)| v == d).map(|(_, f)| f).collect();
++        // a value of a goal's column, before one of the clause's own head
++        let Some(from) = given.iter().find(|f| !f.starts_with("ITS OWN")).or(given.first()) else { continue };
++        let last = st.var_types.get(d).cloned().map(|t| walk_type_deep_value(kb, &st.subst, &t));
++        let at = tested(kb, ty);
++        let ends = last.as_ref().map_or("untyped", |t| tested(kb, t));
++        if at == "yes" && matches!(ends, "yes" | "any") || at == "any" {
++            continue;
++        }
++        lines.push(format!(
++            "{kind}\t{how}\t{at}\t{ends}\t{}\t{}\t{by}\t{from}\t{clause}\t{}\t{test}",
++            type_display_name_value(kb, ty),
++            last.as_ref().map_or("-".to_string(), |t| type_display_name_value(kb, t)),
++            source.clone().unwrap_or_default(),
++        ));
++    }
++    lines.sort();
++    lines.dedup();
++    for l in lines {
++        emit(l);
++    }
++}
++
++/// A `check` goal that a program writes at a type with no `SortDomain`.
++pub(super) fn count_check(kb: &mut KnowledgeBase, ty: &Value, value: &Rc<NodeOccurrence>) {
++    if log().is_none() || tested(kb, ty) == "yes" {
++        return;
++    }
++    let at = tested(kb, ty);
++    let source = format!("{}:{}", kb.source_name(value.span.source), value.span.span.start);
++    let test = std::thread::current().name().unwrap_or("?").to_string();
++    emit(format!("check\tcheck\t{at}\t-\t{}\t-\t-\t-\t-\t{source}\t{test}", type_display_name_value(kb, ty)));
++}
+diff --git a/rustland/anthill-core/src/kb/typing/rule_constraints.rs b/rustland/anthill-core/src/kb/typing/rule_constraints.rs
+index 6b13020da..831494482 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_constraints.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_constraints.rs
+@@ -2999,6 +2999,7 @@ fn record_check_test(
+     committed: bool,
+     st: &mut ClauseConstraints,
+ ) {
++    count_untested::count_check(kb, &ty, value);
+     let demand = Demand {
+         context: TypeErrorContext::RuleColumn {
+             relation: functor,
+diff --git a/rustland/anthill-core/src/kb/typing/rule_dispatch.rs b/rustland/anthill-core/src/kb/typing/rule_dispatch.rs
+index f92c8e36c..8cfc7d891 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_dispatch.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_dispatch.rs
+@@ -2533,6 +2533,7 @@ pub(super) fn finish_clause_typing(
+     let contradiction = st.subst.is_contradiction();
+     let mut disagreements = Vec::new();
+     let rigids = settle_late_positions(kb, site, &mut st, &mut disagreements);
++    count_untested::count(kb, site, &st);
+     judge_construction_instances(kb, &mut st);
+     judge_head_fields(kb, site.domain(kb), &mut st);
+     // What the walk and the late positions found at a place of their own, once each.

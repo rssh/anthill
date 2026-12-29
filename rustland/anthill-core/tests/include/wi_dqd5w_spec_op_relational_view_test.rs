@@ -106,8 +106,8 @@ namespace dqd5w
   fact Box(items: [])
 
   rule has_a(?ls) :- Box(items: ?ls), contains(?ls, "a")
-  rule empty(?ls) :- Box(items: ?ls), isEmpty(?ls)
-  rule full(?ls)  :- Box(items: ?ls), nonEmpty(?ls)
+  rule empty(?ls: List[String]) :- Box(items: ?ls), isEmpty(?ls)
+  rule full(?ls: List[String])  :- Box(items: ?ls), nonEmpty(?ls)
 end
 "#;
 
@@ -479,8 +479,8 @@ namespace dqd5w_str
   fact Box(items: ["a", "b"])
   fact Box(items: [])
 
-  rule empty(?ls) :- Box(items: ?ls), isEmpty(?ls)
-  rule full(?ls)  :- Box(items: ?ls), nonEmpty(?ls)
+  rule empty(?ls: List[String]) :- Box(items: ?ls), isEmpty(?ls)
+  rule full(?ls: List[String])  :- Box(items: ?ls), nonEmpty(?ls)
 end
 "#;
     let mut kb = load_kb_with(src);

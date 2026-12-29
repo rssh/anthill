@@ -148,7 +148,7 @@ fn a_citation_fills_a_woven_slot_read() {
     let mut kb = load_kb_with(&format!(
         "{PROJ}  rule q(?r) :- r(box(v: red()), ?r)\n  rule qv(?r) :- rv(box(v: red()), ?r)\n  \
          rule q2(?r) :- ?b <=> box(v: red()), r(?b, ?r)\n  \
-         rule g[A](?b: Box[E = A], ?r) :- Desc[T = A], r(?b, ?r)\n  rule q3(?r) :- g(box(v: red()), ?r)\nend\n"
+         rule g[A](?b: Box[E = A], ?r) :- anthill.reflect.SortDomain[A], Desc[T = A], r(?b, ?r)\n  rule q3(?r) :- g(box(v: red()), ?r)\nend\n"
     ));
     let goals = query_goals(&mut kb, &["s4d63.br.proj.r(s4d63.br.proj.Box.box(v: s4d63.br.proj.Red.red()), ?r)"]);
     let before = bridge_derivations_by_this_thread();

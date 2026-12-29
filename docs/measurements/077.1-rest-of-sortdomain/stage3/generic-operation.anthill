@@ -1,0 +1,26 @@
+namespace s3.genop
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Base
+  end
+  sort BaseProvider
+    provides Base
+  end
+  sort Boom
+    requires Base
+    entity boom(n: Int64)
+  end
+  sort Wrap[T]
+    rule has(?x: T) :- true
+  end
+  operation countIn[X](v: X) -> Int64 effects {Error} requires SortDomain[X] =
+    Wrap[X].has(v).takeN(5).length()
+  operation atInt() -> Int64 effects {Error} = countIn(5)
+  -- Refused at load; it answered 1 before the stage.
+  -- operation atBase() -> Int64 effects {Error} = countIn[Base](boom(1))
+  operation atBaseItself() -> Int64 effects {Error} = Wrap[Base].has(boom(1)).takeN(5).length()
+  rule passOn[A](?x: A) :- Wrap[A].has(?x)
+  rule atFunction() :- passOn(atInt)
+  rule r1(?n) :- ?n <=> atInt()
+  rule r2(?n) :- ?n <=> atBaseItself()
+end

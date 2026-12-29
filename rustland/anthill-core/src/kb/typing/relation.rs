@@ -52,9 +52,6 @@ pub(super) fn relation_reference_type(
     if !refused_bracket && expected_read != ExpectedRead::Refused {
         refuse_unfixed_citation(kb, sym, span, &column_types, &[], &[], &params, &subst)?;
     }
-    if !refused_bracket {
-        typer_only_cited_params(kb, site.env, sym, span, occ.span.source, &subst, &opened_params, &unopened)?;
-    }
     let ty = close_unfixed_clause_vars(kb, &column_types, &[], &subst, ty);
     // S2 — the bare citation's implicit arguments: no column is bound, so each read is
     // routed over the columns' own types at this citation — see [`PendingCitationRoutes`].
@@ -1145,7 +1142,6 @@ pub(super) fn relation_reference_type_applied(
             .collect();
         refuse_unfixed_citation(kb, sym, span, &column_types, &bound, &arg_types, &params, &subst)?;
     }
-    typer_only_cited_params(kb, site.env, sym, span, occ.span.source, &subst, &opened_params, &unopened)?;
     let ty = close_unfixed_clause_vars(kb, &column_types, &bound, &subst, ty);
     citation_routes(
         kb,
@@ -2052,6 +2048,7 @@ fn citation_requirement_routes(
                     rid,
                     p,
                     domain_param_read_member(kb, read),
+                    is_written_test(kb, fd, rid, read),
                     &fresh,
                     &carrier_subst,
                     misfits,
@@ -2064,7 +2061,9 @@ fn citation_requirement_routes(
             // the types this citation fixes it to.
             if let Some((read_of, tau)) = domain_type_read_type(kb, read) {
                 let want = domain_read_member(kb, read_of);
-                let route = domain_type_citation_route(kb, pending, rid, &tau, want, &fresh, &carrier_subst, misfits);
+                let written = is_written_test(kb, fd, rid, read);
+                let route =
+                    domain_type_citation_route(kb, pending, rid, &tau, want, written, &fresh, &carrier_subst, misfits);
                 any |= route.is_some();
                 routes.push(route);
                 continue;
@@ -2589,6 +2588,7 @@ fn domain_param_citation_route(
     rid: crate::kb::RuleId,
     p: u32,
     want: crate::kb::fill_derive::DomainMember,
+    written_test: bool,
     fresh: &[VarId],
     carrier_subst: &Substitution,
     misfits: &mut Vec<CarriedMisfit>,
@@ -2615,7 +2615,7 @@ fn domain_param_citation_route(
         return None;
     };
     let at = walk_type_deep_value(kb, carrier_subst, &at);
-    domain_route_at(kb, pending, at, want, &|kb| every_instance_slot(kb, rid, p), misfits)
+    domain_route_at(kb, pending, at, want, written_test, &|kb| every_instance_slot(kb, rid, p), misfits)
 }
 
 /// Proposal 077 S3b.6b+ — what a citation passes clause `rid`'s IMPLICIT `SortDomain` read at
@@ -2635,6 +2635,7 @@ fn domain_type_citation_route(
     rid: crate::kb::RuleId,
     tau: &Value,
     want: crate::kb::fill_derive::DomainMember,
+    written_test: bool,
     fresh: &[VarId],
     carrier_subst: &Substitution,
     misfits: &mut Vec<CarriedMisfit>,
@@ -2662,7 +2663,8 @@ fn domain_type_citation_route(
     }
     let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, tau, fresh);
     let at = walk_type_deep_value(kb, carrier_subst, &opened);
-    domain_route_at(kb, pending, at, want, &|kb| EveryInstanceOf::Type(type_display_name_value(kb, tau)), misfits)
+    let open = |kb: &mut KnowledgeBase| EveryInstanceOf::Type(type_display_name_value(kb, tau));
+    domain_route_at(kb, pending, at, want, written_test, &open, misfits)
 }
 
 /// The route of a `SortDomain` read a citation fixes at the type `at` — a typed column's
@@ -2675,6 +2677,8 @@ fn domain_route_at(
     pending: &PendingCitationRoutes,
     at: Value,
     want: crate::kb::fill_derive::DomainMember,
+    // The read is of a test that the cited clause writes (`rule_goal_routes::is_written_test`).
+    written_test: bool,
     open: &dyn Fn(&mut KnowledgeBase) -> EveryInstanceOf,
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Option<TermId> {
@@ -2734,6 +2738,18 @@ fn domain_route_at(
         return None;
     }
     let built = built.filter(|_| at_rigid.is_empty() && at_ground.is_empty());
+    // Proposal 077.1 §4 — a clause that WRITES a test is called at no type that provides no
+    // `SortDomain`: nothing is passed in its place.
+    if written_test && passes_as_itself(kb, at) && !built.is_some_and(|b| b != at) {
+        if let Some(why) = no_sort_domain_at(kb, at) {
+            misfits.push(CarriedMisfit::Unprovided {
+                requirement: format!("SortDomain[{}]", type_display_name(kb, at)),
+                owner: pending.relation,
+                why,
+            });
+            return None;
+        }
+    }
     // 077 S3.5b — at a WHOLE closed type with no domain to build (a sort no `SortDomain`
     // provision covers, a function type), the type itself, as a rule goal passes it: eval passes
     // it as it is ([`passed_type_of_route`]), and the clause binds its variable to it when it
@@ -3774,20 +3790,9 @@ pub(super) fn cited_param_values(
     kb: &mut KnowledgeBase,
     pending: &PendingCitationRoutes,
 ) -> Vec<CitedParam> {
-    cited_params_at(kb, &pending.subst, &pending.opened, &pending.unopened)
-}
-
-/// [`cited_param_values`] of a citation not yet queued: its σ, the parameters it opened, and
-/// the ones no column mentions.
-fn cited_params_at(
-    kb: &mut KnowledgeBase,
-    subst: &Substitution,
-    opened: &[CitationParam],
-    unopened: &[CitedParam],
-) -> Vec<CitedParam> {
-    let mut params = unopened.to_vec();
-    for p in opened {
-        let at = walk_type_deep_value(kb, subst, &Value::Var(Var::Global(p.var)));
+    let mut params = pending.unopened.clone();
+    for p in &pending.opened {
+        let at = walk_type_deep_value(kb, &pending.subst, &Value::Var(Var::Global(p.var)));
         params.push(CitedParam {
             param: p.param,
             canonical: p.canonical,
@@ -3795,33 +3800,6 @@ fn cited_params_at(
         });
     }
     params
-}
-
-/// 077 S3b.6b++ — a citation in functional code held to what a rule body's goal is
-/// ([`typer_only_functional_citation`]), at what it fixes each parameter of the cited sort to
-/// ([`cited_params_at`]); in an operation's body, what the operation relies on where it fixes such
-/// a parameter at one of its own. Inside a typer run both are the run's to judge once every body
-/// is typed ([`note_typer_only_citation`]); outside one the citation is judged here.
-#[allow(clippy::too_many_arguments)]
-fn typer_only_cited_params(
-    kb: &mut KnowledgeBase,
-    env: &TypingEnv,
-    sym: Symbol,
-    span: Option<Span>,
-    source: crate::span::SourceId,
-    subst: &Substitution,
-    opened: &[CitationParam],
-    unopened: &[CitedParam],
-) -> Result<(), TypeError> {
-    let at: Vec<(VarId, Value)> = cited_params_at(kb, subst, opened, unopened)
-        .into_iter()
-        .filter_map(|p| Some((p.canonical, p.written?)))
-        .collect();
-    if kb.typer_only_run.is_some() {
-        note_typer_only_citation(kb, env, sym, span, source, at);
-        return Ok(());
-    }
-    typer_only_functional_citation(kb, sym, span, &at)
 }
 
 /// What `params`, a citation's ([`cited_param_values`]), fixes the cited sort's parameter
@@ -4616,7 +4594,7 @@ pub(super) fn named_requirement_route(
     match resolve_at_caller(kb, chain, param_rigids, subst, &goal, Some(&pin)) {
         ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree, misfits),
         // At a type the goal leaves open the provider is named and not yet built: what the
-        // whole-type test reads is its name (`resolve::named_provider_type`), and whether it
+        // dictionary says is its name (`Dictionary.impl`), and whether it
         // answers there is the sort's requirement's to say where the type is fixed. MEASURED
         // before: `cmpV(?p: Pair2[T = ?v, U = ?v, O = Down], ?c)` lost its provider, and its
         // check faulted at the open type.

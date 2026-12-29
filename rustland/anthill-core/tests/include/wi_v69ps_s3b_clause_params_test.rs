@@ -3,7 +3,7 @@
 //! before 6c (user, 2026-12-13, "Own step, before 6c"), and the rule the second one led to.
 //!
 //! 1. A goal's bracket may name the rule's own type parameter (§5.3, "as an operation body's call
-//!    names its own"). In `rule goB[B](?x: B, ?t) :- vals(?t, ?x), Wrap[T = B].el(?x)` the
+//!    names its own"). In `rule goB[B](?x: B, ?t) :- SortDomain[B], vals(?t, ?x), Wrap[T = B].el(?x)` the
 //!    bracket `Wrap[T = B]` was refused at load, "unresolved name 'B'", and in a relation's own
 //!    bracket, `el2[T = B](?x)`, the typer refused the goal, "a type nothing in it fixes". Each
 //!    now reads the clause's `B`, and the goal is handed the domain the citation passes there.
@@ -118,14 +118,16 @@ fn one_refusal(body: &str, words: &[&str]) {
 }
 
 /// THE RULE'S OWN PARAMETER IN A GOAL'S BRACKET, `d29`: a sort rule's receiver bracket, by name
-/// and by position, and a relation's own bracket. Each citation answers the row of its own type,
+/// and by position. (A relation's own bracket, `el2[T = B](?x)`, beside the written `SortDomain[B]`
+/// is refused at load, an older limit, which `wi_j9ssg` states; proposal 077.1 stage 3 made the
+/// requirement one to write.) Each citation answers the row of its own type,
 /// definitely. FAILS under [L]: the first program is refused, "unresolved name 'B'". Passes the
 /// other switches: the column `?x: B` carries the parameter.
 #[test]
 fn a_rules_own_parameter_is_read_in_a_goals_bracket() {
-    for goal in ["Wrap[T = B].el(?x)", "Wrap[B].el(?x)", "el2[T = B](?x)"] {
+    for goal in ["Wrap[T = B].el(?x)", "Wrap[B].el(?x)"] {
         let src = program(&format!(
-            "  rule goB[B](?x: B, ?t) :- vals(?t, ?x), {goal}
+            "  rule goB[B](?x: B, ?t) :- SortDomain[B], vals(?t, ?x), {goal}
   rule atInt(?t) :- goB[B = Int64](?, ?t)
   rule atStr(?t) :- goB[B = String](?, ?t)"
         ));
@@ -143,11 +145,11 @@ fn a_rules_own_parameter_is_read_in_a_goals_bracket() {
 fn the_own_parameter_reads_beside_a_sorts_and_built() {
     let src = program(
         "  sort Fwd[A]
-    rule go[B](?a: A, ?x: B, ?t) :- vals(?t, ?x), Wrap[T = B].el(?x)
-    rule goA(?a: A, ?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
-    rule goNA(?a: A, ?t) :- vals(?t, ?x), not(SortDomain[T = A].check(?x), Wrap[T = A].el(?x))
+    rule go[B](?a: A, ?x: B, ?t) :- SortDomain[B], vals(?t, ?x), Wrap[T = B].el(?x)
+    rule goA(?a: A, ?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule goNA(?a: A, ?t) :- SortDomain[A], vals(?t, ?x), not(SortDomain[T = A].check(?x), Wrap[T = A].el(?x))
   end
-  rule goO[B](?v: B, ?t) :- vals(?t, ?v), ?x <=> some(value: ?v), Wrap[T = Option[T = B]].el(?x)
+  rule goO[B](?v: B, ?t) :- SortDomain[B], vals(?t, ?v), ?x <=> some(value: ?v), Wrap[T = Option[T = B]].el(?x)
   rule viaSortRule(?t) :- Fwd[A = String].go[B = Int64](\"z\", ?, ?t)
   rule viaOption(?t) :- goO[B = Int64](?, ?t)
   rule viaSortParam(?t) :- Fwd[A = String].goA(\"z\", ?t)
@@ -262,9 +264,9 @@ fn a_value_of_some_type_at_a_parameter_needs_a_proof() {
 fn a_value_proved_at_the_parameter_answers_at_each_citation() {
     let src = program(
         "  sort Fwd[A]
-    rule go2(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
-    rule go3(?x: A, ?t) :- vals(?t, ?x), Wrap[T = A].el(?x)
-    rule goY(?t) :- vals(?t, ?x), ?y <=> ?x, SortDomain[T = A].check(?y), Wrap[T = A].el(?y)
+    rule go2(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule go3(?x: A, ?t) :- SortDomain[A], vals(?t, ?x), Wrap[T = A].el(?x)
+    rule goY(?t) :- SortDomain[A], vals(?t, ?x), ?y <=> ?x, SortDomain[T = A].check(?y), Wrap[T = A].el(?y)
   end
   rule goI(?t) :- vals(?t, ?x), Wrap[T = Int64].el(?x)
   rule checkInt(?t) :- Fwd[A = Int64].go2(?t)
@@ -291,8 +293,8 @@ fn a_value_proved_at_the_parameter_answers_at_each_citation() {
 fn a_written_check_reached_at_a_larger_type_reads_that_types_domain() {
     let src = program(
         "  sort Fwd[A]
-    rule go(?t) :- optsTwo(?t, ?x), SortDomain[T = A].check(?x)
-    rule goN(?t) :- Fwd[A = Option[T = A]].go(?t)
+    rule go(?t) :- SortDomain[A], optsTwo(?t, ?x), SortDomain[T = A].check(?x)
+    rule goN(?t) :- SortDomain[A], Fwd[A = Option[T = A]].go(?t)
   end
   rule atInt(?t) :- Fwd[A = Int64].goN(?t)",
     );
@@ -354,7 +356,7 @@ fn a_check_at_a_parameter_takes_a_value_of_it() {
     }
     let src = program(
         "  sort Fwd[A]
-    rule go(?t) :- mixed(?t, ?x), not(SortDomain[T = A].check(?x)), colT(?x)
+    rule go(?t) :- SortDomain[A], mixed(?t, ?x), not(SortDomain[T = A].check(?x)), colT(?x)
   end
   rule atInt(?t) :- Fwd[A = Int64].go(?t)
   rule atTag(?t) :- Fwd[A = Tag].go(?t)
@@ -385,8 +387,8 @@ fn a_check_at_a_parameter_takes_a_value_of_it() {
 #[test]
 fn a_goal_that_fixes_nothing_for_a_checked_parameter_is_refused() {
     let go = "  sort Fwd[A]
-    rule go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
-    rule sib(?t) :- go(?t)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule sib(?t) :- SortDomain[A], go(?t)
   end
 ";
     for citing in [
@@ -395,8 +397,8 @@ fn a_goal_that_fixes_nothing_for_a_checked_parameter_is_refused() {
     ] {
         one_refusal(
             &format!("{go}{citing}"),
-            &["`go` takes the `SortDomain` at `Fwd`'s `A`, and nothing at the goal fixes it: write it \
-               in the goal's bracket, `Fwd[A = …].go(…)`"],
+            &["`go` takes the `SortDomain` of a type that names `Fwd`'s `A`, and nothing at the goal \
+               fixes it: write it in the goal's bracket, `Fwd[A = …].go(…)`"],
         );
     }
     let src = program(&format!(
@@ -411,8 +413,9 @@ fn a_goal_that_fixes_nothing_for_a_checked_parameter_is_refused() {
 /// goal with no bracket puts the parameter at its argument's type: `Chk.isT(5)` at `Int64`. An
 /// argument of some type, or one the clause leaves open, fixes nothing, and the goal is refused —
 /// at a column whose type is built of the parameter too (`isW`'s, `Chk[T = T]`),
-/// as `Chk.el(?v)` over `rule el(?x: T) :- true` is: "cites `…Chk.isT` at the type of its column
-/// `?v`, which it leaves open"; in a negation too, in the same words. MEASURED
+/// in a negation too. The rules write the requirement `SortDomain[T]` (proposal 077.1 §4), so the
+/// refusal says that nothing at the goal fixes `T`, and names the bracket to write. Before the
+/// requirement was written it named the citing rule's column, "which it leaves open". MEASURED
 /// before (2026-12-19, and on e262e1a28): over `fact holds("a")` and `fact holds(5)`, `rule
 /// viaHolds(?v) :- holds(?v), Chk.isT(?v)` loaded and answered `"a"` and `5`, the check reading
 /// each value's own type when it ran.
@@ -421,15 +424,15 @@ fn a_goal_that_fixes_nothing_for_a_checked_parameter_is_refused() {
 /// Int64].isT(?v)` answers `5` alone, and
 /// under a negation `"a"` alone.
 ///
-/// FAILS under [H] (MEASURED 2026-12-19, this test alone of the ticket's 185): `viaHolds` loads,
-/// the first row; the other rows loaded before the change too (measured on the CLI). FAILS under
-/// [W] (this test alone): `viaNeg` is refused "at a type nothing in it fixes", not naming `?v`.
+/// With the rules as they stood before the requirement was written, it failed under [H] (MEASURED
+/// 2026-12-19: `viaHolds` loads) and under [W] (`viaNeg` is refused without naming `?v`). NOT
+/// measured again over the rules that write the requirement.
 #[test]
 fn a_column_a_check_narrows_is_read_as_a_written_bound() {
     let chk = "  sort Chk[T]
     entity wrap(v: T)
-    rule isT(?x) :- SortDomain[T = T].check(?x)
-    rule isW(?w) :- ?w <=> wrap(v: ?x), SortDomain[T = T].check(?x)
+    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)
+    rule isW(?w) :- SortDomain[T = T], ?w <=> wrap(v: ?x), SortDomain[T = T].check(?x)
   end
   fact holds(\"a\")
   fact holds(5)
@@ -437,19 +440,19 @@ fn a_column_a_check_narrows_is_read_as_a_written_bound() {
     for (citing, words) in [
         (
             "  rule viaHolds(?v) :- holds(?v), Chk.isT(?v)",
-            "`viaHolds` cites `s3b.clause.params.Chk.isT` at the type of its column `?v`, which it leaves open",
+            "`isT` takes the `SortDomain` of a type that names `Chk`\'s `T`, and nothing at the goal fixes it",
         ),
         (
             "  rule viaOpen(?v) :- Chk.isT(?v)",
-            "`viaOpen` cites `s3b.clause.params.Chk.isT` at the type of its column `?v`, which it leaves open",
+            "`isT` takes the `SortDomain` of a type that names `Chk`\'s `T`, and nothing at the goal fixes it",
         ),
         (
             "  rule viaWrap(?v) :- holds(?v), Chk.isW(wrap(v: ?v))",
-            "`viaWrap` cites `s3b.clause.params.Chk.isW` at the type of its column `?v`, which it leaves open",
+            "`isW` takes the `SortDomain` of a type that names `Chk`\'s `T`, and nothing at the goal fixes it",
         ),
         (
             "  rule viaNeg(?v) :- holds(?v), not(Chk.isT(?v))",
-            "`viaNeg` cites `s3b.clause.params.Chk.isT` at the type of its column `?v`, which it leaves open",
+            "`isT` takes the `SortDomain` of a type that names `Chk`\'s `T`, and nothing at the goal fixes it",
         ),
     ] {
         one_refusal(&format!("{chk}{citing}"), &[words]);

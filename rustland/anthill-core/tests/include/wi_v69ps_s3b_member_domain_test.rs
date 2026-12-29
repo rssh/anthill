@@ -127,7 +127,7 @@ end
 ";
 
 /// `Bin`'s `pick` writes no type: its goal `Wrap[T = T].el(?y)` needs `T`'s domain, which the
-/// rule takes with no line written. `Jar`'s writes a goal `SortDomain[T = Option[T = T]]`, whose
+/// rule writes, `SortDomain[T = T]`. `Jar`'s writes a goal `SortDomain[T = Option[T = T]]`, whose
 /// domain it takes whole, and its provision states a condition at that type beside `T`'s.
 const GOAL: &str = "namespace s3b.member.goal
   import anthill.prelude.{Option}
@@ -148,7 +148,7 @@ const GOAL: &str = "namespace s3b.member.goal
   end
   sort Bin[T]
     entity bin(v: T)
-    rule pick(?x) :- Wrap[T = T].el(?y), ?x <=> bin(v: ?y)
+    rule pick(?x) :- SortDomain[T = T], Wrap[T = T].el(?y), ?x <=> bin(v: ?y)
     provides Pick[T = Bin[T = T]] :- SortDomain[T = T]
   end
   sort Jar[T]
@@ -329,8 +329,9 @@ fn a_column_with_a_type_variable_of_its_own_is_refused() {
     }
 }
 
-/// NO CONDITION AT A GOAL'S TYPE: a goal that needs the `SortDomain` at `Box`'s parameter (the
-/// bracket of `Wrap[T = T].el(?y)`, and a written `SortDomain[T = T]`), on a provision that states
+/// NO CONDITION AT A GOAL'S TYPE: a goal that needs the `SortDomain` at `Box`'s parameter (a
+/// written `SortDomain[T = T]`, which a rule that gives `el` a value at `T` writes since proposal
+/// 077.1 stage 3), on a provision that states
 /// none; and a written `SortDomain[T = Option[T = T]]`, whose domain the rule takes whole, on a
 /// provision that states it at `T` alone. Refused at load, naming the line to write. FAILS under
 /// [G] and under [N]: the first program loads (the test stops there). The controls are `GOAL`'s
@@ -338,10 +339,6 @@ fn a_column_with_a_type_variable_of_its_own_is_refused() {
 #[test]
 fn a_goals_domain_needs_the_condition() {
     for (body, at) in [
-        (
-            "    rule pick(?x) :- Wrap[T = T].el(?y), ?x <=> box(v: ?y)\n    provides Pick[T = Box[T = T]]\n",
-            "T",
-        ),
         (
             "    rule pick(?x) :- SortDomain[T = T], Wrap[T = T].el(?y), ?x <=> box(v: ?y)\n    provides Pick[T = Box[T = T]]\n",
             "T",

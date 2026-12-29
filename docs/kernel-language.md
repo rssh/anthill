@@ -3098,7 +3098,7 @@ type, the goal is refused at the column, as an operation's argument is:
 error naming the forms above, and so is the kernel's dictionary read written by its name.
 
 A rule takes a dictionary at a type variable only where it declares it.
-`SortDomain` is the one exception: a rule takes it with no line written (below).
+`SortDomainFill` is the one exception: a rule takes it with no line written (below).
 A call or a goal in a rule body may need a requirement.
 It is found at load by one search, as for an operation call (§5.2).
 The search looks in the requirements the clause declares, and in the program's `provides` declarations.
@@ -3239,12 +3239,14 @@ a parameter of a stated type, a dot) is refused until a test narrows it: `SortDo
 X].check(?v)`, `<=>` against a construction or a literal, or a head's bound. A goal's column
 at a type parameter of the clause is such a demand too. The parameter is the sort's (`A` in
 `sort Fwd[A]`) or the rule's own (`B` in `rule go[B]`). That column tests the value only when
-the clause runs, so at load it proves nothing. The clause proves the type itself: with a check
-at the parameter, or with the head's bound. Over `fact vals("i", 1)` and `fact vals("s", "a")`,
-in `sort Fwd[A]`, `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` is refused at load. `rule
-go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)` loads, and so does
-`rule go(?x: A, ?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`. Then `Fwd[A = Int64].go(?t)` answers
-`"i"`. A rule's own parameter `B` is proved by the head's bound `?x: B`. Under the guard
+the clause runs, so at load it proves nothing. The rule proves the type itself: with a check at
+the parameter, or with the type of a variable of its head. Both test the value at `A` when the
+rule runs, so the rule, or its sort, writes the requirement `SortDomain[A]`. Over `fact
+vals("i", 1)` and `fact vals("s", "a")`, in `sort Fwd[A]`, `rule go(?t) :- vals(?t, ?x),
+Wrap[A].el(?x)` is refused at load. `rule go(?t) :- SortDomain[A], vals(?t, ?x),
+SortDomain[A].check(?x), Wrap[A].el(?x)` loads, and so does `rule go(?x: A, ?t) :-
+SortDomain[A], vals(?t, ?x), Wrap[A].el(?x)`. Without the requirement, both are refused at
+load. With the first of them, the query `Fwd[Int64].go(?t)` answers `"i"`. A rule's own parameter `B` is proved by the head's bound `?x: B`. Under the guard
 `SortDomain[T = B]`, the bare `SortDomain.check(?x)` proves it too. A type built of a
 parameter, like `Option[T = A]`, is proved by the head's bound alone. A value checked at one
 parameter cannot go to a column at another: that is a type mismatch, refused at load. A column
@@ -3388,11 +3390,10 @@ A provision at the sort itself does not change that.
 `provides PartialEq[T = Base]` lets the spec's operations receive a `Base`.
 It makes no `Base`.
 
-When the program runs, nothing checks a value of such a sort.
-The compiler gives `Marker[T]` a `SortDomainFill` and a `SortDomain`, both with no condition.
-The `check` holds of any value.
-The `fill` gives no value: it waits until its variable has one.
-So a column at `Marker[T = Int64]` runs no test.
+The compiler gives `Marker[T]` a `SortDomainFill` with no condition, and no `SortDomain`.
+Its `fill` gives no value: it waits until its variable has one.
+So nothing checks a value of such a sort when the program runs.
+A rule that passes a value that is not typechecked to a typed variable of such a sort is refused at load.
 When the program is loaded, the typer refuses a value that is not of the type.
 With `sort Tag requires Marker[T = Int64]` and `sort STag requires Marker[T = String]`,
 `rule p(?x: Marker[T = Int64]) :- true` accepts `tag(n: 1)`.
@@ -3401,23 +3402,17 @@ So is `p(1)`, unless `Int64 provides Marker[T = Int64]`.
 The query `p(?x)` has one answer: `?x` has no value.
 It is conditional (§8.3), because the `fill` still waits.
 
-A function type is tested when the program runs, though `Function` declares `apply`.
-Its values are function values, and the test reads their type.
-The kernel derives `Function`'s provider over `A`, `B` and `E`.
-`SortDomain[T = (Int64) -> Int64].check(?f)` holds at `inc`.
-It does not hold at `shout`, a `(String) -> String`, or at `boom`, which raises `Error`.
-A type whose parameter has no `TypeValue` builds no dictionary.
-So a column at `(Term) -> Int64` keeps its conformance guard alone.
+A function type provides `SortDomainFill`, and no `SortDomain`.
+Its `fill` gives no value: it waits until its variable has one.
+So the goal `SortDomain[(Int64) -> Int64].check(?f)` is refused at load.
+The load typechecks a function that a rule names: `rule typedFn(?f: (Int64) -> Int64) :- ?f <=> inc` loads.
+A fact such as `raw(inc)` writes no type, so the value that it gives is not typechecked.
+A rule that passes such a value to a typed variable of a function type is refused at load.
+With `rule anyFn(?f: (Int64) -> Int64) :- true`, the rule `viaRaw(?n: Int64) :- raw(?f), anyFn(?f), ?n <=> 1` is refused.
 
-Inside a function type, the test reads a marker's name, and not its parameters.
-So when the program runs, `(Marker[T = Int64]) -> Int64` holds of `ms`, a `(Marker[T = String]) -> Int64`.
-The load tells the two apart.
-`rule colM(?f: (Marker[T = Int64]) -> Int64) :- true` accepts `mi`, a `(Marker[T = Int64]) -> Int64`.
-`colM(ms)` is refused at load.
-A value of some type there is refused at load too.
-With `fact named("mi", mi)` and `fact named("ms", ms)`, `rule q(?t) :- named(?t, ?f), colM(?f)` is refused.
-A sort with no type parameters is told apart by its name.
-With `fact named("fb", fb)` too, and `colB` at `(Base) -> Int64`, `rule q(?t) :- named(?t, ?f), colB(?f)` answers `"fb"` alone.
+The load compares two function types with the type arguments inside them.
+For example, take `sort Marker[T] end`, `operation mi(x: Marker[Int64]) -> Int64` and `operation ms(x: Marker[String]) -> Int64`.
+Over `rule colM(?f: (Marker[Int64]) -> Int64) :- true`, the goal `colM(mi)` loads, and `colM(ms)` is refused at load.
 
 The values of some sorts cannot be listed.
 They are an opaque sort, such as `sort Handle = ?`, and a sort whose own operation returns or receives its value, such as `Set`.
@@ -3427,6 +3422,14 @@ A sort with a field of such a sort provides `SortDomainFill` too: its `fill` giv
 For example, take `entity slot(c: Colour, h: Handle)` and `rule anySlot(?s: Slot) :- true`.
 The query `anySlot(?s)` has two answers, `?s = slot(c: red, h: ?)` and `?s = slot(c: green, h: ?)`.
 Both are conditional (§8.3): the `fill` of `Handle` still waits for a value of `h`.
+
+`Slot` provides no `SortDomain`, because its field `h` is a `Handle`.
+At a type that provides no `SortDomain`, no value is tested when the program runs.
+So a rule that passes a value that is not typechecked to a typed variable of such a type is refused at load.
+Two variables have a value that is not typechecked: one that gets it from a fact or a rule that writes no type, and one that the rule's own head writes with no type.
+With `fact raw(red)`, the rule `viaRaw(?n: Int64) :- raw(?s), anySlot(?s), ?n <=> 1` is refused.
+So is `rule untyped(?s) :- anySlot(?s)`; `rule typed(?s: Slot) :- anySlot(?s)` loads.
+A field of a constructor is a typed variable too: `raw(?h), anySlot(slot(c: red, h: ?h))` is refused at the field `h`.
 
 A spec whose value is its provider, such as `Additive`, provides neither.
 A sort with a rule is such a spec too, with or without type parameters.
@@ -3462,24 +3465,33 @@ At `List[Bool]`, `check([true, false])` holds.
 `check(?l)` waits for the whole list.
 If nothing gives `?l` a value, the answer is conditional.
 The `check` of `Bool`, `Int64`, `BigInt`, `Float` and `String` is what its declaration writes.
-The `check` of a sort with no constructors and no operations holds of any value.
 A tuple's `check` is its components' `check`.
 
-**The conformance check reads a function value's type** (proposal 077 §9).
-An operation's reference is at its signature, effects included.
-Over `operation inc(x: Int64) -> Int64` and `operation boom(x: Int64) -> Int64 effects {Error}`, `rule pure(?f: (Int64) -> Int64) :- true` holds of `inc` and not of `boom`.
-`rule raising(?f: (Int64) -> Int64 @ {Error}) :- true` holds of both.
-A closure is at the type of its lambda, effects included.
-The check waits where that type has a variable or a type parameter.
+**The type of a function value chooses between the rules of a relation.**
+Two rules of one relation may write different function types.
+When the program runs, a rule applies to a function value only if the type of the value conforms to the type that the rule writes.
+The type of an operation is its signature, effects included.
+The type of a closure is that of its lambda, effects included.
+Take `operation inc(x: Int64) -> Int64` and `operation boom(x: Int64) -> Int64 effects {Error}`.
+Over `rule kind(?f: (Int64) -> Int64, "pure") :- true` and `rule kind(?f: (Int64) -> Int64 @ {Error}, "raising") :- true`, the query `kind(inc, ?k)` gives `"pure"` and `"raising"`, and `kind(boom, ?k)` gives `"raising"`.
+The comparison waits where the type of the value has a variable or a type parameter.
 A closure made by `operation constF[A](a: A) -> (Int64) -> A = lambda (u: Int64) -> a` waits: what `A` was is on no part of it.
-A generic operation's reference waits too: `idf[T]`'s type is a `∀`, which the check does not instantiate.
+A generic operation's reference waits too: `idf[T]`'s type is a `∀`, which the comparison does not instantiate.
 A closure whose result is converted where it is used (§8.2) waits.
 A value the host makes, a map or a stream, waits.
 
-A program may write the `fill` of a sort and leave `check` to the compiler.
+A program may write the `fill` of a sort with constructors and leave `check` to the compiler.
 In the `check` rules, each goal `SortDomainFill[X].fill(?v)` becomes `SortDomain[X].check(?v)`.
 The other goals, and the types that the `fill` rule writes, are kept.
 For example, if the `fill` of `Colour` gives `red` and `green` and not `blue`, `check(blue)` is false.
+
+For a sort with no constructors, the compiler makes no `check` from the `fill` rules, because those rules need not give every value of the sort.
+Such a sort provides `SortDomain` only if it writes that block too.
+For example, `sort Level` has no constructors, and its `fill` gives `low`.
+The sorts `Low` and `High` write `requires Level`, and have the constructors `low` and `high`.
+Over `rule anyLevel(?x: Level) :- true`, the query `anyLevel(?x)` gives `low`, and the goal `anyLevel(high)` holds.
+With `fact raw(high)`, a rule that passes the value of `raw(?x)` to `anyLevel(?x)` is refused at load.
+
 A program may also write `check` by hand, in a `SortDomain` block.
 Then it writes `fill` too, in a `SortDomainFill` block (§8.7).
 A `check` written by hand waits for a variable that has no value, as one that the compiler makes does.
@@ -3503,12 +3515,13 @@ A block with the goal `SortDomain[E].check(?x)` writes the condition `SortDomain
 A goal reaches `check` as it reaches `fill`.
 `SortDomain[T = Colour].check(?x)` reads `Colour`'s domain.
 Under a requirement `SortDomain[T = A]`, `SortDomain.check(?x)` reads the requirement's.
-In a rule of `sort Wrap[T]`, `SortDomain[T = T].check(?x)` reads the dictionary the citation passes at `T`.
-Over `rule isT(?x) :- SortDomain[T = T].check(?x)`, `Wrap[T = Bool].isT(true)` holds.
+A rule of `sort Wrap[T]` with the goal `SortDomain[T].check(?x)` writes the requirement `SortDomain[T]`.
+The goal reads the `SortDomain` that the call passes for `T`.
+Over `rule isT(?x) :- SortDomain[T], SortDomain[T].check(?x)`, the query `Wrap[Bool].isT(true)` holds.
 `check` narrows its value, as every test does: there, `isT`'s column is `T`.
 At a type parameter of the clause, it is the proof a goal's column there needs (above).
 Its value must then have that type.
-In `sort Fwd[A]`, over `fact mixed("tag", tag(n: 1))` and `rule colT(?x: Tag) :- true`, `rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x), colT(?x)` is refused at load: "expected A, got Tag".
+In `sort Fwd[A]`, over `fact mixed("tag", tag(n: 1))` and `rule colT(?x: Tag) :- true`, `rule go(?t) :- SortDomain[A], mixed(?t, ?x), SortDomain[A].check(?x), colT(?x)` is refused at load: "expected A, got Tag".
 At a closed type, `check` is a test of any value.
 It holds of no value of another type: `SortDomain[T = Int64].check("a")` answers nothing.
 `fill` at the parameter is written as a typed column: `rule el(?x: T) :- true`.
@@ -3583,8 +3596,11 @@ constructors, which proposed each of them to a bound value too, 27 steps per ele
 **A tuple's domain is the tuples of its components' domains**, in the type's order:
 `rule pair(?x: (Colour, Size)) :- true` answers six tuples, `(red, small)` first, and a
 field typed `(Colour, Size)` is filled the same way. A bound value is checked by label, as a
-tuple is read (§4.5): `(s: small, c: red)` is a member of `(c: Colour, s: Size)`. A
-component of a type with no cases keeps the conformance guard, as a field of that type does.
+tuple is read (§4.5): `(s: small, c: red)` is a member of `(c: Colour, s: Size)`. If a
+component's type provides no `SortDomain`, the tuple type provides none either. Its `fill`
+gives the values of the other components. For example, over `rule anyPair(?p: (Colour,
+Handle)) :- true`, the query `anyPair(?p)` gives `(red, ?)` and `(green, ?)`, both
+conditional (§8.3).
 
 **Finiteness is not a condition.**
 It decides only whether the stream ENDS.
@@ -3635,7 +3651,8 @@ For example, with `entity tagged(c: Colour, n: Int64)`, a typed column at `Tagge
 and the two placements are not interchangeable: a generator ahead of the written
 body enumerates a recursive type forever before the body can prune it. A test
 generates nothing, so it can stand in front. The
-conformance guard stays, and is what a sort with no domain has.
+conformance guard stays: it chooses between the rules of a relation, also at a type that
+provides no `SortDomain`.
 
 **A typed column is checked where its value enters the typed program,
 not again inside it** (WI-20261124-YFD7F). A goal of a rule body hands
@@ -3683,7 +3700,6 @@ In a goal of the clause's own relation reaching the clause itself, it is the col
 its own variables (`memU` on its own tail).
 In any other goal, it is read at the type the goal fixes it at.
 `Wrap[T = Bool].el(true)` over `rule el(?x: T)` is at `Bool`.
-A type there with no domain is passed as it is, and is not trusted.
 
 So the caller's check covers the value, or its caller's where it was trusted in turn.
 It goes down to a goal handed none: a query's, or a host's.
@@ -3794,8 +3810,9 @@ If that type provides no `SortDomain`, the citation passes its `SortDomainFill`.
 For example, `sort Slot` has `entity slot(c: Colour, h: Handle)`, and `Handle` is an opaque sort.
 Over `rule viaSlot(?x: List[Slot]) :- pick(?x)`, the query `viaSlot(?x)` gives one list for each colour, such as `[slot(c: red, h: ?)]`.
 Each answer is conditional (§8.3): the `fill` of `Handle` still waits for a value of `h`.
-A value that a goal passes at such a type is only checked to conform to the type.
-A function type with a part that provides no `SortDomain` provides none either: `(Term) -> Int64`, since `Term` provides none.
+The load typechecks a value that a goal passes at such a type.
+A goal that passes a value that is not typechecked is refused at load.
+With `fact raw([slot(c: red, h: ?)])`, the rule `viaRaw(?n: Int64) :- raw(?x), viaSlot(?x), ?n <=> 1` is refused.
 If the citation fixes the variable at a type variable of the caller, it passes the
 caller's own. An operation passes what its `requires SortDomain[T = X]` holds.
 
@@ -3806,12 +3823,15 @@ Its repair is `requires SortDomain[T = X]`.
 The same holds at the operation's sort's parameter, and at a projection of its
 argument (`x.T`).
 
-A rule holds the `SortDomain` of each type variable its typed columns name.
-It also takes, with no line written, the `SortDomain` its goals need at its sort's parameters, or at a type built of them (`Option[T = A]`).
-This is a hidden column of the rule: each citation fills it at the type it fixes there.
+A rule takes, with no line written, the `SortDomainFill` of each type variable that the types of its head name.
+It also takes the `SortDomainFill` that its goals need at its sort's parameters, or at a type built of them (`Option[A]`).
+Each call passes it, at the type that the call fixes there.
+A rule writes the requirement `SortDomain[A]` in two cases: it tests a value at `A`, or it calls a rule that writes this requirement.
 A call through a spec fills it from the provision's `SortDomain` condition (§8.7).
-Over `fact vals("v", 1)` and `fact vals("s", "a")`, take `sort Fwd[A]` with `rule go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)`.
-`Fwd[A = Int64].go(?t)` answers `"v"`, and `Fwd[A = String].go(?t)` answers `"s"`.
+Over `fact vals("v", 1)` and `fact vals("s", "a")`, take `sort Fwd[A]` with `rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].check(?x), Wrap[A].el(?x)`.
+`Fwd[Int64].go(?t)` answers `"v"`, and `Fwd[String].go(?t)` answers `"s"`.
+In `sort Up[A]`, `rule use(?t) :- SortDomain[A], Fwd[A].go(?t)` loads.
+Without the requirement it is refused at load.
 If a citation fixes nothing there, it is refused at load, naming the bracket to write: `rule bare(?t) :- Fwd.go(?t)`.
 An operation takes no `SortDomain` implicitly.
 If it cites `go` at its type parameter `X`, it writes `requires SortDomain[T = X]`.

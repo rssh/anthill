@@ -1153,9 +1153,8 @@ fn dictionary_named_type(
     let base = kb.make_sort_ref(carrier);
     // 077 S3b.6b++ (decided with the user 2026-12-15, "Check at load") — a sort checked only at
     // load holds no provider at its parameters (`SearchAnswer::TyperOnly`). A
-    // clause's type variable reads it as the bare sort, as the whole-type test reads it
-    // (`resolve::provider_type`): at run time a part of that sort holds whatever its parameters,
-    // in every test. MEASURED before: read as `Marker[T = ?t]`, the column's conformance refused
+    // clause's type variable reads it as the bare sort: at run time a part of that sort holds
+    // whatever its parameters, in every conformance check. MEASURED before: read as `Marker[T = ?t]`, the column's conformance refused
     // `mi` at `Wrap[T = (Marker[T = Int64]) -> Int64].el(mi)`, since the subtype relation binds
     // no variable at an invariant parameter, while `check` at the same type held. A fact key
     // keeps the wildcard there, which selects every parameter too.

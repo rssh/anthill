@@ -1,0 +1,88 @@
+Places in the tests, by test file, 2026-12-29 on 7fde19580. The library's own rules are left out.
+A: a `check` goal written at a type that provides no `SortDomain` after stage 3.
+B: a value with no written type, passed at such a type. "goal": a goal of the body gives it. "own head": it is a column of the rule's own head.
+C: the same, passed at an interface type, where the value is of a sort that provides `SortDomain`.
+
+files 82
+28 wi_v69ps_s3b6pp_typer_only_test {'A -': 1, 'B goal': 20, 'B own head': 3, 'C goal': 4}
+26 wi_v69ps_s3b6pp_provider_chains_test {'A -': 16, 'B goal': 10}
+21 wi_v69ps_s3b6pp_check_at_load_test {'A -': 4, 'B own head': 7, 'B goal': 10}
+18 wi_cbrd2_stream_pairing_test {'B own head': 5, 'C own head': 13}
+17 wi_v69ps_s3b6b_whole_type_test_test {'A -': 9, 'B goal': 7, 'C goal': 1}
+13 wi1099_list_literal_twin_test {'B own head': 13}
+13 wi_gfs6a_woven_call_waits_on_its_dictionary_test {'B own head': 11, 'C own head': 2}
+12 wi_v69ps_s3b6a_function_values_test {'B goal': 12}
+11 wi_dapcn_s2_citation_fixes_types_test {'B own head': 11}
+10 wi_r1w5a_effectful_call_refused_test {'A -': 1, 'B goal': 3, 'B own head': 6}
+9 typing_test {'B own head': 9}
+7 wi_w2jp7_closure_through_a_head_test {'A -': 1, 'B own head': 4, 'B goal': 2}
+6 wi1096_list_literal_lowering_test {'C goal': 6}
+5 wi_v69ps_s4_step6_no_table_test {'B goal': 5}
+5 wi_shed7_reads_wait_test {'B own head': 2, 'C own head': 2, 'C goal': 1}
+4 wi_v69ps_s3b6p_implicit_domain_test {'B goal': 4}
+4 wi582_typed_rule_pattern_test {'B goal': 2, 'C goal': 2}
+4 wi_wf14z_clause_typed_as_a_whole_test {'C goal': 2, 'B own head': 1, 'C own head': 1}
+4 map_eq_error_test {'B own head': 4}
+4 wi_zy2bq_fact_bracket_on_an_occurrence_test {'B own head': 4}
+4 wi_tcsgt_structural_bracket_entry_test {'B own head': 4}
+4 wi_cbrd2_bridge_slot_test {'C own head': 4}
+4 wi_k4jgc_evaluation_strategy_test {'C own head': 4}
+3 wi_rdns4_nested_callback_row_test {'A -': 3}
+3 wi_c0gk0_every_type_has_a_fill_test {'A -': 1, 'B own head': 2}
+3 wi_v69ps_s4_layout_cache_test {'A -': 3}
+3 wi_0h77h_some_coercion_by_type_test {'A -': 3}
+3 wi_bhcvt_parameter_bound_is_a_type_test {'B goal': 3}
+3 wi_n31xx_type_value_read_rule_test {'B own head': 3}
+3 push_choice_test {'C own head': 3}
+3 wi_dqd5w_spec_op_relational_view_test {'C own head': 3}
+3 wi_v69ps_s3b6c_function_keys_test {'B own head': 3}
+2 wi_bxmpk_goal_value_carried_test {'A -': 1, 'B own head': 1}
+2 wi_ms797_dictionary_application_readers_test {'A -': 2}
+2 wi_50b2k_binder_inference_test {'A -': 2}
+2 wi_qqpq2_tuple_carrier_test {'A -': 2}
+2 wi_v69ps_s4_primitive_domains_test {'A -': 2}
+2 wi_pw9a0_rule_tvar_in_bound_test {'B goal': 2}
+2 wi_8dxvk_rule_requirements_test {'B goal': 2}
+2 wi_4bxdw_dotted_operation_name_test {'B own head': 2}
+2 make_fn_rule_body_term_test {'B own head': 2}
+2 wi_qcj0b_set_providers_test {'B goal': 2}
+2 wi_cbrd2_no_typed_caller_test {'B own head': 2}
+2 wi_pwk0x_map_keyed_through_hash_test {'B own head': 2}
+2 wi945_unconstrained_sort_element_test {'C own head': 2}
+2 wi_cbrd2_structural_unfold_test {'C own head': 2}
+2 wi_2hx69_unfold_threads_dictionaries_test {'C own head': 2}
+1 wi_5cdn5_raise_carries_its_type_test {'A -': 1}
+1 wi_v69ps_s4_one_table_test {'A -': 1}
+1 wi835_use_site_requires_scope_test {'A -': 1}
+1 wi868_absence_representation_test {'A -': 1}
+1 wi_02err_type_var_occurrence_test {'A -': 1}
+1 wi_0rp29_nested_projection_value_in_type_test {'A -': 1}
+1 wi_fem1j_derived_composite_eq_test {'A -': 1}
+1 wi_cbrd2_written_provision_member_test {'A -': 1}
+1 typer_capability_matrix_test {'A -': 1}
+1 wi_x5sb4_guard_refutation_test {'A -': 1}
+1 wi_5nszy_arrow_reaches_a_nested_bare_name_test {'A -': 1}
+1 wi_v69ps_s3b_old_domain_spellings_test {'A -': 1}
+1 wi_aagb8_abstract_value_goal_test {'B goal': 1}
+1 wi_v69ps_s4_sort_level_requirement_test {'B goal': 1}
+1 wi_qmfc5_typed_head_anchor_test {'B goal': 1}
+1 wi_q2c01_parameterless_dictionary_test {'B goal': 1}
+1 wi742_typed_relational_head_test {'C goal': 1}
+1 wi_c9802_lambda_in_term_position_test {'B goal': 1}
+1 wi_6q43w_nullary_operation_name_test {'B own head': 1}
+1 wi_76kzn_constraint_goal_reading_test {'B own head': 1}
+1 wi_y6qw2_function_value_from_a_rule_test {'B goal': 1}
+1 wi_p7vp4_rule_body_requirements_test {'B own head': 1}
+1 wi_0rrqp_clause_typed_through_constructor_test {'B own head': 1}
+1 wi_zy2bq_map_equality_test {'B own head': 1}
+1 wi_fsnz5_reflect_form_identity_test {'B own head': 1}
+1 wi753_native_rule_body_occurrence_test {'B own head': 1}
+1 wi818_executable_backing_test {'B own head': 1}
+1 wi_qk77s_dotted_type_in_a_data_slot_test {'B own head': 1}
+1 wi927_bracket_surface_test {'B own head': 1}
+1 wi1102_unsatisfiable_requirement_test {'B own head': 1}
+1 wi625_sld_eval_bridge_test {'C own head': 1}
+1 wi_2s5fp_compound_expression_in_a_rule_body_test {'C own head': 1}
+1 wi_prva2_pre_existing_defects_test {'B own head': 1}
+1 wi_v69ps_s4_step6d_typing_test {'B goal': 1}
+1 wi_9wvt7_reify_rule_body_test {'B own head': 1}

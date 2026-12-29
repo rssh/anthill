@@ -86,7 +86,7 @@ end
 const HELD_SRC: &str = r#"
 namespace test.qcj0b
   import anthill.prelude.{Set, Int64}
-  fact held({1, 2})
+  rule held(?s: Set[Int64]) :- ?s <=> {1, 2}
   rule hHas(1) :- held(?s), Set.contains(?s, 1)
   rule hEq(1) :- held(?s), ?s = {2, 1}
 end

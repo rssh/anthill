@@ -108,7 +108,7 @@ fn a_lambda_after_an_infix_operator_is_the_lambda_its_parentheses_write() {
 #[test]
 fn a_lambda_after_an_operator_runs_where_it_is_handed() {
     let mut kb = load_kb_with(&with(
-        "rule giveOnly(?f) :- ?f <=> lambda () -> plus1(1)\n  \
+        "rule giveOnly(?f: () -> Int64) :- ?f <=> lambda () -> plus1(1)\n  \
          rule viaColumn(?r) :- giveOnly(?f), applyThunk(?f, ?r)\n  \
          operation thunkOf(x: Int64) -> () -> Int64\n  \
          rule thunkOf(?x) <=> lambda () -> ?x @[simp]\n  \

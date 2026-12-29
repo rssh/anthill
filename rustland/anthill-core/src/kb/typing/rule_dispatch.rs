@@ -1364,12 +1364,10 @@ pub(super) fn probed_typing(
     env.collect_deferred_preconditions();
     let parked = kb.unsuppliable_requirements.len();
     let waiting = kb.pending_citation_routes.len();
-    let noted = typer_only_run_mark(kb);
     let typed = type_check_node(kb, &env, occ, None);
     drop(env.take_deferred_preconditions());
     kb.unsuppliable_requirements.truncate(parked);
     kb.pending_citation_routes.truncate(waiting);
-    truncate_typer_only_run(kb, noted);
     typed.ok()
 }
 
@@ -2537,6 +2535,11 @@ pub(super) fn finish_clause_typing(
     judge_head_fields(kb, site.domain(kb), &mut st);
     // What the walk and the late positions found at a place of their own, once each.
     disagreements.extend(std::mem::take(&mut st.found));
+    // Proposal 077.1 stage 3 — and a value that nothing proves, where no test can. Asked of a
+    // clause whose types agree: the type that a value would be tested at is otherwise in dispute.
+    if disagreements.is_empty() && !matches!(site, ClauseSite::Query { refuse: false, .. }) {
+        disagreements = unproved_values(kb, site, &st, &rigids);
+    }
     let disagreements: Vec<ClauseDisagreement> = found_once(disagreements)
         .into_iter()
         .map(|d| d.resolved(kb, &st.subst, &rigids))

@@ -865,9 +865,9 @@ fn a_column_of_occurrences_quotes_its_argument() {
     assert_eq!(
         ints(
             "wiwf14z.occurrence",
-            "  import anthill.reflect.{occurrence_term}\n  \
+            "  import anthill.reflect.{NodeOccurrence, occurrence_term}\n  \
              import anthill.reflect.Expr.{int_lit}\n  \
-             rule synth_int(?e, 1) :- occurrence_term(?e, int_lit(value: ?))\n  \
+             rule synth_int(?e: NodeOccurrence, 1) :- occurrence_term(?e, int_lit(value: ?))\n  \
              rule g(?n) :- synth_int(42, ?n)\n",
             &["g"],
         ),
@@ -1009,7 +1009,7 @@ fn a_spec_operations_carrier_at_a_value_of_no_one_type_is_refused() {
     );
     let mut kb = crate::common::load_kb_with(&program(
         ns,
-        &format!("{decls}  rule g[A](?x: A, ?r) :- Desc[A], item(?x), Desc.describe(?x, ?r)\n"),
+        &format!("{decls}  rule g[A](?x: A, ?r) :- anthill.reflect.SortDomain[A], Desc[A], item(?x), Desc.describe(?x, ?r)\n"),
     ));
     assert_eq!(crate::common::pattern_last_ints(&mut kb, &format!("{ns}.g({ns}.Leaf.leaf(), ?r)")), [7]);
     assert_eq!(crate::common::pattern_last_ints(&mut kb, &format!("{ns}.g({ns}.Other.other(), ?r)")), [9]);

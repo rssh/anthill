@@ -1,0 +1,25 @@
+namespace s3.pc
+  import anthill.prelude.{Int64, String, List, Option, Error}
+  import anthill.reflect.{SortDomain, SortDomainFill}
+  sort Ph[T]
+    entity ph
+  end
+  operation fI(x: Ph[Int64]) -> Int64 = 1
+  operation fS(x: Ph[String]) -> Int64 = 2
+  sort Two
+    sort A = ?
+    sort B = ?
+    rule at(?x: A, ?k) :- ?k <=> "a"
+    rule at(?x: B, ?k) :- ?k <=> "b"
+  end
+  rule k1(?k) :- Two[A = (Ph[Int64]) -> Int64, B = (Ph[String]) -> Int64].at(fI, ?k)
+  rule k2(?k) :- Two[A = (Ph[Int64]) -> Int64, B = (Ph[String]) -> Int64].at(fS, ?k)
+  sort Three[A]
+    rule at(?x: (A) -> Int64, ?k) :- ?k <=> "a"
+    rule at(?x: (String) -> Int64, ?k) :- ?k <=> "s"
+  end
+  operation gI(x: Int64) -> Int64 = 1
+  operation gS(x: String) -> Int64 = 2
+  rule k3(?k) :- Three[A = Int64].at(gI, ?k)
+  rule k4(?k) :- Three[A = Int64].at(gS, ?k)
+end

@@ -424,7 +424,7 @@ end
         );
     }
     let mut kb = crate::common::load_kb_with(&program(
-        "rule d[A](?a: A, ?b) :- src(?a, ?b), Summable[A]",
+        "rule d[A](?a: A, ?b) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
     assert_eq!(crate::common::pattern_last_ints(&mut kb, "test.wi582domain.d(1, ?b)"), [10]);
     crate::common::assert_refused_naming(
@@ -489,7 +489,7 @@ fn a_bounded_column_is_cited_with_a_providers_value() {
         ns,
         "  import anthill.prelude.{List, Error}\n  import anthill.prelude.List.{length}\n",
         "  fact src(1, 10)\n  fact src(true, 20)\n  \
-         rule keep(?x: Summable.T, ?y) :- src(?x, ?y)\n  \
+         rule keep(?x: Summable.T, ?y) :- ?y <=> 10\n  \
          operation cited() -> Int64 effects Error = length(keep(1).takeN(5))\n",
     );
     assert_eq!(crate::common::run_int64(&src, &format!("{ns}.cited")), Ok(1));
@@ -518,8 +518,8 @@ fn a_bound_with_a_slot_left_open_still_answers() {
         ns,
         "  import anthill.prelude.Pair\n  import anthill.prelude.Pair.{pair}\n",
         "  fact src(pair(1, \"a\"))\n  fact src(pair(true, \"b\"))\n  \
-         rule keepOpen(?p: Pair[A = Summable.T]) :- src(?p)\n  \
-         rule keepFull(?p: Pair[A = Summable.T, B = String]) :- src(?p)",
+         rule keepOpen(?p: Pair[A = Summable.T]) :- true\n  \
+         rule keepFull(?p: Pair[A = Summable.T, B = String]) :- true",
     ));
     // Asked at each pair, a query being typed where it is read (proposal 073 §6.2): the one
     // whose first component is an `Int64` holds, and the `Bool` one is refused.
@@ -664,8 +664,8 @@ end
         )
     };
     for rule in [
-        "rule ints(?x: IntTagger.C) :- item(?x)",
-        "rule ints[A](?x: A) :- item(?x), IntTagger[A]",
+        "rule ints(?x: IntTagger.C) :- true",
+        "rule ints[A](?x: A) :- item(?x), IntTagger[A], anthill.reflect.SortDomain[A]",
     ] {
         // Asked at each item, a query being typed where it is read (073 §6.2): the `Int64`
         // item holds, and the `String` one is refused, its provision's `Out` not `Int64`.
@@ -683,7 +683,7 @@ end
 /// sort that provides `Tagger` is its `C`: `?x: Tagger.Out` asks for a provider through a
 /// member no provider is, and is refused naming `Tagger.C` — which holds of both items.
 /// `Stream` receives on itself, so no member of it stands for a provider: `?x: Stream.T` is
-/// refused the other way, and the variable typed `Stream` holds of the list.
+/// refused the other way, and the variable typed `Stream` loads.
 ///
 /// Each refusal names a spelling, and the spelling is run. FAILS with a rule head's
 /// members not recorded (`RuleSortSite::HeadMember`): both rules load.
@@ -724,7 +724,7 @@ end
 "#
         )
     };
-    let errs = crate::common::load_errors_of(&program("rule outs(?x: Tagger.Out) :- item(?x)"));
+    let errs = crate::common::load_errors_of(&program("rule outs(?x: Tagger.Out) :- true"));
     assert_eq!(errs.len(), 1, "one refusal, at the member; got {errs:#?}");
     assert!(
         errs[0].contains(&format!("`{ns}.Tagger.Out` in a rule head requires `{ns}.Tagger`"))
@@ -733,7 +733,7 @@ end
         "the refusal names the member a provider is; got {}",
         errs[0],
     );
-    let errs = crate::common::load_errors_of(&program("rule elems(?x: Stream.T) :- listed(?x)"));
+    let errs = crate::common::load_errors_of(&program("rule elems(?x: Stream.T) :- true"));
     assert_eq!(errs.len(), 1, "one refusal, at the member; got {errs:#?}");
     assert!(
         errs[0].contains("`anthill.prelude.Stream.T` in a rule head")
@@ -743,29 +743,26 @@ end
         errs[0],
     );
     let mut kb = crate::common::load_kb_with(&program(
-        "rule taggers(?x: Tagger.C) :- item(?x)\n  rule streams(?x: Stream) :- listed(?x)",
+        "rule taggers(?x: Tagger.C) :- true\n  rule streams(?x: Stream) :- true",
     ));
     // Both items' sorts provide `Tagger`: each query, typed at its item, holds (073 §6.2).
     for item in ["1", "\"s\""] {
         assert_eq!(crate::common::pattern_hits(&mut kb, &format!("{ns}.taggers({item})")), 1, "{item}");
     }
-    // 077 S3.5c: asked bare, `streams(?r)` is refused where it is asked, as a file refuses it —
-    // no caller passes the query's `?r` a provider of `Stream`. It answered the list before,
-    // typed by no load. Asked at the list's type, it answers what a file's clause asking it there
-    // answers — nothing: the column at `Stream` holds an instance, and `listed`'s rows are plain
-    // values (a gap older than S3.5c, recorded in 077's "S3.5c — built").
+    // 077 S3.5c: asked bare, `streams(?r)` is refused where it is asked, as a file refuses it:
+    // no caller passes the query's `?r` a provider of `Stream`.
     let refused = crate::common::try_query_unary(&mut kb, &format!("{ns}.streams"))
         .expect_err("a bare `streams(?r)` leaves its `Stream` to no caller");
     assert!(refused.to_string().contains("provides `Stream`"), "{refused}");
-    let streams = crate::common::pattern_unary(
-        &mut kb,
-        &format!("{ns}.streams(?r: anthill.prelude.List[T = anthill.prelude.Int64])"),
+    // Proposal 077.1 stage 3: a fact that writes no type gives neither variable its value.
+    // `Stream` provides no `SortDomain`, and at `Tagger.C` the rule writes no requirement of one.
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program(
+            "rule taggers(?x: Tagger.C) :- item(?x)\n  rule streams(?x: Stream) :- listed(?x)",
+        )),
+        &["taggers.x (rule-bound)", "the requirement `SortDomain[A]`", "`Stream` provides no `SortDomain`", "it comes from `listed`"],
+        "a value from a fact with no written type",
     );
-    let mut twin = crate::common::load_kb_with(&program(
-        "rule streams(?x: Stream) :- listed(?x)\n  rule viaList(?r: List[T = Int64]) :- streams(?r)",
-    ));
-    let via_list = crate::common::shown_rows(&mut twin, &format!("{ns}.viaList"));
-    assert_eq!((streams.len(), via_list.len()), (0, 0), "the query and its clause twin: {streams:?} {via_list:?}");
 }
 
 /// A TYPED EQUATION AT A CALL THE TYPER TYPES. The typer's `simp_rewrite::try_fire` reads

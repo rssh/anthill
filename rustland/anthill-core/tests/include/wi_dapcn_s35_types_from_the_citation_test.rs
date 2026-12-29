@@ -87,7 +87,7 @@ namespace s35a
   fact src("a")
   sort Wrap[T]
     entity wrap(v: T)
-    rule el(?x: T) :- src(?x)
+    rule el(?x: T) :- anthill.reflect.SortDomain[T], src(?x)
   end
   rule atInt(?x) :- Wrap[T = Int64].el(?x)
 

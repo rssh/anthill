@@ -169,7 +169,7 @@ fn marker(tail: &str) -> String {
   end
   fact src(1)
   fact src(true)
-  rule keep[A](?x: A, ?t) :- src(?x), Marker[A], Marker.tag(?x, ?t)
+  rule keep[A](?x: A, ?t) :- src(?x), Marker[A], Marker.tag(?x, ?t), anthill.reflect.SortDomain[A]
 {tail}end
 namespace anthill.prelude.Int64
   import p.q2.Marker
@@ -478,7 +478,7 @@ fn sp(tail: &str) -> String {
          operation size(c: Car) -> Int64 = 42\n    operation dflt(c: Car) -> Int64 = 43\n    \
          operation pick(k: Int64, c: Car) -> Int64 = 44\n  end\n  \
          sort Van\n    entity van(n: Int64)\n  end\n  \
-         rule dflted(?s, ?x) :- Sp.dflt(?s, ?x)\n{tail}end\n"
+         rule dflted(?s: Sp, ?x) :- Sp.dflt(?s, ?x)\n{tail}end\n"
     )
 }
 
@@ -546,7 +546,7 @@ fn a_query_variable_at_a_column_that_holds_instances_is_refused() {
     let mut kb = crate::common::load_kb_with(&sp(
         "  sort Mk\n    operation mkSp() -> Sp = car(n: 2)\n  end\n  \
          rule src(?s) :- ?s <=> Mk.mkSp()\n  \
-         fact carSrc(car(n: 1))\n",
+         rule carSrc(?s: Car) :- ?s <=> car(n: 1)\n",
     ));
     refused(&mut kb, "p.sp.dflted(?s, ?r)", &["dflted", "a variable of the query", "Sp"]);
     let both = conjunction(&mut kb, &["p.sp.src(?s)", "p.sp.dflted(?s, ?r)"]).expect_err("refused");
@@ -558,13 +558,13 @@ fn a_query_variable_at_a_column_that_holds_instances_is_refused() {
     crate::common::assert_refused_naming(&abstract_first, &[misfit], "the abstract column read first");
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&sp(
-            "  fact carSrc(car(n: 1))\n  rule abstractFirst(?r) :- dflted(?s, ?r), carSrc(?s)\n",
+            "  rule carSrc(?s: Car) :- ?s <=> car(n: 1)\n  rule abstractFirst(?r) :- dflted(?s, ?r), carSrc(?s)\n",
         )),
         &[misfit],
         "as its clause twin is",
     );
     let mut concrete_first = crate::common::load_kb_with(&sp(
-        "  fact carSrc(car(n: 1))\n  rule concreteFirst(?r) :- carSrc(?s), dflted(?s, ?r)\n",
+        "  rule carSrc(?s: Car) :- ?s <=> car(n: 1)\n  rule concreteFirst(?r) :- carSrc(?s), dflted(?s, ?r)\n",
     ));
     assert_eq!(ints(&mut concrete_first, "p.sp.concreteFirst(?r)"), [43], "the clause twin of the other order");
 }
@@ -581,7 +581,7 @@ fn values_from_calls_and_a_later_receiver_reach_the_instance() {
         "  sort Mk\n    operation mkCar() -> Car = car(n: 1)\n    operation mkSp() -> Sp = car(n: 2)\n  end\n  \
          rule viaMkCar(?r) :- dflted(Mk.mkCar(), ?r)\n  \
          rule viaMkSp(?r) :- dflted(Mk.mkSp(), ?r)\n  \
-         rule picked(?s, ?r) :- Sp.pick(1, ?s, ?r)\n  \
+         rule picked(?s: Sp, ?r) :- Sp.pick(1, ?s, ?r)\n  \
          rule viaPick(?r) :- picked(car(n: 1), ?r)\n",
     ));
     assert_eq!(ints(&mut kb, "p.sp.viaMkCar(?r)"), [43]);

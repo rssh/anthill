@@ -289,19 +289,19 @@ end
 fn a_bodied_struct_eq_head_keeps_its_type_var_introducer() {
     // The `===` head is a predicate's, whose introducer types a column (proposal 060.1: one no
     // column names is refused); the untagged `<=>` equation admits no typed column (WI-582).
-    let src = |p1090: &str, connective: &str, column: &str| {
+    let src = |given: &str, p1090: &str, connective: &str, column: &str| {
         format!(
             r#"
 namespace wi1090.tvar
   import anthill.prelude.{{Int64, Eq}}
-  rule p1090(?x) :- {p1090}
+  rule p1090(?x: {given}) :- {p1090}
   rule g1090[t]({column}) {connective} ?x :- Eq[t], p1090(?x)
 end
 "#
         )
     };
     for (connective, column) in [("===", "?x: t"), ("<=>", "?x")] {
-        let errs = load_errors(&src("?x === ?x", connective, column));
+        let errs = load_errors(&src("?u", "?x === ?x", connective, column));
         assert!(
             errs.is_empty(),
             "`{connective}`: a connective head's `[t]` rides on its LHS operand, so the \
@@ -309,14 +309,14 @@ end
              the two must not differ on a SHAPE question. Got: {errs:?}",
         );
     }
-    let pinned = load_errors(&src("?x === 1", "===", "?x: t"));
+    let pinned = load_errors(&src("Int64", "?x === 1", "===", "?x: t"));
     assert_eq!(pinned.len(), 1, "a `===` head whose condition fixes its `t`: {pinned:?}");
     assert!(
         pinned[0].contains("type mismatch in g1090.t (rule-type-parameter): expected t, got Int64"),
         "{pinned:?}"
     );
     assert!(
-        load_errors(&src("?x === 1", "<=>", "?x")).is_empty(),
+        load_errors(&src("Int64", "?x === 1", "<=>", "?x")).is_empty(),
         "the `<=>` spelling types no column at `t`"
     );
 }
@@ -329,20 +329,20 @@ end
 /// pinned head loads. The clean spelling passes either way.
 #[test]
 fn a_struct_eq_heads_bound_variable_its_condition_fixes_is_refused() {
-    let src = |p1090: &str| {
+    let src = |column: &str, p1090: &str| {
         format!(
             r#"
 namespace wi1090.bvar
   import anthill.prelude.{{Int64}}
-  rule p1090(?x) :- {p1090}
+  rule p1090(?x: {column}) :- {p1090}
   rule g1090(?x: ?t) === ?x :- p1090(?x)
 end
 "#
         )
     };
-    let clean = load_errors(&src("?x === ?x"));
+    let clean = load_errors(&src("?u", "?x === ?x"));
     assert!(clean.is_empty(), "a condition of every type fixes nothing: {clean:?}");
-    let pinned = load_errors(&src("?x === 1"));
+    let pinned = load_errors(&src("Int64", "?x === 1"));
     assert_eq!(pinned.len(), 1, "a `===` head whose condition fixes its `?t`: {pinned:?}");
     assert!(
         pinned[0].contains("type mismatch in g1090.?t (rule-type-parameter): expected ?t, got Int64"),

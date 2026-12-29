@@ -1,11 +1,16 @@
-//! WI-20261127-DAPCN with WI-20261127-V69PS — A SORT WITH NO CONSTRUCTORS HAS A DOMAIN (proposal
-//! 077 question 9, decided 2026-11-27; for `sort Base end`, user 2026-12-08: "Waiting type
+//! WI-20261127-DAPCN with WI-20261127-V69PS — A SORT WITH NO CONSTRUCTORS, AT A TYPED
+//! VARIABLE. It had a domain (proposal 077 question 9, decided 2026-11-27; for `sort Base end`, user 2026-12-08: "Waiting type
 //! check"). `sort Base end`, whose values are those of the sorts that require it, has a
 //! `SortDomain`, and its `fill` was the outer-type test, `anthill.kernel.domain(?x, Base)`, as an
 //! infinite primitive's is (`fill_derive::derive_no_constructors`): it held for a value of a sort
 //! that requires `Base`, waited on an unbound value, and generated nothing. So a requirement
 //! `SortDomain[T = Base]` is supplied, and a generic operation holding `requires SortDomain[T =
 //! X]` is callable at `X = Base`.
+//!
+//! SINCE PROPOSAL 077.1 `Base` provides `SortDomainFill` (stage 2), whose `fill` gives no value,
+//! and no `SortDomain` (stage 3): a value there is typechecked at load or refused. So a generic
+//! operation holding `requires SortDomain[T = X]` is not callable at it. A row that cited a rule at
+//! `Base` through `countIn` cites it at the type itself, `Wrap[T = Base].has(…)`.
 //!
 //! SINCE 077 S3b.6b++ `Base` IS CHECKED ONLY AT LOAD (decided with the user 2026-12-14: "No, typer
 //! only", "WE HAVE NO DOMAIN, IT SHOULD BE ELIMINATED !!!"). Its `fill` and `check` hold of any
@@ -135,19 +140,26 @@ fn answers(kb: &mut KnowledgeBase, qn: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// A GENERIC OPERATION HOLDING `requires SortDomain[T = X]` IS CALLABLE AT `X = Base`: the
-/// requirement is supplied by `Base`'s domain, whose `fill` holds for a value of each sort that
-/// requires `Base`. FAILS under [N]: the program is refused, "requirement
-/// `anthill.reflect.SortDomain[T = q9.Base]` cannot be supplied for call to `q9.Driver.countIn`".
+/// A RULE WITH A COLUMN AT ITS SORT'S PARAMETER IS CITED AT `Base` FROM AN OPERATION, and holds of
+/// a value of each sort that requires `Base`: the value is typechecked, so nothing tests it.
+///
+/// A GENERIC OPERATION IS NOT CALLABLE THERE since proposal 077.1 stage 3: `countIn` writes
+/// `requires SortDomain[T = X]`, which a citation of `has` at its own `X` asks, and `Base` provides
+/// none. From 077 question 9 (2026-12-08) to that stage it was, and answered 1. A limit until the
+/// caller tests what it passes (the rewrite of proposal 060): `has` itself only fills.
+/// FAILS with `Base` given a `SortDomain` (the refusals).
 #[test]
-fn a_generic_operation_is_callable_at_a_sort_with_no_constructors() {
-    let src = program(
-        "",
-        "    operation boomAtBase() -> Int64 effects {Error} = countIn[X = Base](boom(\"b\"))\n    \
-         operation otherAtBase() -> Int64 effects {Error} = countIn[X = Base](other(2))\n",
-    );
-    assert_eq!(crate::common::run_int64(&src, "q9.Driver.boomAtBase"), Ok(1));
-    assert_eq!(crate::common::run_int64(&src, "q9.Driver.otherAtBase"), Ok(1));
+fn a_rule_is_cited_at_a_sort_with_no_constructors() {
+    let at = |op: &str| program("", &format!("    operation at() -> Int64 effects {{Error}} = {op}\n"));
+    for value in ["boom(\"b\")", "other(2)"] {
+        let src = at(&format!("Wrap[T = Base].has({value}).takeN(5).length()"));
+        assert_eq!(crate::common::run_int64(&src, "q9.Driver.at"), Ok(1), "{value}");
+        crate::common::assert_refused_naming(
+            &crate::common::load_errors_of(&at(&format!("countIn[X = Base]({value})"))),
+            &["requirement `anthill.reflect.SortDomain[T = q9.Base]` cannot be supplied for call to `q9.Driver.countIn`"],
+            value,
+        );
+    }
 }
 
 /// ITS `fill` HOLDS OF A VALUE THE TYPER TOOK, BOUND BEFORE IT OR AFTER: each answer is definite.
@@ -191,8 +203,8 @@ fn its_fill_gives_no_value() {
     let src = program(
         "  rule generated(?x) :- SortDomainFill[T = Base].fill(?x)\n  \
          rule generatedInt(?x) :- SortDomainFill[T = Int64].fill(?x)\n",
-        "    operation generatedAtBase() -> Int64 effects {Error} = countAt[X = Base]()\n    \
-         operation generatedAtInt() -> Int64 effects {Error} = countAt[X = Int64]()\n",
+        "    operation generatedAtBase() -> Int64 effects {Error} = Wrap[T = Base].el.takeN(5).length()\n    \
+         operation generatedAtInt() -> Int64 effects {Error} = Wrap[T = Int64].el.takeN(5).length()\n",
     );
     let mut kb = crate::common::load_kb_with(&src);
     assert_eq!(
@@ -294,9 +306,8 @@ fn a_later_load_that_gives_it_an_operation_is_refused() {
 /// (`typing::own_values_by_a_provision_alone`). The same program
 /// in two loads has it too (the later provision's row): one rule decides both
 /// (`fill_derive::why_no_domain_with_no_constructors`). FAILS under [P] (a sort with values of its own by a
-/// provision declined again): the program is refused, "requirement
-/// `anthill.reflect.SortDomain[T = q9.Base]` cannot be supplied for call to `q9.Driver.countIn`",
-/// under [N], and under [K], whose refusal at the end of the load takes `Base` for a sort whose
+/// provision declined again): the program is refused, `Base` with no domain (measured before
+/// proposal 077.1, over a call of `countIn`), under [N], and under [K], whose refusal at the end of the load takes `Base` for a sort whose
 /// class changed.
 #[test]
 fn a_sort_that_provides_a_spec_at_itself_has_the_check_in_one_load() {
@@ -308,7 +319,7 @@ fn a_sort_that_provides_a_spec_at_itself_has_the_check_in_one_load() {
     let src = program_of(
         &base,
         "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomainFill[T = Base].fill(?x)\n",
-        "    operation boomAtBase() -> Int64 effects {Error} = countIn[X = Base](boom(\"b\"))\n",
+        "    operation boomAtBase() -> Int64 effects {Error} = Wrap[T = Base].has(boom(\"b\")).takeN(5).length()\n",
     );
     assert_eq!(crate::common::run_int64(&src, "q9.Driver.boomAtBase"), Ok(1));
     let mut kb = crate::common::load_kb_with(&src);

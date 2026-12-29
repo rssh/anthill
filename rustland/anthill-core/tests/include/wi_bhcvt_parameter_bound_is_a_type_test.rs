@@ -79,6 +79,12 @@ fn both_spellings(bound: &str) -> [(&'static str, String); 2] {
     ]
 }
 
+/// `rule` with no goal: a refused bound is reported once, where a goal over `q` would also owe a
+/// proof of its values (077.1 stage 3).
+fn no_goal(rule: &str) -> String {
+    rule.replace(":- q(x)", ":- true").replace(":- q(?x)", ":- true")
+}
+
 /// Every answer of `test.<ns>.p(?z)`, rendered, sorted; one the search leaves conditional is
 /// marked so.
 fn answers(ns: &str, rule: &str) -> Vec<String> {
@@ -95,14 +101,14 @@ fn answers(ns: &str, rule: &str) -> Vec<String> {
     rendered
 }
 
-/// [`answers`], the query written at `at`: a bound that leaves a parameter of `Buf` open (its
-/// phantom `N`, a `?`) leaves it to `p`'s citation, which a query fixes by writing it (060.1 §9;
-/// 077 S3.5c — a bare `p(?z)` there is refused where it is asked, as a file refuses it). `at` is
-/// written in the program's names, `Buf` for `test.<ns>.Buf` ([`qualified`]).
+/// Which values of `q` `p` takes at the type `at`: a bound that leaves a parameter of `Buf` open
+/// (its phantom `N`, a `?`) leaves it to the goal of `p`, whose value is at the closed type `at`
+/// (060.1 §9). The rule itself cannot test a value of `q` at the open bound: it names no type
+/// parameter to write a `SortDomain` at (077.1 stage 3).
 fn answers_at(ns: &str, rule: &str, at: &str) -> Vec<String> {
-    let mut kb = load_kb_with(&program(ns, rule));
-    let at = qualified(ns, at);
-    let found = crate::common::pattern_unary(&mut kb, &format!("test.{ns}.p(?z: {at})"));
+    let rules = format!("{}\n  rule at(?z: {at}) :- q(?z), p(?z)", no_goal(rule));
+    let mut kb = load_kb_with(&program(ns, &rules));
+    let found = query_unary(&mut kb, &format!("test.{ns}.at"));
     let mut rendered: Vec<String> = found
         .into_iter()
         .map(|(v, definite)| {
@@ -112,30 +118,6 @@ fn answers_at(ns: &str, rule: &str, at: &str) -> Vec<String> {
         .collect();
     rendered.sort();
     rendered
-}
-
-/// `ty` with each name of the program's and the prelude's written in full, as a query writes it.
-fn qualified(ns: &str, ty: &str) -> String {
-    fn flush(ns: &str, word: &mut String, out: &mut String) {
-        match word.as_str() {
-            "Buf" | "IntBuf" => out.push_str(&format!("test.{ns}.{word}")),
-            "Int64" | "String" | "Bool" | "List" | "Option" => out.push_str(&format!("anthill.prelude.{word}")),
-            _ => out.push_str(word),
-        }
-        word.clear();
-    }
-    let mut out = String::new();
-    let mut word = String::new();
-    for c in ty.chars() {
-        if c.is_alphanumeric() || c == '_' {
-            word.push(c);
-        } else {
-            flush(ns, &mut word, &mut out);
-            out.push(c);
-        }
-    }
-    flush(ns, &mut word, &mut out);
-    out
 }
 
 fn render(kb: &mut KnowledgeBase, v: &Value) -> String {
@@ -164,6 +146,7 @@ fn the_tickets_heads_are_refused_where_written_once() {
         ),
     ] {
         for (spelling, rule) in both_spellings(bound) {
+            let rule = no_goal(&rule);
             let errs = load_errors_of(&program(&format!("bhcvt{tag}"), &rule));
             assert_eq!(errs.len(), 1, "{spelling} `{bound}`: one report: {errs:#?}");
             assert!(
@@ -224,7 +207,7 @@ fn a_constructor_is_its_type() {
         "Option.none",
     ] {
         for (spelling, rule) in both_spellings(bound) {
-            let rule = rule.replace(":- q(x)", ":- true").replace(":- q(?x)", ":- true");
+            let rule = no_goal(&rule);
             let mut kb = load_kb_with(&program("bhcvtctorty", &rule));
             let found = query_unary(&mut kb, "test.bhcvtctorty.p");
             assert_eq!(found.len(), 1, "{spelling} `{bound}`: one answer: {found:?}");
@@ -446,7 +429,7 @@ fn an_applied_alias_is_the_sort_it_stands_for() {
     }
     for bound in ["IntBuf[T = String]", "List[T = IntBuf[T = String]]"] {
         for (spelling, rule) in both_spellings(bound) {
-            let errs = load_errors_of(&program("bhcvtrebind", &rule));
+            let errs = load_errors_of(&program("bhcvtrebind", &no_goal(&rule)));
             assert_eq!(errs.len(), 1, "{spelling} `{bound}`: one report: {errs:#?}");
             assert!(
                 errs[0].contains("'test.bhcvtrebind.IntBuf' is a type alias that already binds `T` to `Int64`"),
@@ -468,8 +451,8 @@ fn a_head_type_variable_inside_the_bound_still_resolves() {
             let src = format!(
                 "namespace test.bhcvttvar\n  import anthill.prelude.{{Int64, Bool, Eq, List}}\n  sort \
                  Summable\n    sort T = ?\n    requires Eq[T]\n  end\n  rule src(?a)\n  fact \
-                 src([1, 2])\n  fact src([true])\n  rule p[A]({param}: {bound}) :- src({param}), \
-                 Summable[A]\nend\nnamespace anthill.prelude.Int64\n  import \
+                 src([1, 2])\n  fact src([true])\n  rule p[A]({param}: {bound}) :- anthill.reflect.SortDomain[A], \
+                 src({param}), Summable[A]\nend\nnamespace anthill.prelude.Int64\n  import \
                  test.bhcvttvar.Summable\n  provides Summable[T = Int64]\nend\n"
             );
             let mut kb = load_kb_with(&src);

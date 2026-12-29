@@ -569,9 +569,9 @@ namespace test.xzmgc_bound
   import anthill.prelude.{Int64, Bool, List, Iterable, Stream}
   fact src([1, 2])
   fact src(5)
-  rule viaList[A](?xs: A[C = List[T = Int64]]) :- src(?xs), Iterable[A]
-  rule viaStream[A](?xs: A[C = Stream]) :- src(?xs), Iterable[A]
-  rule viaWrongList[A](?xs: A[C = List[T = Bool]]) :- src(?xs), Iterable[A]
+  rule viaList[A](?xs: A[C = List[T = Int64]]) :- Iterable[A]
+  rule viaStream[A](?xs: A[C = Stream]) :- Iterable[A]
+  rule viaWrongList[A](?xs: A[C = List[T = Bool]]) :- Iterable[A]
 end
 "#,
     );

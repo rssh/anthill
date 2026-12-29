@@ -153,7 +153,7 @@ fn well_typed_unifies_load_and_answer() {
 
   sort Wrap[T]
     entity wrap(v: T)
-    rule unwrap(?w: Wrap[T = T], ?v) :- ?w <=> wrap(v: ?v)
+    rule unwrap(?w: Wrap[T = T], ?v: T) :- ?w <=> wrap(v: ?v)
   end
   rule unwrapped(?v) :- Wrap.unwrap(wrap(v: 3), ?v)"#,
     ));

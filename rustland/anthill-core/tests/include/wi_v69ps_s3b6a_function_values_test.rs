@@ -24,6 +24,11 @@
 //! sort read alone): `an_operations_reference_is_at_its_signature`,
 //! `a_closure_is_at_its_lambdas_type` and `a_closure_converted_where_it_is_used_waits`
 //! (`wi_v69ps_s3b6pp_provider_chains_test`).
+//!
+//! SINCE PROPOSAL 077.1 STAGE 3 a function type provides no `SortDomain`: a value with no written
+//! type is refused at load at one, and no `check` is written there. What still reads a function
+//! value's type while the program runs is a goal that selects facts by a type, and the choice
+//! between two rules of one relation. The back-outs above were measured over the rows as they stood.
 
 use crate::common::{load_kb_with, shown_rows};
 use anthill_core::kb::KnowledgeBase;
@@ -53,43 +58,48 @@ namespace s3b6a
   operation mkS() -> (Int64) -> String = constF("s")
   operation applyTo(f: (Int64) -> Int64, x: Int64) -> Int64 = f(x)
 
-  rule pure(?f: (Int64) -> Int64) :- true
-  rule raising(?f: (Int64) -> Int64 @ {Error}) :- true
-  rule toString(?f: (Int64) -> String) :- true
-  rule anInt(?x: Int64) :- true
-  rule eqInt(?f: (a: Int64, b: Int64) -> Bool) :- true
-  rule eqString(?f: (a: String, b: String) -> Bool) :- true
+  -- A type of a rule's column, and what the test says of a value there: the search takes the rule
+  -- whose type the value has.
+  rule at(?f: (Int64) -> Int64, ?k) :- ?k <=> "pure"
+  rule at(?f: (Int64) -> Int64 @ {Error}, ?k) :- ?k <=> "raising"
+  rule at(?f: (Int64) -> String, ?k) :- ?k <=> "toString"
+  rule at(?f: Int64, ?k) :- ?k <=> "anInt"
+  rule at(?f: (a: Int64, b: Int64) -> Bool, ?k) :- ?k <=> "eqInt"
+  rule at(?f: (a: String, b: String) -> Bool, ?k) :- ?k <=> "eqString"
 
-  fact named("inc", inc)
-  fact named("shout", shout)
-  fact named("boom", boom)
-  fact named("idf", idf)
-  fact named("gt", gt)
-  rule namedPure(?t) :- named(?t, ?f), pure(?f)
-  rule namedRaising(?t) :- named(?t, ?f), raising(?f)
-  rule namedToString(?t) :- named(?t, ?f), toString(?f)
-  rule namedInt(?t) :- named(?t, ?f), anInt(?f)
+  rule named("inc", ?at) :- at(inc, ?at)
+  rule named("shout", ?at) :- at(shout, ?at)
+  rule named("boom", ?at) :- at(boom, ?at)
+  rule named("idf", ?at) :- at(idf, ?at)
+  rule named("gt", ?at) :- at(gt, ?at)
+  rule namedPure(?t) :- named(?t, "pure")
+  rule namedRaising(?t) :- named(?t, "raising")
+  rule namedToString(?t) :- named(?t, "toString")
+  rule namedInt(?t) :- named(?t, "anInt")
 
-  rule made("F", ?f) :- ?f <=> mkF()
-  rule made("L", ?f) :- ?f <=> mkL()
-  rule made("LE", ?f) :- ?f <=> mkLE()
-  rule made("I", ?f) :- ?f <=> mkI()
-  rule made("S", ?f) :- ?f <=> mkS()
-  rule madePure(?t) :- made(?t, ?f), pure(?f)
-  rule madeRaising(?t) :- made(?t, ?f), raising(?f)
-  rule madeApplied(?n) :- made(?t, ?f), pure(?f), ?n <=> applyTo(?f, 1)
+  rule made("F", ?at) :- ?f <=> mkF(), at(?f, ?at)
+  rule made("L", ?at) :- ?f <=> mkL(), at(?f, ?at)
+  rule made("LE", ?at) :- ?f <=> mkLE(), at(?f, ?at)
+  rule made("I", ?at) :- ?f <=> mkI(), at(?f, ?at)
+  rule made("S", ?at) :- ?f <=> mkS(), at(?f, ?at)
+  rule madePure(?t) :- made(?t, "pure")
+  rule madeRaising(?t) :- made(?t, "raising")
+  rule applied("F", ?n) :- ?f <=> mkF(), at(?f, "pure"), ?n <=> applyTo(?f, 1)
+  rule applied("L", ?n) :- ?f <=> mkL(), at(?f, "pure"), ?n <=> applyTo(?f, 1)
+  rule applied("I", ?n) :- ?f <=> mkI(), at(?f, "pure"), ?n <=> applyTo(?f, 1)
+  rule madeApplied(?n) :- applied(?, ?n)
 
-  rule eqs("same", ?f) :- ?f <=> mkSame()
-  rule eqs("strEq", ?f) :- ?f <=> mkStrEq()
-  rule eqsInt(?t) :- eqs(?t, ?f), eqInt(?f)
-  rule eqsString(?t) :- eqs(?t, ?f), eqString(?f)
+  rule eqs("same", ?at) :- ?f <=> mkSame(), at(?f, ?at)
+  rule eqs("strEq", ?at) :- ?f <=> mkStrEq(), at(?f, ?at)
+  rule eqsInt(?t) :- eqs(?t, "eqInt")
+  rule eqsString(?t) :- eqs(?t, "eqString")
 end
 "#;
 
 /// A closure whose result is converted where it is used (proposal 073 §2): `getB` returns
 /// `Car.mk`'s lambda, stamped `(xs: List) -> Carrier`, at `(xs: List) -> Base`, so each result it
 /// gives is a `Base` instance. `Sp.mk(car(n: 1))` called in a rule body hands back the same lambda
-/// unconverted. `mkN`'s is a function of neither type.
+/// unconverted.
 const CONVERTED: &str = r#"
 namespace s3b6a.conv
   import anthill.prelude.{Int64, String, List}
@@ -113,17 +123,14 @@ namespace s3b6a.conv
   end
   import s3b6a.conv.Car.{car}
   operation getB() -> (xs: List[T = Int64]) -> Base[B = Int64] = Sp.mk(car(n: 1))
-  operation mkN() -> (Int64) -> Int64 = lambda (x: Int64) -> x
   operation tagOf(f: (xs: List[T = Int64]) -> Base[B = Int64]) -> Int64 = Base.tag(f([1]))
-  rule toBase(?f: (xs: List[T = Int64]) -> Base[B = Int64]) :- true
-  rule toCarrier(?f: (xs: List[T = Int64]) -> Carrier) :- true
-  rule made("M", ?f) :- ?f <=> Sp.mk(car(n: 1))
-  rule made("G", ?f) :- ?f <=> getB()
-  rule made("N", ?f) :- ?f <=> mkN()
-  rule madeBase(?t) :- made(?t, ?f), toBase(?f)
-  rule madeCarrier(?t) :- made(?t, ?f), toCarrier(?f)
-  rule onlyG(?f) :- ?f <=> getB()
-  rule taggedG(?n) :- onlyG(?f), ?n <=> tagOf(?f)
+  rule at(?f: (xs: List[T = Int64]) -> Base[B = Int64], ?k) :- ?k <=> "base"
+  rule at(?f: (xs: List[T = Int64]) -> Carrier, ?k) :- ?k <=> "carrier"
+  rule made("M", ?at) :- ?f <=> Sp.mk(car(n: 1)), at(?f, ?at)
+  rule made("G", ?at) :- ?f <=> getB(), at(?f, ?at)
+  rule madeBase(?t) :- made(?t, "base")
+  rule madeCarrier(?t) :- made(?t, "carrier")
+  rule taggedG(?n) :- ?f <=> getB(), ?n <=> tagOf(?f)
 end
 "#;
 
@@ -190,7 +197,8 @@ fn a_closure_is_at_its_lambdas_type() {
 /// A TYPE THAT NAMES A VARIABLE OR A TYPE PARAMETER WAITS. `constF[A]`'s lambda is stamped `(Int64)
 /// -> A`, and what `A` was at the call is on no part of the closure: `mkI()`'s, which answers 5,
 /// and `mkS()`'s, which answers `"s"`, each wait at `(Int64) -> Int64`, and `mkI()`'s is applied
-/// beneath the wait. `idf[T]`'s reference is a ∀, which the test does not instantiate: it waits
+/// beneath the wait. (`mkS()`'s was applied so too, while a rule with no written type held it;
+/// `applyTo(mkS(), 1)` is refused at load.) `idf[T]`'s reference is a ∀, which the test does not instantiate: it waits
 /// at every column of a function type; so does `same[T]`'s, made at `Int64` with its
 /// requirement's dictionary.
 ///
@@ -210,7 +218,7 @@ fn a_type_that_names_a_variable_waits() {
     let waiting: Vec<_> = answers(&mut kb, "madePure").into_iter().filter(|(_, d)| !*d).collect();
     assert_eq!(waiting, expect(&[("\"I\"", false), ("\"S\"", false)]));
     let applied: Vec<_> = answers(&mut kb, "madeApplied").into_iter().filter(|(_, d)| !*d).collect();
-    assert_eq!(applied, expect(&[("5", false), ("\"s\"", false)]));
+    assert_eq!(applied, expect(&[("5", false)]));
     assert_eq!(answers(&mut kb, "namedToString"), expect(&[("\"idf\"", false)]));
     assert_eq!(answers(&mut kb, "namedInt"), expect(&[]));
     assert_eq!(answers(&mut kb, "eqsInt"), expect(&[("\"same\"", false)]));
@@ -221,10 +229,11 @@ fn a_type_that_names_a_variable_waits() {
 /// -> Base` and at `(xs: List) -> Carrier`. `Sp.mk(car(n: 1))`'s, unconverted, gives the
 /// carriers its stamp says, and is decided at both: at `Carrier` by its stamp, at `Base` by the
 /// comparison, which takes a provider's type where its interface is wanted, as it takes a
-/// `Carrier` value at a `Base` column. `mkN()`'s is refused at both.
+/// `Carrier` value at a `Base` column. A function of neither type, `(Int64) -> Int64`, is refused at
+/// load since proposal 077.1 stage 3 wrote the type in the rule that takes it.
 ///
 /// FAILS under [V] (`G` passes the `Carrier` column, whose results are no carriers) and under [C]
-/// (`M` waits, and `N` waits where it is refused).
+/// (`M` waits).
 #[test]
 fn a_closure_converted_where_it_is_used_waits() {
     let mut kb = load_kb_with(CONVERTED);
@@ -236,6 +245,16 @@ fn a_closure_converted_where_it_is_used_waits() {
     assert_eq!(
         answers(&mut kb, "conv.madeBase"),
         expect(&[("\"M\"", true), ("\"G\"", false)])
+    );
+    let neither = CONVERTED.replace(
+        "  rule madeBase(",
+        "  operation mkN() -> (Int64) -> Int64 = lambda (x: Int64) -> x\n  \
+         rule made(\"N\", ?at) :- ?f <=> mkN(), at(?f, ?at)\n  rule madeBase(",
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&neither),
+        &["at._1 (rule-column)", "got Int64 -> Int64"],
+        "a function of neither type",
     );
 }
 

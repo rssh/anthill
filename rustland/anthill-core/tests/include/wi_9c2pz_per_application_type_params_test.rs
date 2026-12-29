@@ -345,7 +345,7 @@ namespace test.wi9c2pz.ch
   import anthill.prelude.PartialOrd.{gt}
   import anthill.prelude.PartialEq.{eq}
 
-  rule chain[A](?x: A, ?y, ?z) :- PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
+  rule chain[A](?x: A, ?y, ?z) :- anthill.reflect.SortDomain[A], PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
 
   operation rows() -> Int64 effects Error =
     let r = chain(2, 2, 1)
@@ -362,7 +362,7 @@ namespace test.wi9c2pz.chainbad
   import anthill.prelude.PartialOrd.{gt}
   import anthill.prelude.PartialEq.{eq}
 
-  rule chain[A](?x: A, ?y, ?z) :- PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
+  rule chain[A](?x: A, ?y, ?z) :- anthill.reflect.SortDomain[A], PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
 
   operation rows() -> Int64 effects Error =
     let r = chain(2, 2, "x")

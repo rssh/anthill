@@ -58,31 +58,31 @@ namespace anthill.reflect.feed
   -- reaches: transitive feed reachability over the `flow` facts. The graph is
   -- acyclic (a callback's interior is not walked), so this terminates with no
   -- fixpoint.
-  rule reaches(?from, ?to) :- flow(kind: ?k, from: ?from, to: ?to)
-  rule reaches(?from, ?to)
+  rule reaches(?from: Symbol, ?to: Symbol) :- flow(kind: ?k, from: ?from, to: ?to)
+  rule reaches(?from: Symbol, ?to: Symbol)
     :- flow(kind: ?k, from: ?from, to: ?mid), reaches(?mid, ?to)
 
-  rule origin(?place, ?src) :- reaches(?src, ?place)
+  rule origin(?place: Symbol, ?src: Symbol) :- reaches(?src, ?place)
 
   -- keep_modify(?p, ?r): a `Modify[?p]` on a callback parameter surfaces, kept
   -- and re-keyed to ?r. Asked with BOTH arguments ground — `not` over an
   -- unbound place would flounder. Kept when ?p's origin is an input (?r = that
   -- input) …
-  rule keep_modify(?p, ?r) :- origin(?p, ?r), provenance(?r, input)
+  rule keep_modify(?p: Symbol, ?r: Symbol) :- origin(?p, ?r), provenance(?r, input)
   -- … or a fresh output that escapes through the op result (?r = result) …
-  rule keep_modify(?p, ?result)
+  rule keep_modify(?p: Symbol, ?result: Symbol)
     :- origin(?p, ?src), provenance(?src, fresh_output),
        reaches(?src, ?result), provenance(?result, op_result)
   -- … or a fresh output when what the result holds was not traced: it may be
   -- in there …
-  rule keep_modify(?p, ?result)
+  rule keep_modify(?p: Symbol, ?result: Symbol)
     :- origin(?p, ?src), provenance(?src, fresh_output),
        provenance(?result, op_result), not(traced(to: ?result))
   -- … or, when ?p's own feeds were not traced, on every input and on the
   -- result: all-to-all, the flow-presence conservative axis (046 §"Role of
   -- kind"). Only a traced place can drop.
-  rule keep_modify(?p, ?r) :- not(traced(to: ?p)), provenance(?r, input)
-  rule keep_modify(?p, ?r) :- not(traced(to: ?p)), provenance(?r, op_result)
+  rule keep_modify(?p: Symbol, ?r: Symbol) :- not(traced(to: ?p)), provenance(?r, input)
+  rule keep_modify(?p: Symbol, ?r: Symbol) :- not(traced(to: ?p)), provenance(?r, op_result)
   -- Otherwise — a traced place fed only locals, or fresh outputs a traced
   -- result does not hold — no solution: dropped.
 end

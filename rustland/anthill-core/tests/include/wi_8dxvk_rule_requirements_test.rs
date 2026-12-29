@@ -54,7 +54,7 @@ fn operation_free_spec_requirement_executes_with_and_without_a_provider() {
     for provision in [false, true] {
         let mut kb = load_kb_with(&source(
             provision,
-            "rule keep[A](?x: A) :- src(?x), Marker[A]",
+            "rule keep[A](?x: A) :- src(?x), Marker[A], anthill.reflect.SortDomain[A]",
         ));
         // A query is typed where it is read (073 §6.2): one leaving `A` open is refused, and
         // one at a value passes the guard that value's dictionary or is refused for none.
@@ -213,14 +213,14 @@ fn named_positional_and_aliased_guards_preserve_the_written_instance() {
         "Tagger[A, Int64]",
         "IntTagger[A]",
     ] {
-        let keep = format!("rule keep[A](?x: A, ?y) :- src(?x, ?y), {guard}");
+        let keep = format!("rule keep[A](?x: A, ?y) :- src(?x, ?y), {guard}, anthill.reflect.SortDomain[A]");
         answer_is_refused(&keep);
         let mut kb = load_kb_with(&tagger(&keep));
         assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Red.red(), ?y)"), [10], "{guard}");
         // The written `Out = Int64` is kept: `Blue`'s `Out` is `Bool`.
         refused_at(&mut kb, "test.dxvkTag.Blue.blue()");
     }
-    let mut kb = load_kb_with(&tagger("rule keep[A](?x: A, ?y) :- src(?x, ?y), Tagger[A]"));
+    let mut kb = load_kb_with(&tagger("rule keep[A](?x: A, ?y) :- src(?x, ?y), Tagger[A], anthill.reflect.SortDomain[A]"));
     assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Red.red(), ?y)"), [10]);
     assert_eq!(
         pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Blue.blue(), ?y)"),
@@ -232,12 +232,9 @@ fn named_positional_and_aliased_guards_preserve_the_written_instance() {
 #[test]
 fn a_partially_applied_alias_member_retains_its_instance() {
     for annotation in ["?x: IntTagger.C", "x: IntTagger.C"] {
-        let variable = if annotation.starts_with('?') {
-            "?x"
-        } else {
-            "x"
-        };
-        let keep = format!("rule keep({annotation}, ?y) :- src({variable}, ?y)");
+        // The body reads no `src`: the column names no type parameter, so the rule can write no
+        // `SortDomain` to test a value of `src` there (077.1 stage 3).
+        let keep = format!("rule keep({annotation}, ?y) :- ?y <=> 10");
         answer_is_refused(&keep);
         let mut kb = load_kb_with(&tagger(&keep));
         assert_eq!(
@@ -264,21 +261,21 @@ fn the_written_instance_is_consumed_through_the_existing_dictionary_channel() {
         "Tagger[A, Int64]",
         "IntTagger[A]",
     ] {
-        let keep = format!("rule keep[A](?x: A, ?r) :- src(?x, ?), require t: {guard}, t.code(?r)");
+        let keep = format!("rule keep[A](?x: A, ?r) :- src(?x, ?), require t: {guard}, t.code(?r), anthill.reflect.SortDomain[A]");
         answer_is_refused(&keep);
         let mut kb = load_kb_with(&tagger(&keep));
         assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Red.red(), ?y)"), [7], "{guard}");
         refused_at(&mut kb, "test.dxvkTag.Blue.blue()");
     }
     let mut kb = load_kb_with(&tagger(
-        "rule keep[A](?x: A, ?r) :- src(?x, ?), require t: Tagger[C = A], t.code(?r)",
+        "rule keep[A](?x: A, ?r) :- src(?x, ?), require t: Tagger[C = A], t.code(?r), anthill.reflect.SortDomain[A]",
     ));
     // `Out` left open: both providers.
     assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Red.red(), ?y)"), [7]);
     assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Blue.blue(), ?y)"), [9]);
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&tagger(
-            "rule keep[A](?x: A, ?r) :- src(?x, ?), Tagger[C = A, Out = Int64], Tagger.code(?r)",
+            "rule keep[A](?x: A, ?r) :- src(?x, ?), Tagger[C = A, Out = Int64], Tagger.code(?r), anthill.reflect.SortDomain[A]",
         )),
         &["`Tagger[C = …].code(…)`", "`require s: Tagger[…]`", "`s.code(…)`"],
         "an unnamed guard before a call that writes no instance",
@@ -294,9 +291,8 @@ fn applying_an_introduced_bound_keeps_the_guards_other_bindings() {
             } else {
                 format!("x: A[C = {carrier}]")
             };
-            let variable = if sigil { "?x" } else { "x" };
             let keep = format!(
-                "rule keep[A]({annotation}, ?r) :- src({variable}, ?r), Tagger[C = A, Out = Bool]"
+                "rule keep[A]({annotation}, ?r) :- ?r <=> 20, Tagger[C = A, Out = Bool]"
             );
             answer_is_refused(&keep);
             let mut kb = load_kb_with(&tagger(&keep));

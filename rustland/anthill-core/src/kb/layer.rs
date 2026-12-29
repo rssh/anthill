@@ -192,12 +192,6 @@ kb_scoped_fields!(
     made_checks,
     // Proposal 077.1 — where a made `fill` asks `SortDomain`, beside the made provisions.
     made_fill_checks,
-    // Proposal 077 S3b.6b++ — written by a layer's typing and its routing, of its clauses and
-    // of the clauses its routing reads again: back with the clauses.
-    typer_only_reliance,
-    typer_only_reliance_routed,
-    // …and written where a layer's typer run has typed its bodies, of its operations.
-    typer_only_op_reliance,
     written_check_copies,
     domain_jobs,
     // Proposal 077 S2c — a layer's blocks file their members beside its domains.
@@ -527,9 +521,6 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         made_domains: _,
         made_checks: _,
         made_fill_checks: _,
-        typer_only_reliance: _,
-        typer_only_reliance_routed: _,
-        typer_only_op_reliance: _,
         written_check_copies: _,
         domain_jobs: _,
         rule_members: _,
@@ -682,9 +673,6 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         // outside one (`typing::body_readiness`, `typing::route_citation`).
         bodies_in_run: _,
         rules_elaborated: _,
-        // Proposal 077 S3b.6b++ — the same class: the typer run in progress, `None` outside one
-        // (`typing::settle_typer_only_calls`).
-        typer_only_run: _,
     } = kb;
 }
 

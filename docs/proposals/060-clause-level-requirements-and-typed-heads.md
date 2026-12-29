@@ -233,12 +233,12 @@ rule narrowAndFill[A](?x, ?y: A) :- SortDomain[A], narrow[A](?x, ?y, ?open), fil
 ```
 
 `narrow` has three columns. Its first column has no type, so it takes any value. Its second column
-is typed. The goal tests the value of `?x` with the check of `A`. If the value is not an `A`, the
-goal has no answer. If it is, `?y` gets the value. `?open` gets the list of the parts of the value
-that have no value, each with the `SortDomain` of its type. If `?x` has no value, the goal tests
-nothing, and `?open` is empty. `?y` and `?x` are then one variable, and a value that it gets later
-is tested when it is there. `?y` gets the values of `A` from its own `fill` goal, as any typed
-variable does (item 2 of the rule).
+is typed. If `?x` has a value, the goal runs `SortDomain[A].check(?x, [], ?open)`. If the value is
+not an `A`, the goal has no answer. If it is, `?y` gets the value. `?open` gets the list that the
+`check` gives: the parts of the value that have no value, each with the `SortDomain` of its type.
+If `?x` has no value, the goal tests nothing, and `?open` is empty. `?y` and `?x` are then one
+variable, and a value that it gets later is tested when it is there. `?y` gets the values of `A`
+from its own `fill` goal, as any typed variable does (item 2 of the rule).
 
 After the goal, `?y` is proven an `A`: it stands at a typed column. `?x` has no type, as before.
 So no variable changes its type inside a body.
@@ -263,8 +263,8 @@ rule useC(?l: List[Bool]) :- srcOpen(?r), narrow[List[Bool]](?r, ?l, ?)
 | `useB(?l)` | gets `false` from `?l <=> [?, false]`. `fillEach` then does nothing for it | `[true, false]` |
 | `useC(?l)` | stays with no value | `[true, ?]` |
 
-A written check, `SortDomain[A].check(?x)`, is a goal that tests a value. It proves nothing to the
-load: after it, `?x` has no type, as before.
+A written check, `SortDomain[A].check(?x, [], ?)`, is a goal that tests a value. It proves nothing
+to the load: after it, `?x` has no type, as before.
 
 A value with no proof is not passed at a typed position. The load refuses the clause, and says to
 narrow the value.
@@ -275,11 +275,11 @@ rule isInts(?l: List[Int64]) :- true
 rule src(?l) :- ?l <=> [1, 2]                -- an untyped column
 rule src(?l) :- ?l <=> "junk"
 
-rule viaSrc() :- src(?l), isInts(?l)                                                     -- refused at load
-rule viaSrcLate() :- isInts(?l), src(?l)                                                 -- refused at load
-rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)                                    -- refused at load
-rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l), isInts(?l)           -- refused at load
-rule viaSrcNarrowed() :- src(?l), narrowAndFill[List[Int64]](?l, ?ints), isInts(?ints)   -- loads
+rule viaSrc() :- src(?l), isInts(?l)                                                       -- refused at load
+rule viaSrcLate() :- isInts(?l), src(?l)                                                   -- refused at load
+rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)                                      -- refused at load
+rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l, [], ?), isInts(?l)      -- refused at load
+rule viaSrcNarrowed() :- src(?l), narrowAndFill[List[Int64]](?l, ?ints), isInts(?ints)     -- loads
 ```
 
 `src`'s column has no type, and `src` gives a list and a string. Nothing proves that the value it
@@ -641,7 +641,7 @@ in the same way.
 ## 8. A value the program writes
 
 `fill` is the rule of `SortDomainFill`, and `check` is the rule of `SortDomain` (proposals 077 and
-077.1). "`v` is a `T`" means that `SortDomain[T].check(v)` holds.
+077.1). "`v` is a `T`" means that `SortDomain[T].check(v, [], ?)` holds.
 
 For a sort with constructors the load derives the domain. Its check asks for a constructor of the
 sort and for the types of the parts, and for nothing more. A sort may write its `fill` rules by
