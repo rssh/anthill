@@ -47,7 +47,7 @@ use anthill_core::eval::Value;
 const PROGRAM: &str = r#"
 namespace wi5g28a.s3
   import anthill.prelude.{Int64, Error, EmptyStream}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -193,7 +193,7 @@ fn every_sort_with_a_domain_has_one_made_at_the_call() {
          \x20 rule pick(?x: Colour) :- true\n\
          end\n";
     let asked = "namespace wi5g28a.s3m\n\
-         \x20 import anthill.reflect.SortDomain\n\
+         \x20 import anthill.reflect.{SortDomain, SortDomainFill}\n\
          \x20 sort Colour\n\
          \x20   entity red\n\
          \x20   entity green\n\
@@ -202,8 +202,8 @@ fn every_sort_with_a_domain_has_one_made_at_the_call() {
          \x20 sort Wrap[T]\n\
          \x20   entity wrap(v: T)\n\
          \x20 end\n\
-         \x20 rule colours(?x) :- SortDomain[T = Colour].fill(?x)\n\
-         \x20 rule wraps(?w) :- SortDomain[T = Wrap[T = Colour]].fill(?w)\n\
+         \x20 rule colours(?x) :- SortDomainFill[T = Colour].fill(?x)\n\
+         \x20 rule wraps(?w) :- SortDomainFill[T = Wrap[T = Colour]].fill(?w)\n\
          end\n";
     let mut stored: Vec<String> = Vec::new();
     for (src, carriers) in [

@@ -6122,7 +6122,7 @@ pub(super) fn dispatch_dictionary(
     goal: &SortGoal,
     scope: &ResolutionScope,
 ) -> Result<ResolvedRequiresNode, DictionaryRefusal> {
-    let mut stack: Vec<SortGoal> = Vec::new();
+    let mut stack = GoalStack::default();
     let mut top: Option<TopFailure> = None;
     // Two `None`s: this IS the goal the call made, so there is no enclosing provider
     // whose locality could narrow it (WI-857) and no slot of one to pin (WI-870) —

@@ -49,7 +49,7 @@ fn domain_program(ns: &str, colour: &str, decls: &str) -> String {
         r#"
 namespace {ns}
   import anthill.prelude.{{Int64, Error}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
     entity red
@@ -84,11 +84,11 @@ fn colours(src: &str, ns: &str) -> i64 {
     }
 }
 
-/// Does `provider` provide `SortDomain` by a row of its own?
+/// Does `provider` provide `SortDomain` or `SortDomainFill` by a row of its own?
 fn provides_sort_domain(src: &str, provider: &str) -> bool {
     sort_provisions(&load_kb_with(src))
         .iter()
-        .any(|(p, spec)| p == provider && spec == "anthill.reflect.SortDomain")
+        .any(|(p, spec)| p == provider && spec.starts_with("anthill.reflect.SortDomain"))
 }
 
 /// b1. `W` writes `Colour`'s domain: refused at load, naming `W` (proposal 077 S3.1, its question
@@ -118,7 +118,7 @@ fn a_witness_of_sort_domain_is_refused() {
 }
 
 /// b1 at the carrier: `Colour` writes its domain in a block, and a call at `Colour` reads it,
-/// `red` alone; one `SortDomain` row stands at `Colour`, its own. The control of
+/// `red` alone; one `SortDomainFill` row stands at `Colour`, its own. The control of
 /// [`a_witness_of_sort_domain_is_refused`]. The written row is the only one: a domain is made at
 /// the call only where the sort writes none (`typing::domain_made_at_the_call`, 077 S3b).
 #[test]
@@ -126,15 +126,15 @@ fn a_domain_written_at_its_carrier_is_the_one_read() {
     let ns = "wije2mt.carrier";
     let src = domain_program(
         ns,
-        "    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end",
+        "    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end",
         "",
     );
     assert_eq!(colours(&src, ns), 1, "`Colour`'s written domain answers: `red` alone");
     let rows = sort_provisions(&load_kb_with(&src))
         .into_iter()
-        .filter(|(p, spec)| *p == format!("{ns}.Colour") && spec == "anthill.reflect.SortDomain")
+        .filter(|(p, spec)| *p == format!("{ns}.Colour") && spec == "anthill.reflect.SortDomainFill")
         .count();
-    assert_eq!(rows, 1, "one `SortDomain` row at `Colour`, its own");
+    assert_eq!(rows, 1, "one `SortDomainFill` row at `Colour`, its own");
 }
 
 /// The control: with nothing at `Colour`'s carrier, `Colour` has the domain its constructors make,

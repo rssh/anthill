@@ -23,14 +23,14 @@ const PROGRAM: &str = r#"
 namespace s3b4
   import anthill.prelude.{List, Int64}
   import anthill.prelude.List.{cons, nil}
-  import anthill.reflect.{SortDomain, nonvar}
+  import anthill.reflect.{SortDomain, SortDomainFill, nonvar}
 
   -- A written domain that lists fewer values than its sort has: `hb` is a `Hue` and not in it.
   sort Hue
     entity hr
     entity hg
     entity hb
-    provides SortDomain[T = Hue] where
+    provides SortDomainFill[T = Hue] where
       rule fill(hr) :- true
       rule fill(hg) :- true
     end
@@ -62,9 +62,11 @@ namespace s3b4
   sort Own
     entity oa
     entity ob
-    provides SortDomain[T = Own] where
+    provides SortDomainFill[T = Own] where
       rule fill(oa) :- true
       rule fill(ob) :- true
+      end
+    provides SortDomain[T = Own] where
       rule check(?x) :- ?x <=> oa
     end
   end
@@ -72,8 +74,10 @@ namespace s3b4
   sort Two
     entity ta
     entity tb
-    provides SortDomain[T = Two] where
+    provides SortDomainFill[T = Two] where
       rule fill(ta) :- true
+      end
+    provides SortDomain[T = Two] where
       rule check(?x) :- true
     end
   end
@@ -227,7 +231,7 @@ fn a_waiting_answer_prints_the_test_the_clause_runs() {
     let residual: Vec<String> = sols[0].residual.iter().map(|v| printer.print_value(v)).collect();
     assert_eq!(
         residual,
-        ["__domain_guard(?x, Hue3)", "nonvar(?x)", "apply_domain(?_, ?x, Dictionary(impl: Hue3))"],
+        ["__domain_guard(?x, Hue3)", "nonvar(?x)", "apply_domain(?_, ?x, Dictionary(Dictionary(impl: Hue3), impl: Hue3))"],
         "the guard, the body and the fill",
     );
 }

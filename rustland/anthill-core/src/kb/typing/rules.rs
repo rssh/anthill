@@ -823,7 +823,7 @@ fn check_only_column_type(kb: &mut KnowledgeBase, ty: &Value) -> bool {
     }
     let t = crate::kb::node_occurrence::value_to_term(kb, ty).expect("a column's type is a type, which has a term");
     let t = with_written_binding_keys(kb, t);
-    bound_is_fillable(kb, t) && matches!(ground_domain_route(kb, t), Some(Ok(_)))
+    bound_is_fillable(kb, t) && matches!(ground_domain_route(kb, t, crate::kb::fill_derive::DomainMember::Check), Some(Ok(_)))
 }
 
 /// The body of rule `rid` with its dots on a written type replaced by the calls their
@@ -931,7 +931,12 @@ pub(crate) const SORT_DOMAIN_SPEC: &str = "anthill.reflect.SortDomain";
 /// `SortDomain`'s rule `fill(?x)`, which a provider's domain answers (proposal 060 §2.3). It was
 /// the member of `Fillable`, which `SortDomain` provided (proposal 067), until `Fillable` was
 /// removed (user, 2026-12-19).
-pub(crate) const SORT_DOMAIN_FILL: &str = "anthill.reflect.SortDomain.fill";
+pub(crate) const SORT_DOMAIN_FILL: &str = "anthill.reflect.SortDomainFill.fill";
+
+/// The library sort a type's `fill` is a rule of (proposal 077.1): `sort SortDomainFill` with
+/// `rule fill(?x)`. `SortDomain` requires it, so a dictionary of `SortDomain` holds one of it in
+/// the first slot of its chain. Until the proposal `fill` was a rule of `SortDomain`.
+pub(crate) const SORT_DOMAIN_FILL_SPEC: &str = "anthill.reflect.SortDomainFill";
 
 /// WI-20260925-SHED7 — where a `SortDomain` dictionary provided by `sort` holds its FIRST
 /// CONDITION: the typer lays such a dictionary out as `SortDomain`'s own chain (empty: it
@@ -940,11 +945,25 @@ pub(crate) const SORT_DOMAIN_FILL: &str = "anthill.reflect.SortDomain.fill";
 /// `fill` clauses read condition `k` at this offset plus `k`, and a dictionary the resolver
 /// builds from a type is padded to it, so every `SortDomain` dictionary — built by the
 /// typer for a citation or a call, or by the resolver from a type — is read one way.
-pub(crate) fn sort_domain_sub_offset(kb: &mut KnowledgeBase, sort: Symbol) -> usize {
-    let spec_half = kb
-        .try_resolve_symbol(SORT_DOMAIN_SPEC)
-        .map_or(0, |spec| direct_requires_chain_rc(kb, spec).len());
-    spec_half + provider_dict_entries(kb, sort, None).len()
+///
+/// Proposal 077.1 — ASKED OF ONE OF THE TWO SPECS, by its member: `SortDomainFill`'s own chain
+/// is empty, and `SortDomain`'s holds `SortDomainFill[T = T]`, so the conditions of a
+/// `SortDomain` dictionary start one slot later than those of the same sort's `SortDomainFill`
+/// dictionary ([`domain_spec_half`]).
+pub(crate) fn sort_domain_sub_offset(
+    kb: &mut KnowledgeBase,
+    sort: Symbol,
+    member: crate::kb::fill_derive::DomainMember,
+) -> usize {
+    domain_spec_half(kb, member) + provider_dict_entries(kb, sort, None).len()
+}
+
+/// How many slots the chain of `member`'s spec puts in front of a provider's own: none for
+/// `SortDomainFill`, and for `SortDomain` the one of its `requires SortDomainFill[T = T]`,
+/// which holds the type's `SortDomainFill` dictionary. Read off the declaration, so a KB whose
+/// program declares the sorts otherwise is laid out as it declares them.
+pub(crate) fn domain_spec_half(kb: &mut KnowledgeBase, member: crate::kb::fill_derive::DomainMember) -> usize {
+    member.spec(kb).map_or(0, |spec| direct_requires_chain_rc(kb, spec).len())
 }
 
 /// 077 S3b, the `SortDomain` step (decided with the user 2026-12-16, "One domain per sort") — is
@@ -962,7 +981,12 @@ pub(crate) fn domain_made_at_the_call(kb: &KnowledgeBase, sort: Symbol, spec: Sy
     // writes, and where that row does not stand it provides nothing, made or written. (Until 077
     // S4 step 6 the table of domains held every sort's own type, a written domain's too, and this
     // asked the table.)
-    if !is_sort_domain_spec(kb, spec) || kb.made_domain(sort).is_none() {
+    // Proposal 077.1 — of either spec of a domain: the load makes both provisions of a sort
+    // that writes no domain, and `SortDomain`'s alone for a sort with constructors that writes
+    // its `fill` rules (`KnowledgeBase::made_provision_at`).
+    let made = crate::kb::fill_derive::DomainMember::of_spec(kb, spec)
+        .is_some_and(|member| kb.made_provision_at(sort, member).is_some());
+    if !made {
         return false;
     }
     // A provision of `spec` the sort writes answers, and none is made beside it: the domain
@@ -999,10 +1023,11 @@ pub(crate) fn made_domain_view(
     if !domain_made_at_the_call(kb, sort, spec) {
         return None;
     }
+    let member = crate::kb::fill_derive::DomainMember::of_spec(kb, spec)
+        .expect("made at the call, so a spec of a domain: `domain_made_at_the_call` asks");
     let own_type = kb
-        .made_domain(sort)
-        .expect("made at the call, so recorded: `domain_made_at_the_call` asks the record")
-        .at;
+        .made_provision_at(sort, member)
+        .expect("made at the call, so recorded: `domain_made_at_the_call` asks the record");
     let param = *kb
         .type_param_syms_of(spec)
         .first()
@@ -1018,24 +1043,34 @@ pub(crate) fn made_domain_view(
 /// the domain's order (`fill_derive::DomainLayout::conditions`) — the order its `fill` reads them
 /// in, at `sub_offset + k`. Built as the row stored for it until the `SortDomain` step was, so a
 /// dictionary laid out from them is the one that row gave.
+///
+/// Proposal 077.1 — of the provision of `member`'s spec: each condition is at the spec its
+/// layout names for it (`DomainLayout::condition_members`), `SortDomainFill[T = P]` in a made
+/// `SortDomainFill` provision and `SortDomain[T = P]` in a made `SortDomain` one.
 pub(crate) fn made_domain_conditions(
     kb: &mut KnowledgeBase,
     sort: Symbol,
+    member: crate::kb::fill_derive::DomainMember,
 ) -> Vec<crate::kb::ProvisionCondition> {
     // Asked only where the provision is made ([`domain_made_at_the_call`]), which holds only where
     // both stand: a miss is a caller's mistake, and an empty answer would lay out a dictionary
     // with no slot for a condition its `fill` reads.
-    let sort_domain = kb
-        .try_resolve_symbol(SORT_DOMAIN_SPEC)
-        .expect("a domain is made only where `SortDomain` is declared");
-    let layout = crate::kb::fill_derive::domain_layout(kb, sort)
+    let layout = crate::kb::fill_derive::domain_layout(kb, sort, member)
         .expect("a domain is made only for a sort that has one");
-    let params: Vec<Symbol> = layout.conditions.iter().map(|&j| layout.params[j].decl).collect();
+    let params: Vec<(Symbol, crate::kb::fill_derive::DomainMember)> = layout
+        .conditions
+        .iter()
+        .zip(&layout.condition_members)
+        .map(|(&j, &at)| (layout.params[j].decl, at))
+        .collect();
     params
         .into_iter()
-        .map(|p| {
+        .map(|(p, at)| {
+            let spec = at
+                .spec(kb)
+                .expect("a domain is made only where `SortDomainFill` and `SortDomain` are declared");
             let param_ref = kb.make_sort_ref(p);
-            let view = crate::kb::eq_derive::spec_view(kb, sort_domain, param_ref);
+            let view = crate::kb::eq_derive::spec_view(kb, spec, param_ref);
             crate::kb::ProvisionCondition::Spec(Value::term(view))
         })
         .collect()
@@ -1044,8 +1079,12 @@ pub(crate) fn made_domain_conditions(
 /// WI-20260925-SHED7 — the typer's own count of a `SortDomain` dictionary's subs for
 /// `sort`, both halves ([`dict_layout`]): what `sort_domain_sub_offset` plus the conditions
 /// must equal once the provision rows exist.
-pub(crate) fn sort_domain_dict_len(kb: &mut KnowledgeBase, sort: Symbol) -> Option<usize> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+pub(crate) fn sort_domain_dict_len(
+    kb: &mut KnowledgeBase,
+    sort: Symbol,
+    member: crate::kb::fill_derive::DomainMember,
+) -> Option<usize> {
+    let spec = member.spec(kb)?;
     let layout = dict_layout(kb, spec, sort, None);
     Some(layout.spec_len + layout.provider_len)
 }
@@ -1058,6 +1097,14 @@ pub(crate) fn is_sort_domain_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
         && kb
         .try_resolve_symbol(SORT_DOMAIN_SPEC)
         .is_some_and(|sd| kb.canonical_sort_sym(sd) == kb.canonical_sort_sym(spec))
+}
+
+/// Proposal 077.1 — is `spec` one of the two specs of a domain, `SortDomainFill` or
+/// `SortDomain`? What the typer asks where the two are handled alike: a provision of either is
+/// made at the call for a sort that writes none, and a dictionary of either is built from the
+/// type. Which one, where they differ: `fill_derive::DomainMember::of_spec`.
+pub(crate) fn is_domain_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
+    crate::kb::fill_derive::DomainMember::of_spec(kb, spec).is_some()
 }
 
 /// The synthesizing pass that owns every generated [`TYPE_DOMAIN_GOAL`] node — the
@@ -1106,7 +1153,7 @@ pub fn is_typed_head_domain_goal(kb: &KnowledgeBase, goal: &NodeOccurrence) -> b
 ///
 /// ```text
 /// rule p(?x: B) :- body      ≡      rule p(?x) :- __domain_guard(?x, B), SortDomain[B].check(?x),
-///                                                 body, SortDomain[B].fill(?x)
+///                                                 body, SortDomainFill[B].fill(?x)
 /// ```
 ///
 /// of which a call runs what its argument asks for (077 S3b step 4, below).
@@ -1305,7 +1352,7 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
                 // WI-20261124-YFD7F S1 — A GROUND bound gets the read too, so a caller can
                 // route to every typed column, and its fill reads the dictionary built HERE,
                 // where no caller hands one: no type is handed to the run time to fill.
-                ground_domain_dictionary(kb, bound_tid).and_then(|dict| {
+                ground_domain_dictionary(kb, bound_tid, crate::kb::fill_derive::DomainMember::Check).and_then(|dict| {
                     implicit_domain_goals(kb, rid, db_index, dict, None, &anchor, pass, owner)
                         .map(Vec::from)
                 })
@@ -1454,6 +1501,11 @@ fn ground_sort_domain_route(
 /// clause, the variable its parameter read binds and the part built at load; for a citation, what
 /// the citation passes there. `None` where a part has no domain to build, or a closure gives
 /// none.
+///
+/// Proposal 077.1 — `spec` is `SortDomainFill` or `SortDomain`, and the two closures give the
+/// dictionary OF THAT SPEC. A `SortDomain` dictionary holds the type's `SortDomainFill`
+/// dictionary in the first slot of its chain, and a block's condition may ask the other spec
+/// than its provision's; each such part is built here too ([`domain_dictionary_as`]).
 pub(super) fn domain_dictionary_over(
     kb: &mut KnowledgeBase,
     syms: &ProjectionSyms,
@@ -1462,30 +1514,122 @@ pub(super) fn domain_dictionary_over(
     at_var: &mut dyn FnMut(&mut KnowledgeBase, Var) -> Option<TermId>,
     at_ground: &mut dyn FnMut(&mut KnowledgeBase, TermId) -> Option<TermId>,
 ) -> Option<TermId> {
+    let given = crate::kb::fill_derive::DomainMember::of_spec(kb, spec)
+        .expect("a dictionary of a domain is asked of `SortDomainFill` or of `SortDomain`");
+    domain_dictionary_at(
+        kb,
+        syms,
+        given,
+        ty,
+        &mut |kb, v, want| {
+            let dict = at_var(kb, v)?;
+            domain_evidence_as(kb, dict, given, want)
+        },
+        &mut |kb, ty, want| {
+            let dict = at_ground(kb, ty)?;
+            domain_evidence_as(kb, dict, given, want)
+        },
+    )
+}
+
+/// The evidence `dict` of `given`'s spec, as the evidence of `want`'s at the same type. The same
+/// spec: itself. `SortDomainFill` out of `SortDomain`: `__domain_fill(dict)`, the
+/// `SortDomainFill` evidence that a `SortDomain` evidence holds (`fill_derive::DOMAIN_FILL_OF`).
+/// The other way there is nothing to build from — a `SortDomainFill` dictionary holds no
+/// `SortDomain` one — and the answer is `None`.
+pub(super) fn domain_evidence_as(
+    kb: &mut KnowledgeBase,
+    dict: TermId,
+    given: crate::kb::fill_derive::DomainMember,
+    want: crate::kb::fill_derive::DomainMember,
+) -> Option<TermId> {
+    use crate::kb::fill_derive::DomainMember;
+    match (given, want) {
+        _ if given == want => Some(dict),
+        (DomainMember::Check, DomainMember::Fill) => {
+            let fill_of = kb.try_resolve_symbol(crate::kb::fill_derive::DOMAIN_FILL_OF)?;
+            Some(kb.alloc(Term::Fn {
+                functor: fill_of,
+                pos_args: SmallVec::from_elem(dict, 1),
+                named_args: SmallVec::new(),
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// [`domain_dictionary_over`] with closures that are told WHICH spec's dictionary a part is
+/// asked as: the dictionary of `want`'s spec at `ty`, where `at_var` gives the dictionary of a
+/// variable and `at_ground` that of a part with no variable, each of the spec the third argument
+/// names. The top is asked as `want`; a part below it as the layout of the sort around it says
+/// (`DomainLayout::condition_members`), and the first slot of a `SortDomain` dictionary as
+/// `SortDomainFill`.
+pub(super) fn domain_dictionary_at(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    want: crate::kb::fill_derive::DomainMember,
+    ty: TermId,
+    at_var: &mut dyn FnMut(&mut KnowledgeBase, Var, crate::kb::fill_derive::DomainMember) -> Option<TermId>,
+    at_ground: &mut dyn FnMut(&mut KnowledgeBase, TermId, crate::kb::fill_derive::DomainMember) -> Option<TermId>,
+) -> Option<TermId> {
+    domain_dictionary_in(kb, syms, want, ty, at_var, at_ground, &mut BuiltDomains::default())
+}
+
+/// [`domain_dictionary_at`] at a part of the type it was asked at: each dictionary of one walk is
+/// built once ([`sort_domain_route`] says why), `built` holding those the walk has.
+fn domain_dictionary_in(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    want: crate::kb::fill_derive::DomainMember,
+    ty: TermId,
+    at_var: &mut dyn FnMut(&mut KnowledgeBase, Var, crate::kb::fill_derive::DomainMember) -> Option<TermId>,
+    at_ground: &mut dyn FnMut(&mut KnowledgeBase, TermId, crate::kb::fill_derive::DomainMember) -> Option<TermId>,
+    built: &mut BuiltDomains,
+) -> Option<TermId> {
+    if let Some(done) = built.get(&(ty, want)) {
+        return *done;
+    }
+    let dictionary = domain_dictionary_once(kb, syms, want, ty, at_var, at_ground, built);
+    built.insert((ty, want), dictionary);
+    dictionary
+}
+
+/// The dictionary itself, its parts through [`domain_dictionary_in`].
+fn domain_dictionary_once(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    want: crate::kb::fill_derive::DomainMember,
+    ty: TermId,
+    at_var: &mut dyn FnMut(&mut KnowledgeBase, Var, crate::kb::fill_derive::DomainMember) -> Option<TermId>,
+    at_ground: &mut dyn FnMut(&mut KnowledgeBase, TermId, crate::kb::fill_derive::DomainMember) -> Option<TermId>,
+    built: &mut BuiltDomains,
+) -> Option<TermId> {
+    use crate::kb::fill_derive::DomainMember;
+    let spec = want.spec(kb)?;
     if let Term::Var(v) = kb.get_term(ty) {
         let v = *v;
-        return at_var(kb, v);
+        return at_var(kb, v, want);
     }
     if !term_mentions_var(kb, ty) {
-        return at_ground(kb, ty);
+        return at_ground(kb, ty, want);
     }
     if let Some(fields) = schema_fields(kb, &Value::term(ty)) {
         let named_tuple = kb.named_tuple_sort()?;
         let mut subs: Vec<TermId> = Vec::with_capacity(fields.len());
         for (_, component) in &fields {
             let component = crate::kb::node_occurrence::value_to_term(kb, component).ok()?;
-            subs.push(domain_dictionary_over(kb, syms, spec, component, at_var, at_ground)?);
+            subs.push(domain_dictionary_in(kb, syms, want, component, at_var, at_ground, built)?);
         }
         let labels: Vec<Symbol> = fields.iter().map(|(label, _)| *label).collect();
-        // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
-        kb.intern_positional_labels(labels.len());
-        let ops = evidence_ops(kb, named_tuple, spec);
-        return labelled_dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), named_tuple, &subs, &labels, &ops);
+        let chain_slots = domain_chain_slots(kb, want, &mut |kb, _| {
+            domain_dictionary_in(kb, syms, DomainMember::Fill, ty, at_var, at_ground, built)
+        })?;
+        return tuple_domain_dictionary_term(kb, syms, spec, named_tuple, chain_slots, &subs, &labels);
     }
     // 077 S3b.6b++ — an arrow's provider is `Function`'s at the application it is, and a closed
     // effect row's holds one provider per label ([`sort_domain_route`]).
     if let Some(applied) = arrow_as_function_term(kb, ty) {
-        return domain_dictionary_over(kb, syms, spec, applied, at_var, at_ground);
+        return domain_dictionary_in(kb, syms, want, applied, at_var, at_ground, built);
     }
     match effect_row_of(kb, &ty) {
         Some(EffectRow::Closed(labels)) => {
@@ -1493,21 +1637,23 @@ pub(super) fn domain_dictionary_over(
                 return None;
             }
             let rows = effects_rows_sym(kb)?;
-            let mut subs: Vec<TermId> = Vec::with_capacity(labels.len());
+            let mut subs = domain_chain_slots(kb, want, &mut |kb, _| {
+                domain_dictionary_in(kb, syms, DomainMember::Fill, ty, at_var, at_ground, built)
+            })?;
             for label in &labels {
                 let label = crate::kb::node_occurrence::value_to_term(kb, label).ok()?;
-                subs.push(domain_dictionary_over(kb, syms, spec, label, at_var, at_ground)?);
+                subs.push(domain_dictionary_in(kb, syms, want, label, at_var, at_ground, built)?);
             }
             let ops = evidence_ops(kb, rows, spec);
             return Some(build_dictionary_term(kb, syms, rows, &subs, &ops));
         }
         // A row that is one row variable is that variable.
-        Some(EffectRow::Tail(var)) => return domain_dictionary_over(kb, syms, spec, var, at_var, at_ground),
+        Some(EffectRow::Tail(var)) => return domain_dictionary_in(kb, syms, want, var, at_var, at_ground, built),
         Some(EffectRow::Open) => return None,
         None => {}
     }
     let head = type_term_head_sym(kb, ty)?;
-    let Some(entry) = crate::kb::fill_derive::domain_layout(kb, head) else {
+    let Some(entry) = crate::kb::fill_derive::domain_layout(kb, head, want) else {
         // A TYPE ALIAS has its target's domain (`dealias_type`); a bare name is the only form
         // one takes.
         let bare = kb.alloc(Term::Ref(head));
@@ -1515,7 +1661,7 @@ pub(super) fn domain_dictionary_over(
         return if target == bare {
             None
         } else {
-            domain_dictionary_over(kb, syms, spec, target, at_var, at_ground)
+            domain_dictionary_in(kb, syms, want, target, at_var, at_ground, built)
         };
     };
     let head = kb.canonical_sort_sym(head);
@@ -1528,7 +1674,15 @@ pub(super) fn domain_dictionary_over(
     // with none is built at `at_ground`'s chain. Where the binder's argument has a variable, the
     // provider it names is not known here, and the slot holds the unwritten mark, as the type
     // read off it leaves `O` unwritten.
-    for (key, slot, requirement) in sort_domain_binder_slots(kb, head) {
+    // THE SPEC'S OWN CHAIN, as [`sort_domain_route`] builds it: a `SortDomain` dictionary holds
+    // the type's `SortDomainFill` dictionary in the first slot (proposal 077.1).
+    let chain_slots = domain_chain_slots(kb, want, &mut |kb, _| {
+        domain_dictionary_in(kb, syms, DomainMember::Fill, ty, at_var, at_ground, built)
+    })?;
+    for (slot, held) in subs.iter_mut().zip(chain_slots) {
+        *slot = held;
+    }
+    for (key, slot, requirement) in sort_domain_binder_slots(kb, head, want) {
         let at = Value::term(ty);
         let open = at
             .named_field(kb, kb.local_name_of(key))
@@ -1553,14 +1707,15 @@ pub(super) fn domain_dictionary_over(
             )?
         };
     }
-    for &j in &entry.conditions {
+    for (k, &j) in entry.conditions.iter().enumerate() {
         // 077 S3b.6b++ — an unwritten parameter holds the unwritten mark ([`sort_domain_route`]).
         let Some(arg) = crate::kb::fill_derive::condition_arg_term(kb, ty, &entry.params[j]) else {
             let unwritten = kb.type_value_unwritten();
             subs.push(build_dictionary_term(kb, syms, unwritten, &[], &DictionaryOps::none()));
             continue;
         };
-        subs.push(domain_dictionary_over(kb, syms, spec, arg, at_var, at_ground)?);
+        // At the condition's own spec.
+        subs.push(domain_dictionary_in(kb, syms, entry.condition_members[k], arg, at_var, at_ground, built)?);
     }
     let ops = evidence_ops(kb, head, spec);
     Some(build_dictionary_term(kb, syms, head, &subs, &ops))
@@ -1655,7 +1810,8 @@ fn ground_fill_goals(
     goal: &dyn Fn(Symbol, Vec<Rc<NodeOccurrence>>) -> Rc<NodeOccurrence>,
 ) -> Option<Vec<Rc<NodeOccurrence>>> {
     let apply = kb.try_resolve_symbol(APPLY_DOMAIN_GOAL)?;
-    let dict = ground_domain_dictionary(kb, bound)?;
+    // The two-operand `apply_domain` is handed `SortDomainFill` evidence (proposal 077.1).
+    let dict = ground_domain_dictionary(kb, bound, crate::kb::fill_derive::DomainMember::Fill)?;
     let dict = NodeOccurrence::new_expr(Expr::Spliced(Value::term(dict)), span, None);
     Some(vec![goal(apply, vec![dict, var()])])
 }
@@ -1675,27 +1831,38 @@ fn ground_fill_goals(
 /// `Option[Hue]` through an alias, a list alias, a tuple and a query's `?x: Box` at a defaulted
 /// `Box[T = Colour]` each build (`wi_yfd7f_trusted_columns_test`). So a route that builds none
 /// is a fault of the table, and is reported as one rather than filled through the type instead.
-pub(super) fn ground_domain_dictionary(kb: &mut KnowledgeBase, bound: TermId) -> Option<TermId> {
+///
+/// Proposal 077.1 — of `member`'s spec: `SortDomain`'s, which a typed column reads, or
+/// `SortDomainFill`'s, which a `fill` goal is handed.
+pub(super) fn ground_domain_dictionary(
+    kb: &mut KnowledgeBase,
+    bound: TermId,
+    member: crate::kb::fill_derive::DomainMember,
+) -> Option<TermId> {
     debug_assert!(
         schema_fields(kb, &Value::term(bound)).is_some()
             || type_test_type(kb, &Value::term(bound)).is_some()
             || type_term_head_sym(kb, bound).is_some_and(|h| kb.has_sort_domain(h)),
         "a fillable bound is a tuple, an arrow or has a head with a domain",
     );
-    let route = ground_domain_route(kb, bound)?;
+    let route = ground_domain_route(kb, bound, member)?;
     Some(route.unwrap_or_else(|misfits| {
         panic!(
-            "a fillable ground bound `{}` has a `SortDomain` dictionary at load ({misfits} misfit(s))",
+            "a fillable ground bound `{}` has a dictionary of its domain at load ({misfits} misfit(s))",
             crate::persistence::print::TermPrinter::new(kb).print_term(bound),
         )
     }))
 }
 
-/// The `SortDomain` dictionary at the ground bound `bound`, built at load; `Err` with the
+/// The dictionary of `member`'s spec at the ground bound `bound`, built at load; `Err` with the
 /// number of misfits where no route builds one, and `None` where the knowledge base has no
-/// `SortDomain`.
-fn ground_domain_route(kb: &mut KnowledgeBase, bound: TermId) -> Option<Result<TermId, usize>> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+/// such spec.
+fn ground_domain_route(
+    kb: &mut KnowledgeBase,
+    bound: TermId,
+    member: crate::kb::fill_derive::DomainMember,
+) -> Option<Result<TermId, usize>> {
+    let spec = member.spec(kb)?;
     let syms = ProjectionSyms::resolve(kb)?;
     let (dict, misfits) = ground_sort_domain_route(kb, &syms, spec, bound);
     Some(dict.ok_or(misfits))
@@ -1928,7 +2095,8 @@ pub(super) fn bound_is_fillable(kb: &mut KnowledgeBase, t: TermId) -> bool {
         Term::Var(_) => true,
         Term::Ref(s) => kb.has_sort_domain(s),
         Term::Fn { functor, .. } => {
-            let Some(entry) = crate::kb::fill_derive::domain_layout(kb, functor) else {
+            // A typed column reads its type's `SortDomain` (proposal 077.1).
+            let Some(entry) = crate::kb::fill_derive::domain_layout(kb, functor, crate::kb::fill_derive::DomainMember::Check) else {
                 return false;
             };
             entry.conditions.iter().all(|&j| {

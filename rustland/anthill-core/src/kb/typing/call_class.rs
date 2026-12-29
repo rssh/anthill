@@ -1417,13 +1417,26 @@ pub(crate) fn instance_supplier_tie(
     kb: &mut KnowledgeBase,
     tree: &ResolvedRequiresNode,
 ) -> Option<(Symbol, UnsuppliedDispatch)> {
+    supplier_tie_beneath(kb, tree, &mut HashSet::new())
+}
+
+/// [`instance_supplier_tie`], each part of the tree asked once (`asked`,
+/// [`ResolvedRequiresNode::part_key`]).
+fn supplier_tie_beneath(
+    kb: &mut KnowledgeBase,
+    tree: &ResolvedRequiresNode,
+    asked: &mut HashSet<(Symbol, *const ResolvedRequiresNode)>,
+) -> Option<(Symbol, UnsuppliedDispatch)> {
+    if tree.part_key().is_some_and(|key| !asked.insert(key)) {
+        return None;
+    }
     let (provider, subs) = match tree {
         ResolvedRequiresNode::Leaf { impl_sort, .. } => (*impl_sort, &[][..]),
         ResolvedRequiresNode::Conditional {
             impl_sort,
             sub_resolutions,
             ..
-        } => (*impl_sort, sub_resolutions.as_slice()),
+        } => (*impl_sort, &sub_resolutions[..]),
         ResolvedRequiresNode::FromScope { .. } => return None,
     };
     let at = dictionary_application_view(kb, tree);
@@ -1437,7 +1450,7 @@ pub(crate) fn instance_supplier_tie(
             Ok(_) => (op, refusal),
         });
     }
-    subs.iter().find_map(|sub| instance_supplier_tie(kb, sub))
+    subs.iter().find_map(|sub| supplier_tie_beneath(kb, sub, asked))
 }
 
 /// WI-20261025-ZAWX9 — the application an instance `tree` is FOR: its head's binding of every

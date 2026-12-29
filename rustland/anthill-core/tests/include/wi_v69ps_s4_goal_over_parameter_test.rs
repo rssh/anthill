@@ -7,14 +7,14 @@
 //! ```anthill
 //! sort WOuter[E]
 //!   entity wouter(inner: MPair[E])
-//!   provides SortDomain[WOuter[E]] :- SortDomain[E] where
-//!     rule fill(wouter(?i)) :- SortDomain[MPair[E]].fill(?i)
+//!   provides SortDomainFill[WOuter[E]] :- SortDomainFill[E] where
+//!     rule fill(wouter(?i)) :- SortDomainFill[MPair[E]].fill(?i)
 //!   end
 //! end
 //! ```
 //!
 //! In the `where` block of a provision, `E` is known by the provision's condition
-//! `SortDomain[E]`. The goal `SortDomain[MPair[E]].fill(?i)` gives `?i` the values of `MPair[E]`:
+//! `SortDomain[E]`. The goal `SortDomainFill[MPair[E]].fill(?i)` gives `?i` the values of `MPair[E]`:
 //! the provider of `MPair[E]` is put together in the clause from the provider the condition gives
 //! for `E` (`typing::block_members`, `Lowered::Over` and `provider_over_conditions`). It is the
 //! part that the compiler makes for a sort that writes no domain (`MOuter` here), so the two sorts
@@ -22,7 +22,7 @@
 //!
 //! BEFORE THE STEP the load refused the goal (MEASURED 2026-12-24 on the build of that day,
 //! `docs/measurements/077-s4/step5-problem-written.anthill`): "a sort's type bracket on
-//! `anthill.reflect.SortDomain.fill` in a rule body is not read". The typer read a `fill` or a
+//! `anthill.reflect.SortDomainFill.fill` in a rule body is not read". The typer read a `fill` or a
 //! `check` goal at the parameter itself and at a type with no variable, and at no other type.
 //!
 //! WHAT STAYS REFUSED, each naming what is missing: the same goal where the provision states no
@@ -57,7 +57,7 @@ const PROGRAM: &str = r#"
 namespace s5g
   import anthill.prelude.{Bool, Int64, List, Option, PartialEq}
   import anthill.prelude.Option.{some, none}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -74,8 +74,8 @@ namespace s5g
 
   sort WPair[E]
     entity wpair(first: E, second: Colour)
-    provides SortDomain[WPair[E]] :- SortDomain[E] where
-      rule fill(wpair(?x, ?y)) :- SortDomain[E].fill(?x), SortDomain[Colour].fill(?y)
+    provides SortDomainFill[WPair[E]] :- SortDomainFill[E] where
+      rule fill(wpair(?x, ?y)) :- SortDomainFill[E].fill(?x), SortDomainFill[Colour].fill(?y)
     end
   end
 
@@ -85,31 +85,31 @@ namespace s5g
 
   sort WOuter[E]
     entity wouter(inner: MPair[E])
-    provides SortDomain[WOuter[E]] :- SortDomain[E] where
-      rule fill(wouter(?i)) :- SortDomain[MPair[E]].fill(?i)
+    provides SortDomainFill[WOuter[E]] :- SortDomainFill[E] where
+      rule fill(wouter(?i)) :- SortDomainFill[MPair[E]].fill(?i)
     end
   end
 
   sort Deep[E]
     entity deep(items: List[MPair[E]], maybe: Option[E], inner: WPair[E])
-    provides SortDomain[Deep[E]] :- SortDomain[E] where
+    provides SortDomainFill[Deep[E]] :- SortDomainFill[E] where
       rule fill(deep(?l, ?o, ?w)) :-
-        SortDomain[Option[E]].fill(?o), SortDomain[WPair[E]].fill(?w), SortDomain[List[MPair[E]]].fill(?l)
+        SortDomainFill[Option[E]].fill(?o), SortDomainFill[WPair[E]].fill(?w), SortDomainFill[List[MPair[E]]].fill(?l)
     end
   end
 
   sort Swap[E, F]
     entity swap(x: Two[F, E], y: Two[E, Colour])
-    provides SortDomain[Swap[E, F]] :- SortDomain[F], SortDomain[E] where
-      rule fill(swap(?x, ?y)) :- SortDomain[Two[F, E]].fill(?x), SortDomain[Two[E, Colour]].fill(?y)
+    provides SortDomainFill[Swap[E, F]] :- SortDomainFill[F], SortDomainFill[E] where
+      rule fill(swap(?x, ?y)) :- SortDomainFill[Two[F, E]].fill(?x), SortDomainFill[Two[E, Colour]].fill(?y)
     end
   end
 
   sort Behind[E]
     requires PartialEq[E]
     entity behind(inner: MPair[E])
-    provides SortDomain[Behind[E]] :- SortDomain[E] where
-      rule fill(behind(?i)) :- SortDomain[MPair[E]].fill(?i)
+    provides SortDomainFill[Behind[E]] :- SortDomainFill[E] where
+      rule fill(behind(?i)) :- SortDomainFill[MPair[E]].fill(?i)
     end
   end
 
@@ -121,31 +121,33 @@ namespace s5g
   sort WChain[E]
     entity stop
     entity link(head: E, rest: WChain[E])
-    provides SortDomain[WChain[E]] :- SortDomain[E] where
+    provides SortDomainFill[WChain[E]] :- SortDomainFill[E] where
       rule fill(stop) :- true
-      rule fill(link(?h, ?r)) :- SortDomain[WChain[E]].fill(?r), SortDomain[E].fill(?h)
+      rule fill(link(?h, ?r)) :- SortDomainFill[WChain[E]].fill(?r), SortDomainFill[E].fill(?h)
     end
   end
 
   sort Narrow[E]
     entity narrow(inner: MPair[E])
+    provides SortDomainFill[Narrow[E]] :- SortDomainFill[E] where
+      rule fill(narrow(?i)) :- SortDomainFill[MPair[E]].fill(?i)
+      end
     provides SortDomain[Narrow[E]] :- SortDomain[E] where
-      rule fill(narrow(?i)) :- SortDomain[MPair[E]].fill(?i)
       rule check(narrow(?i)) :- SortDomain[MPair[E]].check(?i), ?i <=> mpair(?f, red)
     end
   end
 
   sort Typed[E]
     entity typed(inner: MPair[E])
-    provides SortDomain[Typed[E]] :- SortDomain[E] where
-      rule fill(?x: Typed[E]) :- ?x <=> typed(?i), SortDomain[MPair[E]].fill(?i)
+    provides SortDomainFill[Typed[E]] :- SortDomainFill[E] where
+      rule fill(?x: Typed[E]) :- ?x <=> typed(?i), SortDomainFill[MPair[E]].fill(?i)
     end
   end
 
   sort TypedBare[E]
     entity typedBare(inner: E)
-    provides SortDomain[TypedBare[E]] :- SortDomain[E] where
-      rule fill(?x: TypedBare[E]) :- ?x <=> typedBare(?i), SortDomain[E].fill(?i)
+    provides SortDomainFill[TypedBare[E]] :- SortDomainFill[E] where
+      rule fill(?x: TypedBare[E]) :- ?x <=> typedBare(?i), SortDomainFill[E].fill(?i)
     end
   end
 
@@ -308,7 +310,7 @@ fn a_condition_behind_the_sorts_own_requirement_is_read_at_its_slot() {
 }
 
 /// THE SORT'S OWN TYPE MAY STAND IN THE BRACKET: `WChain` writes its recursion as
-/// `SortDomain[WChain[E]].fill(?r)`. Its first twelve values are those of `MChain`, which writes
+/// `SortDomainFill[WChain[E]].fill(?r)`. Its first twelve values are those of `MChain`, which writes
 /// no domain, in the same order. FAILS under [O], [G] and [C].
 #[test]
 fn the_sorts_own_type_in_the_bracket_recurs() {
@@ -352,7 +354,7 @@ fn a_fill_rule_with_a_typed_head_keeps_its_derived_check() {
 
 const SORTS: &str = r#"
   import anthill.prelude.{Bool, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -377,8 +379,8 @@ fn without_the_condition_the_goal_is_refused_naming_it() {
         "namespace s5r1\n{SORTS}
   sort WOuter[E]
     entity wouter(inner: MPair[E])
-    provides SortDomain[WOuter[E]] where
-      rule fill(wouter(?i)) :- SortDomain[MPair[E]].fill(?i)
+    provides SortDomainFill[WOuter[E]] where
+      rule fill(wouter(?i)) :- SortDomainFill[MPair[E]].fill(?i)
     end
   end
 end
@@ -388,7 +390,7 @@ end
         &errs,
         &[
             "the bracket's type holds the type parameter `E`",
-            "write `:- SortDomain[T = E]` on the provision",
+            "write `:- SortDomainFill[T = E]` on the provision",
         ],
         "a goal at `MPair[E]` with no condition at `E`",
     );
@@ -404,8 +406,8 @@ fn a_parameter_with_no_condition_among_two_is_refused() {
         "namespace s5r2\n{SORTS}
   sort W2[E, F]
     entity w2(inner: Two[E, F])
-    provides SortDomain[W2[E, F]] :- SortDomain[E] where
-      rule fill(w2(?i)) :- SortDomain[Two[E, F]].fill(?i)
+    provides SortDomainFill[W2[E, F]] :- SortDomainFill[E] where
+      rule fill(w2(?i)) :- SortDomainFill[Two[E, F]].fill(?i)
     end
   end
 end
@@ -415,7 +417,7 @@ end
         &errs,
         &[
             "the bracket's type holds the type parameters `E`, `F`",
-            "write `:- SortDomain[T = E], SortDomain[T = F]` on the provision",
+            "write `:- SortDomainFill[T = E], SortDomainFill[T = F]` on the provision",
         ],
         "a goal at `Two[E, F]` with a condition at `E` alone",
     );
@@ -431,8 +433,8 @@ fn a_variable_that_is_no_type_parameter_is_refused() {
         "namespace s5r3\n{SORTS}
   sort W3[E]
     entity w3(inner: List[E])
-    provides SortDomain[W3[E]] :- SortDomain[E] where
-      rule fill(w3(?i)) :- SortDomain[List[?t]].fill(?i)
+    provides SortDomainFill[W3[E]] :- SortDomainFill[E] where
+      rule fill(w3(?i)) :- SortDomainFill[List[?t]].fill(?i)
     end
   end
 end
@@ -470,19 +472,23 @@ fn outside_a_where_block_the_goal_is_refused_by_name() {
   sort W4[E]
     entity w4(inner: MPair[E])
     rule chk(?x) :- SortDomain[MPair[E]].check(?x)
-    rule fil(?x) :- SortDomain[MPair[E]].fill(?x)
+    rule fil(?x) :- SortDomainFill[MPair[E]].fill(?x)
   end
 end
 "
     ));
     assert_eq!(errs.len(), 2, "the `check` goal and the `fill` goal: {errs:?}");
-    for err in &errs {
+    for (goal, write) in [
+        (".check` in a rule body", "`provides SortDomain[T = …] :- SortDomain[T = E] where …`"),
+        (".fill` in a rule body", "`provides SortDomainFill[T = …] :- SortDomainFill[T = E] where …`"),
+    ] {
+        let err = errs.iter().find(|e| e.contains(goal)).unwrap_or_else(|| panic!("no refusal of `{goal}`: {errs:#?}"));
         assert_refused_naming(
             std::slice::from_ref(err),
             &[
                 "the bracket's type holds the type parameter `E`",
                 "such a goal is read in a provision's `where` block",
-                "`provides SortDomain[T = …] :- SortDomain[T = E] where …`",
+                write,
             ],
             "a goal at `MPair[E]` in a rule of the sort",
         );

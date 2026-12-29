@@ -59,6 +59,23 @@ pub(super) fn install_rule_provider_dictionaries(
         });
         let mut goals = Vec::new();
         let mut targets: Vec<WeaveTarget> = Vec::new();
+        let required: Vec<Symbol> = requirements
+            .iter()
+            .filter_map(|r| sort_functor_of_view(kb, &Value::term(r.instance)))
+            .map(|s| kb.canonical_sort_sym(s))
+            .collect();
+        // A goal of a rule that a spec one of the requirements holds declares (`PartialEq` of
+        // `Eq`, kernel-language §5.3) is read through that part, taken out of all of them together
+        // ([`held_member_part`]): each such goal once, woven beside the first requirement's. One
+        // that no part reads, or that says not which of two, is refused
+        // (`refuse_uncovered_member_goals`).
+        let mut held_goals: Vec<(Rc<NodeOccurrence>, Symbol, Symbol, Rc<NodeOccurrence>)> = Vec::new();
+        for (goal, member) in uncovered_member_goals(kb, &body, &required) {
+            let owner = rule_member_spec(kb, member).expect("the goal of a rule member");
+            if let HeldMember::Part(_, part) = held_member_part(kb, rid, owner, &goal) {
+                held_goals.push((goal, member, owner, part));
+            }
+        }
         // The instance each target's dictionary is a requirement at, and its name.
         let mut target_instances: Vec<(TermId, Option<Symbol>)> = Vec::new();
         for requirement in requirements {
@@ -74,13 +91,18 @@ pub(super) fn install_rule_provider_dictionaries(
                 matches!(t.head(kb), ViewHead::Var(Var::DeBruijn(i)) if i == requirement.carrier)
                     .then(|| NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(*v)), anchor.span, anchor.owner))).collect();
             let spec_canon = kb.canonical_sort_sym(spec);
-            let mut covered: Vec<(Rc<NodeOccurrence>, Weave)> = collect_covered_calls(kb, &body, spec_canon, &at, instance)
+            let mut covered: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>, Weave)> = collect_covered_calls(kb, &body, spec_canon, &at, instance)
                 .into_iter()
-                .map(|call| (call, Weave::Within(None)))
+                .map(|call| (call, out.clone(), Weave::Within(None)))
                 .collect();
             // Proposal 077 S2c — and the spec's RULE MEMBER goals: `Pick.pick(?x)` under `Pick[T =
             // A]` is read through the requirement's dictionary (`apply_member`).
+            let mut member_goals: Vec<(Rc<NodeOccurrence>, Symbol, Symbol, Rc<NodeOccurrence>)> = Vec::new();
             for (goal, member) in collect_covered_member_goals(kb, &body, spec_canon) {
+                member_goals.push((goal, member, spec_canon, out.clone()));
+            }
+            member_goals.append(&mut held_goals);
+            for (goal, member, read_spec, dict) in member_goals {
                 // An equation's side is a term the rewriter builds, and a member is a goal: a
                 // dispatch woven there would run nowhere.
                 if equation {
@@ -94,15 +116,15 @@ pub(super) fn install_rule_provider_dictionaries(
                                 "`{}` is a rule of `{}`, a goal, and an equation's side is a term \
                                  nothing runs as one",
                                 kb.qualified_name_of(member),
-                                kb.local_name_of(spec_canon),
+                                kb.local_name_of(read_spec),
                             ),
                         },
                         Some(goal.span.source),
                     ));
                     continue;
                 }
-                match member_weave(kb, spec_canon, member, member_pass) {
-                    Ok(weave) => covered.push((goal, weave)),
+                match member_weave(kb, read_spec, member, member_pass) {
+                    Ok(weave) => covered.push((goal, dict, weave)),
                     Err(why) => errors.push((
                         TypeError::Other {
                             site: TypeError::here(),
@@ -115,7 +137,7 @@ pub(super) fn install_rule_provider_dictionaries(
                     )),
                 }
             }
-            for (call, weave) in covered {
+            for (call, dict, weave) in covered {
                 if let Some(at) = targets
                     .iter()
                     .position(|(previous, _, _)| Rc::ptr_eq(previous, &call))
@@ -161,7 +183,7 @@ pub(super) fn install_rule_provider_dictionaries(
                         },
                     }, Some(call.span.source)));
                 } else {
-                    targets.push((call, vec![out.clone()], weave));
+                    targets.push((call, vec![dict], weave));
                     target_instances.push((instance, requirement.name));
                 }
             }
@@ -1814,7 +1836,7 @@ fn composed_dictionary_node(
 /// The `SortView(Spec, …)` a `requires` line stores for `instance`, an application of `spec`
 /// (`PartialEq[T = A]`): the form a [`RequiresEntry`] holds. `None` for an argument that is no
 /// term.
-fn requirement_spec_view(kb: &mut KnowledgeBase, spec: Symbol, instance: &Value) -> Option<Value> {
+pub(super) fn requirement_spec_view(kb: &mut KnowledgeBase, spec: Symbol, instance: &Value) -> Option<Value> {
     let view = kb.try_resolve_symbol("anthill.reflect.SortView")?;
     let args = parametric_view_parts(kb, instance).map(|(_, args)| args).unwrap_or_default();
     let mut named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();

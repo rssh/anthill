@@ -1,0 +1,27 @@
+== check base-gets-a-value-from-an-untyped-fact
+error: docs/measurements/077.1-rest-of-sortdomain/build-plan/base-gets-a-value-from-an-untyped-fact.anthill:7:8: type mismatch in baseFromRaw.b (rule-bound): expected Base, got a value of some type: `raw._1` has no type its clauses share, and `Base` is checked only at load: when the program runs, no test reads a value there; a test at a type with no such part narrows `b` first — a head's bound, `S
+== check base-is-passed-an-untyped-value
+error: docs/measurements/077.1-rest-of-sortdomain/build-plan/base-is-passed-an-untyped-value.anthill:10:39: type mismatch in anyBase._1 (rule-column): expected Base, got a value of some type: `raw._1` has no type its clauses share, and `Base` is checked only at load: when the program runs, no test reads a value there; a test at a type with no such part narrows `v` first — a head's bound, `SortDoma
+== check handle-and-an-untyped-value
+
+== handle-and-an-untyped-value: z5.handleFromRaw(?h)
+  no solutions
+== handle-and-an-untyped-value: z5.passHandle()
+  no solutions
+== check rule-that-writes-the-requirement-of-its-sort
+
+== rule-that-writes-the-requirement-of-its-sort: z2.sizes(?r)
+  ?r = ranked(v: small)
+  ?r = ranked(v: big)
+2 solution(s)
+== check typed-variable-at-a-sort-with-a-field-that-leaves-a-type-argument-out
+
+== typed-variable-at-a-sort-with-a-field-that-leaves-a-type-argument-out: y1.oneBag(?b)
+  ?b = ?_
+    residual: domain(?_, Bag)
+1 solution(s), 1 conditional (residual goals undischarged)
+== typed-variable-at-a-sort-with-a-field-that-leaves-a-type-argument-out: y1.heldBag(?b)
+  ?b = bag(l: [true])
+1 solution(s)
+== check member-of-a-required-spec-under-the-name-of-the-spec-that-requires-it
+error: docs/measurements/077.1-rest-of-sortdomain/build-plan/member-of-a-required-spec-under-the-name-of-the-spec-that-requires-it.anthill:24:58: type mismatch in High.one.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that name. Fix the spelling, or import the namespace that declares `High.one`.

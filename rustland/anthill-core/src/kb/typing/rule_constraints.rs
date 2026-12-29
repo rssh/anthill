@@ -2839,7 +2839,7 @@ fn written_test_type(kb: &mut KnowledgeBase, ty: &Rc<NodeOccurrence>) -> Result<
 /// (`block_members::lower_parameter_check_goal`).
 ///
 /// 077 S3b.6b++ — at a type checked only at load, `check` and `fill` alike hold the argument as
-/// a column at the type holds it: `SortDomain[T = Marker[T = Int64]].fill(stag(s: "a"))` is
+/// a column at the type holds it: `SortDomainFill[T = Marker[T = Int64]].fill(stag(s: "a"))` is
 /// refused where `STag` requires `Marker[T = String]`.
 fn constrain_check_test(
     kb: &mut KnowledgeBase,
@@ -2890,20 +2890,19 @@ fn constrain_check_test(
     else {
         return;
     };
-    let (Some(check), Some(sort_domain)) = (
-        kb.try_resolve_symbol(SORT_DOMAIN_CHECK),
-        kb.try_resolve_symbol(SORT_DOMAIN_SPEC),
-    ) else {
+    // Proposal 077.1 — `SortDomain[…].check` or `SortDomainFill[…].fill`: each rule under the
+    // spec that declares it.
+    let Some(syms) = kb.sort_domain_member_syms() else {
         return;
     };
-    let fill = kb.try_resolve_symbol(SORT_DOMAIN_FILL);
     let member = kb.canonical_sym(*functor);
-    let is_check = member == kb.canonical_sym(check);
-    let is_fill = fill.is_some_and(|f| member == kb.canonical_sym(f));
-    if !(is_check || is_fill)
-        || recv.head(kb).functor_sym().map(|s| kb.canonical_sort_sym(s))
-            != Some(kb.canonical_sort_sym(sort_domain))
-    {
+    let written = recv.head(kb).functor_sym().map(|s| kb.canonical_sort_sym(s));
+    let is = |of: crate::kb::fill_derive::DomainMember| {
+        let (spec, own) = syms.of(of);
+        member == kb.canonical_sym(own) && written == Some(kb.canonical_sort_sym(spec))
+    };
+    let is_check = is(crate::kb::fill_derive::DomainMember::Check);
+    if !is_check && !is(crate::kb::fill_derive::DomainMember::Fill) {
         return;
     }
     let Some(mut ty) = recv.named_field(kb, "T").map(|t| t.to_value()) else { return };
@@ -3068,7 +3067,9 @@ fn rigid_parameters(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)]) -> Substi
 /// 077 S3b — the type of clause `rid`'s one `SortDomain` requirement (`rule goG[B](?t) :-
 /// SortDomain[T = B], …`), in its typing's terms ([`clause_type_frame`]): what a bare
 /// `SortDomain.check(?x)` in its body tests (kernel-language §5.3, "reads the requirement's").
-/// `None` with no such requirement, or with two, which the bare check names neither of.
+/// With no such requirement, the type parameter at which the clause's requirements hold
+/// `SortDomain` in their chains ([`held_member_part`]), which is what the bare check reads there.
+/// `None` with neither, or with two, which the bare check names neither of.
 pub(super) fn clause_domain_guard(kb: &mut KnowledgeBase, rid: RuleId, frame: &[VarId]) -> Option<Value> {
     let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
     let spec = kb.canonical_sort_sym(spec);
@@ -3077,8 +3078,19 @@ pub(super) fn clause_domain_guard(kb: &mut KnowledgeBase, rid: RuleId, frame: &[
         .into_iter()
         .filter(|&i| sort_functor_of_view(kb, &Value::term(i)).map(|s| kb.canonical_sort_sym(s)) == Some(spec))
         .collect();
-    let [instance] = at.as_slice() else { return None };
-    let opened = kb.term_from_debruijn(*instance, frame);
+    let instance = match at.as_slice() {
+        [instance] => *instance,
+        [] => {
+            let site = Rc::clone(kb.rule_body_nodes(rid).first()?);
+            let HeldMember::Part(slot, _) = held_member_part(kb, rid, spec, &site) else {
+                return None;
+            };
+            let param = kb.alloc(Term::Var(Var::DeBruijn(slot)));
+            return Some(Value::term(kb.term_from_debruijn(param, frame)));
+        }
+        _ => return None,
+    };
+    let opened = kb.term_from_debruijn(instance, frame);
     Value::term(opened).named_field(kb, "T").map(|t| t.to_value())
 }
 
@@ -6020,7 +6032,7 @@ fn constrain_typer_only_at(
 /// ([`demands_on_some_type`]); a test after takes it ([`constrain_var_at`]).
 ///
 /// A variable a position typed already keeps its type: the position asks that the type meets `ty`
-/// and NARROWS NOTHING, so `?x <=> boom(why: "b"), SortDomain[T = Base].fill(?x)` keeps `?x` a
+/// and NARROWS NOTHING, so `?x <=> boom(why: "b"), SortDomainFill[T = Base].fill(?x)` keeps `?x` a
 /// `Boom`. Only the type variables the meet fixes are kept. MEASURED before: the `fill` made `?x`
 /// a `Base`, as a stated position takes over from the placeholder `<=>` typed it at, and a later
 /// load refused the clause against the column step 5 had inferred at `Boom` ("expected Boom, got

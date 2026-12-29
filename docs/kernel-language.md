@@ -3316,20 +3316,23 @@ green, entity blue }` is the generator.
 It adds a block that a program could write in the sort's declaration.
 The block has one `fill` rule for each constructor.
 The rule head is the constructor.
-The body has one goal for each field: `SortDomain[F].fill(?v)`, where `F` is the field's type.
-If a field's type names a type parameter `E` of the sort, the provision has the condition `SortDomain[E]`.
+A domain is two sorts of the library.
+`SortDomainFill` has the rule `fill`, which gives the values of a type.
+`SortDomain` has the rule `check`, which tests a value, and it requires `SortDomainFill`.
+The body has one goal for each field: `SortDomainFill[F].fill(?v)`, where `F` is the field's type.
+If a field's type names a type parameter `E` of the sort, the provision has the condition `SortDomainFill[E]`.
 For `Letter` and `List` the compiler adds:
 
 ```
-provides SortDomain[Letter] where
+provides SortDomainFill[Letter] where
   rule fill(a) :- true
   rule fill(b) :- true
   rule fill(c) :- true
 end
 
-provides SortDomain[List[T]] :- SortDomain[T] where
+provides SortDomainFill[List[T]] :- SortDomainFill[T] where
   rule fill(nil) :- true
-  rule fill(cons(?h, ?t)) :- SortDomain[List[T]].fill(?t), SortDomain[T].fill(?h)
+  rule fill(cons(?h, ?t)) :- SortDomainFill[List[T]].fill(?t), SortDomainFill[T].fill(?h)
 end
 ```
 
@@ -3342,9 +3345,14 @@ A primitive type whose declaration writes no `SortDomain` has none.
 `Bool` has two values, and its declaration gives them:
 
 ```
-provides SortDomain[Bool] where
+provides SortDomainFill[Bool] where
   rule fill(true) :- true
   rule fill(false) :- true
+end
+
+provides SortDomain[Bool] where
+  rule check(true) :- true
+  rule check(false) :- true
 end
 ```
 
@@ -3357,8 +3365,11 @@ It waits until its variable has a value, and then tests that value.
 `Int64`'s declaration writes:
 
 ```
-provides SortDomain[Int64] where
+provides SortDomainFill[Int64] where
   rule fill(?x) :- is_int64(?x)
+end
+
+provides SortDomain[Int64] where
   rule check(?x) :- is_int64(?x)
 end
 ```
@@ -3378,8 +3389,8 @@ A provision at the sort itself does not change that.
 It makes no `Base`.
 
 When the program runs, nothing checks a value of such a sort.
-The kernel derives `Marker provides SortDomain[T = Marker[T = T]]`, with no condition.
-Its `check` and `fill` hold of any value, and bind nothing.
+The compiler gives `Marker[T]` a `SortDomainFill` and a `SortDomain`, both with no condition.
+Their `fill` and `check` hold of any value, and bind nothing.
 So a column at `Marker[T = Int64]` runs no test.
 When the program is loaded, the typer refuses a value that is not of the type.
 With `sort Tag requires Marker[T = Int64]` and `sort STag requires Marker[T = String]`,
@@ -3421,27 +3432,26 @@ so a citation at one is refused at load.
 A later load that declares an operation on a sort checked only at load is refused.
 Declare the operation in the load that declares the sort.
 
-**`SortDomain` has a second rule member, `check`** (proposal 077 §9).
-`SortDomain[T = X].check(?x)` holds where `?x` is an `X`.
-It walks a bound value, constructor by constructor.
-It waits on an unbound part.
-It generates nothing.
-Its one clause waits, by §8.3: `rule check(?x) :- nonvar(?x), checkCase(?x)`.
-Its cases are `fill`'s, the constructor in the head:
+**The rule `check` of `SortDomain` tests a value** (proposal 077 §9).
+`SortDomain[X].check(?x)` holds if `?x` is an `X`.
+It reads the value constructor by constructor.
+If a part of the value is a variable that has no value, `check` waits for it.
+It gives no variable a value.
+The compiler makes the `check` of a sort from its `fill`: one `check` rule for each `fill` rule, with the same rule head.
+For `List` the compiler adds:
 
 ```
-List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]    -- derived
-  rule check(?x) :- nonvar(?x), checkCase(?x)
-  rule checkCase(nil)
-  rule checkCase(cons(head: ?h, tail: ?t)) :- check(?t), SortDomain[T].check(?h)
+provides SortDomain[List[T]] :- SortDomain[T] where
+  rule check(nil) :- true
+  rule check(cons(?h, ?t)) :- SortDomain[List[T]].check(?t), SortDomain[T].check(?h)
+end
 ```
 
-At `List[T = Bool]`, `check([true, false])` holds.
-`check([?a, true])` checks `true` and waits on `?a`.
-`check(?l)` waits whole.
-If nothing binds `?l`, its answer is conditional.
-`Bool`'s `check` is made from the two rules of its `fill`.
-The `check` of `Int64`, `BigInt`, `Float` and `String` is the rule that its declaration writes.
+At `List[Bool]`, `check([true, false])` holds.
+`check([?a, true])` tests `true` and waits for `?a`.
+`check(?l)` waits for the whole list.
+If nothing gives `?l` a value, the answer is conditional.
+The `check` of `Bool`, `Int64`, `BigInt`, `Float` and `String` is what its declaration writes.
 The `check` of a sort with no constructors and no operations holds of any value.
 A tuple's `check` is its components' `check`.
 
@@ -3456,17 +3466,13 @@ A generic operation's reference waits too: `idf[T]`'s type is a `∀`, which the
 A closure whose result is converted where it is used (§8.2) waits.
 A value the host makes, a map or a stream, waits.
 
-A written domain's `check` is derived from its `fill`.
-Each `fill` clause gives a case with the same head.
-Its `fill` goals become `check` goals.
-Its other goals, and the bounds it writes, are kept as written.
-So where `fill` lists `red` and `green` at a `Colour` of three, `check(blue)` is false.
-A block may write its own `check` instead.
-It takes one argument, as `fill` does.
-Its clauses are the cases.
-The waiting clause stands in front of them, as in front of derived cases.
-If the block's `check` calls itself, the call reaches the waiting clause.
-So it waits on an unbound part, as a derived `check` does.
+A program may write the `fill` of a sort and leave `check` to the compiler.
+In the `check` rules, each goal `SortDomainFill[X].fill(?v)` becomes `SortDomain[X].check(?v)`.
+The other goals, and the types that the `fill` rule writes, are kept.
+For example, if the `fill` of `Colour` gives `red` and `green` and not `blue`, `check(blue)` is false.
+A program may also write `check` by hand, in a `SortDomain` block.
+Then it writes `fill` too, in a `SortDomainFill` block (§8.7).
+A `check` written by hand waits for a variable that has no value, as one that the compiler makes does.
 
 A goal reaches `check` as it reaches `fill`.
 `SortDomain[T = Colour].check(?x)` reads `Colour`'s domain.
@@ -3481,8 +3487,8 @@ At a closed type, `check` is a test of any value.
 It holds of no value of another type: `SortDomain[T = Int64].check("a")` answers nothing.
 `fill` at the parameter is written as a typed column: `rule el(?x: T) :- true`.
 In a provision's `where` block, the parameter's `check` reads the provision's condition (§8.7).
-`provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T = T].check(?v) end` loads.
-Without the condition, that `check` is refused.
+For example, `sort Box[T]` with `entity box(v: T)` writes `provides SortDomain[Box[T]] :- SortDomain[T] where rule check(box(?v)) :- SortDomain[T].check(?v) end`.
+If the provision does not write the condition `SortDomain[T]`, the load refuses that `check`.
 **A typed column's tests** (proposal 077 §9, question 8).
 A column whose type has a domain has two tests in front of the body: the conformance guard and the type's `check`.
 Its `fill` stands after the body.
@@ -3537,9 +3543,10 @@ used (below). A DERIVED domain is its sort's own constructors: no sort refines a
 sort with constructors (§5.1), so a value another sort's constructor heads is in
 none, and an unbound value is filled with the sort's own constructors. A
 hand-written or primitive provider's own clauses decide.
-`List[T = Bit]` and `List[T = Letter]` are one provision, conditional on the
-element's `SortDomain`: the element's domain reaches `fill` as that condition's
-sub-dictionary, built from the type a column names or handed in by a citation.
+`List[Bit]` and `List[Letter]` have one domain, that of `List`, with a condition on the element type.
+The `fill` of `List[Bit]` gives each element with the `fill` of `SortDomainFill[Bit]`.
+Its `check` tests each element with the `check` of `SortDomain[Bit]`.
+The provider for the element type is made from the type that a typed variable names, or a citation of the rule passes it.
 `anthill.kernel.domain` is the conformance guard §2 prepends. So a typed column's
 check of a ground value costs what the same domain written by hand, a clause per
 constructor, does: a list of `Product(id: Int64, price: Int64)` ten resolution steps
@@ -3588,7 +3595,7 @@ A cut after a `fill` keeps its first value.
 
 A `fill` that a program writes gives its values in that order if each rule of the `fill` has its constructor in the rule head.
 A rule that gives its value in its body gives its values depth-first instead.
-For example, `BTree` writes `rule fill(?t) :- ?t <=> bleaf` and `rule fill(?t) :- ?t <=> bnode(?l, ?r), SortDomain[BTree].fill(?l), SortDomain[BTree].fill(?r)`.
+For example, `BTree` writes `rule fill(?t) :- ?t <=> bleaf` and `rule fill(?t) :- ?t <=> bnode(?l, ?r), SortDomainFill[BTree].fill(?l), SortDomainFill[BTree].fill(?r)`.
 A typed column at `BTree` gives `bleaf`, `bnode(bleaf, bleaf)`, `bnode(bleaf, bnode(bleaf, bleaf))`, and so on: the left branch stays `bleaf`.
 The load does not detect such a `fill`.
 
@@ -3684,11 +3691,11 @@ bracket) does not enumerate — nothing is derived for a spec, so the bound keep
 kernel finiteness spec and a dictionary channel that carries a RELATION
 (WI-20260909-NAR1X).
 
-A bound that is a TYPE VARIABLE — `rule el(?x: T) :- true` inside `sort Wrap[T]`
-— names no sort, so its domain is an implicit parameter of the clause: a
-`SortDomain[T = T]` dictionary, where `anthill.reflect.SortDomain` is the kernel
-spec whose member is a sort's `fill` and whose
-instances the loader derives for every sort with one. A citation fills it from its
+In `rule el(?x: T) :- true` inside `sort Wrap[T]`, the type of `?x` is a type parameter and names no sort.
+So the rule has a hidden parameter: the provider of `SortDomain[T]`.
+It gives the rule both parts of the domain: `check`, and the `fill` of the `SortDomainFill[T]` that `SortDomain[T]` requires.
+The compiler makes these providers for each sort that has a domain and does not write it.
+A citation fills it from its
 caller's evidence —
 `operation countAt[X]() requires SortDomain[T = X] = Wrap[T = X].el.takeN(5).length()`
 counts `Colour`'s three values under `countAt[X = Colour]()`. Without the requirement, the
@@ -3716,8 +3723,8 @@ sort Colour
 end
 sort Inside[T]
   entity inside(v: T)
-  provides SortDomain[Inside[T]] :- SortDomain[T] where
-    rule fill(inside(v: ?x)) :- SortDomain[T].fill(?x)
+  provides SortDomainFill[Inside[T]] :- SortDomainFill[T] where
+    rule fill(inside(?x)) :- SortDomainFill[T].fill(?x)
   end
 end
 sort Wrap[T]
@@ -3735,17 +3742,17 @@ end
 A written domain is the sort's domain at every type.
 So it is written at `Inside[T]`, or at the bare `Inside`: a type parameter is a logical variable, and a parameter left out is one too.
 They are two variables: the bare `Inside` does not name `T`.
-So a condition that reads `T` needs `Inside[T]`: `provides SortDomain[Inside] :- SortDomain[T]` is refused at load.
-Where nothing reads the parameter, the bare name serves: `sort Tag[T]` with `entity tag` writes `provides SortDomain[Tag] where rule fill(tag) :- true end`.
+So a condition that reads `T` needs `Inside[T]`: `provides SortDomainFill[Inside] :- SortDomainFill[T]` is refused at load.
+Where nothing reads the parameter, the bare name serves: `sort Tag[T]` with `entity tag` writes `provides SortDomainFill[Tag] where rule fill(tag) :- true end`.
 The constructors' domain is not used for a sort that writes its domain.
 A sort that writes no domain has the one its constructors make.
 
 A domain written for one type only is refused at load.
-In the program above, `provides SortDomain[Inside[Colour]] where rule fill(inside(v: red)) :- true end` is refused.
+In the program above, `provides SortDomainFill[Inside[Colour]] where rule fill(inside(red)) :- true end` is refused.
 It gives no values for `Inside[Bool]`.
 And `Inside[Bool]` cannot take the constructors' values instead: then `Inside[Colour]` would have two lists of values, `inside(v: red)` and the constructors' three.
 
-A domain is written in its own sort: `sort W provides SortDomain[Colour]` is refused at load.
+A domain is written in its own sort: `sort W provides SortDomainFill[Colour]` is refused at load.
 
 **Each variable of a typed column's bound is a domain parameter** (proposal 060.1 §9
 items 4 and 6). A typed column fills through the `SortDomain` of each type variable
@@ -4775,7 +4782,7 @@ A requirement a call fixes only in part is answered at load as §8.7 answers a d
 
 **Both call-site spellings validate alike, and a type is held to the first rule only** (WI-20260911-TX0G6). A companion receiver's binding of a named slot, `SortedSet[T = String, O = W].empty()`, is refused exactly where the callee's `SortedSet.empty[T = String, O = W]()` is, and in the same words. That covers a value with no sort head and a sort that provides nothing. A **type** that carries a named slot's witness — the type of a parameter, a result or a `let`, or the type inference writes for a bracket-less construction — is held to the first rule only, that the witness provide the spec: `SortedSet.empty[T = Pair[Int64, Int64]]()` itself infers `O = Pair`, the prelude's own ordering of pairs, and every later call reads that back out of the value's type. A named slot bound at a call to one of the enclosing declaration's own **parameters** selects nothing. It is a **forward**: `[O = OE]` inside a sort declaring `requires OE: WeakOrd[E]` means whatever that sort's caller chose for `OE`, and it means the same in either bracket spelling as in a type. A forward is answered by the enclosing frame's dictionary **for that parameter**, and by nothing else. That dictionary is the parameter's own named slot, on the sort or on the operation, or a slot a requirement of the enclosing declaration binds to it: `requires PersistentCollection[C = SortedSet[T = E, O = OE], …]` holds `SortedSet`'s own `O` dictionary, for `OE`. A requirement that merely covers the slot's goal is not the parameter's and is never used in its place — another parameter's slot of the same spec, or an anonymous `requires WeakOrd[E]` — and no dictionary is constructed for the goal either. The value was built with the parameter's provider, and any other answers for a different ordering. So a **plain** parameter (`[O = P]`, or a set typed `O = P`, beside `sort P = ?`) that no such requirement ties to a dictionary is refused. The refusal is the same on every route a forward takes: a direct call, a call through the spec, an operation used as a function value, and either bracket spelling (WI-20260923-WN9P8). A key reached by a spec short name (rung 2 above) binds no parameter, so it has nothing to forward through: a value there that names a requirement of the enclosing declaration on that sort is a selection of it (*A call through a requirement's name*, above), and any other parameter is refused.
 
-The bracket is read in exactly **three** positions: on a call **in an operation body**, written applicatively or as a dot; on a citation of a rule that declares type parameters or requirements, in an operation body or as a rule-body goal, as a call's is — `cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)`; and as a rule **head's** type-variable introducer, where only the *bare* form is accepted (`keep[T](…) = …`, §8 — a concrete binding such as `r[A = Int64](…)` is an error). Written **anywhere else** it is a load error naming the callee — a rule-body goal of a relation that declares nothing, a `fact` head, a `constraint`, an operation's `requires` / `ensures` contract expression, and any other position: the rule is *"read or refused"*, enforced by checking that some lowering consumed the bracket rather than by a list of positions, so an unlisted position refuses too. A sort's bracket written before a relation's name in a rule-body goal is read as a citation reads it (§8.1): over `rule el(?x: T) :- src(?x)` in `sort Wrap[T]`, the goal `Wrap[T = Int64].el(?x)` passes `el` the `SortDomain[T = Int64]` its typed head reads and answers `src`'s `Int64` values alone, and so does the goal through an alias that fixes `T`. A query's goal reads the bracket as a rule body's does. Over `rule el(?x: T) :- true` in `sort Wrap[T]`, `Wrap[T = Bool].el(true)` holds, and `Wrap[T = Bool].el(5)` is refused at the column. A spec's rule member is lowered there too: `SortDomain[T = Int64].check(5)` holds. Written before a relation named as a value (`?r <=> Wrap[T = Int64].el`), or before a goal of a relation with no clause of its own, it is refused: nothing passes it on. If the relation is a rule that a spec declares, the goal is allowed (proposal 077). Such a rule has no clause in the spec: `rule pick(?x)` in `sort Pick[T]` declares `pick` with no body (§5.3). A sort that provides `Pick` writes the clauses (§8.7). The goal `Pick[Colour].pick(?x)` runs the clauses that the provider of `Pick` at `Colour` writes for `pick`. If no sort provides `Pick` at `Colour`, the goal is refused at load. `SortDomain` is such a spec: `SortDomain[Colour].fill(?x)` gives `?x` each value of `Colour`, and `SortDomain[Colour].check(?x)` tests one (§5.3). A rule body selects an instance on a citation of a rule that declares the requirement; elsewhere it calls an operation whose body carries the bracket (proposal 058 §4.2). This is distinct from a parameterized **type** written in term position (`is_modifiable(Cell[V = Int64])`, §5.2), which is a different production and remains valid wherever a type may be written. A bracket written alone on an operation or a relation — `two[1, 2]`, `mine[1, 2]`, a head `fact myrel[T = Red]` — is a load error in every position: a rule is an operation, and the bracket on either writes its type arguments, never its arguments.
+The bracket is read in exactly **three** positions: on a call **in an operation body**, written applicatively or as a dot; on a citation of a rule that declares type parameters or requirements, in an operation body or as a rule-body goal, as a call's is — `cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)`; and as a rule **head's** type-variable introducer, where only the *bare* form is accepted (`keep[T](…) = …`, §8 — a concrete binding such as `r[A = Int64](…)` is an error). Written **anywhere else** it is a load error naming the callee — a rule-body goal of a relation that declares nothing, a `fact` head, a `constraint`, an operation's `requires` / `ensures` contract expression, and any other position: the rule is *"read or refused"*, enforced by checking that some lowering consumed the bracket rather than by a list of positions, so an unlisted position refuses too. A sort's bracket written before a relation's name in a rule-body goal is read as a citation reads it (§8.1): over `rule el(?x: T) :- src(?x)` in `sort Wrap[T]`, the goal `Wrap[T = Int64].el(?x)` passes `el` the `SortDomain[T = Int64]` its typed head reads and answers `src`'s `Int64` values alone, and so does the goal through an alias that fixes `T`. A query's goal reads the bracket as a rule body's does. Over `rule el(?x: T) :- true` in `sort Wrap[T]`, `Wrap[T = Bool].el(true)` holds, and `Wrap[T = Bool].el(5)` is refused at the column. A spec's rule member is lowered there too: `SortDomain[T = Int64].check(5)` holds. Written before a relation named as a value (`?r <=> Wrap[T = Int64].el`), or before a goal of a relation with no clause of its own, it is refused: nothing passes it on. If the relation is a rule that a spec declares, the goal is allowed (proposal 077). Such a rule has no clause in the spec: `rule pick(?x)` in `sort Pick[T]` declares `pick` with no body (§5.3). A sort that provides `Pick` writes the clauses (§8.7). The goal `Pick[Colour].pick(?x)` runs the clauses that the provider of `Pick` at `Colour` writes for `pick`. If no sort provides `Pick` at `Colour`, the goal is refused at load. `SortDomainFill` and `SortDomain` are such specs: `SortDomainFill[Colour].fill(?x)` gives `?x` each value of `Colour`, and `SortDomain[Colour].check(?x)` tests one (§5.3). A rule body selects an instance on a citation of a rule that declares the requirement; elsewhere it calls an operation whose body carries the bracket (proposal 058 §4.2). This is distinct from a parameterized **type** written in term position (`is_modifiable(Cell[V = Int64])`, §5.2), which is a different production and remains valid wherever a type may be written. A bracket written alone on an operation or a relation — `two[1, 2]`, `mine[1, 2]`, a head `fact myrel[T = Red]` — is a load error in every position: a rule is an operation, and the bracket on either writes its type arguments, never its arguments.
 
 A dot call carries the bracket of the call it resolves to. The bracket written on the member of a dot on a value is the type arguments of the call the dot is replaced by: over `ByHeat` and `ByName` both providing `Score[T = Colour]`, `red().score[Score = ByHeat]()` is `Score.score[Score = ByHeat](red())`, and `xs.map(f).map[Dst = Int64](g)` binds the second `map`'s `Dst`. The bracket is read where a call's is, by the rule above, and a key the call does not take is refused as on the applicative spelling. A selection of a provider of the spec the receiver's own member backs makes the dot that spec operation's call: `leaf().describe[Desc = W]()` is `Desc.describe[Desc = W](leaf())`. A dot that makes no operation call refuses the bracket: one that reads a field or a relation's column (`p.x[T = Int64]()`), one a `@[simp]` dot rule rewrites, and one on a receiver that denotes a sort (`t.tag[T = Int64]()` after `let t = Box[V = Int64]`), whose call is written on the sort. A qualified companion receiver keeps the bracket and reads it as the call's type arguments: `Map[K = String, V = Int64].empty[T = Int64]()` means what `Map.empty[T = Int64]()` means. Off a call the bracket is not admitted (`?x.field[T = Int]` is a syntax error).
 
@@ -8517,7 +8524,7 @@ end
 
 `SortedSet[T = Int64, O = Descending]` is a `Set` where `Descending` provides `Ord[T = Int64]`; `SortedSet[T = String, O = ByLength]` is none, though `String` has the `Ord` the plain `:- Ord[T]` would ask about. The goal is asked of that provider alone, never searched: a dispatch through the provision, a value converted to the spec, and a direct call of a member of its `where` block are each refused where it does not provide the spec, naming it; where the type binds the slot to no provider sort (an enclosing declaration's parameter), there is none to ask, and it is refused. The name must be a named requirement slot of the providing sort: a plain type parameter binds a type, which the plain spelling asks about. A condition's bindings are held to its spec as the provided spec's are: a name that is no parameter of the spec and no operation it reaches is a load error (before, `:- Ord[T = T, Foo = O]` loaded with `Foo` read by nothing).
 
-**A provision's conditions are in scope exactly for the members written in its `where` block** (proposal 066). The block — `provides X :- goals where … end`, or `where { … }` — holds operations and rules. Each operation is a member **the provided spec itself declares**; they remain ordinary operations of the carrier (`Pair.eq`), found by the same rules, and conform to the spec's signature unchanged. A rule is a rule member the spec declares, as `SortDomain`'s `fill` (§5.3). A rule the spec does not declare is refused at load, as an operation is. A helper is written outside the block, in the sort's body. For example, `Pick` declares only `rule pick(?x)`. If `Colour`'s block writes `rule near(red) :- true` and `rule pick(?x) :- near(?x)`, the load is refused. If `Colour`'s body writes `rule near(red) :- true`, the block's `pick` calls it, and `Pick[Colour].pick(?x)` answers `red`. Every rule of the block is the block's own: no name outside the block reaches it. Every other body of the carrier sees only the sort-level `requires` and its own operation-level `requires`: reading a condition from outside its block is a load error naming the block, and so is reading a *sibling* provision's condition from inside one. A helper that needs a condition states it as its own `requires`. A `provides` line with no block uses the sort's own operations and rules of the names the spec declares; its conditions reach no body. A rule written inside a `where` block belongs to the block only. A name written both in the sort and in its block is refused at load. If neither writes a name, the spec's default or the derived one is used. If there is none, the `provides` line is refused at load.
+**A provision's conditions are in scope exactly for the members written in its `where` block** (proposal 066). The block — `provides X :- goals where … end`, or `where { … }` — holds operations and rules. Each operation is a member **the provided spec itself declares**; they remain ordinary operations of the carrier (`Pair.eq`), found by the same rules, and conform to the spec's signature unchanged. A rule in the block is a rule that the spec declares, as `SortDomainFill` declares `fill` (§5.3). A rule the spec does not declare is refused at load, as an operation is. A helper is written outside the block, in the sort's body. For example, `Pick` declares only `rule pick(?x)`. If `Colour`'s block writes `rule near(red) :- true` and `rule pick(?x) :- near(?x)`, the load is refused. If `Colour`'s body writes `rule near(red) :- true`, the block's `pick` calls it, and `Pick[Colour].pick(?x)` answers `red`. Every rule of the block is the block's own: no name outside the block reaches it. Every other body of the carrier sees only the sort-level `requires` and its own operation-level `requires`: reading a condition from outside its block is a load error naming the block, and so is reading a *sibling* provision's condition from inside one. A helper that needs a condition states it as its own `requires`. A `provides` line with no block uses the sort's own operations and rules of the names the spec declares; its conditions reach no body. A rule written inside a `where` block belongs to the block only. A name written both in the sort and in its block is refused at load. If neither writes a name, the spec's default or the derived one is used. If there is none, the `provides` line is refused at load.
 
 If the `where` block does not write a rule that the spec declares, the sort's own rule of that name is used. For example, `Pick` declares `rule pick(?x)` and `rule spare(?x)`. `Colour` writes `rule pick(green) :- true` in its body, and its block writes only `rule spare(red) :- true`. Then `Pick[Colour].pick(?x)` answers `green`, and `Pick[Colour].spare(?x)` answers `red`.
 
@@ -8527,7 +8534,7 @@ A call through the spec fixes the provider sort's parameters, and no other type.
 
 A rule reads the `SortDomain` of its sort's parameter for a typed column, and for a goal that needs it (§5.3). A call through the spec reads it from the provision's `SortDomain` condition at that parameter. For example, `sort Box[T]` has `entity nobox` and `entity box(v: T)`. It writes `rule pick(?x: Box[T]) :- true` and `provides Pick[T = Box[T = T]] :- SortDomain[T = T]`. `Letter` has `entity a` and `entity b`. Then `Pick[Box[Letter]].pick(?x)` answers `nobox`, `box(v: a)` and `box(v: b)`. If the provision states no such condition, the load is refused. A sort-level `requires SortDomain[T = T]` serves as that condition. A goal `SortDomain[T = Option[T = T]]` written in the rule reads a condition written at that same type, `:- SortDomain[T = Option[T = T]]`.
 
-If a sort writes `SortDomain`'s `check`, it writes `fill` in the same place: both in the `where` block, or both in the sort's body. If `Hue` writes `rule check(hr) :- true` and `provides SortDomain[Hue]`, and no `fill`, the load is refused.
+If a sort writes its `check`, it also writes its `fill`, and both in the same way. Either each one stands in its block: `provides SortDomainFill[Hue] where … end` and `provides SortDomain[Hue] where … end`. Or both stand in the sort's body, beside the lines `provides SortDomainFill[Hue]` and `provides SortDomain[Hue]`, which have no block. If `Hue` writes `check` and no `fill`, the load is refused.
 
 A block is admitted in a sort or enum body only, and `where` with no `:- goals` is legal.
 

@@ -34,7 +34,7 @@
 //!  * [H] the waiting clause hands the cases no dictionary;
 //!  * [A] no `check` derived from a written `fill`;
 //!  * [R] a copied case's own recursion left a call of `fill`;
-//!  * [M] a copied case's `SortDomain[T = …].fill` left `fill`;
+//!  * [M] a copied case's `SortDomainFill[T = …].fill` left `fill`;
 //!  * [K] no waiting clause for a conditional written domain;
 //!  * [L] a conditional block's `check` relations not lowered with it;
 //!  * [O] a block's own `check` not read;
@@ -63,7 +63,7 @@ use anthill_core::kb::KnowledgeBase;
 const PROGRAM: &str = r#"
 namespace s3b1
   import anthill.prelude.{Int64, Bool, List, String}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -76,7 +76,7 @@ namespace s3b1
     entity hr
     entity hg
     entity hb
-    provides SortDomain[T = Hue] where
+    provides SortDomainFill[T = Hue] where
       rule fill(hr) :- true
       rule fill(hg) :- true
     end
@@ -86,9 +86,11 @@ namespace s3b1
   sort Own
     entity oa
     entity ob
-    provides SortDomain[T = Own] where
+    provides SortDomainFill[T = Own] where
       rule fill(oa) :- true
       rule fill(ob) :- true
+      end
+    provides SortDomain[T = Own] where
       rule check(?x) :- ?x <=> oa()
     end
   end
@@ -99,7 +101,7 @@ namespace s3b1
     entity pr
     entity pg
     entity pb
-    provides SortDomain[Pal] where
+    provides SortDomainFill[Pal] where
       rule fill(?x) :- ?x <=> pr() | ?x <=> pg()
     end
   end
@@ -109,7 +111,7 @@ namespace s3b1
     entity z
     entity s(p: Nat)
     entity w
-    provides SortDomain[T = Nat] where
+    provides SortDomainFill[T = Nat] where
       rule fill(z) :- true
       rule fill(s(p: ?p)) :- fill(?p)
     end
@@ -123,8 +125,8 @@ namespace s3b1
   -- A written `fill` clause with a written bound, and a part its body fills.
   sort Bx
     entity bx(v: Hue)
-    provides SortDomain[T = Bx] where
-      rule fill(?b: Bx) :- ?b <=> bx(v: ?v), SortDomain[T = Hue].fill(?v)
+    provides SortDomainFill[T = Bx] where
+      rule fill(?b: Bx) :- ?b <=> bx(v: ?v), SortDomainFill[T = Hue].fill(?v)
     end
   end
 
@@ -132,8 +134,8 @@ namespace s3b1
   sort Tr[T]
     entity leaf(v: T)
     entity node(l: Tr[T = T], r: Tr[T = T])
-    provides SortDomain[T = Tr[T = T]] :- SortDomain[T = T] where
-      rule fill(leaf(v: ?v)) :- SortDomain[T = T].fill(?v)
+    provides SortDomainFill[T = Tr[T = T]] :- SortDomainFill[T = T] where
+      rule fill(leaf(v: ?v)) :- SortDomainFill[T = T].fill(?v)
       rule fill(node(l: ?l, r: ?r)) :- fill(?l), fill(?r)
     end
   end
@@ -142,9 +144,11 @@ namespace s3b1
   sort Wc
     entity ws
     entity wl(v: Hue, next: Wc)
-    provides SortDomain[T = Wc] where
+    provides SortDomainFill[T = Wc] where
       rule fill(ws) :- true
-      rule fill(wl(v: ?v, next: ?n)) :- SortDomain[T = Hue].fill(?v), fill(?n)
+      rule fill(wl(v: ?v, next: ?n)) :- SortDomainFill[T = Hue].fill(?v), fill(?n)
+      end
+    provides SortDomain[T = Wc] where
       rule check(ws) :- true
       rule check(wl(v: ?v, next: ?n)) :- SortDomain[T = Hue].check(?v), check(?n)
     end
@@ -275,8 +279,8 @@ fn a_copied_cases_fill_goals_are_check_goals() {
 /// A COPIED CASE WHOSE CLAUSE WRITES A BOUND (`?b: Bx`) is the sort's own domain relation, as the
 /// clause is: the typed-head pass puts a written domain's guard alone on it, with no `fill` after
 /// its body. So `bx(v: ?q)` waits on `?q`. FAILS under [Rg] (the `check` relations not registered:
-/// the pass puts `SortDomain[T = Bx].fill(?b)` after the copy's body, and `bx(v: ?q)` is two
-/// definite answers), and under [M] (the copy's `SortDomain[T = Hue].fill` generates `?q`), [W] and
+/// the pass puts `SortDomainFill[T = Bx].fill(?b)` after the copy's body, and `bx(v: ?q)` is two
+/// definite answers), and under [M] (the copy's `SortDomainFill[T = Hue].fill` generates `?q`), [W] and
 /// [V].
 #[test]
 fn a_copied_cases_written_bound_is_a_guard_alone() {
@@ -320,13 +324,15 @@ fn a_blocks_own_check_waits_on_an_unbound_value() {
 const OWN_CONDITIONAL: &str = r#"
 namespace s3b1g
   import anthill.prelude.{Bool}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Wg[T]
     entity gs
     entity gl(v: T, next: Wg[T = T])
-    provides SortDomain[T = Wg[T = T]] :- SortDomain[T = T] where
+    provides SortDomainFill[T = Wg[T = T]] :- SortDomainFill[T = T] where
       rule fill(gs) :- true
-      rule fill(gl(v: ?v, next: ?n)) :- SortDomain[T = T].fill(?v), fill(?n)
+      rule fill(gl(v: ?v, next: ?n)) :- SortDomainFill[T = T].fill(?v), fill(?n)
+      end
+    provides SortDomain[T = Wg[T = T]] :- SortDomain[T = T] where
       rule check(gs) :- true
       rule check(gl(v: ?v, next: ?n)) :- SortDomain[T = T].check(?v), check(?n)
     end
@@ -380,26 +386,26 @@ fn a_conditional_blocks_own_check_waits_too() {
 /// refused at the drain, for a helper that calls `fill`, and the `check` its domain had derived was
 /// taken out with it ([TC]). FAILS under [HR] of `wi_v69ps_s3b_line_rule_members_test`: it is
 /// refused all the same, by the typer, at `step`'s goal: "a sort's type bracket on
-/// `anthill.reflect.SortDomain.fill` in a rule body is not read". And under its [RS]: a second
+/// `anthill.reflect.SortDomainFill.fill` in a rule body is not read". And under its [RS]: a second
 /// error, the same bracket "not read here" (MEASURED).
 #[test]
 fn a_blocks_helper_is_refused_before_its_domain_is_derived() {
     let program = "namespace s3b1h
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
                      sort Ch[T]
     entity stop
     entity link(v: T, next: Ch[T = T])
-                       provides SortDomain[T = Ch[T = T]] :- SortDomain[T = T] where
+                       provides SortDomainFill[T = Ch[T = T]] :- SortDomainFill[T = T] where
                          rule fill(stop) :- true
                          rule fill(?c) :- ?c <=> link(v: ?v, next: ?n), step(?v, ?n)
-                         rule step(?v, ?n) :- SortDomain[T].fill(?v), fill(?n)
+                         rule step(?v, ?n) :- SortDomainFill[T].fill(?v), fill(?n)
     end
   end
 end
 ";
     let errors = crate::common::load_errors_of(program);
     assert_eq!(errors.len(), 1, "one fault, one refusal: {errors:#?}");
-    assert!(errors[0].contains("`SortDomain` declares no rule `step`"), "{errors:?}");
+    assert!(errors[0].contains("`SortDomainFill` declares no rule `step`"), "{errors:?}");
 }
 
 /// A WAITING `check`'S ANSWER NAMES ITS CASES AS §5.3 WRITES THE CLAUSE, `nonvar(?x), checkCase(?x)`:
@@ -455,7 +461,7 @@ fn a_tuples_check_is_its_components() {
 /// [D] (`ph` is refuted), [W] (`?x` is one definite answer, `ph`) and [V] as well.
 #[test]
 fn a_check_at_a_parameter_no_field_reads() {
-    let program = "namespace s3b1p\n  import anthill.prelude.{Int64}\n  import anthill.reflect.{SortDomain}\n  \
+    let program = "namespace s3b1p\n  import anthill.prelude.{Int64}\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  \
                    sort Ph[T]\n    entity ph\n  end\n  import s3b1p.Ph.{ph}\n  \
                    rule chkPh(?x) :- SortDomain[T = Ph[T = Int64]].check(?x)\nend\n";
     let mut kb = crate::common::load_kb_with(program);
@@ -480,15 +486,14 @@ fn check_at_a_requirement_is_woven_as_fill_is() {
 /// the refusal is older than `check`.
 #[test]
 fn a_blocks_check_is_refused_without_fill_or_at_another_arity() {
-    let no_fill = "namespace s3b1r\n  import anthill.reflect.{SortDomain}\n  sort K\n    entity ka\n    \
+    let no_fill = "namespace s3b1r\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  sort K\n    entity ka\n    \
                    provides SortDomain[T = K] where\n      rule check(?x) :- true\n    end\n  end\nend\n";
     let errors = crate::common::load_errors_of(no_fill);
-    assert!(
-        errors.iter().any(|e| e.contains("this block writes no rule `fill`")),
-        "{errors:?}"
-    );
-    let two = "namespace s3b1r\n  import anthill.reflect.{SortDomain}\n  sort K\n    entity ka\n    \
-               provides SortDomain[T = K] where\n      rule fill(ka) :- true\n      rule check(?x, ?y) :- true\n    \
+    assert_eq!(errors.len(), 1, "one fault, one refusal: {errors:#?}");
+    assert!(errors[0].contains("writes its `check` in a `SortDomain` block, and no `fill`"), "{errors:?}");
+    let two = "namespace s3b1r\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  sort K\n    entity ka\n    \
+               provides SortDomainFill[T = K] where\n      rule fill(ka) :- true\n    end\n    \
+               provides SortDomain[T = K] where\n      rule check(?x, ?y) :- true\n    \
                end\n  end\nend\n";
     let errors = crate::common::load_errors_of(two);
     assert!(

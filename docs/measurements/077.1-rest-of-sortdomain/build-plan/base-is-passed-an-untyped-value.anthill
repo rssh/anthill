@@ -1,0 +1,11 @@
+namespace z4
+  import anthill.prelude.{Int64, Bool}
+
+  sort Base end
+  sort Handle = ?
+  fact raw(7)
+  fact raw(true)
+  rule anyBase(?b: Base) :- true
+  rule anyHandle(?h: Handle) :- true
+  rule passBase() :- raw(?v), anyBase(?v)
+end

@@ -804,7 +804,7 @@ fn written_slots(
 /// Marker[Int64] }`, `Tag`'s own provision failed its requirement, which nothing provides, and
 /// the one of a sort checked only at load, `Marker provides SortDomain[T = Marker[T = T]]`,
 /// answered through `Tag <: Marker[T = Int64]`: `SortDomain[Tag].check(1)` held,
-/// `SortDomain[Tag].fill(?x)` left `?x` unbound, and an operation that counts the values of its
+/// `SortDomainFill[Tag].fill(?x)` left `?x` unbound, and an operation that counts the values of its
 /// `X` with `requires SortDomain[T = X]` counted three at `X = Tag`, where one is a `Tag`. Now
 /// each is refused at load, as `eq` at `Tag` is ("no provider answers `Marker[T = Int64]`"),
 /// and a provision of `Marker[T = Int64]` makes them answer, `check(1)` with no solution.
@@ -856,7 +856,7 @@ fn candidates_at(
     // A membership test is answered at its type's own sort ([`written_at_the_asked_sort`]).
     // 077 S3b.6b++ — a MEMBERSHIP TEST of its type: `SortDomain`, whose `check` asks whether a
     // value is of the type and whose `fill` makes one.
-    let membership = is_sort_domain_spec(kb, goal.spec_sort);
+    let membership = is_domain_spec(kb, goal.spec_sort);
 
     let mut out: Vec<Candidate> = Vec::new();
     for row in candidates {

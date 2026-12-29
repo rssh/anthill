@@ -88,20 +88,20 @@ then tests `red`.
 
 ## Domains
 
-- **Domain.** The values a type's `SortDomain` lists. `Hue` has three constructors, `hr`, `hg`
-  and `hb`; a domain written for it may list `hr` and `hg` alone.
-- **`SortDomain`.** The spec of a domain, with two rules, `fill` and `check`. The loader derives
-  it for every sort with constructors, one clause per constructor. A sort may write its own, in a
-  `SortDomain` provision. In proposal 077.1 (not built) it declares `check` alone and requires
-  `SortDomainFill`, and a type provides it only if a value can be tested at the type.
-- **`SortDomainFill`, and its rule `fill`.** In proposal 077.1 (not built), `SortDomainFill` is
-  the spec that declares `fill`, and every type that a typed variable may have provides it. Today
-  `fill` is a rule of `SortDomain`. A `fill` goal is `SortDomain[T = X].fill(?x)` today, and
-  `SortDomainFill[X].fill(?x)` in proposal 077.1. If `?x` has no value, the goal gives `?x` the
-  values of `X`'s domain, one answer per value. If the values of `X` cannot be enumerated, it
-  gives no value. If `?x` has a value, the goal does nothing, and it does not go into the value
-  (proposal 060's rewrite; not built). Today's build goes into a value: it gives each unbound
-  variable in the value the values of its type, and it tests a ground value.
+- **Domain.** The values of a type: those that its `fill` gives and its `check` accepts. `Hue` has
+  three constructors, `hr`, `hg` and `hb`; a domain written for it may leave out `hb`.
+- **`SortDomain`, and its rule `check`.** The spec that declares `check`, which tests a value. It
+  requires `SortDomainFill`. The compiler makes both for a sort with constructors that writes
+  neither, one rule for each constructor. A sort may write its own (kernel-language §8.7). In
+  proposal 077.1, a type provides `SortDomain` only if a value can be tested at the type (not
+  built).
+- **`SortDomainFill`, and its rule `fill`.** The spec that declares `fill`. If `?x` has no value,
+  the goal `SortDomainFill[X].fill(?x)` gives `?x` the values of `X`'s domain, one answer per
+  value. In proposal 077.1, every type that a typed variable may have provides `SortDomainFill`
+  (not built). If the values of `X` cannot be enumerated, it gives no value. If `?x` has a value,
+  the goal does nothing, and it does not go into the value (proposal 060's rewrite; not built).
+  Today's build goes into a value: it gives each unbound variable in the value the values of its
+  type, and it tests a ground value.
 - **Check.** `SortDomain[T = X].check(?x)`. It tests a value against `X`'s domain. It waits on an
   unbound variable.
 - **Walk.** Going over every part of a value: every element of a list, every field of an entity.

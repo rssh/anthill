@@ -111,10 +111,10 @@ fn a_provisions_carrier_is_its_substituted_sort() {
     let src = r#"
 namespace wicxr5b.table
   import anthill.prelude.{Int64, String}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
-    provides SortDomain[T = Colour] where
+    provides SortDomainFill[T = Colour] where
       rule fill(red) :- true
     end
   end
@@ -159,7 +159,7 @@ end
     let mut kb = load_kb_with(src);
     let rows = relation_rows(&mut kb, "provision_carrier", 3);
     for want in [
-        "Colour | SortDomain | SortDomain[T = Colour]",
+        "Colour | SortDomainFill | SortDomainFill[T = Colour]",
         "W1 | Coll | Coll[C = Foo, Elem = Int64]",
         "W2 | Coll | Coll[C = Foo, Elem = String]",
         "BoxHolder | Holder | BoxHolder",

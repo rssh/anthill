@@ -537,7 +537,7 @@ pub(crate) fn instance_dictionary_at(
 ) -> Result<Value, String> {
     let goal = abstract_instance_goal(kb, abstract_sort, carrier, actual, expected);
     match fetch_built_dictionary(kb, goal, false, DefaultRung::Consult) {
-        FindDictFetch::Fetched(dict) => Ok(dict),
+        FindDictFetch::Fetched(dict) => Ok(dict.into_value()),
         FindDictFetch::Undecided { detail } | FindDictFetch::Defect { detail } => {
             Err(detail.replace(" at run time:", ":"))
         }

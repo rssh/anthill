@@ -558,7 +558,9 @@ pub(crate) fn provision_layout_key(
     // 077 S3b, the `SortDomain` step — a provision made at the call has no clause: it is laid out
     // by the conditions its domain reads ([`made_domain_conditions`]).
     let key = if domain_made_at_the_call(kb, sort, p) {
-        crate::kb::fill_derive::domain_layout(kb, sort)
+        let member = crate::kb::fill_derive::DomainMember::of_spec(kb, p)
+            .expect("made at the call, so a spec of a domain");
+        crate::kb::fill_derive::domain_layout(kb, sort, member)
             .is_some_and(|layout| !layout.conditions.is_empty())
             .then(|| kb.canonical_sort_sym(p))
     } else if kb.provides_clause_count(sort, p) > 1 {
@@ -604,7 +606,9 @@ pub(super) fn provider_dict_chain(
     // 077 S3b, the `SortDomain` step — a provision made at the call is laid out by the conditions
     // its domain reads, as the row stored for it was.
     if domain_made_at_the_call(kb, sort_sym, p) {
-        for condition in &made_domain_conditions(kb, sort_sym) {
+        let member = crate::kb::fill_derive::DomainMember::of_spec(kb, p)
+            .expect("made at the call, so a spec of a domain");
+        for condition in &made_domain_conditions(kb, sort_sym, member) {
             if let Some(entry) = condition_requires_entry(kb, sort_sym, condition, &entries) {
                 entries.push(entry);
             }

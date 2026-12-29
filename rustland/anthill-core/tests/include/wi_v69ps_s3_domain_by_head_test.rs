@@ -5,7 +5,7 @@
 //! asks (decided 2026-12-02: eagerly; `wi_5g28a_sort_domain_test::every_sort_with_a_domain_gets_its_rows`).
 //! A `SortDomain` is written on its carrier, and one written at another sort's type is refused. A
 //! rule's guard `SortDomain[T = A]` is built at load where a goal's bracket fixes `A`; a spec's rule
-//! member at a concrete bracket, `SortDomain[T = Colour].fill(?x)`, reads the dictionary built at
+//! member at a concrete bracket, `SortDomainFill[T = Colour].fill(?x)`, reads the dictionary built at
 //! load.
 //!
 //! BACK-OUTS, each measured at the rows its doc names (2026-12-03):
@@ -30,12 +30,12 @@ const S3: &str = "v69ps.s3";
 const PROGRAM: &str = "
 namespace v69ps.s3
   import anthill.prelude.{Int64, Error, EmptyStream, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
     entity blue
-    provides SortDomain[T = Colour] where
+    provides SortDomainFill[T = Colour] where
       rule fill(red) :- true
     end
   end
@@ -64,14 +64,14 @@ namespace v69ps.s3
     rule el(?x: T) :- true
   end
   rule viaColumn(?x: Colour) :- true
-  rule viaMember(?x) :- SortDomain[T = Colour].fill(?x)
+  rule viaMember(?x) :- SortDomainFill[T = Colour].fill(?x)
   rule viaBox(?b: Box[T = Colour]) :- true
-  rule viaBoxMember(?b) :- SortDomain[T = Box[T = Colour]].fill(?b)
+  rule viaBoxMember(?b) :- SortDomainFill[T = Box[T = Colour]].fill(?b)
   rule viaTuple(?p: (a: Colour, b: Colour)) :- true
-  rule viaTupleMember(?p) :- SortDomain[T = (a: Colour, b: Colour)].fill(?p)
+  rule viaTupleMember(?p) :- SortDomainFill[T = (a: Colour, b: Colour)].fill(?p)
   rule viaList(?l: List[T = Colour]) :- ?l <=> [?]
-  rule hueMember(?x) :- SortDomain[T = Hue].fill(?x)
-  rule notCyan(?x) :- SortDomain[T = Hue].fill(?x), not(SortDomain[T = Hue].fill(?x), ?x <=> cyan())
+  rule hueMember(?x) :- SortDomainFill[T = Hue].fill(?x)
+  rule notCyan(?x) :- SortDomainFill[T = Hue].fill(?x), not(SortDomainFill[T = Hue].fill(?x), ?x <=> cyan())
   rule picked(?x) :- Pick[T = Letter].pick(?x)
   sort Driver
     operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
@@ -90,12 +90,12 @@ const S3G: &str = "v69ps.s3g";
 const GUARD_PROGRAM: &str = "
 namespace v69ps.s3g
   import anthill.prelude.{List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
     entity blue
-    provides SortDomain[T = Colour] where
+    provides SortDomainFill[T = Colour] where
       rule fill(red) :- true
     end
   end
@@ -104,7 +104,7 @@ namespace v69ps.s3g
     entity magenta
     entity yellow
   end
-  rule declaredSD[A](?w: List[T = A]) :- SortDomain[T = A], ?w <=> [?x], SortDomain.fill(?x)
+  rule declaredSD[A](?w: List[T = A]) :- SortDomainFill[T = A], ?w <=> [?x], SortDomainFill.fill(?x)
   rule viaGuard(?w) :- declaredSD[A = Colour](?w)
   rule hueGuard(?w) :- declaredSD[A = Hue](?w)
 end
@@ -189,7 +189,7 @@ fn a_rules_guard_is_built_where_its_goal_fixes_the_type() {
     assert_eq!(typed_count(&mut kb, &format!("{S3G}.hueGuard(?w)")), 3);
 }
 
-/// A spec's rule member at a CONCRETE bracket reads the dictionary built at load. `SortDomain[T =
+/// A spec's rule member at a CONCRETE bracket reads the dictionary built at load. `SortDomainFill[T =
 /// Hue].fill(?x)` reads the derived domain, `Pick[T = Letter].pick(?x)` reads `Letter`'s block,
 /// and a goal under `not` reads it too. S2 refused every such goal ("a sort's type bracket … is
 /// not read"). Beside them, `countAt[X = Hue]` reads the same three through the requirement.
@@ -209,7 +209,7 @@ fn program(body: &str) -> String {
     format!(
         "namespace v69ps.s3w
   import anthill.prelude.{{Int64}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Colour
     entity red
     entity green
@@ -245,7 +245,7 @@ fn a_sort_domain_written_off_its_carrier_is_refused() {
             "Colour",
         ),
         (
-            "  sort W\n    entity w\n    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end\n  end\n",
+            "  sort W\n    entity w\n    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end\n  end\n",
             "Colour",
         ),
         ("  sort W[A]\n    entity w(v: A)\n    provides SortDomain[T = A]\n  end\n", "A"),
@@ -259,8 +259,10 @@ fn a_sort_domain_written_off_its_carrier_is_refused() {
     let counts: Vec<usize> = got.iter().map(Vec::len).collect();
     assert_eq!(counts, [1; 5], "one refusal each, in the order written: {got:#?}");
     for (&(body, at), errs) in forms.iter().zip(&got) {
+        // The refusal names the spec the clause writes (proposal 077.1).
+        let spec = if body.contains("provides SortDomainFill") { "SortDomainFill" } else { "SortDomain" };
         let said = format!(
-            "'v69ps.s3w.W' writes `provides anthill.reflect.SortDomain[T = {at}]`, but a `SortDomain` \
+            "'v69ps.s3w.W' writes `provides anthill.reflect.{spec}[T = {at}]`, but a `{spec}` \
              is written only on its carrier"
         );
         assert!(errs[0].contains(&said), "{body}: expected `{said}` in {errs:#?}");
@@ -274,7 +276,7 @@ fn a_sort_domain_written_off_its_carrier_is_refused() {
     assert_eq!(arrow.len(), 1, "one refusal: {arrow:#?}");
     for body in [
         "  sort C\n    entity c\n    provides SortDomain[T = C]\n  end\n",
-        "  sort C\n    entity c\n    provides SortDomain[T = C] where\n      rule fill(c) :- true\n    end\n  end\n",
+        "  sort C\n    entity c\n    provides SortDomainFill[T = C] where\n      rule fill(c) :- true\n    end\n  end\n",
         "  sort P[A]\n    entity p(v: A)\n    provides SortDomain[T = P[A = A]] :- SortDomain[T = A]\n  end\n",
     ] {
         assert_eq!(crate::common::load_errors_of(&program(body)), Vec::<String>::new(), "{body}");
@@ -311,12 +313,12 @@ fn a_member_goal_at_a_bracket_nothing_provides_is_refused() {
 #[test]
 fn a_block_written_through_an_alias_of_its_carrier_is_its_domain() {
     let src = "namespace v69ps.alias
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Hue = Colour
   sort Colour
     entity red
     entity green
-    provides SortDomain[T = Hue] where
+    provides SortDomainFill[T = Hue] where
       rule fill(red) :- true
     end
   end

@@ -127,7 +127,7 @@ fn says(errors: &[String], text: &str) -> bool {
 const T1: &str = r#"
 namespace test.rio.t1
   import anthill.prelude.{Int64}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   import anthill.realization.runtime.Dictionary
 
   sort Colour
@@ -144,18 +144,19 @@ end
 /// T1 — THE PROVIDER OF `SortDomain[Colour]` IS A VALUE TYPED AT IT: `Dictionary.instance` builds
 /// it, an operation returns it, and a parameter typed `SortDomain[Colour]` takes it. FAILS with
 /// the class reading `operation`s alone: refused, "nothing in `SortDomain`'s chain declares an
-/// operation, so it has no dictionary".
+/// operation, so it has no dictionary". It holds the provider of `SortDomainFill[Colour]`, which
+/// `SortDomain` requires (proposal 077.1).
 #[test]
 fn t1_the_provider_of_sortdomain_is_a_value_typed_at_it() {
     let mut interp = interp_for(T1);
     assert_eq!(shown(&mut interp, "test.rio.t1.g"), "1");
-    assert_eq!(shown(&mut interp, "test.rio.t1.colourDomain"), "Dictionary(impl: Colour)");
+    assert_eq!(shown(&mut interp, "test.rio.t1.colourDomain"), "Dictionary(Dictionary(impl: Colour), impl: Colour)");
 }
 
 const T2: &str = r#"
 namespace test.rio.t2
   import anthill.prelude.{Int64, Error, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   import anthill.realization.runtime.Dictionary
 
   sort Pick[T]
@@ -211,7 +212,7 @@ fn t3(ns: &str, body: &str) -> String {
         r#"
 namespace test.rio.{ns}
   import anthill.prelude.{{Int64, Additive}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
 
   sort Colour
     entity red
@@ -536,14 +537,17 @@ fn written_domain(ns: &str, member: &str) -> String {
         r#"
 namespace test.rio.{ns}
   import anthill.prelude.{{Int64}}
-  import anthill.reflect.{{SortDomain}}
+  import anthill.reflect.{{SortDomain, SortDomainFill}}
   sort Code[T]
     operation code() -> Int64 = 1
   end
   sort Shape
 {member}
-    provides SortDomain[Shape] where
+    provides SortDomainFill[Shape] where
       rule fill(circle(r: 1)) :- true
+    end
+    provides SortDomain[Shape] where
+      rule check(circle(r: 1)) :- true
     end
   end
   sort Circle

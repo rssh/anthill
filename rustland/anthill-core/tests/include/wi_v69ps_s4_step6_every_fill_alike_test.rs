@@ -61,7 +61,7 @@ use anthill_core::kb::KnowledgeBase;
 const EVERY_FILL: &str = r#"
 namespace s6e
   import anthill.prelude.{Bool, Int64, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Colour
     entity red
@@ -72,7 +72,7 @@ namespace s6e
   sort WColour
     entity wred
     entity wgreen
-    provides SortDomain[WColour] where
+    provides SortDomainFill[WColour] where
       rule fill(wred) :- true
       rule fill(wgreen) :- true
     end
@@ -88,9 +88,9 @@ namespace s6e
   sort WTree
     entity wleaf
     entity wnode(left: WTree, right: WTree)
-    provides SortDomain[WTree] where
+    provides SortDomainFill[WTree] where
       rule fill(wleaf) :- true
-      rule fill(wnode(?x, ?y)) :- SortDomain[WTree].fill(?x), SortDomain[WTree].fill(?y)
+      rule fill(wnode(?x, ?y)) :- SortDomainFill[WTree].fill(?x), SortDomainFill[WTree].fill(?y)
     end
   end
 
@@ -99,17 +99,17 @@ namespace s6e
     entity lleaf
     entity lnode(left: LTree, right: LTree)
     rule fill(lleaf) :- true
-    rule fill(lnode(?x, ?y)) :- SortDomain[LTree].fill(?x), SortDomain[LTree].fill(?y)
-    provides SortDomain[LTree]
+    rule fill(lnode(?x, ?y)) :- SortDomainFill[LTree].fill(?x), SortDomainFill[LTree].fill(?y)
+    provides SortDomainFill[LTree]
   end
 
   -- BTree gives the value in the BODY of its rules
   sort BTree
     entity bleaf
     entity bnode(left: BTree, right: BTree)
-    provides SortDomain[BTree] where
+    provides SortDomainFill[BTree] where
       rule fill(?t) :- ?t <=> bleaf
-      rule fill(?t) :- ?t <=> bnode(?x, ?y), SortDomain[BTree].fill(?x), SortDomain[BTree].fill(?y)
+      rule fill(?t) :- ?t <=> bnode(?x, ?y), SortDomainFill[BTree].fill(?x), SortDomainFill[BTree].fill(?y)
     end
   end
 
@@ -124,15 +124,15 @@ namespace s6e
   sort WShape
     entity wdot(c: Colour)
     entity wnone
-    provides SortDomain[WShape] where
-      rule fill(wdot(?c)) :- SortDomain[Colour].fill(?c)
+    provides SortDomainFill[WShape] where
+      rule fill(wdot(?c)) :- SortDomainFill[Colour].fill(?c)
       rule fill(wnone) :- true
     end
   end
   sort WTwo
     entity wtwo(a: WShape, b: WShape)
-    provides SortDomain[WTwo] where
-      rule fill(wtwo(?a, ?b)) :- SortDomain[WShape].fill(?a), SortDomain[WShape].fill(?b)
+    provides SortDomainFill[WTwo] where
+      rule fill(wtwo(?a, ?b)) :- SortDomainFill[WShape].fill(?a), SortDomainFill[WShape].fill(?b)
     end
   end
 
@@ -142,8 +142,8 @@ namespace s6e
   end
   sort WBox[E]
     entity wbox(v: E)
-    provides SortDomain[WBox[E]] :- SortDomain[E] where
-      rule fill(wbox(?v)) :- SortDomain[E].fill(?v)
+    provides SortDomainFill[WBox[E]] :- SortDomainFill[E] where
+      rule fill(wbox(?v)) :- SortDomainFill[E].fill(?v)
     end
   end
 
@@ -324,12 +324,12 @@ fn a_programs_rules_cost_the_steps_that_the_compilers_rules_cost() {
 /// calls `fill` back.
 const REACHED: &str = r#"
 namespace s6k
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort KTree
     entity kleaf
     entity knode(left: KTree, right: KTree)
-    provides SortDomain[KTree]
+    provides SortDomainFill[KTree]
     rule fill(kleaf) :- true
     rule fill(knode(?x, ?y)) :- sub(?x), sub(?y)
     rule sub(?t: KTree) :- fill(?t)

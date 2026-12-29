@@ -33,7 +33,7 @@ use anthill_core::eval::Value;
 const ORD_PRELUDE: &str = r#"
   import anthill.prelude.{Int64, String, List, Bool, Error, EmptyStream, Relation, Ord, WeakOrd, PartialOrd, PartialEq, Eq}
   import anthill.prelude.List.{nil, cons}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   sort Ascending
     import anthill.prelude.Numeric.{sub}
@@ -230,7 +230,7 @@ fn a_goal_at_literals_reads_its_own_instance() {
 const BRACKET: &str = r#"
 namespace atvc1.br
   import anthill.prelude.{Int64, String, Map, Relation, Error}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -306,7 +306,7 @@ fn a_bracket_on_a_rule_body_goal_is_read() {
 /// WHERE NOTHING READS A BRACKET IT IS REFUSED: on a relation named as a VALUE in a rule
 /// body. FAILS under [P] and [X]: it loads. Each advised repair is run: the value written as a
 /// goal (the row above), or cited from an operation body, which answers `1`. A goal of a spec's
-/// rule at a CONCRETE bracket, `SortDomain[T = Colour].fill(?x)`, was refused here too, as a
+/// rule at a CONCRETE bracket, `SortDomainFill[T = Colour].fill(?x)`, was refused here too, as a
 /// relation with no clause of its own. Since proposal 077 S3.1 it reads the dictionary built at
 /// load, and answers both colours, as its advised repair does — a variable typed at the sort,
 /// `rule colours(?x: Colour) :- true` (`wi_v69ps_s3_domain_by_head_test`, where the member goals
@@ -323,7 +323,7 @@ fn a_bracket_nothing_reads_is_refused_and_its_repairs_answer() {
         ],
         "a relation as a value",
     );
-    let mut kb = crate::common::load_kb_with(&bracket("  rule filled(?x) :- SortDomain[T = Colour].fill(?x)\n"));
+    let mut kb = crate::common::load_kb_with(&bracket("  rule filled(?x) :- SortDomainFill[T = Colour].fill(?x)\n"));
     assert_eq!(crate::common::definite_unary(&mut kb, "atvc1.br.filled").len(), 2, "a spec's rule");
     let mut interp = crate::common::interp_for(&bracket(
         "  operation cited() -> Int64 effects {Error} = Wrap[T = Int64].el.takeN(5).length()\n",
@@ -338,7 +338,7 @@ fn a_bracket_nothing_reads_is_refused_and_its_repairs_answer() {
 const FREE: &str = r#"
 namespace atvc1.free
   import anthill.prelude.{Int64, String, Error, EmptyStream}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -594,7 +594,7 @@ fn a_residual_goal_prints_as_written() {
 
 const PATTERN: &str = r#"
 namespace atvc1.pat
-  import anthill.reflect.{TypeValue, SortDomain}
+  import anthill.reflect.{TypeValue, SortDomain, SortDomainFill}
   import anthill.prelude.{Int64, String, List, Error, Result}
 
   -- `Base` declares no constructor: a `requires` naming one is refused (proposal 074 stage 5).

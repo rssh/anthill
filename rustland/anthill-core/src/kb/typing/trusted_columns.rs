@@ -703,7 +703,7 @@ pub(super) fn trusted_slot(
         if !evidence.conforms(kb, &arg, &bound) {
             return None;
         }
-        ground_domain_dictionary(kb, bound_term)?
+        ground_domain_dictionary(kb, bound_term, crate::kb::fill_derive::DomainMember::Check)?
     } else if own_recursion {
         // At a bound with a variable, the clause's own column at its own variables: the
         // caller's read of it is the callee's, handed on.
@@ -722,7 +722,7 @@ pub(super) fn trusted_slot(
         if !bound_is_fillable(kb, at_term) || !evidence.conforms(kb, &arg, &at) {
             return None;
         }
-        ground_domain_dictionary(kb, at_term)?
+        ground_domain_dictionary(kb, at_term, crate::kb::fill_derive::DomainMember::Check)?
     };
     let inner = match bracket {
         Some(dict) => crate::kb::node_occurrence::value_to_term(kb, &dict).expect("a built dictionary is a term"),

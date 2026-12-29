@@ -2164,11 +2164,13 @@ pub trait TermView {
         match self.head(kb) {
             ViewHead::Opaque => true,
             ViewHead::Functor { pos_arity, .. } => {
-                (0..pos_arity).any(|i| self.pos_arg(kb, i).map_or(false, |a| a.bears_opaque(kb)))
+                // A child on the store holds none ([`TermIdView`]'s answer), and is not walked.
+                let bears = |a: ViewItem<'_>| a.as_term_id().is_none() && a.bears_opaque(kb);
+                (0..pos_arity).any(|i| self.pos_arg(kb, i).is_some_and(bears))
                     || self
                         .named_keys(kb)
                         .into_iter()
-                        .any(|s| self.named_arg(kb, s).map_or(false, |a| a.bears_opaque(kb)))
+                        .any(|s| self.named_arg(kb, s).is_some_and(bears))
             }
             // Leaves: a var, a literal, a name, `⊥`. Nothing beneath them.
             ViewHead::Var(_) | ViewHead::Const(_) | ViewHead::Ident(_) | ViewHead::Bottom => false,

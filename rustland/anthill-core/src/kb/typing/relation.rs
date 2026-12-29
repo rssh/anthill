@@ -3086,8 +3086,9 @@ fn route_requirement_read(
         let open = pending.from.is_body();
         return op_slot_route(kb, chain, param_rigids, subst, op_functor, k, &arg_types, open, misfits);
     }
-    // WI-20260925-SHED7 — a `SortDomain` read is routed from the TYPE, never by a search.
-    if is_sort_domain_spec(kb, spec_sort) {
+    // WI-20260925-SHED7 — a `SortDomain` read is routed from the TYPE, never by a search; a
+    // `SortDomainFill` read too (proposal 077.1).
+    if is_domain_spec(kb, spec_sort) {
         let ty = arg_types.first()?.clone();
         let syms = ProjectionSyms::resolve(kb)?;
         return sort_domain_route(kb, chain, param_rigids, subst, spec_sort, &ty, &syms, misfits);
@@ -3842,7 +3843,7 @@ fn sort_requirement_route(
         return None;
     }
     let goal = goal_from_requires_entry(kb, &RequiresEntry { spec, ..entry })?;
-    if let Some(tie) = two_names_at_caller(kb, &pending.chain, &pending.param_rigids, &pending.subst, &goal) {
+    if let Some(tie) = two_names_at_caller(kb, &pending.chain, &pending.param_rigids, &pending.subst, &goal, true) {
         return Some(Err(tie));
     }
     // At a concrete instance two providers that answer the requirement refuse the citation, as
@@ -3882,12 +3883,19 @@ fn resolve_route(
     open_refused: bool,
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Option<TermId> {
-    if let Some(tie) = two_names_at_caller(kb, chain, param_rigids, subst, goal) {
+    if let Some(tie) = two_names_at_caller(kb, chain, param_rigids, subst, goal, true) {
         misfits.push(tie);
         return None;
     }
-    match resolve_at_caller(kb, chain, param_rigids, subst, goal, None) {
-        ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree, misfits),
+    let failure = match resolve_at_caller(kb, chain, param_rigids, subst, goal, None) {
+        ResolutionResult::Resolved(tree) => return emit_route(kb, chain, &tree, misfits),
+        failure => failure,
+    };
+    if let Some(tie) = two_names_at_caller(kb, chain, param_rigids, subst, goal, false) {
+        misfits.push(tie);
+        return None;
+    }
+    match failure {
         // At a concrete instance a requirement is built here or the citation is refused, as an
         // operation's call there is (060.1 §1): no provider, or two, answer it.
         failure @ (ResolutionResult::NoMatch { .. }
@@ -3941,13 +3949,15 @@ fn goal_is_concrete(kb: &mut KnowledgeBase, goal: &SortGoal) -> bool {
 /// Two requirements of the citing declaration, told apart by their names alone, that both
 /// answer `goal`, as the misfit that refuses the citation: two dictionaries, and nothing at
 /// the citation says which. The search answers neither, and the clause would derive a third
-/// from the values.
+/// from the values. `direct`: each is a requirement of the goal's own spec; otherwise each is that
+/// or holds one, which is asked where nothing else answers the goal ([`resolve_at_caller`]).
 fn two_names_at_caller(
     kb: &mut KnowledgeBase,
     chain: &DictChain,
     param_rigids: &[(VarId, TermId)],
     subst: &Substitution,
     goal: &SortGoal,
+    direct: bool,
 ) -> Option<CarriedMisfit> {
     let sigma = SigmaCtx {
         subst,
@@ -3959,7 +3969,7 @@ fn two_names_at_caller(
         pin: None,
         sub_goal_requires: &[],
     };
-    let (first, second) = scope_requirement_tie(kb, &scope, goal, true)?;
+    let (first, second) = scope_requirement_tie(kb, &scope, goal, direct)?;
     Some(CarriedMisfit::TwoNames {
         requirement: format_goal(kb, goal),
         spec: goal.spec_sort,
@@ -4002,7 +4012,30 @@ fn resolve_at_caller(
         pin,
         sub_goal_requires: &[],
     };
-    resolve(kb, goal, &scope)
+    let answer = resolve(kb, goal, &scope);
+    // WI-20261225-C0GK0 — WHERE NOTHING ELSE ANSWERS, A REQUIREMENT THAT THE CALLER'S OWN HOLDS:
+    // `SortDomain` requires `SortDomainFill` (proposal 077.1), so an operation that writes
+    // `requires SortDomain[X]` passes its `SortDomainFill[X]` to a rule that needs it. As an
+    // operation's call does, for any spec, in the same order and by the same search
+    // ([`build_dep_projection`]'s last strategy). A pinned goal names its provider.
+    if matches!(answer, ResolutionResult::Resolved(_)) || pin.is_some() {
+        return answer;
+    }
+    // Two requirements told apart by their names alone each hold one: neither is taken.
+    if scope_requirement_tie(kb, &scope, goal, false).is_some() {
+        return answer;
+    }
+    match scope_chain_cover(kb, &scope, goal) {
+        Some((scope_index, projection)) => match contested_slot_refusal(kb, &chain.entries()[scope_index], goal) {
+            Some(refused) => refused,
+            None => ResolutionResult::Resolved(ResolvedRequiresNode::FromScope {
+                scope_index,
+                spec_sort: goal.spec_sort,
+                projection,
+            }),
+        },
+        None => answer,
+    }
 }
 
 /// A resolved route as the projection the citation passes. A dictionary refused where it is built
@@ -4188,6 +4221,11 @@ fn op_slot_route(
 /// A TYPE WITH NO ENTRY — a caller's RIGID `X` — is the caller's own evidence, resolved
 /// against its frame chain: the one way a rigid's domain reaches a clause (§7.3). `None`
 /// where there is none; the read then builds its own from the value at run time.
+///
+/// EACH DICTIONARY OF ONE WALK IS BUILT ONCE ([`BuiltDomains`]). A `SortDomain` dictionary holds
+/// the type's `SortDomainFill` one, and where a sort requires `SortDomain` of its parameter both
+/// hold the parameter's `SortDomain`: built at each place that holds it, a type nested `n` deep
+/// takes `2ⁿ` steps.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sort_domain_route(
     kb: &mut KnowledgeBase,
@@ -4199,11 +4237,65 @@ pub(super) fn sort_domain_route(
     syms: &ProjectionSyms,
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Option<TermId> {
+    let mut built = BuiltDomains::default();
+    domain_route_in(kb, chain, param_rigids, subst, spec, ty, syms, misfits, &mut built)
+}
+
+/// The dictionaries one walk of a type has built, each by its type and the spec it is of: `None`
+/// for one the walk found it cannot build.
+pub(super) type BuiltDomains = HashMap<(TermId, crate::kb::fill_derive::DomainMember), Option<TermId>>;
+
+/// [`sort_domain_route`] at a part of the type it was asked at, `built` holding what the walk
+/// has built.
+#[allow(clippy::too_many_arguments)]
+fn domain_route_in(
+    kb: &mut KnowledgeBase,
+    chain: &DictChain,
+    param_rigids: &[(VarId, TermId)],
+    subst: &Substitution,
+    spec: Symbol,
+    ty: &Value,
+    syms: &ProjectionSyms,
+    misfits: &mut Vec<CarriedMisfit>,
+    built: &mut BuiltDomains,
+) -> Option<TermId> {
     let ty = walk_type_deep_value(kb, subst, ty);
+    let member = crate::kb::fill_derive::DomainMember::of_spec(kb, spec)
+        .expect("a route from a type is asked of `SortDomainFill` or of `SortDomain`");
+    // A type that holds a value with no term is built at each place it stands.
+    let key = crate::kb::node_occurrence::value_to_term(kb, &ty).ok().map(|term| (term, member));
+    if let Some(done) = key.and_then(|key| built.get(&key)) {
+        return *done;
+    }
+    let route = domain_route_once(kb, chain, param_rigids, subst, spec, &ty, syms, misfits, built);
+    if let Some(key) = key {
+        built.insert(key, route);
+    }
+    route
+}
+
+/// The dictionary itself, its parts through [`domain_route_in`]. `ty` is walked.
+#[allow(clippy::too_many_arguments)]
+fn domain_route_once(
+    kb: &mut KnowledgeBase,
+    chain: &DictChain,
+    param_rigids: &[(VarId, TermId)],
+    subst: &Substitution,
+    spec: Symbol,
+    ty: &Value,
+    syms: &ProjectionSyms,
+    misfits: &mut Vec<CarriedMisfit>,
+    built: &mut BuiltDomains,
+) -> Option<TermId> {
+    let ty = ty.clone();
     // 077 S3b.6b++ — a VALUE written in a type's bracket (`3` in `Vec[T = Int64, N = 3]`, a
     // `Denoted` type) has its one-value provider ([`one_value_provider_term`]).
+    // Proposal 077.1 — which of the two dictionaries is built: `SortDomainFill`'s or
+    // `SortDomain`'s.
+    let member = crate::kb::fill_derive::DomainMember::of_spec(kb, spec)
+        .expect("a route from a type is asked of `SortDomainFill` or of `SortDomain`");
     if is_denoted_type(kb, &ty) {
-        return one_value_provider_term(kb, syms, &ty);
+        return one_value_provider_term(kb, syms, &ty, member);
     }
     // 077 S3b.6b++ — an ARROW's provider is `Function`'s at the application it is: one provider
     // per argument, as every sort's (`Function provides SortDomain[T = Function[A = A, B = B, E =
@@ -4218,16 +4310,18 @@ pub(super) fn sort_domain_route(
                 return None;
             }
             let rows = effects_rows_sym(kb)?;
-            let mut subs: Vec<TermId> = Vec::with_capacity(labels.len());
+            let mut subs = domain_chain_slots(kb, member, &mut |kb, fill_spec| {
+                domain_route_in(kb, chain, param_rigids, subst, fill_spec, &ty, syms, misfits, built)
+            })?;
             for label in &labels {
-                subs.push(sort_domain_route(kb, chain, param_rigids, subst, spec, label, syms, misfits)?);
+                subs.push(domain_route_in(kb, chain, param_rigids, subst, spec, label, syms, misfits, built)?);
             }
             let ops = evidence_ops(kb, rows, spec);
             return Some(build_dictionary_term(kb, syms, rows, &subs, &ops));
         }
         // A row that is one row variable is that variable.
         Some(EffectRow::Tail(var)) => {
-            return sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(var), syms, misfits)
+            return domain_route_in(kb, chain, param_rigids, subst, spec, &Value::term(var), syms, misfits, built)
         }
         Some(EffectRow::Open) => return None,
         None => {}
@@ -4236,7 +4330,7 @@ pub(super) fn sort_domain_route(
         let named_tuple = kb.named_tuple_sort()?;
         let mut subs: Vec<TermId> = Vec::with_capacity(fields.len());
         for (_, component) in &fields {
-            subs.push(sort_domain_route(
+            subs.push(domain_route_in(
                 kb,
                 chain,
                 param_rigids,
@@ -4245,13 +4339,14 @@ pub(super) fn sort_domain_route(
                 component,
                 syms,
                 misfits,
+                built,
             )?);
         }
         let labels: Vec<Symbol> = fields.iter().map(|(label, _)| *label).collect();
-        // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
-        kb.intern_positional_labels(labels.len());
-        let ops = evidence_ops(kb, named_tuple, spec);
-        return labelled_dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), named_tuple, &subs, &labels, &ops);
+        let chain_slots = domain_chain_slots(kb, member, &mut |kb, fill_spec| {
+            domain_route_in(kb, chain, param_rigids, subst, fill_spec, &ty, syms, misfits, built)
+        })?;
+        return tuple_domain_dictionary_term(kb, syms, spec, named_tuple, chain_slots, &subs, &labels);
     }
     let head = match ty.head(kb) {
         ViewHead::Functor {
@@ -4266,7 +4361,7 @@ pub(super) fn sort_domain_route(
         let bare = kb.alloc(Term::Ref(h));
         let target = dealias_type(kb, bare);
         if target != bare {
-            return sort_domain_route(
+            return domain_route_in(
                 kb,
                 chain,
                 param_rigids,
@@ -4275,17 +4370,28 @@ pub(super) fn sort_domain_route(
                 &Value::term(target),
                 syms,
                 misfits,
+                built,
             );
         }
     }
-    if let Some((head, entry)) = head.and_then(|h| crate::kb::fill_derive::domain_layout(kb, h).map(|e| (h, e))) {
+    if let Some((head, entry)) = head.and_then(|h| crate::kb::fill_derive::domain_layout(kb, h, member).map(|e| (h, e))) {
         let head = kb.canonical_sort_sym(head);
         // The chain slots before the conditions are PADDING, `head` standing in each (`sort_domain_
         // sub_offset`): no claim about a spec, so no operations.
         let mut subs: Vec<TermId> = (0..entry.sub_offset)
             .map(|_| build_dictionary_term(kb, syms, head, &[], &DictionaryOps::none()))
             .collect();
-        for (key, slot, requirement) in sort_domain_binder_slots(kb, head) {
+        // THE SPEC'S OWN CHAIN (proposal 077.1): `SortDomain requires SortDomainFill[T = T]`, so
+        // a `SortDomain` dictionary holds the type's `SortDomainFill` dictionary in the slot of
+        // that requirement, the first — what `fill` runs with where a typed column, which reads
+        // `SortDomain`, fills (`resolve`'s `domain_fill_of`). `SortDomainFill`'s chain is empty.
+        let chain_slots = domain_chain_slots(kb, member, &mut |kb, fill_spec| {
+            domain_route_in(kb, chain, param_rigids, subst, fill_spec, &ty, syms, misfits, built)
+        })?;
+        for (slot, held) in subs.iter_mut().zip(chain_slots) {
+            *slot = held;
+        }
+        for (key, slot, requirement) in sort_domain_binder_slots(kb, head, member) {
             subs[slot] = named_requirement_route(
                 kb,
                 chain,
@@ -4299,7 +4405,10 @@ pub(super) fn sort_domain_route(
                 misfits,
             )?;
         }
-        for &j in &entry.conditions {
+        for (k, &j) in entry.conditions.iter().enumerate() {
+            // The condition's own spec: a made provision asks its own of each parameter, a
+            // written block what its provision writes.
+            let spec = entry.condition_members[k].spec(kb)?;
             // 077 S3b.6b++ — a parameter the type leaves UNWRITTEN (`Error` in a row is `Error[T =
             // ?]`, `Option` at a constructor parameter) holds the unwritten mark, which the type
             // read off the provider leaves unwritten, as `TypeValue`'s does (proposal 074 H5).
@@ -4309,7 +4418,7 @@ pub(super) fn sort_domain_route(
                 continue;
             };
             let arg = arg.to_value();
-            subs.push(sort_domain_route(
+            subs.push(domain_route_in(
                 kb,
                 chain,
                 param_rigids,
@@ -4318,14 +4427,15 @@ pub(super) fn sort_domain_route(
                 &arg,
                 syms,
                 misfits,
+                built,
             )?);
         }
         let ops = evidence_ops(kb, head, spec);
         return Some(build_dictionary_term(kb, syms, head, &subs, &ops));
     }
-    let built = anchor_sort_goal(kb, spec, &[ty], &[])?;
+    let anchored = anchor_sort_goal(kb, spec, &[ty], &[])?;
     // A domain at a concrete type with none is the type test's to answer, not the citation's.
-    resolve_route(kb, chain, param_rigids, subst, &built.goal, None, false, misfits)
+    resolve_route(kb, chain, param_rigids, subst, &anchored.goal, None, false, misfits)
 }
 
 
@@ -4336,11 +4446,67 @@ pub(super) fn sort_domain_route(
 /// type. `None` in a KB that declares no `Dictionary.at`. It is `SortDomain` evidence
 /// ([`sort_domain_route`]), a spec with no operation, so it holds none
 /// ([`one_value_provider_ops`]).
-pub(super) fn one_value_provider_term(kb: &mut KnowledgeBase, syms: &ProjectionSyms, denoted: &Value) -> Option<TermId> {
+///
+/// Proposal 077.1 — as the dictionary of `member`'s spec: `SortDomain`'s holds the value's
+/// `SortDomainFill` one in the slot of its chain, as every `SortDomain` dictionary does.
+pub(super) fn one_value_provider_term(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    denoted: &Value,
+    member: crate::kb::fill_derive::DomainMember,
+) -> Option<TermId> {
     let at = crate::kb::node_occurrence::value_to_term(kb, denoted).ok()?;
+    let held = domain_chain_slots(kb, member, &mut |kb, _| {
+        one_value_provider_term(kb, syms, denoted, crate::kb::fill_derive::DomainMember::Fill)
+    })?;
     let mark = kb.one_value_provider();
     let ops = one_value_provider_ops(kb, mark)?;
-    dictionary_term_at(kb, (syms.dict_ctor, syms.dict_impl), mark, &[], None, Some(at), &ops)
+    dictionary_term_at(kb, (syms.dict_ctor, syms.dict_impl), mark, &held, None, Some(at), &ops)
+}
+
+/// Proposal 077.1 — THE SLOTS OF THE SPEC'S OWN CHAIN in a dictionary of `member`'s spec, the
+/// first of it: `SortDomain requires SortDomainFill[T = T]`, so one slot, the type's
+/// `SortDomainFill` dictionary, which `fill_at` builds, given that spec; and none for
+/// `SortDomainFill`. EVERY `SortDomain` dictionary holds it, a tuple's, an effect row's and a
+/// value's too, so that a reader takes what the requirement holds with no question of what the
+/// type is: eval's `requirement_at_sort(D, 0)`, the resolver's `__domain_sub(D, 0)`.
+pub(super) fn domain_chain_slots(
+    kb: &mut KnowledgeBase,
+    member: crate::kb::fill_derive::DomainMember,
+    fill_at: &mut dyn FnMut(&mut KnowledgeBase, Symbol) -> Option<TermId>,
+) -> Option<Vec<TermId>> {
+    let slots = domain_spec_half(kb, member);
+    if slots == 0 {
+        return Some(Vec::new());
+    }
+    let fill_spec = crate::kb::fill_derive::DomainMember::Fill.spec(kb)?;
+    let fill = fill_at(kb, fill_spec)?;
+    Some(vec![fill; slots])
+}
+
+/// A tuple's dictionary of `spec`, `SortDomainFill` or `SortDomain`: its components' own under
+/// their labels, and, where the spec's chain has slots (`chain_slots`, [`domain_chain_slots`]),
+/// those first and the labelled dictionary of the components after them — laid out as a tuple's
+/// `Hash` is (`synth::tuple_instance`), labels standing beside one sub-dictionary each.
+pub(super) fn tuple_domain_dictionary_term(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    spec: Symbol,
+    named_tuple: Symbol,
+    mut chain_slots: Vec<TermId>,
+    components: &[TermId],
+    labels: &[Symbol],
+) -> Option<TermId> {
+    // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
+    kb.intern_positional_labels(labels.len());
+    let ops = evidence_ops(kb, named_tuple, spec);
+    let labelled =
+        labelled_dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), named_tuple, components, labels, &ops)?;
+    if chain_slots.is_empty() {
+        return Some(labelled);
+    }
+    chain_slots.push(labelled);
+    Some(build_dictionary_term(kb, syms, named_tuple, &chain_slots, &ops))
 }
 
 /// The operations of a one-value provider's dictionary ([`one_value_provider_term`]): `SortDomain`
@@ -4358,10 +4524,14 @@ pub(crate) fn one_value_provider_ops(
 /// (`sort_domain_sub_offset`): each binder's short name, as a type writes it (`O = ByLength`), its
 /// slot, and the requirement. Decided with the user 2026-12-13, "Hold O's provider": the provider
 /// holds, at `O`, the provider `O` names, and the type read off it names `O` by it.
-pub(crate) fn sort_domain_binder_slots(kb: &mut KnowledgeBase, head: Symbol) -> Vec<(Symbol, usize, RequiresEntry)> {
+pub(crate) fn sort_domain_binder_slots(
+    kb: &mut KnowledgeBase,
+    head: Symbol,
+    member: crate::kb::fill_derive::DomainMember,
+) -> Vec<(Symbol, usize, RequiresEntry)> {
     let chain = provider_dict_entries(kb, head, None);
     let entries: Vec<RequiresEntry> = chain.entries().to_vec();
-    let spec_half = sort_domain_sub_offset(kb, head) - entries.len();
+    let spec_half = sort_domain_sub_offset(kb, head, member) - entries.len();
     entries
         .into_iter()
         .enumerate()

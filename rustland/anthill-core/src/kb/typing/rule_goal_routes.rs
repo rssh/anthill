@@ -37,7 +37,8 @@ pub(super) const SORT_REQUIREMENT_READ_PASS: &str = "anthill.kb.passes.sort_requ
 
 /// What one slot of a goal's marker passes ([`route_goal`]).
 enum GoalSlot {
-    /// A requirement the clause reads: its variable.
+    /// A requirement the clause reads: its variable, or a part of what it holds
+    /// ([`held_part_operand`]).
     Own(Rc<NodeOccurrence>),
     /// A dictionary built at load: from the goal's bracket, or at a concrete instance.
     Built(Value),
@@ -2227,7 +2228,7 @@ fn route_goal(
                         .as_ref()
                         .filter(|_| only_the_carrier)
                         .zip(writer.clause())
-                        .and_then(|(at, caller)| callers_own_guard(kb, fd, caller, read_spec, at))
+                        .and_then(|(at, caller)| callers_own_guard(kb, fd, caller, read_spec, at, &mut tie))
                     {
                         return GuardRoute::Declared(var);
                     }
@@ -2249,7 +2250,7 @@ fn route_goal(
                         };
                     }
                 }
-                return slot_read_at_goal(kb, fd, writer.clause(), site, crid, &read)
+                return slot_read_at_goal(kb, fd, writer.clause(), site, crid, &read, &mut tie)
                     .unwrap_or(GuardRoute::NoGuard);
             };
             let at = guard_carrier_at_goal(kb, site, crid, carrier);
@@ -2267,6 +2268,24 @@ fn route_goal(
                 declared_route(kb, fd, rid, spec, carrier, &elements, &instance, at, &mut tie)
             }) {
                 return GuardRoute::Declared(var);
+            }
+            // Kernel-language §5.3 — the caller's requirement holds its spec's `requires` chain:
+            // where none of the caller's is the callee's own, one that holds it passes that part.
+            if let Some(rid) = writer.clause().filter(|_| tie.is_none()) {
+                let params: Vec<u32> = kb.rule_type_params(rid).iter().map(|(_, d)| *d).collect();
+                let at_goal =
+                    guard_instance_at_goal(kb, rid, &params, site, crid, carrier, instance.expect_term());
+                if let Some(at_goal) = at_goal {
+                    let held = clause_guards(kb, fd, rid);
+                    match taken_from_guards(kb, &held, spec, &Value::term(at_goal.instance), site) {
+                        TakenRequirement::Part(part) => return GuardRoute::Declared(part),
+                        TakenRequirement::Two(first, second) => {
+                            tie = Some((first, second));
+                            return GuardRoute::NoGuard;
+                        }
+                        TakenRequirement::None => {}
+                    }
+                }
             }
             match at {
                 Some(at) if instance_is_concrete(kb, &at) => {
@@ -2677,7 +2696,7 @@ fn route_goal(
     pos_args.push(node(Expr::Ref(callee)));
     for slot in slots {
         pos_args.push(match slot {
-            GoalSlot::Own(var) => node(var.as_expr().expect("a parameter's variable").clone()),
+            GoalSlot::Own(var) => node(var.as_expr().expect("a parameter's variable, or a part of it").clone()),
             GoalSlot::Built(dict) => node(Expr::Spliced(dict)),
             GoalSlot::Unrouted => node(Expr::Ref(routing.syms.unrouted)),
         });
@@ -2802,7 +2821,8 @@ fn bracket_binding(
 /// What one position of a callee's layout is given by the goal ([`route_goal`]), where it is
 /// a guard the callee's clause declares.
 enum GuardRoute {
-    /// The caller's own guard of the requirement at the goal's instance ([`declared_route`]).
+    /// The caller's own guard of the requirement at the goal's instance ([`declared_route`]), or
+    /// the part of one that holds it ([`taken_from_guards`]).
     Declared(Rc<NodeOccurrence>),
     /// A concrete instance: the dictionary built there at load.
     Concrete(Value),
@@ -2936,7 +2956,7 @@ pub(super) fn fetch_at_goal(kb: &mut KnowledgeBase, spec: &Value, at: &Value) ->
         Err(miss) => miss,
     };
     match fetched {
-        FindDictFetch::Fetched(dict) => Ok(dict),
+        FindDictFetch::Fetched(dict) => Ok(dict.into_stored(kb)),
         FindDictFetch::Guard(FindDictOutcome::DontFire) => {
             Err(format!("nothing provides `{}` there", type_display_name_value(kb, spec)))
         }
@@ -2968,6 +2988,7 @@ fn slot_read_at_goal(
     site: &Rc<NodeOccurrence>,
     callee_clause: RuleId,
     read: &Rc<NodeOccurrence>,
+    tie: &mut Option<(Symbol, Symbol)>,
 ) -> Option<GuardRoute> {
     let Some(Expr::Apply {
         pos_args, named_args, ..
@@ -3037,7 +3058,7 @@ fn slot_read_at_goal(
         if goal.bindings.len() != 1 {
             return None;
         }
-        return callers_own_guard(kb, fd, caller?, entry.required_sort, &at).map(GuardRoute::Declared);
+        return callers_own_guard(kb, fd, caller?, entry.required_sort, &at, tie).map(GuardRoute::Declared);
     }
     let base = kb.make_sort_ref(goal.spec_sort);
     let spec = parameterized_value(kb, base, &goal.bindings, crate::kb::node_occurrence::empty_span(), None);
@@ -3047,32 +3068,219 @@ fn slot_read_at_goal(
     })
 }
 
-/// The dictionary variable of the one guard of `spec` clause `caller` declares at its type
-/// parameter `at`, a type its typing stamped: what a goal of `caller` passes for a requirement
-/// of `spec` its callee reads there. `None` where `at` is no parameter of `caller`, or where no
-/// guard or two hold it — which of two is the goal's to say, and it says neither.
+/// The dictionary of `spec` that clause `caller` holds at its type parameter `at`, a type its
+/// typing stamped: what a goal of `caller` passes for a requirement of `spec` its callee reads
+/// there. The variable of its own guard of `spec`, or, with none, the part of a guard that holds
+/// it (kernel-language §5.3, [`taken_from_guards`]). `None` where `at` is no parameter of `caller`
+/// or nothing holds it; and where two do that their names alone tell apart, `tie` then holding the
+/// names, for the goal says neither ([`declared_route`]).
 fn callers_own_guard(
     kb: &mut KnowledgeBase,
     fd: Symbol,
     caller: RuleId,
     spec: Symbol,
     at: &Value,
+    tie: &mut Option<(Symbol, Symbol)>,
 ) -> Option<Rc<NodeOccurrence>> {
     let caller_carrier = caller_param_at(kb, caller, at)?;
-    let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(caller).to_vec();
-    let held: Vec<Rc<NodeOccurrence>> = clause_requirement_reads(kb, fd, &body)
-        .into_iter()
-        .filter_map(|own| {
-            let (own_spec, own_carrier, _) = guard_read_parts(kb, &own)?;
-            (own_carrier == caller_carrier && same_sort_canonical(kb, own_spec, spec))
-                .then(|| requirement_read_out(kb, fd, &own).map(Rc::clone))
-                .flatten()
+    let guards = clause_guards(kb, fd, caller);
+    let own: Vec<&HeldGuard> = guards
+        .iter()
+        .filter(|g| {
+            g.carrier == caller_carrier && same_sort_canonical(kb, g.spec, spec)
         })
         .collect();
-    match held.as_slice() {
-        [one] => Some(Rc::clone(one)),
-        _ => None,
+    if let Some(first) = own.first() {
+        // Two at two instances, another parameter of the spec telling them apart: the callee's
+        // read is of the carrier alone, and says neither.
+        if own.iter().any(|g| g.instance.expect_term() != first.instance.expect_term()) {
+            return None;
+        }
+        if let [Some(one), Some(two), ..] = own.iter().map(|g| g.name).collect::<Vec<_>>()[..] {
+            *tie = Some((one, two));
+            return None;
+        }
+        return Some(Rc::clone(&first.out));
     }
+    let carrier = Value::term(kb.alloc(Term::Var(Var::DeBruijn(caller_carrier))));
+    let instance = spec_at_its_carrier(kb, spec, &carrier)?;
+    let site = Rc::clone(kb.rule_body_nodes(caller).first()?);
+    match taken_from_guards(kb, &guards, spec, &instance, &site) {
+        TakenRequirement::Part(part) => Some(part),
+        TakenRequirement::Two(first, second) => {
+            *tie = Some((first, second));
+            None
+        }
+        TakenRequirement::None => None,
+    }
+}
+
+/// A guard that a clause reads, as [`taken_from_guards`] asks it: its spec, its instance in the
+/// clause's frame, the variable its dictionary is read into and the name it is written under.
+pub(super) struct HeldGuard {
+    pub(super) spec: Symbol,
+    /// The slot of the type parameter it is at.
+    pub(super) carrier: u32,
+    pub(super) instance: Value,
+    pub(super) out: Rc<NodeOccurrence>,
+    pub(super) name: Option<Symbol>,
+}
+
+/// The guards clause `rid` reads, in body order.
+fn clause_guards(kb: &KnowledgeBase, fd: Symbol, rid: RuleId) -> Vec<HeldGuard> {
+    clause_requirement_reads(kb, fd, kb.rule_body_nodes(rid))
+        .into_iter()
+        .filter_map(|own| {
+            let (spec, carrier, instance) = guard_read_parts(kb, &own)?;
+            let out = Rc::clone(requirement_read_out(kb, fd, &own)?);
+            let name = match out.as_expr() {
+                Some(Expr::Var(Var::DeBruijn(d))) => {
+                    kb.rule_provider_requirements(rid).iter().find(|r| r.dictionary == *d).and_then(|r| r.name)
+                }
+                _ => None,
+            };
+            Some(HeldGuard { spec, carrier, instance, out, name })
+        })
+        .collect()
+}
+
+/// `spec` applied at `at`, the type of its carrier parameter, every other parameter unwritten.
+/// `None` for a spec with no such parameter.
+pub(super) fn spec_at_its_carrier(kb: &mut KnowledgeBase, spec: Symbol, at: &Value) -> Option<Value> {
+    let spec = kb.canonical_sort_sym(spec);
+    let param = spec_carrier_param_or_sole(kb, spec)?;
+    let short = kb.local_name_of(param).to_owned();
+    let key = kb.intern(&short);
+    let base = kb.make_sort_ref(spec);
+    let at = crate::kb::node_occurrence::value_to_term(kb, at).ok()?;
+    Some(Value::term(kb.make_parameterized_type(base, &[(key, at)])))
+}
+
+/// What [`taken_from_guards`] finds.
+pub(super) enum TakenRequirement {
+    None,
+    /// The part of a guard's dictionary that the requirement is, as the operand that names it.
+    Part(Rc<NodeOccurrence>),
+    /// Two guards told apart by their names alone each hold one: their names.
+    Two(Symbol, Symbol),
+}
+
+/// Kernel-language §5.3 — A REQUIREMENT THE CLAUSE DECLARES HOLDS ITS SPEC'S `requires` CHAIN, as
+/// an operation's does (§8.7): under `Eq[B]` the clause holds `PartialEq[B]`, and passes it to a
+/// rule that needs it, or reads a rule that `PartialEq` declares through it. The requirement of
+/// `spec` at `instance`, a type over the clause's frame, taken out of one of `guards`: to any
+/// depth, the shallowest first, then in the order written, each step composed through the
+/// bindings of the `requires` line it takes — the search an operation's call makes
+/// ([`scope_chain_cover`]), refused at two names as it is ([`scope_requirement_tie`]). A
+/// parameter of `spec` that `instance` leaves unwritten is the guard's to say.
+///
+/// Every variable of the frame is rigid: a guard at `B` holds nothing at `C`.
+pub(super) fn taken_from_guards(
+    kb: &mut KnowledgeBase,
+    guards: &[HeldGuard],
+    spec: Symbol,
+    instance: &Value,
+    site: &Rc<NodeOccurrence>,
+) -> TakenRequirement {
+    let spec = kb.canonical_sort_sym(spec);
+    let holds: Vec<&HeldGuard> = guards
+        .iter()
+        .filter(|g| transitive_required_sorts(kb, g.spec).iter().any(|s| same_sort_canonical(kb, *s, spec)))
+        .collect();
+    if holds.is_empty() {
+        return TakenRequirement::None;
+    }
+    // One fresh variable per slot that the guards or the instance name.
+    let mut slots: Vec<u32> = debruijn_vars(kb, instance.expect_term());
+    for g in &holds {
+        slots.extend(debruijn_vars(kb, g.instance.expect_term()));
+    }
+    let name = kb.intern("held_requirement");
+    let frame: Vec<VarId> = (0..slots.iter().max().map_or(0, |m| m + 1)).map(|_| kb.fresh_var(name)).collect();
+    let rigids: Vec<(VarId, TermId)> =
+        frame.iter().map(|&v| (v, kb.alloc(Term::Var(Var::Rigid(v))))).collect();
+    let mut entries: Vec<RequiresEntry> = Vec::with_capacity(holds.len());
+    for g in &holds {
+        let opened = crate::kb::node_occurrence::open_value_type(kb, &g.instance, &frame).0;
+        let Some(view) = requirement_spec_view(kb, g.spec, &opened) else {
+            return TakenRequirement::None;
+        };
+        entries.push(RequiresEntry {
+            required_sort: kb.canonical_sort_sym(g.spec),
+            spec: view,
+            supply: SupplySource::Required,
+            binder: g.name,
+        });
+    }
+    let placed: Vec<(u32, TermId)> = rigids.iter().enumerate().map(|(i, &(_, r))| (i as u32, r)).collect();
+    let at = Value::term(place_debruijn(kb, instance.expect_term(), &placed));
+    let spec_qn = kb.qualified_name_of(spec).to_string();
+    let written = parametric_view_parts(kb, &at).map(|(_, args)| args).unwrap_or_default();
+    let mut bindings: SmallVec<[(Symbol, Value); 2]> = SmallVec::new();
+    for (key, value) in written {
+        let short = kb.local_name_of(key).to_owned();
+        bindings.push((spec_param_key(kb, &spec_qn, &short, key), value));
+    }
+    let left_open = sort_type_params_as_pairs(kb, spec)
+        .iter()
+        .map(|(p, _)| *p)
+        .filter(|p| !bindings.iter().any(|(k, _)| same_label(kb, *k, *p)))
+        .collect();
+    let goal = SortGoal { spec_sort: spec, bindings, carrier: None, left_open };
+    let empty = Substitution::new();
+    let sigma = SigmaCtx { subst: &empty, param_rigids: &rigids };
+    let scope = ResolutionScope {
+        available_requires: &entries,
+        sigma: Some(&sigma),
+        pin: None,
+        sub_goal_requires: &[],
+    };
+    if let Some((first, second)) = scope_requirement_tie(kb, &scope, &goal, false) {
+        return TakenRequirement::Two(first, second);
+    }
+    match scope_chain_cover(kb, &scope, &goal) {
+        Some((i, path)) => TakenRequirement::Part(held_part_operand(kb, holds[i], &path, site)),
+        None => TakenRequirement::None,
+    }
+}
+
+/// The part of `guard`'s dictionary at `path`, as an operand the resolver reads where the goal
+/// runs (`resolve::taken_requirement`): each step `__domain_sub(D, k)`, the `k`-th part of `D`,
+/// which is the `k`-th entry of its spec's chain; and out of a `SortDomain` dictionary its
+/// `SortDomainFill` one, `__domain_fill(D)`, which reads a type standing for the dictionary too
+/// ([`domain_evidence_as`]).
+fn held_part_operand(
+    kb: &mut KnowledgeBase,
+    guard: &HeldGuard,
+    path: &[usize],
+    site: &Rc<NodeOccurrence>,
+) -> Rc<NodeOccurrence> {
+    use crate::kb::fill_derive::DomainMember;
+    let node = |e: Expr| NodeOccurrence::new_expr(e, site.span, site.owner);
+    let mut part = node(guard.out.as_expr().expect("a guard's dictionary is a variable").clone());
+    let mut of = kb.canonical_sort_sym(guard.spec);
+    for &k in path {
+        let held = direct_requires_chain_rc(kb, of)[k].required_sort;
+        let held = kb.canonical_sort_sym(held);
+        let of_domain = DomainMember::of_spec(kb, of) == Some(DomainMember::Check)
+            && DomainMember::of_spec(kb, held) == Some(DomainMember::Fill);
+        let (functor, pos_args) = match of_domain {
+            true => (crate::kb::fill_derive::DOMAIN_FILL_OF, vec![part]),
+            false => {
+                let index = node(Expr::Const(Literal::Int(k as i64)));
+                (crate::kb::fill_derive::DOMAIN_SUB, vec![part, index])
+            }
+        };
+        part = node(Expr::Apply {
+            recv_type: None,
+            functor: kb.try_resolve_symbol(functor).unwrap_or_else(|| panic!("`{functor}` is a bootstrap builtin")),
+            pos_args,
+            named_args: Vec::new(),
+            type_args: Vec::new(),
+        });
+        of = held;
+    }
+    part
 }
 
 /// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — what goal `site` passes the parameter read of
@@ -4579,10 +4787,6 @@ fn lower_own_parameter_spec_goals(
     fd: Symbol,
     refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
 ) {
-    let Some(sort_domain) = kb.try_resolve_symbol(SORT_DOMAIN_SPEC) else {
-        return;
-    };
-    let sort_domain = kb.canonical_sort_sym(sort_domain);
     let pass = kb.register_pass(SORT_REQUIREMENT_READ_PASS);
     for rid in kb.live_rule_ids() {
         if kb.is_fact(rid)
@@ -4624,7 +4828,7 @@ fn lower_own_parameter_spec_goals(
                     kb.local_name_of(relation),
                     kb.local_name_of(spec),
                 )),
-                Some(_) if spec == sort_domain => own_parameter_domain_goal(kb, rid, fd, pass, instance),
+                Some(_) if is_domain_spec(kb, spec) => own_parameter_domain_goal(kb, rid, fd, pass, spec, instance),
                 Some(framed) => own_parameter_requirement_read(kb, rid, fd, pass, relation, spec, carrier, framed)
                     .map(|()| Expr::Const(Literal::Bool(true))),
             };
@@ -4667,9 +4871,11 @@ fn own_parameter_domain_goal(
     rid: RuleId,
     fd: Symbol,
     pass: crate::kb::occurrence::PassId,
+    // `SortDomain` or `SortDomainFill` (proposal 077.1): the read taken is of `SortDomain`,
+    // which holds the other.
+    spec: Symbol,
     instance: TermId,
 ) -> Result<Expr, String> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC).expect("the goal's spec resolved");
     let at = carrier_binding(kb, kb.canonical_sort_sym(spec), instance).expect("the goal binds the spec's carrier");
     add_domain_type_read(kb, rid, fd, pass, &Value::term(at));
     // The variable the read binds.
@@ -5385,7 +5591,7 @@ fn call_read_at_goal(
         return None;
     }
     let (spec, op, args) = call_read_parts(kb, read)?;
-    if is_sort_domain_spec(kb, spec) {
+    if is_domain_spec(kb, spec) {
         return None;
     }
     let info = crate::kb::op_info::lookup_operation_info(kb, op)?;
@@ -6519,7 +6725,7 @@ fn sort_domain_bracket_variables(
     else {
         return None;
     };
-    if !is_sort_domain_spec(kb, recv.head(kb).functor_sym()?) {
+    if !is_domain_spec(kb, recv.head(kb).functor_sym()?) {
         return None;
     }
     let at = recv.named_field(kb, "T")?.to_value();
@@ -6550,7 +6756,7 @@ fn sort_domain_bracket_variables(
 /// A sort's bracket on a relation named in `written` — a clause's body, or an equation's —
 /// where no routing reads it: anywhere but at one of the clause's goal `sites`
 /// (`?r <=> Wrap[T = Int64].el`), or as a goal of a relation with no clause of its own
-/// (`SortDomain[T = Colour].fill(?x)`, a spec's rule). Refused: read by no one, the relation
+/// (`SortDomainFill[T = Colour].fill(?x)`, a spec's rule). Refused: read by no one, the relation
 /// would answer at every instance.
 ///
 /// `members_lowered`: whether [`lower_concrete_member_goals`] has read `written`'s goals — a
@@ -6623,7 +6829,7 @@ fn refuse_unread_brackets(
             let fill = kb.try_resolve_symbol(SORT_DOMAIN_FILL);
             let is_fill = fill.map(|f| kb.canonical_sym(f)) == Some(kb.canonical_sym(relation));
             // At a type parameter (`SortDomain[T = B]`), what reads its domain is a condition of
-            // the sort's `SortDomain` block, which hands its `fill` that domain (proposal 077 S2b).
+            // the sort's `SortDomainFill` block, which hands its `fill` that domain (proposal 077 S2b).
             let at_parameter = matches!(
                 node.as_expr(),
                 Some(Expr::Apply { recv_type: Some(recv), .. })
@@ -6647,11 +6853,12 @@ fn refuse_unread_brackets(
             };
             let member_of_a_spec = rule_member_spec(kb, relation).is_some();
             // 077 S4 step 5 — a `SortDomain` goal at a type that HOLDS a type variable
-            // (`SortDomain[T = MPair[E = E]].fill(?i)`) is read where the clause has the
+            // (`SortDomainFill[T = MPair[E = E]].fill(?i)`) is read where the clause has the
             // `SortDomain` of each variable it holds: in a provision's `where` block, from the
             // provision's condition at it (`block_members`' `Lowered::Over`). Left here, one has
             // none, and the refusal names them.
             let held = sort_domain_bracket_variables(kb, &node, written_in);
+            let spec_name = bracket_spec.map_or("SortDomain", |s| kb.local_name_of(s)).to_string();
             let domain = match (is_fill, at_parameter, bracket_spec) {
                 _ if held.is_some() => {
                     let (parameters, own) = held.expect("checked");
@@ -6659,23 +6866,23 @@ fn refuse_unread_brackets(
                     if !own.is_empty() {
                         format!(
                             "; the bracket's type holds {}, which is no type parameter, so no \
-                             `SortDomain` is passed for it",
+                             `{spec_name}` is passed for it",
                             quoted(&own),
                         )
                     } else {
                         let conditions = parameters
                             .iter()
-                            .map(|p| format!("SortDomain[T = {p}]"))
+                            .map(|p| format!("{spec_name}[T = {p}]"))
                             .collect::<Vec<_>>()
                             .join(", ");
                         let read = if matches!(written_in, WrittenIn::Clause { of_a_block: true, .. }) {
                             format!("write `:- {conditions}` on the provision")
                         } else {
-                            format!("`provides SortDomain[T = …] :- {conditions} where …`")
+                            format!("`provides {spec_name}[T = …] :- {conditions} where …`")
                         };
                         format!(
                             "; the bracket's type holds the type parameter{} {}, and such a goal \
-                             is read in a provision's `where` block, through a `SortDomain` \
+                             is read in a provision's `where` block, through a `{spec_name}` \
                              condition of the provision at each parameter the type holds — {read}",
                             if parameters.len() == 1 { "" } else { "s" },
                             quoted(&parameters),
@@ -6696,8 +6903,8 @@ fn refuse_unread_brackets(
                     )
                 }
                 (true, false, _) => "; a variable typed at the sort is filled by its \
-                     `SortDomain` — write `rule colours(?x: Colour) :- true` and the goal \
-                     `colours(?x)` for `SortDomain[T = Colour].fill(?x)`"
+                     `SortDomainFill` — write `rule colours(?x: Colour) :- true` and the goal \
+                     `colours(?x)` for `SortDomainFill[T = Colour].fill(?x)`"
                     .to_string(),
                 _ => String::new(),
             };

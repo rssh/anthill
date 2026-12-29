@@ -42,6 +42,7 @@
 //! note — matching and indexing key on structural `DiscrimKey`s, never on
 //! `TermId` identity, so a non-interned carrier indexes identically.
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::intern::Symbol;
@@ -181,12 +182,26 @@ impl Dictionary {
     /// `None` for anything else, INCLUDING a `Dictionary`-functored entity whose
     /// children are not dictionaries: half a dictionary is not one, and
     /// admitting it would move the failure to a read that has no way to report.
+    ///
+    /// A dictionary that has been through the search is a stored term ([`Self::into_stored`]),
+    /// and is read as [`Self::from_view`] reads one.
     pub fn from_value(kb: &KnowledgeBase, v: &Value) -> Option<Dictionary> {
+        if let Value::Term { .. } = v {
+            return Self::from_view(kb, v);
+        }
         let (ctor, impl_key) = crate::kb::term_view::dictionary_view_syms(kb)?;
-        Self::from_value_with(kb, ctor, impl_key, v)
+        Self::from_value_with(kb, ctor, impl_key, v, &mut HashSet::new())
     }
 
-    fn from_value_with(kb: &KnowledgeBase, ctor: Symbol, impl_key: Symbol, v: &Value) -> Option<Dictionary> {
+    /// [`Self::from_value`], a part that stands at several places looked at once (`seen`, by
+    /// the address of its children, which `v` keeps alive).
+    fn from_value_with(
+        kb: &KnowledgeBase,
+        ctor: Symbol,
+        impl_key: Symbol,
+        v: &Value,
+        seen: &mut HashSet<*const Value>,
+    ) -> Option<Dictionary> {
         let Value::Entity {
             functor,
             pos,
@@ -232,7 +247,10 @@ impl Dictionary {
             }
         }
         for sub in pos.iter() {
-            Self::from_value_with(kb, ctor, impl_key, sub)?;
+            if parts_address(sub).is_some_and(|at| !seen.insert(at)) {
+                continue;
+            }
+            Self::from_value_with(kb, ctor, impl_key, sub, seen)?;
         }
         Some(Dictionary(v.clone()))
     }
@@ -271,6 +289,15 @@ impl Dictionary {
     pub(crate) fn from_view<V: crate::kb::term_view::TermView + ?Sized>(
         kb: &KnowledgeBase,
         v: &V,
+    ) -> Option<Dictionary> {
+        Self::from_view_with(kb, v, &mut HashMap::new())
+    }
+
+    /// [`Self::from_view`], a stored part rebuilt once and shared (`rebuilt`).
+    fn from_view_with<V: crate::kb::term_view::TermView + ?Sized>(
+        kb: &KnowledgeBase,
+        v: &V,
+        rebuilt: &mut HashMap<PartId, Dictionary>,
     ) -> Option<Dictionary> {
         use crate::kb::term_view::{TermView, ViewHead};
         let (ctor, impl_key) = crate::kb::term_view::dictionary_view_syms(kb)?;
@@ -331,7 +358,17 @@ impl Dictionary {
         };
         let mut subs: Vec<Dictionary> = Vec::with_capacity(pos_arity);
         for i in 0..pos_arity {
-            subs.push(Self::from_view(kb, &v.pos_arg(kb, i)?)?);
+            let part = v.pos_arg(kb, i)?;
+            let id = PartId::of(&part);
+            if let Some(done) = id.as_ref().and_then(|id| rebuilt.get(id)) {
+                subs.push(done.clone());
+                continue;
+            }
+            let sub = Self::from_view_with(kb, &part, rebuilt)?;
+            if let Some(id) = id {
+                rebuilt.insert(id, sub.clone());
+            }
+            subs.push(sub);
         }
         Self::build_at(kb, impl_sort, subs, labels.as_deref(), at, ops)
     }
@@ -462,9 +499,126 @@ impl Dictionary {
         &self.0
     }
 
+    /// The dictionary the stored requirement `t` evaluates to: the constructions in it read off
+    /// their terms, each once however many places hold it, and everything else — a slot of the
+    /// caller's frame, a projection — asked of `leaf`. `None` where a leaf supplies nothing: half
+    /// a dictionary is not one.
+    ///
+    /// The frame-level twin of the walk over `Expr::Dictionary` occurrences
+    /// (`Interpreter::eval_requirement_chain_node`): materialized for that walk, a term is one
+    /// occurrence for each PLACE, twice as many for every level a type is nested.
+    pub(crate) fn of_stored<E>(
+        kb: &KnowledgeBase,
+        t: TermId,
+        leaf: &mut dyn FnMut(TermId) -> Result<Option<Dictionary>, E>,
+    ) -> Result<Option<Dictionary>, E> {
+        fn read<E>(
+            kb: &KnowledgeBase,
+            t: TermId,
+            leaf: &mut dyn FnMut(TermId) -> Result<Option<Dictionary>, E>,
+            built: &mut HashMap<TermId, Dictionary>,
+        ) -> Result<Option<Dictionary>, E> {
+            if let Some(done) = built.get(&t) {
+                return Ok(Some(done.clone()));
+            }
+            let Some(parts) = crate::kb::node_occurrence::stored_dictionary(kb, t) else {
+                return leaf(t);
+            };
+            let mut subs: Vec<Dictionary> = Vec::with_capacity(parts.subs.len());
+            for sub in parts.subs {
+                let Some(sub) = read(kb, sub, leaf, built)? else {
+                    return Ok(None);
+                };
+                subs.push(sub);
+            }
+            let dict = Dictionary::build_at(kb, parts.impl_sort, subs, parts.labels.as_deref(), parts.at, parts.ops);
+            if let Some(dict) = &dict {
+                built.insert(t, dict.clone());
+            }
+            Ok(dict)
+        }
+        read(kb, t, leaf, &mut HashMap::new())
+    }
+
     /// The dictionary AS the value it is, by move.
     pub fn into_value(self) -> Value {
         self.0
+    }
+
+    /// The dictionary as the term it is in the store: the carrier it crosses into the search
+    /// on. A part of it stands at several places, at two in each level of a nested type whose
+    /// sort provides a spec and one that the spec requires; a term is one node for all of
+    /// them, and one that holds no variable is not walked at all ([`TermStore::holds_var`]),
+    /// where the search opens, compares and copies this value place by place.
+    ///
+    /// WHAT IT COSTS. The store never frees, and the dictionaries of a conditional provision
+    /// follow the types that occur, which nothing bounds: an operation that calls another at
+    /// `Box` of its own type parameter, and that one it, reaches a new type at every step.
+    /// MEASURED on such a pair that asks a rule at each step (2026-12-28): a level that no run
+    /// has reached adds 7 terms where it added 3 with the dictionary held as a value, since the
+    /// type itself is stored; a level reached before adds as many as it did. So the store grows
+    /// with the types a program runs at, as it did, and not with its steps.
+    ///
+    /// The value itself where the knowledge base has no `Dictionary` to name, which every
+    /// caller has built one from.
+    ///
+    /// [`TermStore::holds_var`]: crate::kb::term::TermStore::holds_var
+    pub(crate) fn into_stored(self, kb: &mut KnowledgeBase) -> Value {
+        fn store(
+            kb: &mut KnowledgeBase,
+            syms: (Symbol, Symbol),
+            dict: &Dictionary,
+            stored: &mut HashMap<*const Value, TermId>,
+        ) -> Option<TermId> {
+            let at = parts_address(&dict.0);
+            if let Some(done) = at.and_then(|at| stored.get(&at)) {
+                return Some(*done);
+            }
+            let subs = (0..dict.arity())
+                .map(|k| store(kb, syms, &dict.sub(k)?, stored))
+                .collect::<Option<Vec<TermId>>>()?;
+            let (impl_sort, labels, view, ops) = (dict.impl_sort(), dict.labels(), dict.at(), dict.ops());
+            let term = crate::kb::typing::dictionary_term_at(kb, syms, impl_sort, &subs, labels.as_deref(), view, &ops)?;
+            if let Some(at) = at {
+                stored.insert(at, term);
+            }
+            Some(term)
+        }
+        let Some(syms) = crate::kb::term_view::dictionary_view_syms(kb) else {
+            return self.0;
+        };
+        match store(kb, syms, &self, &mut HashMap::new()) {
+            Some(term) => Value::term(term),
+            None => self.0,
+        }
+    }
+}
+
+/// What names one part of a dictionary at every place that holds it, for the length of a walk
+/// over the whole: a stored term's id, a value's address ([`parts_address`]).
+#[derive(PartialEq, Eq, Hash)]
+enum PartId {
+    Stored(TermId),
+    At(*const Value),
+}
+
+impl PartId {
+    fn of(part: &crate::kb::term_view::ViewItem<'_>) -> Option<PartId> {
+        use crate::kb::term_view::ViewItem;
+        match (part.as_term_id(), part) {
+            (Some(t), _) => Some(PartId::Stored(t)),
+            (None, ViewItem::Value(v)) => parts_address(v).map(PartId::At),
+            _ => None,
+        }
+    }
+}
+
+/// Where the parts of the dictionary `v` stand in memory: one address for every copy of one
+/// dictionary, and none for a dictionary with no parts, whose address is no name for it.
+fn parts_address(v: &Value) -> Option<*const Value> {
+    match v {
+        Value::Entity { pos, .. } if !pos.is_empty() => Some(pos.as_ptr()),
+        _ => None,
     }
 }
 
@@ -473,12 +627,24 @@ impl Dictionary {
 /// [`Value::opaque_carrier_eq`]) because there is no arena.
 impl PartialEq for Dictionary {
     fn eq(&self, other: &Self) -> bool {
-        self.impl_sort() == other.impl_sort()
-            && same_labels(self.labels_child(), other.labels_child())
-            && self.at() == other.at()
-            && self.ops() == other.ops()
-            && self.arity() == other.arity()
-            && (0..self.arity()).all(|k| self.sub(k) == other.sub(k))
+        // Two parts met before are not compared again: they are equal, or the walk has ended.
+        fn same(a: &Dictionary, b: &Dictionary, met: &mut HashSet<(*const Value, *const Value)>) -> bool {
+            if let (Some(at), Some(bt)) = (parts_address(&a.0), parts_address(&b.0)) {
+                if !met.insert((at, bt)) {
+                    return true;
+                }
+            }
+            a.impl_sort() == b.impl_sort()
+                && same_labels(a.labels_child(), b.labels_child())
+                && a.at() == b.at()
+                && a.ops() == b.ops()
+                && a.arity() == b.arity()
+                && (0..a.arity()).all(|k| match (a.sub(k), b.sub(k)) {
+                    (Some(x), Some(y)) => same(&x, &y, met),
+                    (x, y) => x.is_none() && y.is_none(),
+                })
+        }
+        same(self, other, &mut HashSet::new())
     }
 }
 impl Eq for Dictionary {}

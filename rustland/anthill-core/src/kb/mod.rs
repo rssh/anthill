@@ -1306,6 +1306,34 @@ pub(crate) struct RuleMember {
     pub(crate) written_in: WrittenIn,
 }
 
+/// Proposal 077.1 — THE TWO SPECS OF A DOMAIN AND THE RULE OF EACH, as first resolved
+/// ([`KnowledgeBase::sort_domain_member_syms`]): `anthill.reflect.SortDomainFill` with its rule
+/// `fill`, and `anthill.reflect.SortDomain` with its rule `check`. `SortDomain` requires
+/// `SortDomainFill`, so a dictionary of `SortDomain` holds one of `SortDomainFill` in the first
+/// slot of its chain, as a dictionary of any spec that requires another does. Until the proposal
+/// the two rules were `SortDomain`'s, and one triple was kept here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DomainSyms {
+    /// `anthill.reflect.SortDomainFill`.
+    pub(crate) fill_spec: Symbol,
+    /// `anthill.reflect.SortDomainFill.fill`.
+    pub(crate) fill: Symbol,
+    /// `anthill.reflect.SortDomain`.
+    pub(crate) check_spec: Symbol,
+    /// `anthill.reflect.SortDomain.check`.
+    pub(crate) check: Symbol,
+}
+
+impl DomainSyms {
+    /// The spec that declares `member`, and the member's own symbol.
+    pub(crate) fn of(&self, member: fill_derive::DomainMember) -> (Symbol, Symbol) {
+        match member {
+            fill_derive::DomainMember::Fill => (self.fill_spec, self.fill),
+            fill_derive::DomainMember::Check => (self.check_spec, self.check),
+        }
+    }
+}
+
 /// 077 S4 step 6 — THE RULES THAT ANSWER `SortDomain` AT A SORT, as they are filed among the rule
 /// members ([`KnowledgeBase::rule_members`], [`KnowledgeBase::domain_rules`]): three relations.
 /// Until that step the table of domains held them, one entry a sort.
@@ -1623,6 +1651,40 @@ pub struct DispatchRewrite {
     pub rewritten: TermId,
     /// The spec op the call was spelled with — its provenance.
     pub spec_op: Symbol,
+}
+
+/// What one walk has done already — a substitution, what it rebuilt — so that a part standing at several places is
+/// rebuilt once and shared: `LBox[LBox[A]]`'s provider, whose sort requires `SortDomain`,
+/// holds the provider of `LBox[A]` twice, and that one the provider of `A` twice, so a walk that
+/// rebuilt it at each place did twice the work for every level.
+///
+/// Asked only of an application with both positional and named children ([`Self::may_share`]),
+/// which a dictionary with parts is and few other terms are: the walk goes over every goal, and
+/// what is saved is a dictionary's.
+#[derive(Default)]
+struct RebuiltParts {
+    terms: HashMap<TermId, crate::eval::value::Value>,
+    /// By the address of the positional children, which the entry keeps alive.
+    spines: HashMap<*const crate::eval::value::Value, (Rc<[crate::eval::value::Value]>, crate::eval::value::Value)>,
+}
+
+impl RebuiltParts {
+    fn may_share<A, B>(pos: &[A], named: &[B]) -> bool {
+        !pos.is_empty() && !named.is_empty()
+    }
+
+    /// For a walk that asks a question and rebuilds nothing: has it been at `v` before? Marks
+    /// `v` as met. A stored term is known by its id, a loose value by its children's address.
+    fn met(&mut self, v: &crate::eval::value::Value) -> bool {
+        use crate::eval::value::Value;
+        match v {
+            Value::Term { id } => self.terms.insert(*id, Value::Unit).is_some(),
+            Value::Entity { pos, named, .. } if Self::may_share(pos, named) => {
+                self.spines.insert(pos.as_ptr(), (Rc::clone(pos), Value::Unit)).is_some()
+            }
+            _ => false,
+        }
+    }
 }
 
 /// WI-20260906-7YPGM — the carrier [`KnowledgeBase::reify`] rebuilds a σ-MOVED
@@ -2309,6 +2371,19 @@ pub struct KnowledgeBase {
     /// which lays out the provider it makes at the call (`typing::domain_made_at_the_call`).
     pub(crate) made_domains: HashMap<Decl, MadeDomain>,
 
+    /// Proposal 077.1 §7 — THE `SortDomain` PROVISION THE LOAD MAKES FOR A SORT THAT WRITES ITS
+    /// `fill` RULES and no `check`: a sort with constructors, whose `check` the load makes from
+    /// those rules (`fill_derive::derive_written_check`). The sort's `SortDomainFill` provision
+    /// is the row it writes; its `SortDomain` provision stands as no row, as a made domain's
+    /// does not, and is made at the call (`typing::domain_made_at_the_call`). Held: the type it
+    /// is at, the sort at its own parameters ([`MadeDomain::at`]'s reason).
+    pub(crate) made_checks: HashMap<Decl, TermId>,
+
+    /// Proposal 077.1 — THE PARAMETERS AT WHICH A MADE `fill` ASKS `SortDomain`, by sort, each an
+    /// index into its declared parameters; it asks `SortDomainFill` of the others. Written by
+    /// `fill_derive::record_checks_fields_need` alone, which has the reason.
+    pub(crate) made_fill_checks: HashMap<Decl, std::collections::BTreeSet<usize>>,
+
     /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the citation") — for a
     /// clause of a sort that narrows a value of some type only with a test at its sort's
     /// parameters (`rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` in `sort Fwd[A]`), those
@@ -2846,7 +2921,7 @@ pub struct KnowledgeBase {
     /// ([`Self::sort_domain_member_syms`]): what a `fill` or `check` goal's dispatch keys the
     /// table of rule members by, once per step of a generation. Canonicalised where it is used,
     /// so a name whose canonical image moves is followed.
-    pub(crate) sort_domain_syms: std::cell::Cell<Option<(Symbol, Symbol, Symbol)>>,
+    pub(crate) sort_domain_syms: std::cell::Cell<Option<DomainSyms>>,
 
     /// 077 S4 step 6 — the name the cases of a `check` are filed under among `SortDomain`'s rule
     /// members ([`Self::sort_domain_cases_key`]), once it is defined.
@@ -3864,6 +3939,8 @@ impl KnowledgeBase {
             block_jobs: Vec::new(),
             sort_domain_declined: HashMap::new(),
             made_domains: HashMap::new(),
+            made_checks: HashMap::new(),
+            made_fill_checks: HashMap::new(),
             provider_dict_chain_cache: RefCell::new(HashMap::new()),
             provider_dispatch_chain_cache: RefCell::new(HashMap::new()),
             provision_layout_key_cache: RefCell::new(HashMap::new()),
@@ -4050,7 +4127,7 @@ impl KnowledgeBase {
     /// provider the conditions are, in the order held. `None` where `sort` has no domain. Read
     /// as the search reads it, through [`Self::domain_layout_cache`]. Test inspector.
     pub fn sort_domain_provider_layout(&mut self, sort: Symbol) -> Option<(usize, Vec<Symbol>)> {
-        let layout = fill_derive::domain_layout(self, sort)?;
+        let layout = fill_derive::domain_layout(self, sort, fill_derive::DomainMember::Check)?;
         let conditions = layout.conditions.iter().map(|&j| layout.params[j].decl).collect();
         Some((layout.sub_offset, conditions))
     }
@@ -4830,8 +4907,8 @@ impl KnowledgeBase {
                 None => DomainAnswer::MadeRules,
             });
         }
-        let (spec, fill, _) = self.sort_domain_member_syms()?;
-        match self.rule_member(sort, spec, fill)?.written_in {
+        let DomainSyms { fill_spec, fill, .. } = self.sort_domain_member_syms()?;
+        match self.rule_member(sort, fill_spec, fill)?.written_in {
             WrittenIn::Made => unreachable!(
                 "`{}`'s `fill` is filed as the load's, and no provision of the load's is recorded \
                  for it: the two are written together (`record_made_domain`)",
@@ -4847,11 +4924,61 @@ impl KnowledgeBase {
         self.made_domains.get(&Decl::of(self.canonical_sort_sym(sort))).copied()
     }
 
+    /// Proposal 077.1 — the type at which THE LOAD MAKES `sort`'s provision of `member`'s spec
+    /// (`SortDomainFill` for `fill`, `SortDomain` for `check`), or `None` where it makes none.
+    /// It makes both for a sort that writes no domain ([`Self::made_domains`]), and
+    /// `SortDomain` alone for a sort with constructors that writes its `fill` rules and no
+    /// `check` ([`Self::made_checks`]).
+    pub(crate) fn made_provision_at(&self, sort: Symbol, member: fill_derive::DomainMember) -> Option<TermId> {
+        let key = Decl::of(self.canonical_sort_sym(sort));
+        if let Some(made) = self.made_domains.get(&key) {
+            return Some(made.at);
+        }
+        match member {
+            fill_derive::DomainMember::Check => self.made_checks.get(&key).copied(),
+            fill_derive::DomainMember::Fill => None,
+        }
+    }
+
+    /// Proposal 077.1 §7 — record that the load makes `sort`'s `SortDomain` provision from the
+    /// `fill` rules the sort writes ([`Self::made_checks`]), at the type `at`.
+    pub(crate) fn record_made_check(&mut self, sort: Symbol, at: TermId) {
+        assert!(
+            self.made_domain(sort).is_none(),
+            "`{}` writes its `fill` rules, and the load makes no domain beside them",
+            self.qualified_name_of(sort),
+        );
+        let canon = self.canonical_sort_sym(sort);
+        self.made_checks.insert(Decl::of(canon), at);
+    }
+
+    /// Proposal 077.1 — record the parameters at which `sort`'s made `fill` asks `SortDomain`
+    /// ([`Self::made_fill_checks`]): is it a change? A change moves a layout, so what was read
+    /// off one is forgotten.
+    pub(crate) fn record_made_fill_checks(&mut self, sort: Symbol, needs: std::collections::BTreeSet<usize>) -> bool {
+        let key = Decl::of(self.canonical_sort_sym(sort));
+        if needs.is_empty() || self.made_fill_checks.get(&key) == Some(&needs) {
+            return false;
+        }
+        self.made_fill_checks.insert(key, needs);
+        self.invalidate_requires_chain_cache();
+        true
+    }
+
+    /// The parameters [`Self::record_made_fill_checks`] recorded for `sort`; none for a sort
+    /// that it recorded none of, one that writes its `fill` rules among them.
+    pub(crate) fn made_fill_checks_of(&self, sort: Symbol) -> std::collections::BTreeSet<usize> {
+        self.made_fill_checks
+            .get(&Decl::of(self.canonical_sort_sym(sort)))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// 077 S4 step 6 — is some sort's `SortDomain` answered at all, by rules or by the search?
     pub(crate) fn some_sort_has_a_domain(&self) -> bool {
         !self.made_domains.is_empty()
-            || self.sort_domain_member_syms().is_some_and(|(spec, fill, _)| {
-                let (spec, fill) = (self.canonical_sort_sym(spec), self.canonical_sym(fill));
+            || self.sort_domain_member_syms().is_some_and(|DomainSyms { fill_spec, fill, .. }| {
+                let (spec, fill) = (self.canonical_sort_sym(fill_spec), self.canonical_sym(fill));
                 self.rule_members.keys().any(|(_, s, m)| *s == spec && *m == fill)
             })
     }
@@ -4860,11 +4987,11 @@ impl KnowledgeBase {
     /// ([`Self::rule_members`]); `None` where no rule does — the sort has no domain, or the
     /// search answers by itself ([`SearchAnswer`]).
     pub(crate) fn domain_rules(&self, sort: Symbol) -> Option<DomainRules> {
-        let (spec, fill, check) = self.sort_domain_member_syms()?;
-        let filed = self.rule_member(sort, spec, fill)?;
-        let behind = self
-            .sort_domain_cases_key()
-            .and_then(|cases| Some((self.rule_member(sort, spec, check)?, self.rule_member(sort, spec, cases)?)));
+        let DomainSyms { fill_spec, fill, check_spec, check } = self.sort_domain_member_syms()?;
+        let filed = self.rule_member(sort, fill_spec, fill)?;
+        let behind = self.sort_domain_cases_key().and_then(|cases| {
+            Some((self.rule_member(sort, check_spec, check)?, self.rule_member(sort, check_spec, cases)?))
+        });
         let Some((check, cases)) = behind else {
             unreachable!(
                 "`{}`'s `fill` is filed with no `check` behind it: the three are filed together \
@@ -4900,10 +5027,10 @@ impl KnowledgeBase {
     /// with where they are written: by its `fill` among the rule members. In the sorts'
     /// interning order.
     pub(crate) fn sorts_whose_domain_rules_answer(&self) -> Vec<(Symbol, WrittenIn)> {
-        let Some((spec, fill, _)) = self.sort_domain_member_syms() else {
+        let Some(DomainSyms { fill_spec, fill, .. }) = self.sort_domain_member_syms() else {
             return Vec::new();
         };
-        let (spec, fill) = (self.canonical_sort_sym(spec), self.canonical_sym(fill));
+        let (spec, fill) = (self.canonical_sort_sym(fill_spec), self.canonical_sym(fill));
         let mut sorts: Vec<(Symbol, WrittenIn)> = self
             .rule_members
             .iter()
@@ -4985,14 +5112,14 @@ impl KnowledgeBase {
     /// waiting clause is the load's own whoever wrote the domain, so it is asked of the
     /// `fill` the sort has.
     pub(crate) fn domain_code_written_in(&self, relation: Symbol) -> Option<(Symbol, WrittenIn)> {
-        let (spec, fill, _) = self.sort_domain_member_syms()?;
-        let spec = self.canonical_sort_sym(spec);
+        let DomainSyms { fill_spec, fill, check_spec, .. } = self.sort_domain_member_syms()?;
+        let (fill_spec, check_spec) = (self.canonical_sort_sym(fill_spec), self.canonical_sort_sym(check_spec));
         let (provider, _, _) = *self
             .rule_member_code
             .get(&relation)?
             .iter()
-            .find(|(_, s, _)| *s == spec)?;
-        let filed = self.rule_member(provider.sym(), spec, fill)?;
+            .find(|(_, s, _)| *s == fill_spec || *s == check_spec)?;
+        let filed = self.rule_member(provider.sym(), fill_spec, fill)?;
         Some((provider.sym(), filed.written_in))
     }
 
@@ -5023,15 +5150,16 @@ impl KnowledgeBase {
     /// 077 S4 step 5 — `anthill.reflect.SortDomain` and its two rule members, `fill` and
     /// `check`, or `None` in a KB that has not loaded them. Cached once resolved
     /// ([`Self::sort_domain_syms`]).
-    pub(crate) fn sort_domain_member_syms(&self) -> Option<(Symbol, Symbol, Symbol)> {
+    pub(crate) fn sort_domain_member_syms(&self) -> Option<DomainSyms> {
         if let Some(syms) = self.sort_domain_syms.get() {
             return Some(syms);
         }
-        let syms = (
-            self.try_resolve_symbol(typing::SORT_DOMAIN_SPEC)?,
-            self.try_resolve_symbol(typing::SORT_DOMAIN_FILL)?,
-            self.try_resolve_symbol(typing::SORT_DOMAIN_CHECK)?,
-        );
+        let syms = DomainSyms {
+            fill_spec: self.try_resolve_symbol(typing::SORT_DOMAIN_FILL_SPEC)?,
+            fill: self.try_resolve_symbol(typing::SORT_DOMAIN_FILL)?,
+            check_spec: self.try_resolve_symbol(typing::SORT_DOMAIN_SPEC)?,
+            check: self.try_resolve_symbol(typing::SORT_DOMAIN_CHECK)?,
+        };
         self.sort_domain_syms.set(Some(syms));
         Some(syms)
     }
@@ -5051,17 +5179,17 @@ impl KnowledgeBase {
     /// is not — `fill_derive::run` declines the sort there, one that writes its domain as one the
     /// load would make rules for.
     fn file_domain_members(&mut self, sort: Symbol, rules: DomainRules) {
-        let Some((spec, fill, check)) = self.sort_domain_member_syms() else {
+        let Some(DomainSyms { fill_spec, fill, check_spec, check }) = self.sort_domain_member_syms() else {
             unreachable!(
-                "the rules of `{}`'s `SortDomain` are filed under `SortDomain`'s rule members, \
-                 and this KB declares none",
+                "the rules of `{}`'s domain are filed under `SortDomainFill`'s `fill` and \
+                 `SortDomain`'s `check`, and this KB declares neither",
                 self.qualified_name_of(sort),
             );
         };
         let cases = match self.sort_domain_cases_key() {
             Some(cases) => cases,
             None => {
-                let scope = self.symbols.scope_id(self.canonical_sort_sym(spec));
+                let scope = self.symbols.scope_id(self.canonical_sort_sym(check_spec));
                 let cases = self.symbols.define_qualified_only(
                     typing::SORT_DOMAIN_CASES_LOCAL,
                     typing::SORT_DOMAIN_CASES_KEY,
@@ -5072,11 +5200,13 @@ impl KnowledgeBase {
                 cases
             }
         };
-        self.record_rule_member(sort, spec, fill, rules.fill, rules.written_in);
+        // `fill` under `SortDomainFill`, `check` and its cases under `SortDomain` (proposal
+        // 077.1): each rule under the spec that declares it, as any spec's rule member is.
+        self.record_rule_member(sort, fill_spec, fill, rules.fill, rules.written_in);
         // The waiting clause in front of the cases is the load's own, whoever wrote the cases: a
         // read it has is of its own dictionary.
-        self.record_rule_member(sort, spec, check, rules.check, WrittenIn::Made);
-        self.record_rule_member(sort, spec, cases, rules.cases, rules.written_in);
+        self.record_rule_member(sort, check_spec, check, rules.check, WrittenIn::Made);
+        self.record_rule_member(sort, check_spec, cases, rules.cases, rules.written_in);
     }
 
     /// 077 S4 step 6 — record the domain `sort` WRITES: file its rules among the rule members
@@ -5123,12 +5253,12 @@ impl KnowledgeBase {
     /// `check` ([`Self::rule_member_code`]). Only a domain filed among the rule members has
     /// one: its `fill` is reached by a rule only where a program wrote it.
     pub(crate) fn record_domain_check_twin(&mut self, rel: Symbol, sort: Symbol) {
-        let Some((spec, _, check)) = self.sort_domain_member_syms() else {
+        let Some(DomainSyms { check_spec, check, .. }) = self.sort_domain_member_syms() else {
             unreachable!("a rule reaches a domain's `fill` only where `SortDomain` is declared");
         };
         let key = (
             Decl::of(self.canonical_sort_sym(sort)),
-            self.canonical_sort_sym(spec),
+            self.canonical_sort_sym(check_spec),
             self.canonical_sym(check),
         );
         let keys = self.rule_member_code.entry(rel).or_default();
@@ -5186,10 +5316,10 @@ impl KnowledgeBase {
         let Some(keys) = self.rule_member_code.get(&rel) else {
             return false;
         };
-        let Some((spec, fill, _)) = self.sort_domain_member_syms() else {
+        let Some(DomainSyms { fill_spec, fill, .. }) = self.sort_domain_member_syms() else {
             return false;
         };
-        let (spec, fill) = (self.canonical_sort_sym(spec), self.canonical_sym(fill));
+        let (spec, fill) = (self.canonical_sort_sym(fill_spec), self.canonical_sym(fill));
         // A copy of a rule a `fill` reaches is keyed under `check`, so a key at `fill` is the
         // member's own relation ([`Self::rule_member_code`]).
         keys.iter().any(|(_, s, member)| *s == spec && *member == fill)
@@ -5203,12 +5333,22 @@ impl KnowledgeBase {
     /// copy of a rule a `fill` reaches, and not the sort's own rule that a `provides` line
     /// takes, which is handed nothing ([`WrittenIn::Sort`]).
     pub(crate) fn is_domain_block_case_relation(&self, rel: Symbol) -> bool {
-        let Some((spec, _, check)) = self.sort_domain_member_syms() else {
+        let Some(syms) = self.sort_domain_member_syms() else {
             return false;
         };
-        let (spec, check) = (self.canonical_sort_sym(spec), self.canonical_sym(check));
-        self.rule_members_of_relation(rel)
-            .any(|((_, s, member), filed)| s == spec && member != check && filed.relation == rel && filed.written_in.is_block())
+        self.rule_members_of_relation(rel).any(|((_, s, member), filed)| {
+            self.is_domain_case_key(syms, s, member) && filed.relation == rel && filed.written_in.is_block()
+        })
+    }
+
+    /// Is `(spec, member)` the key that a domain's CASES are filed under: `fill` under
+    /// `SortDomainFill`, or the cases of a `check` under `SortDomain`
+    /// ([`Self::sort_domain_cases_key`])? Not the waiting clause of a `check`, which is filed
+    /// under `check` itself.
+    fn is_domain_case_key(&self, syms: DomainSyms, spec: Symbol, member: Symbol) -> bool {
+        let fill_key = (self.canonical_sort_sym(syms.fill_spec), self.canonical_sym(syms.fill));
+        (spec, member) == fill_key
+            || (spec == self.canonical_sort_sym(syms.check_spec) && member != self.canonical_sym(syms.check))
     }
 
     /// Proposal 077 §2 — is `relation` a rule written in a provision's `where` block? The block
@@ -5225,12 +5365,11 @@ impl KnowledgeBase {
     /// the cases. Asked by the typer, which refuses in a program's rule a goal that the load's
     /// own clause holds (`typing::rule_dispatch`).
     pub(crate) fn is_made_domain_case_relation(&self, rel: Symbol) -> bool {
-        let Some((spec, _, check)) = self.sort_domain_member_syms() else {
+        let Some(syms) = self.sort_domain_member_syms() else {
             return false;
         };
-        let (spec, check) = (self.canonical_sort_sym(spec), self.canonical_sym(check));
         self.rule_members_of_relation(rel).any(|((_, s, member), filed)| {
-            s == spec && member != check && filed.relation == rel && filed.written_in == WrittenIn::Made
+            self.is_domain_case_key(syms, s, member) && filed.relation == rel && filed.written_in == WrittenIn::Made
         })
     }
 
@@ -10234,9 +10373,40 @@ impl KnowledgeBase {
         if let Some(v) = view.index_var(self) {
             return pred(v);
         }
-        self.structural_child_views(view)
-            .iter()
-            .any(|child| self.mentions_var(child, pred))
+        self.children_mention_var(view, pred, &mut RebuiltParts::default())
+    }
+
+    /// [`Self::mentions_var`] of the children of `view`. A child on the store with no variable
+    /// in it is not walked (`term::TermStore::holds_var`), and one that may stand at several
+    /// places is walked once ([`RebuiltParts`], here the parts asked already).
+    fn children_mention_var<V: term_view::TermView>(
+        &self,
+        view: &V,
+        pred: &dyn Fn(Var) -> bool,
+        asked: &mut RebuiltParts,
+    ) -> bool {
+        use crate::eval::value::Value;
+        for child in self.structural_child_views(view) {
+            if let Some(v) = term_view::TermView::index_var(&child, self) {
+                if pred(v) {
+                    return true;
+                }
+                continue;
+            }
+            if let Some(t) = child.as_term_id() {
+                if !self.terms.holds_var(t) || asked.terms.insert(t, Value::Unit).is_some() {
+                    continue;
+                }
+            } else if let term_view::ViewItem::Value(Value::Entity { pos, named, .. }) = &child {
+                if RebuiltParts::may_share(pos, named) && asked.met(&child.to_value()) {
+                    continue;
+                }
+            }
+            if self.children_mention_var(&child, pred, asked) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Proposal 074 stage 4 (WI-20261113-5CZ9F) — does `view`, on any carrier, name the type
@@ -11494,7 +11664,7 @@ impl KnowledgeBase {
         term: TermId,
         subst: &subst::Substitution,
     ) -> crate::eval::value::Value {
-        self.reify_on(term, subst, ReifyCarrier::HashConsed)
+        self.reify_on(term, subst, ReifyCarrier::HashConsed, &mut RebuiltParts::default())
     }
 
     /// The shared body of [`Self::reify`] and the `Term` leg of
@@ -11506,12 +11676,15 @@ impl KnowledgeBase {
         term: TermId,
         subst: &subst::Substitution,
         carrier: ReifyCarrier,
+        rebuilt: &mut RebuiltParts,
     ) -> crate::eval::value::Value {
         use crate::eval::value::Value;
         // Chase the var chain carrier-faithfully — `walk_view` surfaces a
         // non-`Term` binding (an answer link's `Value::Var` / `Value::Entity`
         // included, N20EZ).
         match self.walk_view(term, subst) {
+            // With no variable in it, the term is its own reification.
+            Value::Term { id: t } if !self.terms.holds_var(t) => Value::term(t),
             Value::Term { id: t, .. } => match self.terms.get(t).clone() {
                 Term::Fn {
                     functor,
@@ -11521,9 +11694,13 @@ impl KnowledgeBase {
                     // Nothing beneath changed ⇒ the term IS its own reification:
                     // share it rather than re-lower through `fn_value` (which would
                     // re-hash an identical node). `substitute_vars_transient`'s idiom.
+                    let shares = RebuiltParts::may_share(&pos_args, &named_args);
+                    if let Some(done) = rebuilt.terms.get(&t).filter(|_| shares) {
+                        return done.clone();
+                    }
                     let mut changed = false;
                     let mut sub = |kb: &mut Self, a: TermId| {
-                        let v = kb.reify_on(a, subst, carrier);
+                        let v = kb.reify_on(a, subst, carrier, rebuilt);
                         if !matches!(v, Value::Term { id } if id == a) {
                             changed = true;
                         }
@@ -11535,19 +11712,21 @@ impl KnowledgeBase {
                         .iter()
                         .map(|&(sym, id)| (sym, sub(self, id)))
                         .collect();
-                    if !changed {
-                        return Value::term(t);
-                    }
-                    match carrier {
-                        ReifyCarrier::HashConsed => {
-                            self.fn_value(functor, pos.into_vec(), named.into_vec())
-                        }
-                        ReifyCarrier::Transient => Value::Entity {
+                    let out = if !changed {
+                        Value::term(t)
+                    } else if carrier == ReifyCarrier::HashConsed || self.is_finished_dictionary(functor, &pos, &named) {
+                        self.fn_value(functor, pos.into_vec(), named.into_vec())
+                    } else {
+                        Value::Entity {
                             functor,
                             pos: Rc::from(&pos[..]),
                             named: Rc::from(&named[..]),
-                        },
+                        }
+                    };
+                    if shares {
+                        rebuilt.terms.insert(t, out.clone());
                     }
+                    out
                 }
                 // Leaf (Const/Ref/Ident/…) or an unbound `Var` — already final.
                 _ => Value::term(t),
@@ -11574,8 +11753,31 @@ impl KnowledgeBase {
             // where a binding is handed OUT; see the argument on
             // `fold_literals`. Everything reaching THIS line keeps its
             // carrier, including a `Const` occurrence still in flight.
-            other => self.reify_value_on(&other, subst, carrier),
+            other => self.reify_value_on(&other, subst, carrier, rebuilt),
         }
+    }
+
+    /// Is `functor(pos…, named…)` a runtime `Dictionary` whose every child is on the store and
+    /// holds no variable? Then it is stored too, on the resolver's transient walk as well
+    /// ([`ReifyCarrier::Transient`]): nothing of it is a variable minted for one step, so there
+    /// is one term for each dictionary a program is run at, and a stored one is not walked
+    /// again (`term::TermStore::holds_var`).
+    fn is_finished_dictionary(
+        &self,
+        functor: Symbol,
+        pos: &[crate::eval::value::Value],
+        named: &[(Symbol, crate::eval::value::Value)],
+    ) -> bool {
+        use crate::eval::value::Value;
+        let finished = |v: &Value| match v {
+            Value::Term { id } => !self.terms.holds_var(*id),
+            Value::SymbolRef(_) => true,
+            _ => false,
+        };
+        RebuiltParts::may_share(pos, named)
+            && pos.iter().all(finished)
+            && named.iter().all(|(_, v)| finished(v))
+            && term_view::dictionary_view_syms(self).is_some_and(|(ctor, _)| ctor == functor)
     }
 
     /// Assemble a functor application `functor(pos…, named…)` from child
@@ -11699,7 +11901,7 @@ impl KnowledgeBase {
         v: &crate::eval::value::Value,
         subst: &subst::Substitution,
     ) -> crate::eval::value::Value {
-        self.reify_value_on(v, subst, ReifyCarrier::HashConsed)
+        self.reify_value_on(v, subst, ReifyCarrier::HashConsed, &mut RebuiltParts::default())
     }
 
     /// [`Self::reify_value`] with the rebuild kept OFF the hash-consed store
@@ -11724,7 +11926,7 @@ impl KnowledgeBase {
         v: &crate::eval::value::Value,
         subst: &subst::Substitution,
     ) -> crate::eval::value::Value {
-        self.reify_value_on(v, subst, ReifyCarrier::Transient)
+        self.reify_value_on(v, subst, ReifyCarrier::Transient, &mut RebuiltParts::default())
     }
 
     /// The shared body of [`Self::reify_value`] and
@@ -11734,10 +11936,11 @@ impl KnowledgeBase {
         v: &crate::eval::value::Value,
         subst: &subst::Substitution,
         carrier: ReifyCarrier,
+        rebuilt: &mut RebuiltParts,
     ) -> crate::eval::value::Value {
         use crate::eval::value::Value;
         match v {
-            Value::Term { id: t, .. } => self.reify_on(*t, subst, carrier),
+            Value::Term { id: t, .. } => self.reify_on(*t, subst, carrier, rebuilt),
             Value::Node(occ) => {
                 Value::Node(node_occurrence::substitute_occurrence(self, occ, subst))
             }
@@ -11759,7 +11962,7 @@ impl KnowledgeBase {
                     Some(Value::Var(v2)) if v2.as_global() == Some(vid) => v.clone(),
                     Some(bound) => {
                         let bound = bound.clone();
-                        self.reify_value_on(&bound, subst, carrier)
+                        self.reify_value_on(&bound, subst, carrier, rebuilt)
                     }
                 },
                 None => v.clone(),
@@ -11779,15 +11982,28 @@ impl KnowledgeBase {
                 pos,
                 named,
             } => {
-                let (pos, named) = self.reify_value_children(pos, named, subst, carrier);
-                Value::Entity {
-                    functor: *functor,
-                    pos,
-                    named,
+                let shares = RebuiltParts::may_share(pos, named);
+                if let Some((_, done)) = rebuilt.spines.get(&pos.as_ptr()).filter(|_| shares) {
+                    return done.clone();
                 }
+                let spine = Rc::clone(pos);
+                let (pos, named) = self.reify_value_children(pos, named, subst, carrier, rebuilt);
+                let out = if self.is_finished_dictionary(*functor, &pos, &named) {
+                    self.fn_value(*functor, pos.to_vec(), named.to_vec())
+                } else {
+                    Value::Entity {
+                        functor: *functor,
+                        pos,
+                        named,
+                    }
+                };
+                if shares {
+                    rebuilt.spines.insert(spine.as_ptr(), (spine, out.clone()));
+                }
+                out
             }
             Value::Tuple { pos, named } => {
-                let (pos, named) = self.reify_value_children(pos, named, subst, carrier);
+                let (pos, named) = self.reify_value_children(pos, named, subst, carrier, rebuilt);
                 Value::Tuple { pos, named }
             }
             other => other.clone(),
@@ -12021,6 +12237,7 @@ impl KnowledgeBase {
         named: &Rc<[(Symbol, crate::eval::value::Value)]>,
         subst: &subst::Substitution,
         carrier: ReifyCarrier,
+        rebuilt: &mut RebuiltParts,
     ) -> (
         Rc<[crate::eval::value::Value]>,
         Rc<[(Symbol, crate::eval::value::Value)]>,
@@ -12028,11 +12245,11 @@ impl KnowledgeBase {
         use crate::eval::value::Value;
         let mut new_pos: Vec<Value> = Vec::with_capacity(pos.len());
         for c in pos.iter() {
-            new_pos.push(self.reify_value_on(c, subst, carrier));
+            new_pos.push(self.reify_value_on(c, subst, carrier, rebuilt));
         }
         let mut new_named: Vec<(Symbol, Value)> = Vec::with_capacity(named.len());
         for (s, c) in named.iter() {
-            new_named.push((*s, self.reify_value_on(c, subst, carrier)));
+            new_named.push((*s, self.reify_value_on(c, subst, carrier, rebuilt)));
         }
         (Rc::from(new_pos), Rc::from(new_named))
     }
@@ -13136,7 +13353,21 @@ impl KnowledgeBase {
         term: TermId,
         leaf: &mut dyn FnMut(&mut Self, &Var) -> Option<crate::eval::value::Value>,
     ) -> crate::eval::value::Value {
+        self.substitute_vars_sharing(term, leaf, &mut RebuiltParts::default())
+    }
+
+    /// [`Self::substitute_vars_transient`], a part that stands at several places rebuilt once
+    /// ([`RebuiltParts`]): `leaf` answers one variable one way.
+    fn substitute_vars_sharing(
+        &mut self,
+        term: TermId,
+        leaf: &mut dyn FnMut(&mut Self, &Var) -> Option<crate::eval::value::Value>,
+        rebuilt: &mut RebuiltParts,
+    ) -> crate::eval::value::Value {
         use crate::eval::value::Value;
+        if !self.terms.holds_var(term) {
+            return Value::term(term);
+        }
         match self.terms.get(term).clone() {
             Term::Var(v) => leaf(self, &v).unwrap_or(Value::term(term)),
             Term::Fn {
@@ -13147,9 +13378,13 @@ impl KnowledgeBase {
                 // `map_fn_children`'s idiom: stack buffers and a `changed` flag set
                 // in the map, so an untouched node costs no heap allocation and a
                 // rebuilt one costs the two `Rc` payloads only.
+                let shares = RebuiltParts::may_share(&pos_args, &named_args);
+                if let Some(done) = rebuilt.terms.get(&term).filter(|_| shares) {
+                    return done.clone();
+                }
                 let mut changed = false;
                 let mut sub = |kb: &mut Self, a: TermId| {
-                    let v = kb.substitute_vars_transient(a, leaf);
+                    let v = kb.substitute_vars_sharing(a, leaf, rebuilt);
                     if !matches!(v, Value::Term { id } if id == a) {
                         changed = true;
                     }
@@ -13158,7 +13393,7 @@ impl KnowledgeBase {
                 let pos: SmallVec<[Value; 4]> = pos_args.iter().map(|&a| sub(self, a)).collect();
                 let named: SmallVec<[(Symbol, Value); 2]> =
                     named_args.iter().map(|&(s, a)| (s, sub(self, a))).collect();
-                if changed {
+                let out = if changed {
                     Value::Entity {
                         functor,
                         pos: Rc::from(&pos[..]),
@@ -13166,7 +13401,11 @@ impl KnowledgeBase {
                     }
                 } else {
                     Value::term(term)
+                };
+                if shares {
+                    rebuilt.terms.insert(term, out.clone());
                 }
+                out
             }
             _ => Value::term(term),
         }
@@ -15929,6 +16168,9 @@ impl KnowledgeBase {
         // WI-20260925-SHED7 — the sub-dictionary selector a derived `fill` clause writes in
         // `apply_domain`'s operand. Never a goal; see [`BuiltinTag::DomainSub`].
         self.register_builtin_tag(crate::kb::fill_derive::DOMAIN_SUB, BuiltinTag::DomainSub);
+        // Proposal 077.1 — the `SortDomainFill` evidence a `SortDomain` evidence holds. Never a
+        // goal; see [`BuiltinTag::DomainFillOf`].
+        self.register_builtin_tag(crate::kb::fill_derive::DOMAIN_FILL_OF, BuiltinTag::DomainFillOf);
         // Arithmetic and comparison. WI-616 (proposal 051 Phase 2): `=`/`eq`
         // is the SEMANTIC `PartialEq` op, for a goal no member answers; `neq` is a
         // body in the spec and has no tag. `===` (struct_eq, WI-615) and its negation `!==`

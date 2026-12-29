@@ -7,7 +7,7 @@
 //! (`Rule.provision`). The loader loads the rules of a `SortDomain` block on its own carrier
 //! (`Loader::admit_block_rule`), and `derive_sort_domains` takes its `fill` as the carrier's
 //! written domain, as it takes a written `domain`, with the conditions its provision writes
-//! (`load::sort_domain_block_conditions`); a goal `SortDomain[T = P].fill(x)` at a condition is
+//! (`load::sort_domain_block_conditions`); a goal `SortDomainFill[T = P].fill(x)` at a condition is
 //! read through the dictionary the block's `fill` is handed, as a derived clause reads it
 //! (`typing::lower_block_condition_goals`). Every other block is refused by name, its rules
 //! loading nothing.
@@ -54,7 +54,7 @@ fn find_sort<'a>(items: &'a [Item], syms: &SymbolTable, name: &str) -> Option<&'
 
 const COLOUR: &str = "namespace v69ps.s2a
   import anthill.prelude.{Int64}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -98,12 +98,12 @@ fn a_where_blocks_rules_are_the_blocks_own() {
 /// and `Nat`'s recursive block.
 const DOMAINS: &str = "namespace v69ps.s2b
   import anthill.prelude.{Int64, String, List, Error, EmptyStream}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
     entity blue
-    provides SortDomain[T = Colour] where
+    provides SortDomainFill[T = Colour] where
       rule fill(red) :- true
       rule fill(green) :- true
     end
@@ -113,7 +113,7 @@ const DOMAINS: &str = "namespace v69ps.s2b
   sort Nat
     entity z
     entity s(p: Nat)
-    provides SortDomain[T = Nat] where
+    provides SortDomainFill[T = Nat] where
       rule fill(z) :- true
       rule fill(s(p: ?p)) :- fill(?p)
     end
@@ -184,7 +184,7 @@ fn shown_n(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str, n: usize) -> Vec<
 /// provision's row.
 const CONDITIONAL: &str = "namespace v69ps.s2b.cond
   import anthill.prelude.{Int64, Error, EmptyStream, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Colour
     entity red
     entity green
@@ -196,15 +196,15 @@ const CONDITIONAL: &str = "namespace v69ps.s2b.cond
   sort Box[T]
     entity nobox
     entity box(v: T)
-    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where
+    provides SortDomainFill[T = Box[T = T]] :- SortDomainFill[T = T] where
       rule fill(nobox) :- true
-      rule fill(box(v: ?v)) :- SortDomain[T = T].fill(?v)
+      rule fill(box(v: ?v)) :- SortDomainFill[T = T].fill(?v)
     end
   end
   sort Pair[A, B]
     entity pair(a: A, b: B)
-    provides SortDomain[T = Pair[A = A, B = B]] :- SortDomain[T = B], SortDomain[T = A] where
-      rule fill(pair(a: ?a, b: ?b)) :- SortDomain[T = A].fill(?a), SortDomain[T = B].fill(?b)
+    provides SortDomainFill[T = Pair[A = A, B = B]] :- SortDomainFill[T = B], SortDomainFill[T = A] where
+      rule fill(pair(a: ?a, b: ?b)) :- SortDomainFill[T = A].fill(?a), SortDomainFill[T = B].fill(?b)
     end
   end
   sort Holder[A]
@@ -213,7 +213,7 @@ const CONDITIONAL: &str = "namespace v69ps.s2b.cond
   sort Opt[T]
     entity none
     entity some(v: T)
-    provides SortDomain[T = Opt[T = T]] where
+    provides SortDomainFill[T = Opt[T = T]] where
       rule fill(none) :- true
     end
   end
@@ -241,7 +241,7 @@ end
 ";
 
 /// A CONDITIONAL `SortDomain` BLOCK'S `fill` READS ITS CONDITIONS (077 S2b): `Box`'s
-/// `SortDomain[T = T].fill(?v)` fills `?v` from the domain of its element type, so `Box` answers 4
+/// `SortDomainFill[T = T].fill(?v)` fills `?v` from the domain of its element type, so `Box` answers 4
 /// / 2 / 3 at `Colour` / `One` / `Box[T = One]` — at a typed column, whose dictionary is built from
 /// the domain table at load, and through `countAt`'s requirement, whose dictionary is built from
 /// the provision's row at the call. `Pair`'s conditions are read in the order its provision writes
@@ -329,7 +329,7 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 #[test]
 fn a_block_this_stage_does_not_load_is_refused() {
     let program = |body: &str| format!(
-        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n  sort Pick\n    sort T = ?\n    rule pick(?x)\n  end\n{body}end\n"
+        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain, SortDomainFill}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n  sort Pick\n    sort T = ?\n    rule pick(?x)\n  end\n{body}end\n"
     );
     for (body, said) in [
         // S2c: a block of another spec implements every rule member its spec declares, once at a
@@ -366,8 +366,8 @@ fn a_block_this_stage_does_not_load_is_refused() {
         // relation calls it with no dictionary. Refused for that until 2026-12-19; since, every
         // rule a block's spec does not declare is (user, "Refuse them now").
         (
-            "  sort L[T]\n    entity lnil\n    entity lcons(h: T, t: L[T = T])\n    provides SortDomain[T = L[T = T]] :- SortDomain[T = T] where\n      rule fill(lnil) :- true\n      rule fill(lcons(h: ?h, t: ?t)) :- SortDomain[T = T].fill(?h), rest(?t)\n      rule rest(?t) :- fill(?t)\n    end\n  end\n",
-            "`SortDomain` declares no rule `rest`",
+            "  sort L[T]\n    entity lnil\n    entity lcons(h: T, t: L[T = T])\n    provides SortDomainFill[T = L[T = T]] :- SortDomainFill[T = T] where\n      rule fill(lnil) :- true\n      rule fill(lcons(h: ?h, t: ?t)) :- SortDomainFill[T = T].fill(?h), rest(?t)\n      rule rest(?t) :- fill(?t)\n    end\n  end\n",
+            "`SortDomainFill` declares no rule `rest`",
         ),
         (
             "  sort Tr[T]\n    entity leaf(v: T)\n    entity node(l: Tr[T = T])\n    provides Pick[T = Tr[T = T]] :- Pick[T = T] where\n      rule pick(leaf(v: ?v)) :- Pick[T = T].pick(?v)\n      rule pick(node(l: ?l)) :- down(?l)\n      rule down(?l) :- pick(?l)\n    end\n  end\n",
@@ -391,66 +391,66 @@ fn a_block_this_stage_does_not_load_is_refused() {
         ),
         (
             // Refused at the provision's row since 077 S3.1, once; the block says nothing.
-            "  sort Colour\n    entity red\n  end\n  sort W\n    entity w\n    provides SortDomain[T = Colour] where\n      rule fill(?x) :- true\n    end\n  end\n",
+            "  sort Colour\n    entity red\n  end\n  sort W\n    entity w\n    provides SortDomainFill[T = Colour] where\n      rule fill(?x) :- true\n    end\n  end\n",
             "is written only on its carrier",
         ),
         (
             "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule helper(?x) :- true\n    end\n  end\n",
-            "writes no rule `fill`",
+            "writes no rule `check`",
         ),
         // Found by the review: a block rule's name must be the block's alone — no label, no head
         // the block does not rename — and a carrier has one block.
         (
-            "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule lbl: fill(red) :- true\n    end\n  end\n",
+            "  sort Colour\n    entity red\n    provides SortDomainFill[T = Colour] where\n      rule lbl: fill(red) :- true\n    end\n  end\n",
             "takes no label",
         ),
         (
-            "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule fill(?x) :- ?x <=> red(), flag\n      rule flag :- true\n    end\n  end\n",
+            "  sort Colour\n    entity red\n    provides SortDomainFill[T = Colour] where\n      rule fill(?x) :- ?x <=> red(), flag\n      rule flag :- true\n    end\n  end\n",
             "with an application as each head",
         ),
         (
-            "  sort Colour\n    entity red\n    entity green\n    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end\n    provides SortDomain[T = Colour] where\n      rule fill(green) :- true\n    end\n  end\n",
-            "has a `SortDomain` block already",
+            "  sort Colour\n    entity red\n    entity green\n    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end\n    provides SortDomainFill[T = Colour] where\n      rule fill(green) :- true\n    end\n  end\n",
+            "has a `SortDomainFill` block already",
         ),
-        // S2b's conditional slice: a condition is `SortDomain` at one of the carrier's parameters,
-        // the provision is the carrier's one `SortDomain`, and a goal reads a condition.
+        // S2b's conditional slice: a condition is `SortDomainFill` or `SortDomain` at one of the carrier's parameters,
+        // the provision is the carrier's one of its spec, and a goal reads a condition.
         (
-            "  sort One\n    entity one\n  end\n  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = One] where\n      rule fill(nobox) :- true\n    end\n  end\n",
-            "its condition `SortDomain[T = One]` is not `SortDomain` at one of `Box`'s parameters",
-        ),
-        (
-            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomain[T = Box[T = T]] :- Named[T = T] where\n      rule fill(nobox) :- true\n    end\n  end\n",
-            "is not `SortDomain` at one of `Box`'s parameters",
+            "  sort One\n    entity one\n  end\n  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomainFill[T = Box[T = T]] :- SortDomainFill[T = One] where\n      rule fill(nobox) :- true\n    end\n  end\n",
+            "its condition `SortDomainFill[T = One]` is not `SortDomainFill` or `SortDomain` at one of `Box`'s parameters",
         ),
         (
-            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where\n      rule fill(nobox) :- true\n    end\n    provides SortDomain[T = Box[T = T]]\n  end\n",
-            "in another clause too",
+            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomainFill[T = Box[T = T]] :- Named[T = T] where\n      rule fill(nobox) :- true\n    end\n  end\n",
+            "is not `SortDomainFill` or `SortDomain` at one of `Box`'s parameters",
         ),
         (
-            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomain[T = Box[T = T]] where\n      rule fill(nobox) :- true\n    end\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T]\n  end\n",
-            "in another clause too",
+            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomainFill[T = Box[T = T]] :- SortDomainFill[T = T] where\n      rule fill(nobox) :- true\n    end\n    provides SortDomain[T = Box[T = T]]\n  end\n",
+            "a `provides SortDomain` line with no rule `check`",
         ),
         (
-            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where\n      rule fill(nobox) :- true\n    end\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T]\n  end\n",
-            "in another clause too",
+            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomainFill[T = Box[T = T]] where\n      rule fill(nobox) :- true\n    end\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T]\n  end\n",
+            "a `provides SortDomain` line with no rule `check`",
+        ),
+        (
+            "  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomainFill[T = Box[T = T]] :- SortDomainFill[T = T] where\n      rule fill(nobox) :- true\n    end\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T]\n  end\n",
+            "a `provides SortDomain` line with no rule `check`",
         ),
         // A refused block loads nothing: its member goal is not refused again, as unread.
         (
-            "  sort One\n    entity one\n  end\n  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomain[T = Box[T = T]] :- SortDomain[T = One] where\n      rule fill(nobox) :- true\n      rule fill(box(v: ?v)) :- SortDomain[T = T].fill(?v)\n    end\n  end\n",
-            "is not `SortDomain` at one of `Box`'s parameters",
+            "  sort One\n    entity one\n  end\n  sort Box[T]\n    entity nobox\n    entity box(v: T)\n    provides SortDomainFill[T = Box[T = T]] :- SortDomainFill[T = One] where\n      rule fill(nobox) :- true\n      rule fill(box(v: ?v)) :- SortDomainFill[T = T].fill(?v)\n    end\n  end\n",
+            "is not `SortDomainFill` or `SortDomain` at one of `Box`'s parameters",
         ),
         // Found while building the conditional slice: a `fill` of two arguments, or none, loaded
         // and answered nothing.
         (
-            "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule fill(red, ?y) :- true\n    end\n  end\n",
+            "  sort Colour\n    entity red\n    provides SortDomainFill[T = Colour] where\n      rule fill(red, ?y) :- true\n    end\n  end\n",
             "takes one argument",
         ),
         (
-            "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule fill() :- true\n    end\n  end\n",
+            "  sort Colour\n    entity red\n    provides SortDomainFill[T = Colour] where\n      rule fill() :- true\n    end\n  end\n",
             "takes one argument",
         ),
         (
-            "  sort Pair[A, B]\n    entity pair(a: A, b: B)\n    provides SortDomain[T = Pair[A = A, B = B]] :- SortDomain[T = A] where\n      rule fill(pair(a: ?a, b: ?b)) :- SortDomain[T = A].fill(?a), SortDomain[T = B].fill(?b)\n    end\n  end\n",
+            "  sort Pair[A, B]\n    entity pair(a: A, b: B)\n    provides SortDomainFill[T = Pair[A = A, B = B]] :- SortDomainFill[T = A] where\n      rule fill(pair(a: ?a, b: ?b)) :- SortDomainFill[T = A].fill(?a), SortDomainFill[T = B].fill(?b)\n    end\n  end\n",
             "through a condition of the provision",
         ),
     ] {
@@ -473,7 +473,7 @@ fn a_block_this_stage_does_not_load_is_refused() {
 /// dictionary a requirement at it is built from.
 const MEMBERS: &str = "namespace v69ps.s2c
   import anthill.prelude.{Int64, Error, EmptyStream, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Pick
     sort T = ?
     rule pick(?x)
@@ -495,7 +495,7 @@ const MEMBERS: &str = "namespace v69ps.s2c
     end
   end
   rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
-  rule fillAt[A](?x: A) :- SortDomain[T = A], SortDomain.fill(?x)
+  rule fillAt[A](?x: A) :- SortDomainFill[T = A], SortDomainFill.fill(?x)
   sort Driver
     operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X], anthill.reflect.SortDomain[T = X] =
       picks[A = X]().takeN(10).collect()
@@ -511,7 +511,7 @@ end
 /// A SPEC'S RULE MEMBER IS READ THROUGH ITS REQUIREMENT'S DICTIONARY (077 S2c): under `Pick[T =
 /// A]`, `Pick.pick(?x)` runs the relation the provider the dictionary names writes in its block —
 /// `Colour`'s two clauses, `red` and `blue`, at `Colour`; `Letter`'s `b` at `Letter` — and under
-/// `SortDomain[T = A]`, `SortDomain.fill(?x)` runs the provider's domain, `Colour`'s three values.
+/// `SortDomain[T = A]`, `SortDomainFill.fill(?x)` runs the provider's domain, `Colour`'s three values.
 /// Before S2c both relations loaded and answered nothing (`Pick.pick` has no clause). FAILS with
 /// the goals not woven (`typing::collect_covered_member_goals`: the load is refused, each goal
 /// uncovered) and with the blocks' members not filed (`load::file_block_members`: `apply_member`
@@ -538,7 +538,7 @@ fn a_rule_member_is_read_through_its_requirements_dictionary() {
 /// `Pick` conditions written `B` before `A`.
 const COND_MEMBERS: &str = "namespace v69ps.s2c2
   import anthill.prelude.{Int64, Error, EmptyStream, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Pick
     sort T = ?
     rule pick(?x)
@@ -570,7 +570,7 @@ const COND_MEMBERS: &str = "namespace v69ps.s2c2
   sort Bag[T]
     entity bag(v: T)
     provides Pick[T = Bag[T = T]] :- SortDomain[T = T] where
-      rule pick(bag(v: ?v)) :- SortDomain[T = T].fill(?v)
+      rule pick(bag(v: ?v)) :- SortDomainFill[T = T].fill(?v)
     end
   end
   sort Pair[A, B]
@@ -594,7 +594,7 @@ end
 /// A CONDITIONAL BLOCK OF ANY SPEC READS ITS CONDITIONS (077 S2c): `Box`'s `Pick[T = T].pick(?v)`
 /// is read through slot `k` of the block's own dictionary — the `Pick` dictionary of its element,
 /// which the requirement machinery laid out there — so `Box[T = Colour]` picks `nobox` and
-/// `Colour`'s `red` and `blue`; `Bag`'s `SortDomain[T = T].fill(?v)` fills from its element's
+/// `Colour`'s `red` and `blue`; `Bag`'s `SortDomainFill[T = T].fill(?v)` fills from its element's
 /// domain, `Colour`'s three values; `Pair`'s conditions are read in the order its provision
 /// writes them, `a` from `Colour`'s picks and `b` from `Letter`'s. FAILS with the pass reading
 /// `SortDomain` blocks alone (`typing::lower_block_condition_goals`: the goals are refused as
@@ -621,7 +621,7 @@ fn a_conditional_block_of_any_spec_reads_its_conditions() {
 /// under a disjunction.
 const RECURSIVE: &str = "namespace v69ps.rec
   import anthill.prelude.{Int64, Error, EmptyStream, List}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Pick
     sort T = ?
     rule pick(?x)
@@ -636,9 +636,9 @@ const RECURSIVE: &str = "namespace v69ps.rec
   sort L[T]
     entity lnil
     entity lcons(h: T, t: L[T = T])
-    provides SortDomain[T = L[T = T]] :- SortDomain[T = T] where
+    provides SortDomainFill[T = L[T = T]] :- SortDomainFill[T = T] where
       rule fill(lnil) :- true
-      rule fill(lcons(h: ?h, t: ?t)) :- SortDomain[T = T].fill(?h), fill(?t)
+      rule fill(lcons(h: ?h, t: ?t)) :- SortDomainFill[T = T].fill(?h), fill(?t)
     end
   end
   sort Tr[T]

@@ -3,7 +3,7 @@
 //! not in Rust"). `stdlib/anthill/prelude/bool.anthill` holds
 //!
 //! ```anthill
-//! provides SortDomain[T = Bool] where
+//! provides SortDomainFill[T = Bool] where
 //!   rule fill(true) :- true
 //!   rule fill(false) :- true
 //! end
@@ -13,8 +13,10 @@
 //! over a test of its own (`anthill.reflect.is_int64`, `is_bigint`, `is_float`, `is_string`):
 //!
 //! ```anthill
-//! provides SortDomain[T = Int64] where
+//! provides SortDomainFill[T = Int64] where
 //!   rule fill(?x) :- is_int64(?x)
+//! end
+//! provides SortDomain[T = Int64] where
 //!   rule check(?x) :- is_int64(?x)
 //! end
 //! ```
@@ -130,17 +132,17 @@ const PROGRAM: &str = r#"
 namespace s4p
   import anthill.prelude.{Bool, Int64, List, Option}
   import anthill.prelude.Option.{some, none}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
   rule b(?x: Bool) :- true
   rule opts(?o: Option[T = Bool]) :- true
   rule bs(?l: List[T = Bool]) :- true
   rule ints(?x: Int64) :- true
 
-  rule fillB(?x) :- SortDomain[T = Bool].fill(?x)
+  rule fillB(?x) :- SortDomainFill[T = Bool].fill(?x)
   rule chkB(?x) :- SortDomain[T = Bool].check(?x)
   rule chkI(?x) :- SortDomain[T = Int64].check(?x)
-  rule fillI(?x) :- SortDomain[T = Int64].fill(?x)
+  rule fillI(?x) :- SortDomainFill[T = Int64].fill(?x)
 
   -- A typechecked `Bool` passed at a typed column: a literal, a typed variable of the rule
   -- head, a construction that holds one, a list of them.
@@ -176,7 +178,7 @@ const PRIMS: &str = r#"
 namespace s4q
   import anthill.prelude.{Int64, BigInt, Float, String, Bool, List, Option}
   import anthill.prelude.Option.{some, none}
-  import anthill.reflect.{SortDomain, Term, is_int64, is_string}
+  import anthill.reflect.{SortDomain, SortDomainFill, Term, is_int64, is_string}
 
   sort K
     entity k
@@ -187,10 +189,10 @@ namespace s4q
   rule anyBig(?x: BigInt) :- true
   rule anyFloat(?x: Float) :- true
   rule anyStr(?x: String) :- true
-  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
-  rule fillBig(?x) :- SortDomain[T = BigInt].fill(?x)
-  rule fillFloat(?x) :- SortDomain[T = Float].fill(?x)
-  rule fillStr(?x) :- SortDomain[T = String].fill(?x)
+  rule fillInt(?x) :- SortDomainFill[T = Int64].fill(?x)
+  rule fillBig(?x) :- SortDomainFill[T = BigInt].fill(?x)
+  rule fillFloat(?x) :- SortDomainFill[T = Float].fill(?x)
+  rule fillStr(?x) :- SortDomainFill[T = String].fill(?x)
   rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
   rule chkBig(?x) :- SortDomain[T = BigInt].check(?x)
   rule chkFloat(?x) :- SortDomain[T = Float].check(?x)
@@ -255,7 +257,7 @@ end
 const PROOFS: &str = r#"
 namespace s4r
   import anthill.prelude.{Int64, BigInt, Float, String}
-  import anthill.reflect.{SortDomain, Term, is_int64}
+  import anthill.reflect.{SortDomain, SortDomainFill, Term, is_int64}
 
   rule anyInt(?x: Int64) :- true
   rule anyBig(?x: BigInt) :- true
@@ -298,7 +300,7 @@ end
 const CONTRACTS: &str = r#"
 namespace s4e
   import anthill.prelude.{Int64}
-  import anthill.reflect.{SortDomain, is_int64}
+  import anthill.reflect.{SortDomain, SortDomainFill, is_int64}
 
   rule anyInt(?x: Int64) :- true
   rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
@@ -348,30 +350,33 @@ namespace s4e
 end
 "#;
 
-/// The block `int64.anthill` writes, as [`library_with`]'s edits find it.
+/// The two blocks `int64.anthill` writes, as [`library_with`]'s edits find it.
 const INT64_BLOCK: &str =
-    "  provides SortDomain[T = Int64] where\n    rule fill(?x) :- is_int64(?x)\n    rule check(?x) :- is_int64(?x)\n  end\n";
+    "  provides SortDomainFill[T = Int64] where\n    rule fill(?x) :- is_int64(?x)\n  end\n  provides SortDomain[T = Int64] where\n    rule check(?x) :- is_int64(?x)\n  end\n";
 
 /// The `fill` line of that block, and the line step 3 was first built with (question 6).
 const INT64_FILL: &str = "    rule fill(?x) :- is_int64(?x)\n";
-const INT64_FILL_OVER_CHECK: &str = "    rule fill(?x) :- check(?x)\n";
+const INT64_FILL_OVER_CHECK: &str = "    rule fill(?x) :- anthill.reflect.nonvar(?x), is_int64(?x)\n";
 
 /// QUESTION 6: a precondition written over `fill` by name, at a call that passes a parameter of
 /// the type (`docs/measurements/077-s4/proof-fill.anthill`).
 const FILL_PROOF: &str = r#"
 namespace s4f
   import anthill.prelude.{Int64}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
 
-  rule fillInt(?x) :- SortDomain[T = Int64].fill(?x)
+  rule fillInt(?x) :- SortDomainFill[T = Int64].fill(?x)
 
   operation needs(n: Int64) -> Int64 requires fillInt(n) = n
   operation calls(m: Int64) -> Int64 = needs(m)
 end
 "#;
 
-/// The block `bool.anthill` writes, as [`library_with`]'s edits find it.
-const BOOL_BLOCK: &str = "  provides SortDomain[T = Bool] where\n    rule fill(true) :- true\n    rule fill(false) :- true\n  end\n";
+/// The two blocks `bool.anthill` writes, as [`library_with`]'s edits find it.
+const BOOL_BLOCK: &str = "  provides SortDomainFill[T = Bool] where\n    rule fill(true) :- true\n    rule fill(false) :- true\n  end\n  provides SortDomain[T = Bool] where\n    rule check(true) :- true\n    rule check(false) :- true\n  end\n";
+
+/// The two blocks with `false` left out of each.
+const BOOL_OF_TRUE_ALONE: &str = "  provides SortDomainFill[T = Bool] where\n    rule fill(true) :- true\n  end\n  provides SortDomain[T = Bool] where\n    rule check(true) :- true\n  end\n";
 
 /// NOT THE RECIPE, BY NAME: the library with ONE FILE'S TEXT CHANGED, and `program`, in one
 /// `load_all` into a fresh KB — the load of the library's own files, which is the one load that
@@ -450,7 +455,7 @@ fn the_librarys_bool_answers_as_before() {
     );
 }
 
-/// THE CONTROL: THE BLOCK IS THE DOMAIN THAT ANSWERS. A library whose block leaves `false` out
+/// THE CONTROL: THE BLOCKS ARE THE DOMAIN THAT ANSWERS. A library whose two blocks leave `false` out
 /// has a `Bool` of one value: a typed column and `fill` give `true` alone, `check` holds of
 /// `true` and of nothing else, and a value that holds a `Bool` follows.
 /// FAILS under [J], where the block is read by nothing (a typed column gives no value, and its
@@ -458,11 +463,11 @@ fn the_librarys_bool_answers_as_before() {
 /// the library unchanged does.
 #[test]
 fn a_block_that_leaves_false_out_answers_true_alone() {
-    let mut kb = expect_loaded(bool_library("    rule fill(false) :- true\n", "", PROGRAM));
+    let mut kb = expect_loaded(bool_library(BOOL_BLOCK, BOOL_OF_TRUE_ALONE, PROGRAM));
     assert_eq!(rows(&mut kb, "s4p.b(?x)"), definite(&["true"]), "a typed column");
     assert_eq!(rows(&mut kb, "s4p.fillB(?x)"), definite(&["true"]), "`fill`, by name");
     assert_eq!(pattern_answer_counts(&mut kb, "s4p.chkB(true)"), (1, 1));
-    assert_eq!(pattern_answer_counts(&mut kb, "s4p.chkB(false)"), (0, 0), "`check` is made from the block's `fill`");
+    assert_eq!(pattern_answer_counts(&mut kb, "s4p.chkB(false)"), (0, 0), "the written `check` leaves it out");
     assert_eq!(rows(&mut kb, "s4p.opts(?o)"), definite(&["none", "some(value: true)"]), "inside a value");
 
     // KNOWN, AND WHAT THE TYPER'S RULE DOES NOT SEE (`typing::domain_holds_every_value`; found by
@@ -666,9 +671,9 @@ fn the_test_written_by_its_name() {
 /// `is_int64(m)`, which the rule of
 /// [`a_proof_takes_a_typed_parameter_to_pass_its_types_test`] answers. The program loaded
 /// before the stage, when `fill` was the kernel's test.
-/// THE CONTROL: a library whose block writes `rule fill(?x) :- check(?x)`, the line step 3 was
-/// first built with. The load puts `nonvar` in front of a `check` that a block writes, a `fill`
-/// over it runs that too, and a proof cannot decide `nonvar` of a parameter: the call is
+/// THE CONTROL: a library whose block writes `nonvar` in front of the test in its `fill`, as the
+/// line that step 3 was first built with ran it (`fill` over the block's `check`, in front of
+/// which the load puts one). A proof cannot decide `nonvar` of a parameter: the call is
 /// refused. The same one load with the library's text unchanged loads.
 /// FAILS under [F], where the library writes that line, under [P], where the proof has no rule,
 /// under [H], where the test is a host operation the rule does not name, and under [J], where

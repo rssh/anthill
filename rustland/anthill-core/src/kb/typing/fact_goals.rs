@@ -1078,7 +1078,8 @@ pub(crate) fn sort_domain_dictionary_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
 ) -> TermId {
-    dictionary_named_type(kb, dict, DictionaryReading::FactKey, &mut fact_key_any)
+    // A typed column's dictionary is its type's `SortDomain` one (proposal 077.1).
+    dictionary_named_type(kb, dict, crate::kb::fill_derive::DomainMember::Check, DictionaryReading::FactKey, &mut fact_key_any)
 }
 
 /// 077 S3.5 (060.1 §9 item 5) — THE TYPE A CLAUSE'S TYPE VARIABLE IS AT, read off the `SortDomain`
@@ -1093,7 +1094,7 @@ pub(crate) fn sort_domain_dictionary_carrier_type(
     dict: &crate::eval::dictionary::Dictionary,
 ) -> (TermId, u32) {
     let mut open = 0u32;
-    let ty = dictionary_named_type(kb, dict, DictionaryReading::Carrier, &mut |kb| {
+    let ty = dictionary_named_type(kb, dict, crate::kb::fill_derive::DomainMember::Check, DictionaryReading::Carrier, &mut |kb| {
         let v = kb.alloc(Term::Var(Var::DeBruijn(open)));
         open += 1;
         v
@@ -1117,6 +1118,9 @@ enum DictionaryReading {
 fn dictionary_named_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
+    // Proposal 077.1 — which spec `dict` is a dictionary of: its conditions start where that
+    // spec's layout places them, and each is a dictionary of the spec the layout names for it.
+    member: crate::kb::fill_derive::DomainMember,
     reading: DictionaryReading,
     unnamed: &mut dyn FnMut(&mut KnowledgeBase) -> TermId,
 ) -> TermId {
@@ -1125,7 +1129,7 @@ fn dictionary_named_type(
         if let Some(parts) = tuple_component_dictionaries(dict) {
             let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(parts.len());
             for (label, sub) in parts {
-                fields.push((label, dictionary_named_type(kb, &sub, reading, unnamed)));
+                fields.push((label, dictionary_named_type(kb, &sub, member, reading, unnamed)));
             }
             return kb.make_named_tuple_type(&fields);
         }
@@ -1133,14 +1137,15 @@ fn dictionary_named_type(
     // 077 S3b.6b++ — a closed effect row's provider holds one provider per effect, under the
     // row's head (`typing::relation::sort_domain_route`).
     if effects_rows_sym(kb) == Some(carrier) {
+        let chain_slots = domain_spec_half(kb, member);
         let mut labels: Vec<TermId> = Vec::with_capacity(dict.arity());
-        for k in 0..dict.arity() {
+        for k in chain_slots..dict.arity() {
             let sub = dict.sub(k).expect("a sub below the arity");
-            labels.push(dictionary_named_type(kb, &sub, reading, unnamed));
+            labels.push(dictionary_named_type(kb, &sub, member, reading, unnamed));
         }
         return kb.build_canonical_effects_rows(&labels);
     }
-    let Some(entry) = crate::kb::fill_derive::domain_layout(kb, carrier) else {
+    let Some(entry) = crate::kb::fill_derive::domain_layout(kb, carrier, member) else {
         return unnamed(kb);
     };
     let base = kb.make_sort_ref(carrier);
@@ -1155,14 +1160,12 @@ fn dictionary_named_type(
     if reading == DictionaryReading::Carrier && crate::kb::fill_derive::is_typer_only_sort(kb, carrier) {
         return base;
     }
-    let binders = sort_domain_binder_slots(kb, carrier);
+    let binders = sort_domain_binder_slots(kb, carrier, member);
     let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(entry.params.len());
     for (j, param) in entry.params.iter().enumerate() {
-        let sub = entry
-            .conditions
-            .iter()
-            .position(|&c| c == j)
-            .and_then(|k| dict.sub(entry.sub_offset + k));
+        let at = entry.conditions.iter().position(|&c| c == j);
+        let sub = at.and_then(|k| dict.sub(entry.sub_offset + k));
+        let sub_member = at.map_or(member, |k| entry.condition_members[k]);
         let ty = match sub {
             // 077 S3b.6b++ — a parameter the type leaves unwritten stays unwritten; a value's
             // one-value provider names the value.
@@ -1171,7 +1174,7 @@ fn dictionary_named_type(
                 Some(value) => value,
                 None => unnamed(kb),
             },
-            Some(sub) => dictionary_named_type(kb, &sub, reading, unnamed),
+            Some(sub) => dictionary_named_type(kb, &sub, sub_member, reading, unnamed),
             // A named requirement's parameter is read off its slot, below.
             None if binders.iter().any(|(key, _, _)| *key == param.key) => continue,
             None => unnamed(kb),
@@ -1194,12 +1197,17 @@ fn dictionary_named_type(
     kb.make_parameterized_type(base, &bindings)
 }
 
-/// A tuple's `SortDomain` dictionary's components, each with its label. `None` where the labels
-/// and the sub-dictionaries do not pair up.
+/// The components of a tuple's `SortDomain` or `SortDomainFill` dictionary, each with its label:
+/// the dictionary's own, or, where it holds its spec's chain first, those of the labelled
+/// dictionary after it (`relation::tuple_domain_dictionary_term`). `None` where the labels and
+/// the sub-dictionaries do not pair up.
 pub(crate) fn tuple_component_dictionaries(
     dict: &crate::eval::dictionary::Dictionary,
 ) -> Option<Vec<(Symbol, crate::eval::dictionary::Dictionary)>> {
-    let labels = dict.labels()?;
+    let Some(labels) = dict.labels() else {
+        let components = dict.sub(dict.arity().checked_sub(1)?)?;
+        return components.labels().is_some().then(|| tuple_component_dictionaries(&components))?;
+    };
     if labels.len() != dict.arity() {
         return None;
     }

@@ -149,7 +149,9 @@ pub(crate) fn effect_leaves_a_parameter_open(kb: &mut KnowledgeBase, label: &Val
     if kb.domain_answer(head) != Some(crate::kb::DomainAnswer::Search(crate::kb::SearchAnswer::Effect)) {
         return false;
     }
-    let Some(layout) = crate::kb::fill_derive::domain_layout(kb, head) else {
+    // An effect's provider is the search's own, laid out with the same conditions under both
+    // specs of a domain (`fill_derive::compute_domain_layout`).
+    let Some(layout) = crate::kb::fill_derive::domain_layout(kb, head, crate::kb::fill_derive::DomainMember::Check) else {
         return false;
     };
     layout

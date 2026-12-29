@@ -1,0 +1,39 @@
+namespace k1
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+
+  sort Named
+    sort T = ?
+    requires SortDomain[T]
+    operation code(x: T) -> Int64
+  end
+
+  sort Colour
+    entity red
+    entity green
+    provides Named[Colour]
+    operation code(x: Colour) -> Int64 = 1
+  end
+
+  sort Tri
+    entity t1
+    entity t2
+    entity t3
+    provides Named[Tri]
+    operation code(x: Tri) -> Int64 = 3
+  end
+
+  fact raw(red)
+  fact raw(green)
+  fact raw(t1)
+  fact raw(7)
+
+  sort RawAt[X]
+    rule at(?x: X) :- raw(?x)
+  end
+  operation countAt[X]() -> Int64 effects {Error} requires SortDomain[X] = RawAt[X].at.takeN(9).length()
+
+  operation rawOf[X]() -> Int64 effects {Error} requires Named[X] = countAt[X = X]()
+  operation atColour() -> Int64 effects {Error} = rawOf[X = Colour]()
+  operation atTri() -> Int64 effects {Error} = rawOf[X = Tri]()
+end

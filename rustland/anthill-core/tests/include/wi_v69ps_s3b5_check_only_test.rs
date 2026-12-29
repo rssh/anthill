@@ -25,12 +25,12 @@ const PROGRAM: &str = "
 namespace s3b5
   import anthill.prelude.{List, Int64}
   import anthill.prelude.List.{cons, nil}
-  import anthill.reflect.{SortDomain}
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Hue
     entity hr
     entity hg
     entity hb
-    provides SortDomain[T = Hue] where
+    provides SortDomainFill[T = Hue] where
       rule fill(hr) :- true
       rule fill(hg) :- true
     end

@@ -9,7 +9,6 @@
 //! dictionary: a pair carries the one fixed where it was made.
 
 use crate::intern::Symbol;
-use crate::kb::node_occurrence::materialize_from_handle;
 use crate::kb::term::TermId;
 use crate::kb::typing::{FieldConversion, InstanceConversion};
 
@@ -112,14 +111,12 @@ impl Interpreter {
     ) -> Result<Value, EvalError> {
         match conv {
             InstanceConversion::Pack { dict } => {
-                let occ = materialize_from_handle(&self.kb, *dict);
-                let dict = self.eval_requirement_chain_node(&occ)?;
+                let dict = self.eval_stored_requirement(*dict)?;
                 self.pack(dict, v)
             }
             // The value is evaluated (its effects kept) and the position holds the provider.
             InstanceConversion::ToProvider { dict } => {
-                let occ = materialize_from_handle(&self.kb, *dict);
-                Ok(self.eval_requirement_chain_node(&occ)?.as_value().clone())
+                Ok(self.eval_stored_requirement(*dict)?.into_value())
             }
             InstanceConversion::PackAtReceiver => {
                 let dict = receiver.cloned().ok_or_else(|| {
@@ -151,8 +148,7 @@ impl Interpreter {
     /// Proposal 074 §2 — the value of a `Dictionary.instance[S]()` call: the dictionary `dict`
     /// evaluates to in the frame on top of the stack, the node's own.
     pub(crate) fn built_dictionary_value(&mut self, dict: TermId) -> Result<Value, EvalError> {
-        let occ = materialize_from_handle(&self.kb, dict);
-        Ok(self.eval_requirement_chain_node(&occ)?.as_value().clone())
+        Ok(self.eval_stored_requirement(dict)?.into_value())
     }
 
     /// [`Self::pack`], for a dispatch that pairs an argument with the dictionary it came

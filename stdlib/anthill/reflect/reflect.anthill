@@ -204,56 +204,71 @@ namespace anthill.reflect
     operation type_value() -> Type @[host_implemented]
   end
 
-  {< SortDomain[T]: evidence that `T` HAS A DOMAIN — the relation listing its values
-     (proposal 060 §2.2–§2.3; WI-20260911-5G28A, WI-20260925-SHED7).
+  {< SortDomainFill[T]: THE VALUES OF `T` (proposal 077.1; proposal 060 §2.2–§2.3). Its one
+     rule, `fill`, gives them, and a typed head `rule p(?x: T) :- body` means
+     `rule p(?x) :- body, SortDomainFill[T].fill(?x)`.
 
-     Its `fill` IS the sort's domain, and a typed head `rule p(?x: T) :- body` means
-     `rule p(?x) :- body, SortDomain[T].fill(?x)`. EVERY type has one (user, 2026-09-25).
-     The loader derives it for a sort with constructors, per entity and per field —
-     conditional on the parameters a field fills (`List provides SortDomain[T = List[T =
-     T]] :- SortDomain[T = T]`). A PRIMITIVE TYPE WRITES ITS OWN, in its declaration
-     (proposal 077 §1, stage S4). `Bool`, whose values are finitely many, writes a clause
-     per literal, `fill(true)` and `fill(false)` (`prelude/bool.anthill`;
-     WI-20260911-5TK6B). `Int64`, `BigInt`, `Float` and `String`, whose values are without
-     end, write a `fill` that gives no value: it leaves the variable free and tests it
-     once something binds it, with the type's own test, which their `check` is written
-     over too (`is_int64` and the three beside it, below; `prelude/int64.anthill`).
-     A sort with no constructors and no type parameter, with no operation declared on it
-     or on a sort it requires (`sort Base end`, whose values are those of the sorts that
-     require it), is checked only at load: its `fill` gives no value and runs no test
-     (proposal 077 question 9), a provision at
-     itself (`provides PartialEq[T = Base]`) or not. A spec, a sort whose own operation
-     returns or receives its value, an opaque sort and a sort with a type parameter have
-     none yet.
+     The loader derives it for a sort with constructors, a rule for each constructor and a
+     goal for each field, conditional on the `SortDomainFill` of each parameter a field
+     fills (`List provides SortDomainFill[T = List[T = T]] :- SortDomainFill[T = T]`). A
+     sort may write the rules itself, in a block `provides SortDomainFill[…] where … end`
+     (proposal 077.1 §7). A PRIMITIVE TYPE WRITES ITS OWN, in its declaration (proposal 077
+     §1, stage S4). `Bool`, whose values are finitely many, writes a rule per literal,
+     `fill(true)` and `fill(false)` (`prelude/bool.anthill`; WI-20260911-5TK6B). `Int64`,
+     `BigInt`, `Float` and `String`, whose values are without end, write a `fill` that gives
+     no value: it leaves the variable free and tests it once something binds it, with the
+     type's own test (`is_int64` and the three beside it, below; `prelude/int64.anthill`).
 
      The relation a provider's `fill` runs is derived beside the sort, a clause per
      constructor — the constructor in its head, so a bound value selects one clause and an
-     unbound one is generated in clause order — or written in its `SortDomain` block; the
-     loader records it as the provider's `SortDomain` entry, so a dictionary finds it by its
-     `impl` (`SortDomain[Colour].fill(?x)` answers `red`, `green`, `blue`). >}
-  sort SortDomain
+     unbound one is generated in clause order — or written in its block; the loader records
+     it as the provider's `SortDomainFill` entry, so a dictionary finds it by its `impl`
+     (`SortDomainFill[Colour].fill(?x)` answers `red`, `green`, `blue`). >}
+  sort SortDomainFill
     sort T = ?
     {< `fill(?x)` fills `?x` with a value of `T` in mode (out) — one answer per value, fresh
        variables minted by opening its clauses — and checks `?x` in mode (in). A RULE: it has
        many answers, where an operation that returns a value has one. A rule is an operation
-       too, one that returns a `Relation` (kernel-language §5.3), so `fill` and `check` are in
-       the dictionary of `SortDomain`.
+       too, one that returns a `Relation` (kernel-language §5.3), so `fill` is in the
+       dictionary of `SortDomainFill`.
 
        `fill` is DECLARED UNTYPED, and that is a soundness rule: typed, it would be a typed
        head whose generated goal runs `fill` itself (060-typedomains §0).
 
-       It was the member of `Fillable` (proposal 067), which `SortDomain` provided, until
-       `Fillable` was removed (user, 2026-12-19): a call through a `Fillable` requirement was
-       never dispatched, and every type's `Fillable` was its own domain. A generator supplied
-       from outside the type is a rule of a spec its author declares (proposal 077). >}
+       It was a rule of `SortDomain`, beside `check`, until proposal 077.1 (2026-12-27): a
+       type whose values cannot be tested has a `fill` and no `check`, so the two rules have
+       different conditions, and one block has one list of conditions. Before that it was the
+       member of `Fillable` (proposal 067), removed 2026-12-19. >}
     rule fill(?x)
+  end
+
+  {< SortDomain[T]: A VALUE CAN BE TESTED AT `T` (proposal 077.1; proposal 077 §9). Its one
+     rule, `check`, tests a value, and it requires `SortDomainFill[T]`: a provider of
+     `SortDomain` at a type brings the type's `fill` with it.
+
+     The loader derives it beside `fill` for a sort with constructors, a rule for each
+     constructor and a `check` goal for each field, conditional on the `SortDomain` of each
+     parameter (`List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]`). For a sort
+     with constructors that writes its `fill` rules, it makes `check` from them. `Int64`,
+     `BigInt`, `Float`, `String` and `Bool` write their own, each in a block `provides
+     SortDomain[…] where … end` beside its `SortDomainFill` block.
+
+     A sort with no constructors and no type parameter, with no operation declared on it
+     or on a sort it requires (`sort Base end`, whose values are those of the sorts that
+     require it), is checked only at load: its `fill` gives no value and runs no test
+     (proposal 077 question 9), a provision at itself (`provides PartialEq[T = Base]`) or
+     not. A spec, a sort whose own operation returns or receives its value, an opaque sort
+     and a sort with a type parameter have none yet. >}
+  sort SortDomain
+    sort T = ?
+    requires SortDomainFill[T = T]
     {< `?x` is a `T` (proposal 077 §9): a bound value is walked, constructor by
        constructor, and an unbound part is waited on — `check` generates nothing. Its one
        clause waits, `check(?x) :- nonvar(?x), checkCase(?x)`, and its cases are `fill`'s,
        the constructor in the head. Derived beside `fill` for a sort with constructors; a
        sort's with no constructors runs no test. A `SortDomain` block may write its own, as
-       `Int64`'s does, over the type's own test; else its `check` is derived from its
-       `fill`, as `Bool`'s is, so the two agree on every value (decision (A), 2026-12-10). >}
+       `Int64`'s does, over the type's own test, and as `Bool`'s does, a rule per literal. A
+       RULE, and so in the dictionary of `SortDomain`, as `fill` is in `SortDomainFill`'s. >}
     rule check(?x)
   end
 

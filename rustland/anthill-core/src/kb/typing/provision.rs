@@ -566,8 +566,8 @@ pub(super) fn chain_declares_an_operation(kb: &KnowledgeBase, sort: Symbol) -> b
 /// operation")? A relation its scope holds, declared (`rule pick(?x)`) or with clauses (`rule
 /// pick(?x) :- true`, a `fact`). The scope holds the names of the sort's body and of a block that
 /// adds to it (`namespace Base … end`); the kernel's own relations (`<Sort>.__fill`) are held by
-/// no scope. A rule of a provision's `where` block (`provides SortDomain[T = Shape] where rule
-/// fill(circle(r: 1)) :- true end`, held as `fill#SortDomain`) is the provision's, not the sort's
+/// no scope. A rule of a provision's `where` block (`provides SortDomainFill[T = Shape] where rule
+/// fill(circle(r: 1)) :- true end`, held as `fill#SortDomainFill`) is the provision's, not the sort's
 /// own ([`KnowledgeBase::is_block_rule`]). MEASURED, with it counted: `Shape`'s written domain
 /// was declined, and `wi_v69ps_s3b3_trust_widened_test`'s two rows at it answered `circle(r: 2)`,
 /// which the domain leaves out.

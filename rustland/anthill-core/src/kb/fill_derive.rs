@@ -1,12 +1,12 @@
-//! WI-20260925-SHED7 (proposal 060 §2.3, proposal 067) — derive every sort's `SortDomain`:
+//! WI-20260925-SHED7 (proposal 060 §2.3, proposal 067) — derive every sort's `SortDomainFill`:
 //! the relation its `fill` runs, `<Sort>.__fill`, PER ENTITY and PER FIELD.
 //!
 //! ```text
-//! List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]        -- the row
+//! List provides SortDomainFill[T = List[T = T]] :- SortDomainFill[T = T]  -- the row
 //! List.__fill(nil)                                                      -- a case per constructor
 //! List.__fill(cons(head: ?h, tail: ?t)) :-
 //!     List.__fill(?t),                                                  -- the tail first
-//!     SortDomain[T = T].fill(?h)                                        -- then the head
+//!     SortDomainFill[T = T].fill(?h)                                    -- then the head
 //! ```
 //!
 //! **THE CLAUSES ARE MADE AS A `where` BLOCK WOULD WRITE THEM** (077 S4 step 5; proposal 077 §1:
@@ -119,6 +119,13 @@ use crate::kb::{ClauseKind, ClauseLabel, KnowledgeBase, SymbolKind};
 /// operand, never run as a goal (`resolve::BuiltinTag::DomainSub`).
 pub(crate) const DOMAIN_SUB: &str = "anthill.kernel.__domain_sub";
 
+/// Proposal 077.1 — the marker "the `SortDomainFill` evidence that the `SortDomain` evidence `D`
+/// holds", `__domain_fill(D)`: what a dictionary built at load from a `SortDomain` read writes
+/// where a `SortDomainFill` dictionary goes, and what a rule of a block writes for a `fill` goal
+/// at a parameter whose `SortDomain` its provision asks. Evaluated where a dictionary operand is
+/// read, never run as a goal (`resolve::BuiltinTag::DomainFillOf`).
+pub(crate) const DOMAIN_FILL_OF: &str = "anthill.kernel.__domain_fill";
+
 /// One of a sort's `sort T = ?` type parameters, as its domain reads it — collected by the
 /// loader in declaration order (`collect_domain_job`), in ONE walk with the field types, so
 /// `var` is the very variable `entity cons(head: T, …)`'s field type carries.
@@ -138,10 +145,16 @@ pub(crate) fn param_bindings(params: &[DomainParam]) -> Vec<(Symbol, TermId)> {
     params.iter().map(|p| (p.key, p.var)).collect()
 }
 
-/// Proposal 077 §9, S3b — which of `SortDomain`'s two rule members a dispatch runs: `fill`
+/// Proposal 077 §9, S3b — which of a domain's two rules a dispatch runs: `fill`
 /// (`apply_domain`), which generates, or `check` (`apply_check`), which walks a bound value and
 /// waits on an unbound part.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// AND WHICH OF THE TWO SPECS A DICTIONARY IS OF (proposal 077.1): `fill` is the one rule of
+/// `SortDomainFill` and `check` the one rule of `SortDomain`, so the member names the spec too
+/// ([`Self::spec_qn`]). A dictionary of `SortDomain` holds the type's dictionary of
+/// `SortDomainFill` in the first slot of its chain (`SortDomain requires SortDomainFill[T]`),
+/// and the two are laid out apart ([`DomainLayout::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum DomainMember {
     Fill,
     Check,
@@ -171,6 +184,45 @@ impl DomainMember {
             DomainMember::Check => crate::kb::typing::APPLY_CHECK_GOAL,
         }
     }
+
+    /// The spec that declares it, qualified: `SortDomainFill` declares `fill`, `SortDomain`
+    /// declares `check` (proposal 077.1).
+    pub(crate) fn spec_qn(self) -> &'static str {
+        match self {
+            DomainMember::Fill => crate::kb::typing::SORT_DOMAIN_FILL_SPEC,
+            DomainMember::Check => crate::kb::typing::SORT_DOMAIN_SPEC,
+        }
+    }
+
+    /// The spec that declares it, as a program writes it.
+    pub(crate) fn spec_name(self) -> &'static str {
+        match self {
+            DomainMember::Fill => "SortDomainFill",
+            DomainMember::Check => "SortDomain",
+        }
+    }
+
+    /// The spec that declares it, resolved; `None` in a KB that does not declare it.
+    pub(crate) fn spec(self, kb: &KnowledgeBase) -> Option<Symbol> {
+        kb.try_resolve_symbol(self.spec_qn())
+    }
+
+    /// The member whose spec `spec` is (canonically), or `None` for any other spec. The SHORT
+    /// name screens first, an index off the `Symbol`: this is asked on every requirement read.
+    pub(crate) fn of_spec(kb: &KnowledgeBase, spec: Symbol) -> Option<DomainMember> {
+        let canon = kb.canonical_sort_sym(spec);
+        let member = match kb.local_name_of(canon) {
+            "SortDomain" => DomainMember::Check,
+            "SortDomainFill" => DomainMember::Fill,
+            _ => return None,
+        };
+        member
+            .spec(kb)
+            .is_some_and(|s| kb.canonical_sort_sym(s) == canon)
+            .then_some(member)
+    }
+
+    pub(crate) const BOTH: [DomainMember; 2] = [DomainMember::Fill, DomainMember::Check];
 }
 
 /// 077 S4 step 6 — THE LAYOUT OF ONE SORT'S `SortDomain` PROVIDER, READ WHERE IT IS ASKED
@@ -189,6 +241,13 @@ pub(crate) struct DomainLayout {
     /// in the order written — the typer's layout ([`WrittenDomain`]), which declaration order
     /// would not be (`Pair[A, B] … :- SortDomain[T = B], SortDomain[T = A]`).
     pub(crate) conditions: Vec<usize>,
+    /// Proposal 077.1 — THE SPEC EACH CONDITION ASKS, by its member, beside `conditions`: the
+    /// dictionary's sub `sub_offset + k` is a `SortDomainFill` dictionary where
+    /// `condition_members[k]` is `Fill` and a `SortDomain` one where it is `Check`. A made
+    /// provision asks its own spec of every parameter; a written block asks what its provision
+    /// writes, and a `SortDomainFill` block that tests a value at a parameter writes `SortDomain`
+    /// there (proposal 077.1 §7).
+    pub(crate) condition_members: Vec<DomainMember>,
     /// Where the conditions start among the dictionary's subs — after `SortDomain`'s own
     /// chain and the sort's sort-level `requires`, the TYPER's layout
     /// (`typing::sort_domain_sub_offset`), which every `SortDomain` dictionary follows.
@@ -264,13 +323,17 @@ pub(crate) fn declared_params(kb: &mut KnowledgeBase, sort: Symbol) -> Vec<Domai
 /// layout that differed from the computation would be a forgetting that is owed and missing: IN
 /// A BUILD WITH DEBUG ASSERTIONS EVERY USE OF A KEPT LAYOUT COMPUTES IT AGAIN AND COMPARES, and
 /// the suites run such a build.
-pub(crate) fn domain_layout(kb: &mut KnowledgeBase, sort: Symbol) -> Option<DomainLayout> {
+///
+/// Proposal 077.1 — A SORT HAS TWO PROVIDERS, one of `SortDomainFill` and one of `SortDomain`,
+/// and `member` says which is asked: the two start their conditions at different slots
+/// (`typing::sort_domain_sub_offset`) and a written sort's two blocks write their own conditions.
+pub(crate) fn domain_layout(kb: &mut KnowledgeBase, sort: Symbol, member: DomainMember) -> Option<DomainLayout> {
     // Read in a statement of its own: the computation below takes the KB whole.
-    let kept = kb.domain_layout_cache.borrow_mut().kept(NamesRead::of(kb), sort);
+    let kept = kb.domain_layout_cache.borrow_mut().kept(NamesRead::of(kb), (sort, member));
     if let Some(kept) = kept {
         debug_assert_eq!(
             Some(&kept),
-            compute_domain_layout(kb, sort).as_ref(),
+            compute_domain_layout(kb, sort, member).as_ref(),
             "the layout kept for `{}`'s `SortDomain` provider is not the one its declaration and \
              its provision give now: something that the layout is computed from changed, and \
              the kept layouts were not forgotten there (`DomainLayoutCache`'s doc lists what a \
@@ -279,11 +342,11 @@ pub(crate) fn domain_layout(kb: &mut KnowledgeBase, sort: Symbol) -> Option<Doma
         );
         return Some(kept);
     }
-    let layout = compute_domain_layout(kb, sort)?;
+    let layout = compute_domain_layout(kb, sort, member)?;
     DOMAIN_LAYOUTS_COMPUTED.with(|n| n.set(n.get() + 1));
     // The names as they read now: the computation may intern a parameter's short name
     // ([`declared_params`]), which moves none of the three counts.
-    kb.domain_layout_cache.borrow_mut().keep(NamesRead::of(kb), sort, layout.clone());
+    kb.domain_layout_cache.borrow_mut().keep(NamesRead::of(kb), (sort, member), layout.clone());
     Some(layout)
 }
 
@@ -353,18 +416,18 @@ impl NamesRead {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DomainLayoutCache {
     names: NamesRead,
-    rows: HashMap<Symbol, DomainLayout>,
+    rows: HashMap<(Symbol, DomainMember), DomainLayout>,
 }
 
 impl DomainLayoutCache {
     /// The row kept for `sort`, where the name table reads as it did for the rows that are
     /// kept; where it does not, they are forgotten and the next computation starts them again.
-    fn kept(&mut self, names: NamesRead, sort: Symbol) -> Option<DomainLayout> {
+    fn kept(&mut self, names: NamesRead, sort: (Symbol, DomainMember)) -> Option<DomainLayout> {
         self.read_under(names);
         self.rows.get(&sort).cloned()
     }
 
-    fn keep(&mut self, names: NamesRead, sort: Symbol, layout: DomainLayout) {
+    fn keep(&mut self, names: NamesRead, sort: (Symbol, DomainMember), layout: DomainLayout) {
         self.read_under(names);
         self.rows.insert(sort, layout);
     }
@@ -397,22 +460,35 @@ pub(crate) fn domain_layouts_computed_by_this_thread() -> usize {
 }
 
 /// [`domain_layout`]'s computation, off the sort's declaration and its provision as they stand.
-fn compute_domain_layout(kb: &mut KnowledgeBase, sort: Symbol) -> Option<DomainLayout> {
+fn compute_domain_layout(kb: &mut KnowledgeBase, sort: Symbol, member: DomainMember) -> Option<DomainLayout> {
     use crate::kb::{DomainAnswer, SearchAnswer};
     let answer = kb.domain_answer(sort)?;
     let params = declared_params(kb, sort);
-    let conditions: Vec<usize> = match answer {
-        DomainAnswer::MadeRules | DomainAnswer::Search(SearchAnswer::TypeTest | SearchAnswer::Effect) => {
-            condition_params(kb, sort, &params).into_iter().collect()
-        }
-        DomainAnswer::Search(SearchAnswer::TyperOnly) => Vec::new(),
-        // As admitted where the domain was recorded (`load::derive_sort_domains`).
-        DomainAnswer::WrittenRules(_) => super::load::written_domain_conditions(kb, sort, &params),
+    // A provision the load makes asks its own spec of each parameter; a made `fill` asks
+    // `SortDomain` of one that the type of a field needs it at ([`record_checks_fields_need`]).
+    let checks = kb.made_fill_checks_of(sort);
+    let own = |conditions: Vec<usize>| -> (Vec<usize>, Vec<DomainMember>) {
+        let members = conditions
+            .iter()
+            .map(|j| if checks.contains(j) { DomainMember::Check } else { member })
+            .collect();
+        (conditions, members)
     };
-    let sub_offset = crate::kb::typing::sort_domain_sub_offset(kb, sort);
+    let (conditions, condition_members) = match answer {
+        DomainAnswer::MadeRules | DomainAnswer::Search(SearchAnswer::TypeTest | SearchAnswer::Effect) => {
+            own(condition_params(kb, sort, &params).into_iter().collect())
+        }
+        DomainAnswer::Search(SearchAnswer::TyperOnly) => own(Vec::new()),
+        // As admitted where the domain was recorded (`load::derive_sort_domains`).
+        DomainAnswer::WrittenRules(_) => super::load::written_domain_conditions(kb, sort, &params, member)
+            .into_iter()
+            .unzip(),
+    };
+    let sub_offset = crate::kb::typing::sort_domain_sub_offset(kb, sort, member);
     Some(DomainLayout {
         params,
         conditions,
+        condition_members,
         sub_offset,
     })
 }
@@ -444,22 +520,27 @@ pub(crate) fn check_domain_layouts(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         .filter(|&s| !kb.type_param_syms_of(s).is_empty())
         .collect();
     for s in sorts {
-        let layout = domain_layout(kb, s).expect("listed as a sort with a domain");
-        if layout.conditions.is_empty() {
-            continue;
-        }
-        let want = layout.sub_offset + layout.conditions.len();
-        let got = crate::kb::typing::sort_domain_dict_len(kb, s);
-        if got != Some(want) {
-            errors.push(LoadError::Other {
-                message: format!(
-                    "WI-20260925-SHED7: `{}`'s `SortDomain` dictionary is laid out with {got:?} \
-                     subs by the typer, where its `fill` reads {want} (its conditions at offset \
-                     {}) — the two layouts disagree",
-                    kb.qualified_name_of(s),
-                    layout.sub_offset,
-                ),
-            });
+        // Each of the sort's two dictionaries (proposal 077.1).
+        for member in DomainMember::BOTH {
+            let layout = domain_layout(kb, s, member).expect("listed as a sort with a domain");
+            if layout.conditions.is_empty() {
+                continue;
+            }
+            let want = layout.sub_offset + layout.conditions.len();
+            let got = crate::kb::typing::sort_domain_dict_len(kb, s, member);
+            if got != Some(want) {
+                errors.push(LoadError::Other {
+                    message: format!(
+                        "WI-20260925-SHED7: `{}`'s `{}` dictionary is laid out with {got:?} \
+                         subs by the typer, where its `{}` reads {want} (its conditions at offset \
+                         {}) — the two layouts disagree",
+                        kb.qualified_name_of(s),
+                        member.spec_name(),
+                        member.name(),
+                        layout.sub_offset,
+                    ),
+                });
+            }
         }
     }
     errors
@@ -475,7 +556,12 @@ pub(crate) struct WrittenDomain {
     /// 077 S3b — the domain's own `check`, where it writes one; `None` derives it from `fill`
     /// ([`derive_written_check`]).
     pub(crate) check: Option<Symbol>,
-    pub(crate) conditions: Vec<usize>,
+    /// Proposal 077.1 — does the sort's `SortDomain` provision have NO condition: the clause it
+    /// writes for its `check`, or, where the load makes the `check` from the `fill` rules, the
+    /// `SortDomainFill` clause it is made from (`load::written_domain_conditions`)? Decides how
+    /// the waiting clause of `check` reaches its cases ([`run`]). The conditions themselves are
+    /// read off the clauses where a layout is asked ([`domain_layout`]).
+    pub(crate) check_unconditional: bool,
     /// In the provision's block, or the sort's own (kernel-language §8.7).
     pub(crate) written_in: crate::kb::WrittenIn,
 }
@@ -550,7 +636,7 @@ pub(crate) fn run(
             derive_no_constructors(kb, &job);
             continue;
         }
-        if let Some(WrittenDomain { fill, check, conditions, written_in }) = written {
+        if let Some(WrittenDomain { fill, check, check_unconditional, written_in }) = written {
             // Its `fill` stays the rule the sort or its block wrote, which no goal reaches there:
             // a typed column is read by nothing that calls a `fill` where `SortDomain` declares
             // none. (Until 077 S4 step 6 it was recorded in the table of domains all the same,
@@ -573,9 +659,17 @@ pub(crate) fn run(
                 Some(written) => written,
                 None => check_case_symbol(kb, job.sort),
             };
-            let unconditional = conditions.is_empty();
+            let unconditional = check_unconditional;
             let rules = crate::kb::DomainRules { fill, check: check_rel, cases, written_in };
             kb.record_written_domain(job.sort, rules);
+            // Proposal 077.1 §7 — where the sort writes no `check`, the load makes its
+            // `SortDomain` provision too, from the `fill` rules: recorded, since it stands as no
+            // row (`KnowledgeBase::made_checks`). `load::derive_sort_domains` hands such a
+            // domain only for a sort with constructors.
+            if check.is_none() {
+                let at = crate::kb::eq_derive::carrier_at_own_params(kb, job.sort);
+                kb.record_made_check(job.sort, at);
+            }
             match check {
                 None => derive_written_check(kb, job.sort, rules),
                 Some(written) => wait_in_written_check(kb, fill, written, check_rel),
@@ -708,6 +802,9 @@ pub(crate) fn run(
         };
         kb.record_made_domain(c.job.sort, at, Ok(rules));
     }
+    let made: Vec<&Candidate> =
+        candidates.iter().filter(|c| alive.contains(&kb.canonical_sort_sym(c.job.sort))).collect();
+    record_checks_fields_need(kb, &made);
     for c in &candidates {
         let canon = kb.canonical_sort_sym(c.job.sort);
         if !alive.contains(&canon) {
@@ -996,7 +1093,8 @@ pub(crate) fn refuse_no_constructor_domains_given_an_operation(kb: &mut Knowledg
 /// whose provider the layout holds in that requirement's slot (`typing::sort_domain_binder_slots`;
 /// decided with the user 2026-12-13, "Hold O's provider"): `SortDomain[T = ByLength]` is not asked.
 fn condition_params(kb: &mut KnowledgeBase, sort: Symbol, params: &[DomainParam]) -> BTreeSet<usize> {
-    let binders: HashSet<Symbol> = crate::kb::typing::sort_domain_binder_slots(kb, sort)
+    // The names alone are read, which are the same under both specs of a domain.
+    let binders: HashSet<Symbol> = crate::kb::typing::sort_domain_binder_slots(kb, sort, DomainMember::Fill)
         .into_iter()
         .map(|(key, _, _)| key)
         .collect();
@@ -1107,7 +1205,7 @@ fn field_fillable(
                 .map(|s| s.iter().copied().collect())
                 .unwrap_or_default(),
         )
-    } else if let Some(layout) = domain_layout(kb, hc) {
+    } else if let Some(layout) = domain_layout(kb, hc, DomainMember::Fill) {
         (layout.params, layout.conditions)
     } else {
         return false;
@@ -1118,6 +1216,83 @@ fn field_fillable(
         // it, as `[]`'s element is.
         None => true,
     })
+}
+
+/// Proposal 077.1 — WHERE A MADE `fill` ASKS `SortDomain` OF A PARAMETER. The `fill` that the
+/// load makes asks `SortDomainFill` of each parameter of its sort, and fills each field by the
+/// `fill` of the field's type. A field's type can need more: a sort that writes its `fill` rules
+/// can write the condition `SortDomain[E]`, on the provision or on the sort, because a rule of
+/// its block reads one (a goal at a rule with a variable typed at `E`). Over
+/// `sort Crate[T] { entity crate(b: LBox[T]) }`, where `LBox` is such a sort, `Crate`'s own
+/// `fill` then has a `SortDomain[T]` to hand on: its condition at `T` is `SortDomain[T]`, which
+/// holds a `SortDomainFill[T]` too. A LEAST fixpoint over the batch, since a field's type can be
+/// a sort of the batch: a condition is moved to `SortDomain` where a field needs it, and never
+/// back. Without it `Crate` is refused at load for a rule that nobody wrote.
+fn record_checks_fields_need(kb: &mut KnowledgeBase, made: &[&Candidate]) {
+    loop {
+        let mut moved = false;
+        for c in made.iter().filter(|c| !c.params.is_empty()) {
+            let mut needs = BTreeSet::new();
+            for &(_, t) in c.fields.iter().flatten() {
+                checks_a_type_needs(kb, t, DomainMember::Fill, c, &mut needs);
+            }
+            moved |= kb.record_made_fill_checks(c.job.sort, needs);
+        }
+        if !moved {
+            return;
+        }
+    }
+}
+
+/// The parameters of `c`'s sort at which `want`'s provider of the type `t` is built from a
+/// `SortDomain` one, added to `needs` ([`record_checks_fields_need`]): the walk of
+/// [`field_fillable`], each part asked as the layout of the sort around it says.
+fn checks_a_type_needs(
+    kb: &mut KnowledgeBase,
+    t: TermId,
+    want: DomainMember,
+    c: &Candidate,
+    needs: &mut BTreeSet<usize>,
+) {
+    if let Some(j) = param_index(kb, t, &c.params) {
+        if want == DomainMember::Check {
+            needs.insert(j);
+        }
+        return;
+    }
+    if crate::kb::typing::is_denoted_type(kb, &t) {
+        return;
+    }
+    if let Some(applied) = crate::kb::typing::arrow_as_function_term(kb, t) {
+        return checks_a_type_needs(kb, applied, want, c, needs);
+    }
+    match crate::kb::typing::effect_row_of(kb, &t) {
+        Some(crate::kb::typing::EffectRow::Closed(labels)) => {
+            for label in &labels {
+                let label = crate::kb::node_occurrence::value_to_term(kb, label)
+                    .expect("an effect of a field that can be filled is a term (`field_fillable`)");
+                checks_a_type_needs(kb, label, want, c, needs);
+            }
+            return;
+        }
+        Some(crate::kb::typing::EffectRow::Tail(var)) => return checks_a_type_needs(kb, var, want, c, needs),
+        Some(crate::kb::typing::EffectRow::Open) => return,
+        None => {}
+    }
+    if let Some(components) = tuple_components(kb, t) {
+        for (_, component) in components {
+            checks_a_type_needs(kb, component, want, c, needs);
+        }
+        return;
+    }
+    let layout = type_head(kb, t)
+        .and_then(|head| domain_layout(kb, head, want))
+        .expect("the type of a field that can be filled has a head with a domain (`field_fillable`)");
+    for (&j, &asked) in layout.conditions.iter().zip(&layout.condition_members) {
+        if let Some(arg) = condition_arg_term(kb, t, &layout.params[j]) {
+            checks_a_type_needs(kb, arg, asked, c, needs);
+        }
+    }
 }
 
 /// What the derivation is spelled with.
@@ -1161,7 +1336,7 @@ impl ClauseSyms {
 /// with `entity pair(first: A, second: Colour)`,
 ///
 /// ```text
-/// rule fill(pair(?first, ?second)) :- SortDomain[A].fill(?first), SortDomain[Colour].fill(?second)
+/// rule fill(pair(?first, ?second)) :- SortDomainFill[A].fill(?first), SortDomainFill[Colour].fill(?second)
 /// ```
 ///
 /// A field at the sort's own type is the block's own call, `fill(?tail)`, where the sort has a
@@ -1452,7 +1627,7 @@ fn pos_fn(kb: &mut KnowledgeBase, f: Symbol, args: &[TermId]) -> TermId {
 /// `check` of a domain the load makes too (user, 2026-12-24, of the two ways a `check` was made:
 /// "We need to remove one"): each clause of `fill` is copied into a case of
 /// `check` with the same head, and its `fill` goals are made `check` goals — its own recursion a
-/// call of `check`, a condition's `SortDomain[T = …].fill` that condition's `.check`, and a rule
+/// call of `check`, a condition's `SortDomainFill[T = …].fill` that condition's `.check`, and a rule
 /// `fill` reaches that reaches `fill` back is copied the same way under a name of its own. So
 /// `check` and `fill` agree on every value: a written domain that lists fewer values than its type
 /// has (`fill(red)`, `fill(green)` at a `Colour` of three) checks `blue` false, as a column typed
@@ -1587,18 +1762,21 @@ fn wait_in_written_check(kb: &mut KnowledgeBase, fill: Symbol, written: Symbol, 
     }
 }
 
-/// What a copied clause's goal of `SortDomain.fill` becomes: `SortDomain.check`, where the goal is
-/// `SortDomain`'s — at a `SortDomain` bracket, or at a requirement, with none.
+/// What a copied clause's goal of `SortDomainFill.fill` becomes: `SortDomain.check`, where the
+/// goal is `SortDomainFill`'s — at a `SortDomainFill` bracket, or at a requirement, with none.
 #[derive(Clone, Copy)]
 struct MemberRename {
     fill: Option<Symbol>,
     check: Option<Symbol>,
-    sort_domain: Option<Symbol>,
+    /// `SortDomainFill`, the spec a `fill` goal's type parameter list names (proposal 077.1).
+    fill_spec: Option<Symbol>,
+    /// `SortDomain`, which the copy's `check` goal names in its place.
+    check_spec: Option<Symbol>,
 }
 
 impl MemberRename {
     /// Renames no member: a block's own `check` keeps the goals it writes.
-    const NONE: MemberRename = MemberRename { fill: None, check: None, sort_domain: None };
+    const NONE: MemberRename = MemberRename { fill: None, check: None, fill_spec: None, check_spec: None };
 
     fn resolve(kb: &mut KnowledgeBase) -> Self {
         MemberRename {
@@ -1606,9 +1784,10 @@ impl MemberRename {
                 .try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_FILL)
                 .map(|f| kb.canonical_sym(f)),
             check: kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_CHECK),
-            sort_domain: kb
-                .try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC)
+            fill_spec: kb
+                .try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_FILL_SPEC)
                 .map(|s| kb.canonical_sort_sym(s)),
+            check_spec: kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC),
         }
     }
 
@@ -1621,9 +1800,37 @@ impl MemberRename {
             Some(recv) => recv
                 .head(kb)
                 .functor_sym()
-                .is_some_and(|h| Some(kb.canonical_sort_sym(h)) == self.sort_domain),
+                .is_some_and(|h| Some(kb.canonical_sort_sym(h)) == self.fill_spec),
         };
         at_sort_domain.then_some(self.check).flatten()
+    }
+
+    /// The type parameter list of a copied `fill` goal, `SortDomainFill[T = X]`, as its `check`
+    /// goal writes it: `SortDomain[T = X]`, the same arguments under the other spec (proposal
+    /// 077.1 §7: "`SortDomain[X].check(?v)` for each goal `SortDomainFill[X].fill(?v)`").
+    fn check_recv(&self, kb: &mut KnowledgeBase, recv: &crate::eval::value::Value) -> crate::eval::value::Value {
+        let check_spec = self.check_spec.expect("a `fill` goal was renamed, so both specs resolve");
+        let t = crate::kb::node_occurrence::value_to_term(kb, recv)
+            .expect("the type parameter list of a `fill` goal is a term");
+        // Each of the two specs has the one type parameter, `T`: the argument is kept, under
+        // the key of `SortDomain`'s own `T` (a key is a symbol of its spec, not a short name).
+        let key = crate::kb::typing::spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(check_spec))
+            .expect("`SortDomain` has the one type parameter");
+        match kb.get_term(t).clone() {
+            Term::Fn { pos_args, named_args, .. } => {
+                assert!(
+                    named_args.len() <= 1,
+                    "a `SortDomainFill` goal names its one type parameter"
+                );
+                let named_args = named_args.iter().map(|&(_, arg)| (key, arg)).collect();
+                crate::eval::value::Value::term(kb.alloc(Term::Fn {
+                    functor: check_spec,
+                    pos_args,
+                    named_args,
+                }))
+            }
+            _ => crate::eval::value::Value::term(kb.alloc(Term::Ref(check_spec))),
+        }
     }
 }
 
@@ -1644,11 +1851,11 @@ fn copy_clause(
     let arity = kb.rule_arity(rid) as usize;
     // A slot that holds a TYPE PARAMETER's canonical variable keeps it: a clause whose typed
     // column names the parameter (`rule fill(?x: Box[T]) :- …`) holds the parameter at a slot of
-    // its frame, and a goal's bracket there names the slot (`SortDomain[T = T].fill(?v)`). The
+    // its frame, and a goal's bracket there names the slot (`SortDomainFill[T = T].fill(?v)`). The
     // typer reads that bracket as the provision's condition by the variable the slot holds
     // (`typing::block_members`), so a fresh one in its place left the copy's `check` goal read by
     // nothing. MEASURED 2026-12-24, before: `provides SortDomain[T = V[E = E]] :- SortDomain[T =
-    // E] where rule fill(?x: V[E = E]) :- ?x <=> v(?i), SortDomain[T = E].fill(?i) end` was
+    // E] where rule fill(?x: V[E = E]) :- ?x <=> v(?i), SortDomainFill[T = E].fill(?i) end` was
     // refused at load, at the copy, "a sort's type bracket on `…SortDomain.check` in a rule body
     // is not read", where the same rule with no type on `?x` loaded.
     let held: Vec<VarId> = kb.rule_globals(rid).to_vec();
@@ -1737,7 +1944,7 @@ fn copy_clause(
 /// `node` with each goal of a relation in `renames` made a goal of its copy, and each `fill` goal of
 /// `SortDomain` its `check` goal, at any depth.
 fn rename_goals(
-    kb: &KnowledgeBase,
+    kb: &mut KnowledgeBase,
     node: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
     renames: &HashMap<Symbol, Symbol>,
     member: MemberRename,
@@ -1764,17 +1971,26 @@ fn rename_goals(
     else {
         return node;
     };
-    let to = renames
-        .get(&kb.canonical_sym(*functor))
-        .copied()
-        .or_else(|| member.target(kb, *functor, recv_type.as_ref()));
-    match to {
+    let renamed = renames.get(&kb.canonical_sym(*functor)).copied();
+    // A `fill` goal of `SortDomainFill` becomes the `check` goal of `SortDomain`, its type
+    // parameter list under the other spec.
+    let of_member = match renamed {
+        Some(_) => None,
+        None => member.target(kb, *functor, recv_type.as_ref()),
+    };
+    let (recv_type, pos_args, named_args, type_args) =
+        (recv_type.clone(), pos_args.clone(), named_args.clone(), type_args.clone());
+    let recv_type = match (of_member, recv_type) {
+        (Some(_), Some(recv)) => Some(member.check_recv(kb, &recv)),
+        (_, recv) => recv,
+    };
+    match renamed.or(of_member) {
         Some(to) => node.rebuilt_expr(Expr::Apply {
-            recv_type: recv_type.clone(),
+            recv_type,
             functor: to,
-            pos_args: pos_args.clone(),
-            named_args: named_args.clone(),
-            type_args: type_args.clone(),
+            pos_args,
+            named_args,
+            type_args,
         }),
         None => node,
     }
@@ -1806,7 +2022,8 @@ pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
         // A provision with a condition: its cases are reached through the provider, which hands
         // each of their reads what the load lays out for it — a read the routing gives a case
         // after this pass among them (a case's call of a typed rule of its sort).
-        let through_the_provider = domain_layout(kb, sort).is_some_and(|layout| !layout.conditions.is_empty());
+        let through_the_provider =
+            domain_layout(kb, sort, DomainMember::Check).is_some_and(|layout| !layout.conditions.is_empty());
         // At the place of the cases it stands in front of. A case is a copy of a `fill` clause,
         // made before the typer ran, so it stays where the load refused the clause it copies
         // (MEASURED: `wi_v69ps_provision_rule_members_test`'s refused `Pair` block). A written
@@ -1830,7 +2047,7 @@ pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
 
 #[cfg(test)]
 mod layout_cache_tests {
-    use super::{DomainLayout, DomainLayoutCache, NamesRead};
+    use super::{DomainLayout, DomainLayoutCache, DomainMember, NamesRead};
     use crate::intern::Symbol;
 
     /// THE NAME TABLE'S HALF OF THE CACHE ([`DomainLayoutCache`]): a row is read under the
@@ -1844,8 +2061,8 @@ mod layout_cache_tests {
     /// forgetting is not known, and is not ruled out; the counts are for it. So it is driven here.
     #[test]
     fn a_row_is_read_only_under_the_names_it_was_kept_at() {
-        let sort = Symbol::from_raw(7);
-        let layout = DomainLayout { params: Vec::new(), conditions: Vec::new(), sub_offset: 3 };
+        let key = (Symbol::from_raw(7), DomainMember::Fill);
+        let layout = DomainLayout { params: Vec::new(), conditions: Vec::new(), condition_members: Vec::new(), sub_offset: 3 };
         let at = NamesRead { canonical_moves: 4, registered: 20, published: 19 };
         let moved = [
             NamesRead { canonical_moves: 5, ..at },
@@ -1854,10 +2071,10 @@ mod layout_cache_tests {
         ];
         for other in moved {
             let mut cache = DomainLayoutCache::default();
-            cache.keep(at, sort, layout.clone());
-            assert_eq!(cache.kept(at, sort), Some(layout.clone()), "THE CONTROL: kept, and read at the same counts");
-            assert_eq!(cache.kept(other, sort), None, "read under {other:?}, kept at {at:?}");
-            assert_eq!(cache.kept(at, sort), None, "and forgotten there: not found again at the old counts");
+            cache.keep(at, key, layout.clone());
+            assert_eq!(cache.kept(at, key), Some(layout.clone()), "THE CONTROL: kept, and read at the same counts");
+            assert_eq!(cache.kept(other, key), None, "read under {other:?}, kept at {at:?}");
+            assert_eq!(cache.kept(at, key), None, "and forgotten there: not found again at the old counts");
         }
     }
 }
@@ -1895,8 +2112,8 @@ mod tests {
         (sols.iter().filter(|s| s.is_definite()).count(), sols.len())
     }
 
-    const BOUND: &str = "namespace s3b1v\n  import anthill.reflect.{SortDomain}\n  sort Pal\n    \
-                         entity pr\n    provides SortDomain[Pal] where\n      rule fill(?x: Pal) :- true\n    end\n  end\n  \
+    const BOUND: &str = "namespace s3b1v\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  sort Pal\n    \
+                         entity pr\n    provides SortDomainFill[Pal] where\n      rule fill(?x: Pal) :- true\n    end\n  end\n  \
                          rule chkP(?x) :- SortDomain[T = Pal].check(?x)\nend\n";
 
     /// 077 S3b — A COPIED CASE KEEPS ITS CLAUSE'S WRITTEN BOUND (`copy_clause`): `Pal`'s `fill`

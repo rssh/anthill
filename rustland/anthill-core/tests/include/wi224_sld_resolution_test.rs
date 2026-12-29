@@ -654,7 +654,7 @@ fn diamond_coherence_picks_same_a_impl_for_both_branches() {
                 if kb.qualified_name_of(*spec_sort).ends_with(target) {
                     return Some(kb.qualified_name_of(*impl_sort).to_string());
                 }
-                for st in sub_resolutions {
+                for st in sub_resolutions.iter() {
                     if let Some(s) = pick_a(kb, st, target) {
                         return Some(s);
                     }
