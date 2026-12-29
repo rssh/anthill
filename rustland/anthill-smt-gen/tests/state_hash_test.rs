@@ -10,7 +10,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use anthill_smt_gen::cache::state_hash;
+use anthill_smt_gen::cache::{state_hash, visited_program};
 
 fn hash_for(src: &str) -> String {
     let kb = common::load_kb_with(src);
@@ -178,4 +178,107 @@ fn changes_on_labeled_rule_body_change() {
         state_hash(&common::load_kb_with(src), &visited),
         state_hash(&common::load_kb_with(&modified), &visited)
     );
+}
+
+/// A PROOF BY DERIVATION RESTS ON THE PROGRAM (`visited_program`): every edit of a loaded source
+/// moves its hash, one of what no rule reaches too, and the same text gives the same hash in
+/// another KB. Fails with the entry hashed as a name that resolves to nothing.
+#[test]
+fn a_derivation_rests_on_the_text_of_the_program() {
+    let src = r#"
+        namespace test.cache.program
+          import anthill.prelude.{Int64}
+          entity Light(level: Int64)
+          fact Light(level: 3)
+          operation helper(n: Int64) -> Int64 = n + 1
+          operation unused(n: Int64) -> Int64 = n + 7
+          rule shines(?b) :- Light(level: ?b), ?b <=> helper(2)
+        end
+    "#;
+    let program = BTreeSet::from([visited_program()]);
+    let hash = |text: &str| state_hash(&common::load_kb_with(text), &program);
+    let before = hash(src);
+    assert_eq!(before, hash(src));
+    for (from, to) in [
+        ("n + 1", "n + 100"),
+        ("n + 7", "n + 8"),
+        ("level: 3", "level: 4"),
+    ] {
+        let edited = src.replace(from, to);
+        assert_ne!(src, edited);
+        assert_ne!(before, hash(&edited), "`{from}` -> `{to}`");
+    }
+}
+
+/// What a z3 proof read of an operation it visited: its parameters and the fields of an entity it
+/// constructs or matches, in their declared order, by which a positional call, construction or
+/// pattern gives them, and their types; the labels its body writes; its patterns. Each row edits
+/// (`@`) one, and an edit of an operation no proof visited moves nothing.
+///
+/// The fields were found by /code-review 2026-12-29: a z3 proof of `Pt(1, 200).a` read as current
+/// after the fields of `Pt` changed places, which had been caught through the stored equations.
+///
+/// BACKED OUT, each fails its rows: what a name declares not hashed, the first five; a pattern's
+/// constructor not referenced, the two that match an entity; a pattern hashed as nothing, those two
+/// and `a pattern`; a child without its label, `a label`.
+#[test]
+fn changes_on_a_visited_operations_parameters_labels_and_patterns() {
+    let visited = BTreeSet::from(["test.cache.sig.helper".to_string()]);
+    let hash = |declarations: &str, text: &str| {
+        let kb = common::load_kb_with(&format!(
+            "namespace test.cache.sig\n import anthill.prelude.{{BigInt, Float, Int64}}\n \
+             entity pair(a: Int64, b: Int64)\n {}\n end\n",
+            declarations.replace('@', text)
+        ));
+        state_hash(&kb, &visited)
+    };
+    let rows = [
+        (
+            "the parameters' order",
+            "operation helper(@) -> Int64 = a - b",
+            ("a: Int64, b: Int64", "b: Int64, a: Int64"),
+        ),
+        (
+            "the fields' order",
+            "entity Pt(@)\n operation helper(n: Int64) -> Int64 = Pt(1, 200).a",
+            ("a: Int64, b: Int64", "b: Int64, a: Int64"),
+        ),
+        (
+            "a field's type",
+            "entity Pt(a: Int64, b: @)\n \
+             operation helper(p: Pt) -> Int64 = match p\n case Pt(x, y) -> x",
+            ("Int64", "BigInt"),
+        ),
+        (
+            "the fields' order, in a pattern",
+            "enum Shape\n entity box(@)\n entity dot\n end\n import test.cache.sig.Shape.{box, dot}\n \
+             operation helper(s: Shape) -> Int64 = match s\n case box(x, y) -> x\n case dot -> 0",
+            ("a: Int64, b: Int64", "b: Int64, a: Int64"),
+        ),
+        (
+            "a parameter's type",
+            "operation helper(a: @) -> Int64 = 1",
+            ("Int64", "Float"),
+        ),
+        (
+            "a label",
+            "operation helper(n: Int64) -> Int64 = pair(@).a",
+            ("a: 3, b: 5", "b: 3, a: 5"),
+        ),
+        (
+            "a pattern",
+            "operation helper(n: Int64) -> Int64 = match n\n case @ -> 3\n case _ -> 100",
+            ("2", "7"),
+        ),
+    ];
+    let missed: Vec<&str> = rows
+        .iter()
+        .filter(|(_, declarations, (from, to))| hash(declarations, from) == hash(declarations, to))
+        .map(|(what, ..)| *what)
+        .collect();
+    assert_eq!(missed, Vec::<&str>::new(), "an edit the hash does not see");
+
+    let beside = "operation helper(n: Int64) -> Int64 = n + 1\n \
+                  operation unused(n: Int64) -> Int64 = n + @";
+    assert_eq!(hash(beside, "1"), hash(beside, "100"));
 }

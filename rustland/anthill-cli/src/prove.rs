@@ -1337,10 +1337,9 @@ fn dispatch_derivation(
     // wrapper keeps the cli's verdict / witness / visited-rules surface.
     //
     // Phase α.3 witness: a placeholder `tree_hash` referencing the rule QN
-    // (α.5 introduces full derivation-tree capture). Phase α.4: visited_rules
-    // is the coarse `{rule_qn}` placeholder until the resolver surfaces its
-    // visited-rule set.
-    let visited: BTreeSet<String> = std::iter::once(rule_qn.to_string()).collect();
+    // (α.5 introduces full derivation-tree capture). What it visited is the
+    // program: a resolution may read any of it (`cache::visited_program`).
+    let visited = BTreeSet::from([cache::visited_program()]);
     match discharge_by_derivation(kb, rule_qn, max_depth, max_solutions) {
         DerivationOutcome::Proved { tree_hash } => DispatchOutcome {
             verdict: Verdict::Proved,

@@ -2035,24 +2035,6 @@ pub(super) fn check_constructor_iter(
     let occ = if some_wraps.is_empty() {
         occ
     } else {
-        // Each payload by the place it is WRITTEN at, for the operation's equation: its typed node
-        // may be what a `@[simp]` equation put there, at the equation's place or at a place inside
-        // the argument.
-        // And what a payload written `some(…)` holds, by its own: `some(txt(n))` with a `some` put
-        // around it is `txt(n)` with one, which is where the loader holds it.
-        let written = pos_args.iter().chain(named_args.iter().map(|(_, arg)| arg));
-        let written: Vec<_> = written.map(Rc::clone).collect();
-        for (idx, _) in &some_wraps {
-            let mut payload = Rc::clone(&written[*idx]);
-            loop {
-                kb.note_option_payload(payload.span);
-                let in_some = crate::kb::load::is_written_option(kb, &payload);
-                match in_some.then(|| held_in_some(kb, &payload)).flatten() {
-                    Some(Value::Node(held)) => payload = held,
-                    _ => break,
-                }
-            }
-        }
         env.note_option_payloads(&some_wraps, pos_args, named_args);
         rebuilt_occ = wrap_some_children(kb, occ, &some_wraps, pos_results, named_results);
         &rebuilt_occ

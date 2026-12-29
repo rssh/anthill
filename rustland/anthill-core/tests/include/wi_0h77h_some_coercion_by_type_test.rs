@@ -16,8 +16,6 @@
 //!   not settled; a construction's payload is not noted.
 //! - `a_field_at_a_type_parameter_takes_the_payload`: constraint pass does not meet the
 //!   payload.
-//! - `an_operations_equation_holds_what_its_body_gives`: a name bound in the body is data; a
-//!   method's call with no argument is a name.
 //! - `a_call_in_a_head_is_stored_as_written`: loader wraps a call too.
 //! - `a_call_in_a_head_that_gives_the_payload_is_refused`: a call that is a bare name in a head
 //!   is not read; a call of defaults in a head is read as the function; f() is read as the
@@ -33,8 +31,6 @@
 //! - `a_payload_at_a_relations_option_column_is_refused`: constraint pass meets the payload at
 //!   a relation's column.
 //! - `a_later_load_leaves_a_goal_as_it_was_typed`: what the typer typed whole is settled again.
-//! - `an_equation_keeps_the_some_of_a_value_that_is_rewritten`: an equation takes no some from
-//!   the typer; the payload's place is its typed node's.
 //! - `a_payload_in_a_contract_is_refused`: a payload in a contract is not refused.
 //! - `a_bare_option_takes_any_value_that_is_no_option_as_its_payload`: a bare Option takes no
 //!   payload from its type; a call that gives no option is no payload of a bare Option; an open
@@ -71,11 +67,12 @@
 //! - `a_written_some_is_read_by_what_it_holds`: a written some is final in a head; a contract
 //!   does not read the argument beside a slot; a literal in a written some is not asked; what a
 //!   written some holds is no payload in a goal; an undecided slot is read as declared.
-//! - `an_operations_equation_holds_a_written_some_as_its_body_gives_it`: a payload joins as the
-//!   option it is; a payload written some is noted by its own place alone; the loader does not
-//!   hold a some at a payload of unknown type.
-//! - `an_untyped_load_holds_the_equation_for_the_typer`: an operation's equation is stored
-//!   before the typer.
+//! - `an_operation_gives_the_value_or_its_payload_by_type`,
+//!   `a_value_that_an_equation_rewrites_keeps_its_some` and
+//!   `an_operation_gives_a_written_some_read_by_what_it_holds`: the typer puts no `some` around
+//!   what a running expression gives (measured 2026-12-29, when they were written: 17 rows of
+//!   this file fail). They stand for four rows that read the equation the loader stored of an
+//!   operation, which it stores no more (`operation_equation_test`).
 //! - `a_value_of_the_type_the_field_holds_is_the_payload`: a payload in a head is not refused;
 //!   the slot is read as declared; a value of the type the slot holds may be either.
 //! - `a_call_in_a_head_of_unknown_type_is_refused`: a head is judged before the body types it;
@@ -137,6 +134,7 @@
 //! (`env.rs`, `OptionPayloads`), and a declared type parameter is no open type, which is older
 //! code that this decision reads.
 
+use anthill_core::eval::HostValue;
 use anthill_core::kb::load::LoadOptions;
 use anthill_core::kb::node_occurrence::Expr;
 use anthill_core::kb::resolve::ResolveConfig;
@@ -382,43 +380,30 @@ fn a_value_of_another_type_is_refused() {
     }
 }
 
-/// The right side of the equation `op(…) = …` the loader stores for the operation `op`, printed.
-/// Each operation stores one.
-fn equation_of(kb: &KnowledgeBase, op: &str) -> String {
-    let sides = equations_of(kb, op);
-    assert_eq!(sides.len(), 1, "one equation of the operation: {sides:?}");
-    sides[0].clone()
-}
-
-/// The right side of each equation of the operation `op` that the KB holds, printed.
-fn equations_of(kb: &KnowledgeBase, op: &str) -> Vec<String> {
-    let op = kb
-        .try_resolve_symbol(&format!("{NS}.{op}"))
-        .expect("the operation");
-    let eq = kb
-        .try_resolve_symbol("anthill.prelude.PartialEq.eq")
-        .expect("the equation functor");
-    kb.rules_by_functor(eq)
-        .into_iter()
-        .filter_map(|rid| {
-            let Term::Fn { pos_args, .. } = kb.get_term(kb.rule_head(rid)) else {
-                return None;
-            };
-            let [subject, body] = pos_args.as_slice() else {
-                return None;
-            };
-            matches!(kb.get_term(*subject), Term::Fn { functor, .. } if *functor == op)
-                .then(|| anthill_core::persistence::print::TermPrinter::new(kb).print_term(*body))
+/// The value each call gives when it runs, printed, the operations of `body` declared.
+fn given(body: &str, calls: &[(&str, &str)]) -> Vec<String> {
+    let runs: String = calls
+        .iter()
+        .enumerate()
+        .map(|(i, (ty, call))| format!("  operation run{i}() -> {ty} = {call}\n"))
+        .collect();
+    let mut interp = crate::common::interp_for(&source(&format!("{body}\n{runs}")));
+    (0..calls.len())
+        .map(|i| {
+            let given = interp
+                .call(&format!("{NS}.run{i}"), &HostValue::all(&[]))
+                .unwrap_or_else(|e| panic!("{}: {e:?}", calls[i].1));
+            crate::common::show_value(interp.kb(), &given.value)
         })
         .collect()
 }
 
-/// AN OPERATION'S EQUATION holds what its body gives. The wrap ran on the body's term while a
-/// parameter was still a reference to its place, so `mkNamed` stored `some(value: ?)` for a
-/// parameter that is an option, with no message.
+/// AN OPERATION GIVES WHAT ITS BODY WRITES, in every spelling of the construction: an option is
+/// the field's value, and a value of the payload's type is held in one `some`. CONTROL: `mkWritten`,
+/// whose literal the loader wraps.
 #[test]
-fn an_operations_equation_holds_what_its_body_gives() {
-    let kb = kb(r#"
+fn an_operation_gives_the_value_or_its_payload_by_type() {
+    let body = r#"
   operation mkNamed(n: Option[T = String]) -> Item = item(id: 1, note: n)
   operation mkPositional(n: Option[T = String]) -> Item = item(1, n)
   operation mkMixed(n: Option[T = String]) -> Item = item(n, id: 1)
@@ -435,55 +420,35 @@ fn an_operations_equation_holds_what_its_body_gives() {
     operation noteOf(k: Kind) -> Option[T = String] = some("x")
     operation textOf(k: Kind) -> String = "x"
   end
+  import test.wi0h77h.Kind.{kind}
   operation mkMethod(k: Kind) -> Item = item(id: 1, note: k.noteOf())
   operation mkMethodMixed(k: Kind) -> Item = item(k.noteOf(), id: 1)
   operation mkMethodPayload(k: Kind) -> Item = item(id: 1, note: k.textOf())
-  operation mkInside(n: Int64) -> holder = holder(id: 1, src: item(id: 1, note: same(txt(n))))
   operation mkWritten(n: Int64) -> Item = item(id: n, note: "x")
-"#);
-    let var = |text: &str| text.replace("?#0", "?");
-    for op in ["mkNamed", "mkPositional", "mkMixed"] {
-        assert_eq!(var(&equation_of(&kb, op)), "item(id: 1, note: ?)", "{op}");
+  operation mkInside(n: Int64) -> holder = holder(id: 1, src: item(id: 1, note: same(txt(n))))
+"#;
+    let items = [
+        "mkNamed(opt(1))",
+        "mkPositional(opt(1))",
+        "mkMixed(opt(1))",
+        "mkPayload(\"x\")",
+        "mkPayloadMixed(\"x\")",
+        "mkCall(1)",
+        "mkOptCall(1)",
+        "mkLet(1)",
+        "mkLetOpt(1)",
+        "mkMethod(kind(id: 1))",
+        "mkMethodMixed(kind(id: 1))",
+        "mkMethodPayload(kind(id: 1))",
+        "mkWritten(1)",
+    ]
+    .map(|call| ("Item", call));
+    for (value, (_, call)) in given(body, &items).iter().zip(items) {
+        assert_eq!(value, "item(id: 1, note: some(value: \"x\"))", "{call}");
     }
-    for op in ["mkMethod", "mkMethodMixed"] {
-        assert_eq!(equation_of(&kb, op), "item(id: 1, note: k.noteOf)", "{op}");
-    }
     assert_eq!(
-        equation_of(&kb, "mkMethodPayload"),
-        "item(id: 1, note: some(value: k.textOf))"
-    );
-    for op in ["mkPayload", "mkPayloadMixed"] {
-        assert_eq!(
-            var(&equation_of(&kb, op)),
-            "item(id: 1, note: some(value: ?))",
-            "{op}"
-        );
-    }
-    assert_eq!(
-        var(&equation_of(&kb, "mkCall")),
-        "item(id: 1, note: some(value: txt(?)))"
-    );
-    assert_eq!(
-        var(&equation_of(&kb, "mkOptCall")),
-        "item(id: 1, note: opt(?))"
-    );
-    assert!(
-        equation_of(&kb, "mkLet").contains("note: some(value: t)"),
-        "{}",
-        equation_of(&kb, "mkLet")
-    );
-    assert!(
-        equation_of(&kb, "mkLetOpt").contains("note: o)"),
-        "{}",
-        equation_of(&kb, "mkLetOpt")
-    );
-    assert_eq!(
-        var(&equation_of(&kb, "mkInside")),
-        "holder(id: 1, src: item(id: 1, note: some(value: same(txt(?)))))"
-    );
-    assert_eq!(
-        var(&equation_of(&kb, "mkWritten")),
-        "item(id: ?, note: some(value: \"x\"))"
+        given(body, &[("holder", "mkInside(1)")]),
+        ["holder(id: 1, src: item(id: 1, note: some(value: \"x\")))"]
     );
 }
 
@@ -805,11 +770,11 @@ fn a_later_load_leaves_a_goal_as_it_was_typed() {
     }
 }
 
-/// A `@[simp]` EQUATION THAT REWRITES THE VALUE does not lose the `some`: the equation of the
-/// operation holds the value as its body writes it, in the `some` the typer gave what it became.
+/// A `@[simp]` EQUATION THAT REWRITES THE VALUE does not lose the `some`: the operation gives what
+/// the value became, in one.
 #[test]
-fn an_equation_keeps_the_some_of_a_value_that_is_rewritten() {
-    let kb = kb(r#"
+fn a_value_that_an_equation_rewrites_keeps_its_some() {
+    let body = r#"
   operation via(n: Int64) -> String
   rule via(?n) <=> txt(?n) @[simp]
   operation second(n: Int64, a: String) -> String
@@ -817,19 +782,12 @@ fn an_equation_keeps_the_some_of_a_value_that_is_rewritten() {
   operation letter() -> String
   rule letter() <=> "x" @[simp]
   operation mkVia(n: Int64) -> Item = item(id: 1, note: via(n))
-  operation mkSecond(n: Int64) -> Item = item(id: 1, note: second(n, "a"))
+  operation mkSecond(n: Int64) -> Item = item(id: 1, note: second(n, "x"))
   operation mkLetter(n: Int64) -> Item = item(id: n, note: letter())
-"#);
-    for (op, note) in [
-        ("mkVia", "some(value: via("),
-        ("mkSecond", "some(value: second("),
-        ("mkLetter", "some(value: letter"),
-    ] {
-        let equation = equation_of(&kb, op);
-        assert!(
-            equation.contains(&format!("note: {note}")),
-            "{op}: {equation}"
-        );
+"#;
+    let calls = ["mkVia(1)", "mkSecond(1)", "mkLetter(1)"].map(|call| ("Item", call));
+    for (value, (_, call)) in given(body, &calls).iter().zip(calls) {
+        assert_eq!(value, "item(id: 1, note: some(value: \"x\"))", "{call}");
     }
 }
 
@@ -1504,11 +1462,11 @@ fn a_written_some_is_read_by_what_it_holds() {
     }
 }
 
-/// …AND THE EQUATION OF AN OPERATION whose body writes one holds what the operation gives. Before,
-/// it held `some(txt(?))` where the operation gives `some(some("x"))`.
+/// …AND AN OPERATION WHOSE BODY WRITES ONE gives it read so: `some(txt(n))` at an option of options
+/// is the payload, and gets a `some` of its own; `some(opt(n))` is the field's value.
 #[test]
-fn an_operations_equation_holds_a_written_some_as_its_body_gives_it() {
-    let kb = kb(r#"
+fn an_operation_gives_a_written_some_read_by_what_it_holds() {
+    let body = r#"
   sort Pair[E]
     entity pair(k: E, v: Option[T = E])
   end
@@ -1521,56 +1479,29 @@ fn an_operations_equation_holds_a_written_some_as_its_body_gives_it() {
   operation beside(n: Int64) -> Pair[E = Option[T = String]] = pair(k: opt(n), v: some(txt(n)))
   operation besideLiteral(n: Int64) -> Pair[E = Option[T = String]] = pair(k: opt(n), v: some("x"))
   operation besideOwn(n: Int64) -> Pair[E = Option[T = String]] = pair(k: opt(n), v: some(opt(n)))
-"#);
-    for (op, expected) in [
-        (
-            "computed",
-            "nest(id: 1, note: some(value: some(value: txt(?))))",
-        ),
-        (
-            "parameter",
-            "nest(id: 1, note: some(value: some(value: ?)))",
-        ),
-        (
-            "literal",
-            "nest(id: ?, note: some(value: some(value: \"x\")))",
-        ),
-        ("own", "nest(id: 1, note: some(value: opt(?)))"),
-        (
-            "whole",
-            "nest(id: 1, note: some(value: some(value: txt(?))))",
-        ),
-        (
-            "beside",
-            "pair(k: opt(?), v: some(value: some(value: txt(?))))",
-        ),
-        (
-            "besideLiteral",
-            "pair(k: opt(?), v: some(value: some(value: \"x\")))",
-        ),
-        ("besideOwn", "pair(k: opt(?), v: some(value: opt(?)))"),
-    ] {
-        assert_eq!(equation_of(&kb, op).replace("?#0", "?"), expected, "{op}");
+"#;
+    let nests = [
+        "computed(1)",
+        "parameter(\"x\")",
+        "literal(1)",
+        "own(1)",
+        "whole(1)",
+    ]
+    .map(|call| ("nest", call));
+    for (value, (_, call)) in given(body, &nests).iter().zip(nests) {
+        assert_eq!(
+            value, "nest(id: 1, note: some(value: some(value: \"x\")))",
+            "{call}"
+        );
     }
-}
-
-/// A LOAD THAT STOPS BEFORE THE TYPER HOLDS SUCH AN EQUATION BACK, and the typer's run stores it:
-/// what the field holds is a type's to say. CONTROL: an equation with no such value is there.
-/// NOT THE RECIPE, BY NAME: the KB between the load and its typer is the subject.
-#[test]
-fn an_untyped_load_holds_the_equation_for_the_typer() {
-    let (mut kb, loaded) = crate::common::load_stdlib_kb_untyped(&source(
-        "  operation mk(n: Int64) -> Item = item(id: 1, note: txt(n))\n  \
-         operation written(n: Int64) -> Item = item(id: n, note: \"x\")\n",
-    ));
-    assert_eq!(equations_of(&kb, "mk"), Vec::<String>::new());
-    assert_eq!(equations_of(&kb, "written").len(), 1, "CONTROL");
-    let errors = anthill_core::kb::typing::type_check_sorts(&mut kb, loaded.loaded());
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(
-        equation_of(&kb, "mk").replace("?#0", "?"),
-        "item(id: 1, note: some(value: txt(?)))"
-    );
+    let pairs = ["beside(1)", "besideLiteral(1)", "besideOwn(1)"]
+        .map(|call| ("Pair[E = Option[T = String]]", call));
+    for (value, (_, call)) in given(body, &pairs).iter().zip(pairs) {
+        assert_eq!(
+            value, "pair(k: some(value: \"x\"), v: some(value: some(value: \"x\")))",
+            "{call}"
+        );
+    }
 }
 
 /// A VALUE OF THE VERY TYPE THE FIELD HOLDS IS ITS PAYLOAD, whatever that type is: beside `k: ?k`

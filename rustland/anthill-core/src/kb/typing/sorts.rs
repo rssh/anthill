@@ -442,8 +442,6 @@ pub(super) fn type_check_sorts_collect(
     // Proposal 077 S3b.6b++ — every body of the run typed: each operation it typed relies on
     // what its body says, and each call is held to what its callee relies on.
     settle_typer_only_calls(kb, outer_typer_only, &run_ops, &mut errors, &mut sources);
-    // …and the equation of each operation whose body waited for its typing can be stored.
-    crate::kb::load::store_pending_equations(kb);
 
     // WI-745: `sources` stays parallel to `errors` — the sealed-code passes below push in
     // pairs, and the caller zips the two, so a refusal pushed above without its source would

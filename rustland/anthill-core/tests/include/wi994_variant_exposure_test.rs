@@ -155,11 +155,11 @@ end
             // two spellings of one finding could not collapse, and WI-1005 refused to
             // widen it for the reason its doc gives.
             //
-            // Nothing about the ambiguity path changed. The second resolution now runs
-            // in the operation's own scope — it has to, so that an applied parameter is
-            // the parameter and not a same-named constructor — so the two renderings
-            // COINCIDE and the existing injective key collapses them, which is WI-1005's
-            // "eliminate one producer rather than widen the key" reached from the other
+            // Nothing about the ambiguity path changed. The second resolution was made to run in
+            // the operation's own scope, so the two renderings COINCIDED and the injective key
+            // collapsed them; since 2026-12-28 there is no second resolution (an operation's
+            // equation is not stored, `operation_equation_test`), WI-1005's "eliminate one
+            // producer rather than widen the key" reached from the other
             // side. Its other two acceptance rows are measured at
             // `two_distinct_references_to_one_ambiguous_name_still_report_twice` below
             // (4 → 2 on back-out, against this row's 2 → 1) and at

@@ -217,7 +217,7 @@ fn check_one_record_with(
             .flatten();
         let status = if let Some(current) = stale {
             CheckStatus::Stale(format!(
-                "the rules or facts it was proved from changed since — state hash \
+                "what it was proved from changed since — state hash \
                  {} recorded, {} now",
                 short_hash(&sidecar.state_hash),
                 short_hash(&current)

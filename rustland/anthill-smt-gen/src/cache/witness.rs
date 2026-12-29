@@ -102,7 +102,8 @@ pub struct WitnessSidecar {
     pub rule_qn: String,
     pub verdict_label: String,
     pub witness: WitnessShape,
-    /// The rules the discharge consulted — the slice `state_hash` covers.
+    /// What the discharge consulted — the slice `state_hash` covers: the rules a z3 proof
+    /// read, the whole program for a derivation (`visited_program`).
     /// Empty for a discharge that read no KB state (`by trust`).
     pub visited_rules: BTreeSet<String>,
     /// `state_hash(kb, &visited_rules)` over the KB the witness was produced from.
