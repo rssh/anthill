@@ -1,0 +1,11 @@
+namespace demo
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Chain
+    entity last
+    entity link(l: List, next: Chain)
+  end
+
+  operation even() -> Chain = link([1], link([2], last))
+  operation mixed() -> Chain = link([1], link([true], last))
+end

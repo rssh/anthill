@@ -699,6 +699,112 @@ pub(crate) fn is_higher_kinded_param(kb: &KnowledgeBase, param: Symbol) -> bool 
             .is_some_and(|t| matches!(kb.get_term(t), Term::Var(Var::Global(_))))
 }
 
+/// Proposal 077.1 §5 — `ty`, the type of an operation's parameter, with a variable written into
+/// each slot it leaves out BELOW ITS TOP: `List[Bag]` over `sort Bag[T]` is `List[Bag[T = ?T]]`. A
+/// type argument left out in a parameter's type, at any level of the type, is a type parameter of
+/// the operation (kernel-language §8.1: the four ways of leaving one out "all mean the same
+/// thing"), so the loader lists each variable with those the signature writes (`minted`). MEASURED
+/// before (2026-12-30): `bags(bs: List[Bag])` took `[bag([true]), bag([3])]`, which `bags[T](bs:
+/// List[Bag[T]])` refuses, and its body joined the two lists into one.
+///
+/// ITS TOP IS LEFT AS WRITTEN: a call opens it ([`expand_sort_application`]), and the body names the
+/// slot by the parameter (`l.T`). An anonymous `?` below the top is a slot left out.
+///
+/// NOT OPENED, as [`super::rigidify_unwritten_sort_params`] does not: what stands in an effect-row
+/// slot, whose labels are compared as written; a named requirement slot, which the requirement
+/// answers; a higher-kinded slot, which holds a constructor; a function type. A slot with a default takes it
+/// (proposal 069). `None` when nothing is left out.
+pub(crate) fn open_slots_below_the_top(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+    minted: &mut Vec<TermId>,
+) -> Option<Value> {
+    open_slots_at(kb, ty, true, minted)
+}
+
+/// Does `ty` leave a type argument out that [`open_slots_below_the_top`] opens where `ty` stands
+/// below the top — `Bag`, `Bag[T = ?]`, `Option[Bag]`?
+pub(super) fn leaves_an_argument_out(kb: &mut KnowledgeBase, ty: &Value) -> bool {
+    open_slots_at(kb, ty, false, &mut Vec::new()).is_some()
+}
+
+fn open_slots_at(kb: &mut KnowledgeBase, ty: &Value, top: bool, minted: &mut Vec<TermId>) -> Option<Value> {
+    fn mint(kb: &mut KnowledgeBase, param: Symbol, minted: &mut Vec<TermId>) -> Value {
+        let name = kb.mint_unwritten_slot_param_name(param);
+        let vid = kb.fresh_var(name);
+        let var = kb.alloc(Term::Var(Var::Global(vid)));
+        minted.push(var);
+        Value::term(var)
+    }
+    let (sp, owner) = site_of(ty);
+    let (base, written) = match extract_type(kb, ty) {
+        TypeExtractor::SortRef(base) => (base, Vec::new()),
+        TypeExtractor::Parameterized { base, bindings } => (base, bindings),
+        TypeExtractor::NamedTuple(fields) => {
+            let mut changed = false;
+            let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(fields.len());
+            for (k, v) in fields {
+                let opened = open_slots_at(kb, &v, false, minted);
+                changed |= opened.is_some();
+                out.push((k, opened.unwrap_or(v)));
+            }
+            return changed.then(|| named_tuple_value(kb, &out, sp, owner));
+        }
+        // A FUNCTION TYPE HAS PARAMETERS OF ITS OWN: what one of them leaves out is the
+        // function type's (`f: (b: Bag) -> Int64` takes every `Bag`), and what its result
+        // leaves out the function chooses. `Function[…]` is the same type (`of_a_function`, below).
+        _ => return None,
+    };
+    if is_sort_view_functor(kb, base) || kb.effect_ctor(base).is_some() {
+        return None;
+    }
+    let requirement_slots: Vec<String> = kb
+        .named_requirement_slots(kb.canonical_sort_sym(base))
+        .iter()
+        .map(|s| kb.local_name_of(s.binder).to_owned())
+        .collect();
+    // What a written `A` or `B` of `Function[A = Bag, B = Int64]` leaves out is the function type's,
+    // as in `(b: Bag) -> Int64` (kernel-language §4.4). An argument that `Function` itself leaves out
+    // is an argument left out as any sort's is.
+    let of_a_function = is_function_spec(kb, base);
+    let mut changed = false;
+    let mut out: Vec<(Symbol, Value)> = Vec::new();
+    let mut rest = written;
+    for param in kb.type_param_syms_of(base).to_vec() {
+        let short = short_name_of(kb.local_name_of(param)).to_owned();
+        let kept = requirement_slots.contains(&short) || !kb.type_param_syms_of(param).is_empty();
+        match rest.iter().position(|(k, _)| short_name_of(kb.local_name_of(*k)) == short) {
+            Some(i) => {
+                let (k, v) = rest.remove(i);
+                let anonymous = matches!(
+                    v.head(kb),
+                    ViewHead::Var(Var::Global(g)) if crate::kb::term::is_anonymous_var_spelling(kb.local_name_of(g.name()))
+                );
+                let opened = if kept || of_a_function || sort_param_is_effect_row(kb, base, &short) {
+                    None
+                } else if anonymous && !top {
+                    Some(mint(kb, param, minted))
+                } else {
+                    open_slots_at(kb, &v, false, minted)
+                };
+                changed |= opened.is_some();
+                out.push((k, opened.unwrap_or(v)));
+            }
+            None if top || kept || kb.sort_param_defaults.contains_key(&param) => {}
+            None => {
+                let key = kb.intern(&short);
+                let var = mint(kb, param, minted);
+                out.push((key, var));
+                changed = true;
+            }
+        }
+    }
+    // An argument of no declared parameter is carried, for the check that refuses it.
+    out.extend(rest);
+    let base_ref = kb.make_sort_ref(base);
+    changed.then(|| parameterized_value(kb, base_ref, &out, sp, owner))
+}
+
 /// Does `ty` leave a slot of a sort application open — a declared slot it does not write,
 /// which [`expand_sorts_deep`] mints a variable for — at any depth that expansion reaches?
 /// `List`, `Pair[A = Int64]` and `Option[T = List]` do; `List[T = Int64]` does not, and
@@ -803,6 +909,18 @@ pub(super) fn expand_sorts_under_params(
         slot: None,
         under_param: Some(under_param),
         rows: true,
+    };
+    expand_slots(kb, ty, how).unwrap_or_else(|| ty.clone())
+}
+
+/// `ty` with the slots it leaves unwritten where it stands minted as fresh `slot` variables, those
+/// of a function type's parameters left as they are. What a FIELD's type leaves out, whoever
+/// builds the value chooses (`entity hold(s: Strm[T = List[T = ?]])`).
+pub(super) fn expand_sorts_where_it_stands(kb: &mut KnowledgeBase, ty: &Value, slot: SlotVar) -> Value {
+    let how = SlotExpansion {
+        slot: Some(slot),
+        under_param: None,
+        rows: false,
     };
     expand_slots(kb, ty, how).unwrap_or_else(|| ty.clone())
 }
@@ -936,7 +1054,11 @@ fn expand_application(kb: &mut KnowledgeBase, node: &Value, how: SlotExpansion) 
     let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(written.len());
     for (k, v) in written {
         let short = short_name_of(kb.local_name_of(k)).to_owned();
-        let mapped = if !sort_param_is_effect_row(kb, base, &short) {
+        let mapped = if slot_is_higher_kinded(kb, base, k) {
+            // A higher-kinded slot takes a constructor unapplied (`F = Option`), which leaves no
+            // argument out ([`leaves_a_slot_open`]).
+            None
+        } else if !sort_param_is_effect_row(kb, base, &short) {
             expand_slots(kb, &v, how)
         } else if how.rows {
             // One row, one form: `E = Error` is the row `E = {Error}` writes. Left in the two

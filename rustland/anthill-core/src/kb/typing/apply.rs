@@ -2641,6 +2641,7 @@ fn check_apply_call(
         // of, which nothing said, is `?`, the type not known ([`open_types_a_type_value_needs`]).
         let supplied = supplied_arg_pairs(kb, &written_params, &pos_call_params, pos_results, named_args, named_results);
         if !env.in_rule_body() {
+            fix_params_left_free(kb, &mut subst, &op, &supplied, occ.span);
             open_types_a_type_value_needs(kb, &mut subst, &op, callee_parent_sort, &proj_return_type, &supplied);
         }
         let left_open = supplied

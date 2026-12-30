@@ -1824,8 +1824,22 @@ pub(super) fn arrow_field_expected_from_ctor(
     if !arg_is_function_value_literal(kb, arg) {
         return None;
     }
-    let walked = ctor_field_expected(kb, ctor_sym, field_sym, expected)?;
+    let walked = function_field_expected(kb, ctor_sym, field_sym, expected)?;
     type_head_is_callable(kb, &walked).then_some(walked)
+}
+
+/// [`ctor_field_expected`], of a function value in the field. What the instance leaves open is
+/// the construction's to choose, and not a parameter that the function type leaves out
+/// ([`function_takes_less`]): at `Strm[T = List[T = ?]]`, `strm(t: [1], fn: len)` takes
+/// `len(x: List[T = Int64])` for its `fn: (x: T) -> Int64`.
+pub(super) fn function_field_expected(
+    kb: &mut KnowledgeBase,
+    ctor_sym: Symbol,
+    field_sym: Symbol,
+    instance: &Option<Value>,
+) -> Option<Value> {
+    let instance = instance.as_ref().map(|e| expand_sorts_where_it_stands(kb, e, SlotVar::Flexible));
+    ctor_field_expected(kb, ctor_sym, field_sym, &instance)
 }
 
 /// WI-20260828-5NSZY — the OTHER half: may a call's declared parameter type be pushed into

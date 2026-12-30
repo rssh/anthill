@@ -1,0 +1,30 @@
+namespace prov
+  import anthill.prelude.{Int64, String, List}
+
+  sort Sp[T]
+    operation size(s: Sp) -> Int64
+  end
+
+  sort Car
+    entity car(n: Int64)
+    provides Sp[Int64]
+    operation size(c: Car) -> Int64 = 40
+  end
+
+  sort Van
+    entity van(n: Int64)
+    provides Sp[Int64]
+    operation size(v: Van) -> Int64 = 2
+  end
+
+  sort Bike
+    entity bike(n: Int64)
+    provides Sp[String]
+    operation size(b: Bike) -> Int64 = 5
+  end
+
+  operation count(xs: List[Sp]) -> Int64 = List.length(xs)
+
+  operation mixed() -> Int64 = count([car(1), bike(2)])
+  operation same() -> Int64 = count([car(1), van(2)])
+end

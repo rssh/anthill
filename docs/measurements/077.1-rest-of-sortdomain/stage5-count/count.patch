@@ -1,0 +1,121 @@
+diff --git a/rustland/anthill-core/src/kb/typing.rs b/rustland/anthill-core/src/kb/typing.rs
+index c415712e8..f559eb83c 100644
+--- a/rustland/anthill-core/src/kb/typing.rs
++++ b/rustland/anthill-core/src/kb/typing.rs
+@@ -154,6 +154,7 @@ mod trusted_columns;
+ mod type_ctor;
+ mod unproved_values;
+ mod type_requirements;
++mod count_fields;
+ mod type_pattern;
+ mod type_receiver;
+ mod type_preds;
+@@ -221,6 +222,7 @@ use rule_goal_routes::*;
+ use trusted_columns::*;
+ use unproved_values::*;
+ use type_requirements::*;
++use count_fields::count_fields;
+ pub(crate) use rule_goal_routes::body_without_goal_markers;
+ pub(crate) use rule_goal_routes::instance_dictionary_at_read_type;
+ pub(crate) use rule_goal_routes::route_query_goals;
+diff --git a/rustland/anthill-core/src/kb/typing/count_fields.rs b/rustland/anthill-core/src/kb/typing/count_fields.rs
+new file mode 100644
+index 000000000..32ba3aa39
+--- /dev/null
++++ b/rustland/anthill-core/src/kb/typing/count_fields.rs
+@@ -0,0 +1,83 @@
++//! TEMPORARY, WI-20261225-C0GK0 stage 5 — THE COUNT: each field of a constructor whose type leaves
++//! a type argument out. Not committed: kept as `count.patch` beside its result.
++use super::*;
++
++/// One line for each: what the argument is (`left-out`, or a variable that the field writes), the
++/// sort, the constructor, the field, its type, the part, the parameter, and the test.
++pub(super) fn count_fields(kb: &mut KnowledgeBase) {
++    use std::io::Write;
++    let Some(path) = std::env::var_os("ANTHILL_COUNT_FIELDS") else { return };
++    let test = std::thread::current().name().unwrap_or("?").to_owned();
++    let mut lines = String::new();
++    for sort in crate::kb::load::sorts_with_constructors(kb) {
++        let sort_name = kb.qualified_name_of(sort).to_owned();
++        let own: Vec<VarId> = kb
++            .type_param_syms_of(sort)
++            .to_vec()
++            .into_iter()
++            .filter_map(|p| type_param_global_var(kb, p))
++            .collect();
++        for ctor in kb.constructors_of_sort(sort) {
++            for (field, ty) in kb.entity_field_types(ctor).map(<[_]>::to_vec).unwrap_or_default() {
++                let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, &ty) else {
++                    lines.push_str(&format!("no-term\t{sort_name}\n"));
++                    continue;
++                };
++                let shown = type_display_name(kb, t);
++                for (what, part, param) in open_arguments(kb, t, &own) {
++                    lines.push_str(&format!(
++                        "{what}\t{sort_name}\t{}\t{}\t{shown}\t{part}\t{param}\t{}\t{test}\n",
++                        kb.local_name_of(ctor),
++                        kb.local_name_of(field),
++                        if own.is_empty() { "plain" } else { "parametric" },
++                    ));
++                }
++            }
++        }
++    }
++    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("the count's file");
++    f.write_all(lines.as_bytes()).expect("the count is written");
++}
++
++fn open_arguments(kb: &mut KnowledgeBase, ty: TermId, own: &[VarId]) -> Vec<(&'static str, String, String)> {
++    let mut out = Vec::new();
++    let mut seen = HashSet::new();
++    let mut work = vec![ty];
++    while let Some(t) = work.pop() {
++        let t = dealias_type(kb, t);
++        if !seen.insert(t) {
++            continue;
++        }
++        let head = match kb.get_term(t).clone() {
++            Term::Ref(s) => s,
++            Term::Fn { functor, pos_args, named_args } => {
++                work.extend(pos_args.iter().copied());
++                work.extend(named_args.iter().map(|(_, a)| *a));
++                functor
++            }
++            Term::Var(Var::Global(v)) if !own.contains(&v) => {
++                out.push(("variable", type_display_name(kb, t), kb.local_name_of(v.name()).to_owned()));
++                continue;
++            }
++            _ => continue,
++        };
++        if !kb.has_kind(head, crate::kb::SymbolKind::Sort) {
++            continue;
++        }
++        let sort = kb.canonical_sort_sym(head);
++        for p in crate::kb::fill_derive::declared_params(kb, sort) {
++            if crate::kb::fill_derive::condition_arg_term(kb, t, &p).is_none() {
++                let named = kb
++                    .named_requirement_slots(sort)
++                    .iter()
++                    .any(|s| kb.local_name_of(s.binder) == kb.local_name_of(p.key));
++                out.push((
++                    if named { "left-out-slot" } else { "left-out" },
++                    type_display_name(kb, t),
++                    kb.local_name_of(p.key).to_owned(),
++                ));
++            }
++        }
++    }
++    out
++}
+diff --git a/rustland/anthill-core/src/kb/typing/sorts.rs b/rustland/anthill-core/src/kb/typing/sorts.rs
+index 3ded3498b..d30d7f48b 100644
+--- a/rustland/anthill-core/src/kb/typing/sorts.rs
++++ b/rustland/anthill-core/src/kb/typing/sorts.rs
+@@ -523,6 +523,7 @@ fn elaborate_rules(
+     // extends are settled and `collect_rule_var_types` has already read the body the
+     // AUTHOR wrote — the generated goal must not feed the inference whose output it
+     // exists to enforce.
++    count_fields(kb);
+     install_typed_head_domain_goals(kb);
+ 
+     // Proposal 077 S2b: a conditional `SortDomain` block's member goals, read through the

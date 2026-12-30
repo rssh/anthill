@@ -1503,7 +1503,7 @@ pub(super) fn visit_type(
                 } else if self_is_tuple_lit {
                     tuple_component_type(kb, instance.as_ref()?, label)
                 } else {
-                    ctor_field_expected(kb, name, field?, &instance)
+                    function_field_expected(kb, name, field?, &instance)
                 }
             };
             let mut pos_at: Vec<Option<Value>> = vec![None; pos_args.len()];

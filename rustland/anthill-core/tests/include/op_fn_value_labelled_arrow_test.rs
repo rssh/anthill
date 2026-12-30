@@ -212,10 +212,8 @@ fn a_labelled_arrow_takes_an_operation_of_a_sort_with_an_unnamed_requirement() {
 }
 
 /// AN ARROW THAT LEAVES THE NAMED REQUIREMENT UNWRITTEN IS REFUSED, WITH LABELS AS
-/// WITHOUT. `Box[T = Int64]` says no provider, and `Int64` has two here: the reference
-/// cannot be given a dictionary. Without labels that was the refusal already; with them
-/// the refusal was the one for a requirement nothing could satisfy, which named no
-/// provider.
+/// WITHOUT. `Box[T = Int64]` says no provider, so the function type takes two boxes of any two
+/// orderings (proposal 077.1 §5), and `cmp(x: Self, y: Self)` takes two of one.
 #[test]
 fn an_arrow_that_leaves_the_requirement_unwritten_is_refused_alike() {
     let b = "Box[T = Int64]";
@@ -233,12 +231,7 @@ fn an_arrow_that_leaves_the_requirement_unwritten_is_refused_alike() {
             ),
         ));
         let joined = errors.join("\n");
-        for token in [
-            "used as a function value",
-            "ambiguous among providers",
-            "anthill.prelude.Int64",
-            &format!("{ns}.Descending"),
-        ] {
+        for token in ["cmp.function-value (op-as-fn-value)", "O = ?O], y: Box["] {
             assert!(
                 joined.contains(token),
                 "`{params} -> Int64`: the refusal names `{token}`; got {errors:#?}"

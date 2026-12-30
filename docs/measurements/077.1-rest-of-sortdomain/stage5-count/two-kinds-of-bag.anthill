@@ -1,0 +1,16 @@
+namespace demo
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag
+    entity bag(l: List)
+  end
+
+  rule bags(?bs: List[Bag]) :- true
+  rule twoKinds() :- bags([bag([true]), bag([3])])
+
+  operation size(b: Bag) -> Int64 =
+    match b
+      case bag(l) -> List.length(l)
+  operation one() -> Int64 = size(bag([1, 2]))
+  operation twoBags() -> List[Bag] = [bag([true]), bag([3])]
+end

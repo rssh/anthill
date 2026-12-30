@@ -1,0 +1,56 @@
+namespace prov
+  import anthill.prelude.{Int64, String, List}
+
+  sort Sp[T]
+    operation size(s: Sp) -> Int64
+  end
+
+  sort Car
+    entity car(n: Int64)
+    provides Sp[Int64]
+    operation size(c: Car) -> Int64 = 40
+  end
+
+  sort Van
+    entity van(n: Int64)
+    provides Sp[Int64]
+    operation size(v: Van) -> Int64 = 2
+  end
+
+  sort Bike
+    entity bike(n: Int64)
+    provides Sp[String]
+    operation size(b: Bike) -> Int64 = 5
+  end
+
+  operation count(xs: List[Sp]) -> Int64 = List.length(xs)
+
+  operation top[X](s: Sp[X]) -> Int64 = 1
+  operation topA(s: Sp) -> Int64 = 1
+  operation countX[X](xs: List[Sp[X]]) -> Int64 = List.length(xs)
+  operation t1() -> Int64 = top(car(1))
+  operation t2() -> Int64 = topA(car(1))
+  operation x1() -> Int64 = countX([car(1)])
+  operation x2(cs: List[Car]) -> Int64 = countX(cs)
+  operation x3(cs: List[Car]) -> Int64 = countX[Int64](cs)
+  operation x4(cs: List[Bike]) -> Int64 = countX[Int64](cs)
+  operation a2(cs: List[Car]) -> Int64 = count(cs)
+  operation a4(cs: List[Bike]) -> Int64 = count(cs)
+end
+namespace prov.more
+  import anthill.prelude.{Int64, String, List}
+  import prov.{Sp, Car, Bike, car, bike}
+  sort Box[E]
+    entity box(e: E)
+    provides Sp[List[E]]
+    operation size(b: Self) -> Int64 = 1
+  end
+  operation two[X](a: List[Sp[X]], b: List[Sp[X]]) -> Int64 = 1
+  operation same[X](a: Sp[X], b: X) -> X = b
+  operation mk() -> Int64 = two([car(1)], [bike(2)])
+  operation ok() -> Int64 = two([car(1)], [car(2)])
+  operation bx() -> List[Int64] = same(box(3), [4])
+  operation bw() -> List[Int64] = same(box(3), ["a"])
+  operation c1() -> Int64 = same(car(1), 7)
+  operation c2() -> String = same(car(1), "a")
+end

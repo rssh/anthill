@@ -149,24 +149,30 @@ end
 }
 
 /// An inline variable nothing at a call fixes is refused, as a bracket's is, and the advice
-/// names no bracket: none can name `?t`. A typed argument fixes it, and the call answers.
+/// names no bracket: none can name `?t`. A typed argument fixes it, and the call answers; one that
+/// only an empty list meets is `Nothing` (kernel-language §5.4).
 #[test]
 fn an_unconstrained_inline_variable_is_refused_without_a_bracket_to_advise() {
     let src = r#"
 namespace test.vnqtr.unc
   import anthill.prelude.{Int64, List, nil}
-  operation hd(xs: List[T = ?t], d: Int64) -> Int64 = d
-  operation q() -> Int64 = hd(nil, 3)
+  sort Cell[E]
+    entity cell(n: Int64)
+  end
+  operation hd(c: Cell[E = ?t], d: Int64) -> Int64 = d
+  operation hdL(xs: List[T = ?t], d: Int64) -> Int64 = d
+  operation e() -> Int64 = hdL(nil, 4)
+  operation q() -> Int64 = hd(cell(1), 3)
 end
 "#;
     let e = the_one_refusal(src, &["a type for '?t'", "no bracket names a variable the signature writes"]);
     assert!(!e.contains("hd[?t"), "no bracket can bind `?t`, so none is advised: {e}");
     let typed = replace_in_fixture(
         src,
-        "operation q() -> Int64 = hd(nil, 3)",
-        "operation q() -> Int64 =\n    let xs: List[T = Int64] = nil\n    hd(xs, 3)",
+        "operation q() -> Int64 = hd(cell(1), 3)",
+        "operation q() -> Int64 =\n    let c: Cell[E = Int64] = cell(1)\n    hd(c, 3)",
     );
-    assert_eq!(answers(&typed, &["test.vnqtr.unc.q"]), ["3"]);
+    assert_eq!(answers(&typed, &["test.vnqtr.unc.q", "test.vnqtr.unc.e"]), ["3", "4"]);
 }
 
 /// A provider that widens the row a spec operation writes inline is refused, as at a

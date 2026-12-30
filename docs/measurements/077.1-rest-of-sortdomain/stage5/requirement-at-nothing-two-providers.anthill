@@ -1,0 +1,27 @@
+namespace demo
+  import anthill.prelude.{Bool, Int64, List, Additive, Nothing}
+  import anthill.prelude.List.{nil}
+  sort Rank[T]
+    operation rank(x: T) -> Int64
+  end
+  sort R1
+    provides Rank[Int64]
+    operation rank(x: Int64) -> Int64 = 77
+  end
+  sort R2
+    provides Rank[Bool]
+    operation rank(x: Bool) -> Int64 = 78
+  end
+  sort No[T]
+    operation no(x: T) -> Int64
+  end
+  operation need[T](l: List[T]) -> Int64 requires Rank[T] = 1
+  operation needNo[T](l: List[T]) -> Int64 requires No[T] = 1
+  operation two1() -> Int64 = need([])
+  operation two2() -> Int64 = need[Nothing]([])
+  operation two3() -> Int64 =
+    let xs = nil
+    need(xs)
+  operation no1() -> Int64 = needNo([])
+  operation no2() -> Int64 = needNo[Nothing]([])
+end

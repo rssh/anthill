@@ -1,0 +1,34 @@
+namespace demo
+  import anthill.prelude.{Int64, Float, List, Type}
+  import anthill.reflect.TypeValue
+  import anthill.realization.runtime.Dictionary
+
+  sort Num
+    sort T = ?
+    requires TypeValue[T]
+    operation add(a: T, b: T) -> T
+  end
+  sort NumInt
+    provides Num[Int64]
+    operation add(a: Int64, b: Int64) -> Int64 = a + b
+  end
+  sort NumFloat
+    provides Num[Float]
+    operation add(a: Float, b: Float) -> Float = a + b
+  end
+  operation ni() -> Num[Int64] = Dictionary.instance[Num[Int64]]()
+  operation nf() -> Num[Float] = Dictionary.instance[Num[Float]]()
+
+  operation numOf(x: Num) -> Type requires TypeValue[x.T] = x.T
+
+  sort AnyNum
+    entity anyNum(n: Num)
+  end
+  operation typeOf(a: AnyNum) -> Type =
+    match a
+      case anyNum(n) -> numOf(n)
+  operation mapNum() -> List[Type] =
+    let l: List[AnyNum] = [anyNum(ni()), anyNum(nf())]
+    l.map(typeOf).collect()
+  rule ans(?t) :- ?t <=> mapNum()
+end

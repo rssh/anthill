@@ -47,6 +47,126 @@ pub(super) fn validate_arg_against_param(
     declared: &Value,
     span: Option<Span>,
     context: TypeErrorContext,
+    // Read as [`validate_arg_as_written`] reads it.
+    actual_node: Option<&Rc<NodeOccurrence>>,
+) -> ArgValidation {
+    let verdict = validate_arg_as_written(kb, subst, actual, declared, span, context.clone(), actual_node);
+    if matches!(verdict, ArgValidation::Fail(_)) || !type_contains_callable(kb, declared) {
+        return verdict;
+    }
+    let mut trial = subst.clone();
+    if function_takes_less(kb, &mut trial, actual, declared) {
+        return ArgValidation::Fail(TypeError::TypeMismatch {
+            site: TypeError::here(),
+            span,
+            context,
+            expected: walk_type_deep_value(kb, subst, declared),
+            quoted: None,
+            actual: walk_type_deep_value(kb, subst, actual),
+        });
+    }
+    verdict
+}
+
+/// Proposal 077.1 §5 — does a function in `actual` take less than the function type that stands
+/// there in `declared`? A type argument left out in a parameter of a function type is a type
+/// parameter of the function type, so `f: (b: Bag) -> Int64` takes a `Bag` of every type, and
+/// `intBag(b: Bag[Int64])` is no such function: the body may give `f` a `Bag[Bool]` (MEASURED
+/// 2026-12-30, before: `both(intBag)` loaded, and `intBag` was called with one). The relation
+/// reads a slot left out as any instantiation, so it cannot see this: each such slot is asked
+/// here as an unknown type of its own ([`SlotVar::Rigid`]).
+///
+/// A parameter of `actual` that is still open is compared by unification, in `trial`, where the
+/// two have one head: `same[A](a: Bag[A], b: Bag[A])` does not take two bags of two types.
+pub(super) fn function_takes_less(
+    kb: &mut KnowledgeBase,
+    trial: &mut Substitution,
+    actual: &Value,
+    declared: &Value,
+) -> bool {
+    let actual = walk_view(kb, trial, actual);
+    let declared = walk_view(kb, trial, declared);
+    if let (Some((Some(d_param), d_result, _)), Some((Some(a_param), a_result, _))) =
+        (arrow_parts(kb, &declared), arrow_parts(kb, &actual))
+    {
+        let d_param = walk_view(kb, trial, &d_param);
+        let a_param = walk_view(kb, trial, &a_param);
+        let pairs: Vec<(Value, Value)> = if both_named_tuples(kb, &d_param, &a_param) {
+            let d_fields = named_tuple_fields(kb, &d_param);
+            let a_fields = named_tuple_fields(kb, &a_param);
+            if d_fields.len() != a_fields.len() {
+                return false;
+            }
+            // By label where the two have the same labels, by position otherwise (§4.4).
+            let of_label = |label: &Symbol| a_fields.iter().find(|(k, _)| k == label).map(|(_, a)| a.clone());
+            let by_label: Option<Vec<Value>> = d_fields.iter().map(|(k, _)| of_label(k)).collect();
+            let given = by_label.unwrap_or_else(|| a_fields.iter().map(|(_, a)| a.clone()).collect());
+            d_fields.into_iter().map(|(_, d)| d).zip(given).collect()
+        } else {
+            vec![(d_param, a_param)]
+        };
+        if pairs.iter().any(|(d, a)| parameter_takes_less(kb, trial, a, d)) {
+            return true;
+        }
+        return function_takes_less(kb, trial, &a_result, &d_result);
+    }
+    match (extract_type(kb, &declared), extract_type(kb, &actual)) {
+        (
+            TypeExtractor::Parameterized { base: d_base, bindings: d_bindings },
+            TypeExtractor::Parameterized { base: a_base, bindings: a_bindings },
+        ) if same_sort_canonical(kb, d_base, a_base) => d_bindings.iter().any(|(k, d)| {
+            let short = short_name_of(kb.local_name_of(*k)).to_owned();
+            a_bindings
+                .iter()
+                .find(|(ak, _)| short_name_of(kb.local_name_of(*ak)) == short)
+                .is_some_and(|(_, a)| function_takes_less(kb, trial, a, d))
+        }),
+        // A tuple's components, by label; two tuples with other labels are the relation's to report.
+        (TypeExtractor::NamedTuple(d_fields), TypeExtractor::NamedTuple(a_fields)) => {
+            d_fields.iter().any(|(label, d)| {
+                a_fields
+                    .iter()
+                    .find(|(k, _)| k == label)
+                    .is_some_and(|(_, a)| function_takes_less(kb, trial, a, d))
+            })
+        }
+        _ => false,
+    }
+}
+
+/// Does a parameter typed `taken` take less than one typed `given`, a parameter of a function
+/// type: is there a type for the slots that `given` leaves out at which `taken` refuses the
+/// value? See [`function_takes_less`].
+pub(super) fn parameter_takes_less(
+    kb: &mut KnowledgeBase,
+    trial: &mut Substitution,
+    taken: &Value,
+    given: &Value,
+) -> bool {
+    if !leaves_a_slot_open(kb, given) {
+        return false;
+    }
+    // A function that is given takes every instance of what its own parameters leave out, which
+    // is how the relation reads them as written: `h(g: (b: Bag[Int64]) -> Int64)` takes one.
+    let every = expand_sorts_where_it_stands(kb, given, SlotVar::Rigid);
+    let taken = walk_type_deep_value(kb, trial, taken);
+    if resolved_type_is_determined(kb, &taken) {
+        // A parameter that refuses the type as it is written is the relation's to report.
+        return !types_compatible(kb, trial, &every, &taken)
+            && types_compatible(kb, &mut trial.clone(), given, &taken);
+    }
+    let head = type_base_sort_view(kb, &every);
+    head.is_some() && head == type_base_sort_view(kb, &taken) && !unify_types(kb, trial, &every, &taken)
+}
+
+/// [`validate_arg_against_param`], a type argument that a function type leaves out read as any.
+fn validate_arg_as_written(
+    kb: &mut KnowledgeBase,
+    subst: &mut Substitution,
+    actual: &Value,
+    declared: &Value,
+    span: Option<Span>,
+    context: TypeErrorContext,
     // WI-20260824-Q0093: the occurrence `actual` is the type OF, when the caller has one
     // — read only on the failure path, by [`quoted_type_value`], so a rejected
     // `Type`-valued expression is quoted. `None` from a caller with no
@@ -4170,6 +4290,11 @@ pub(super) fn callable_written_at_slot(
         }
         _ => return WrittenAtSlot::NotWritten,
     };
+    // Proposal 077.1 §5 — a lambda is asked at the type it writes: re-read at the slot, `lambda (b:
+    // Bag[T = Int64]) -> 1` has the slot's `Bag`. Kept as written, the argument check refuses it.
+    if function_takes_less(kb, &mut subst.clone(), &arg.ty, slot) {
+        return WrittenAtSlot::NotWritten;
+    }
     match callable_at_slot(kb, subst, &arg.ty, params, slot) {
         CallableAtSlot::AtSlot { ty, slot_labels } => {
             arg.node.set_eta_slot_labels(slot_labels);

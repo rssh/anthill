@@ -1573,7 +1573,9 @@ fn binder_annotation_conflict(
     // A scratch substitution: with both sides decided there is nothing to look up and
     // nothing to bind, so no inference is lost by discarding it. This check is a
     // VALIDATION — the binder's type is already decided above it.
-    if types_compatible(kb, &mut Substitution::new(), context_ty, annotation) {
+    if types_compatible(kb, &mut Substitution::new(), context_ty, annotation)
+        && !binder_takes_less(kb, annotation, context_ty)
+    {
         return None;
     }
     Some(TypeError::TypeMismatch {
@@ -1586,6 +1588,20 @@ fn binder_annotation_conflict(
         quoted: None,
         actual: annotation.clone(),
     })
+}
+
+/// [`parameter_takes_less`], of a binder's `annotation`. The unknown its closing stands for, of a
+/// slot the annotation leaves out itself (`b: a.L` beside `a: WrapH[L = State]`), is any type.
+fn binder_takes_less(kb: &mut KnowledgeBase, annotation: &Value, context_ty: &Value) -> bool {
+    let left_out = |kb: &mut KnowledgeBase, leaf: &Value| -> Option<Value> {
+        let ViewHead::Var(Var::Rigid(r)) = leaf.head(kb) else {
+            return None;
+        };
+        matches!(kb.minted_param(r.name()), Some(crate::kb::MintedParam::UnwrittenSlot { .. }))
+            .then(|| Value::Var(Var::Global(kb.fresh_var(r.name()))))
+    };
+    let annotation = rewrite_type_leaves(kb, annotation, &left_out).unwrap_or_else(|| annotation.clone());
+    parameter_takes_less(kb, &mut Substitution::new(), &annotation, context_ty)
 }
 
 /// WI-511 (WI-348): the optional type-annotation occurrence of a pattern

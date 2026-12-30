@@ -525,6 +525,10 @@ fn elaborate_rules(
     // exists to enforce.
     install_typed_head_domain_goals(kb);
 
+    // Proposal 077.1 §5: a `SortDomain` goal that leaves a type argument out, at the type its
+    // clause gives its value — before every pass below that reads such a goal's bracket.
+    let left_out = fill_left_out_arguments(kb);
+
     // Proposal 077 S2b: a conditional `SortDomain` block's member goals, read through the
     // dictionary its `fill` is handed — after the typer has read them as written, before the
     // routing refuses a spec's rule goal no clause answers (`block_members`).
@@ -546,7 +550,7 @@ fn elaborate_rules(
     // that the guards' pass above has woven the covered ones (`block_members`).
     let uncovered = refuse_uncovered_member_goals(kb);
     sources.resize(errors.len(), None);
-    for (err, src) in concrete.into_iter().chain(installed).chain(uncovered) {
+    for (err, src) in left_out.into_iter().chain(concrete).chain(installed).chain(uncovered) {
         errors.push(err);
         sources.push(src);
     }
@@ -769,7 +773,10 @@ pub(super) fn check_constant_bodies(
                 };
                 let value_ty = walk_type_deep_value(kb, &subst, &result.ty);
                 let declared = walk_type_deep_value(kb, &subst, &expected);
-                if !types_compatible(kb, &mut subst, &value_ty, &declared) {
+                if !types_compatible(kb, &mut subst, &value_ty, &declared)
+                    // As at an operation's result (proposal 077.1 §5).
+                    || function_takes_less(kb, &mut Substitution::new(), &value_ty, &expected)
+                {
                     errors.push(conformance_error(
                         kb,
                         expected,
@@ -1040,6 +1047,10 @@ fn check_sort_parameter_carriers(kb: &KnowledgeBase) -> Vec<TypeError> {
                 Some(v) => {
                     crate::kb::node_occurrence::is_default_fill(&v)
                         || value_is_anonymous_wildcard(kb, &v)
+                        // … or left out below the top, a type parameter of the operation that
+                        // the signature does not name (`load::open_operation_parameters`).
+                        || matches!(v.head(kb), ViewHead::Var(Var::Global(g))
+                            if matches!(kb.minted_param(g.name()), Some(crate::kb::MintedParam::UnwrittenSlot { .. })))
                 }
             });
             if let Some((param, (nested, through, bindings))) = open {

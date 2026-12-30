@@ -1,0 +1,16 @@
+namespace demo
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag[T]
+    entity bag(l: List[T])
+  end
+
+  operation first[A](b: Bag[A]) -> Int64 = 1
+  operation intBag(b: Bag[Int64]) -> Int64 = 1
+
+  operation both(f: (b: Bag) -> Int64) -> Int64 =
+    Int64.add(f(bag([true])), f(bag([3])))
+
+  operation good() -> Int64 = both(first)
+  operation wrong() -> Int64 = both(intBag)
+end

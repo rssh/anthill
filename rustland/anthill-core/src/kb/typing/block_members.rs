@@ -1575,6 +1575,122 @@ pub(super) fn lower_concrete_member_goals(
     refused
 }
 
+/// Proposal 077.1 §5 — A `SortDomain` GOAL THAT LEAVES A TYPE ARGUMENT OUT IS AT THE TYPE OF ITS
+/// VALUE. A rule has only the type parameters of its head, so `SortDomain[List].check(?l)` takes
+/// the argument of `List` from the type the clause gives `?l`, and so does
+/// `SortDomainFill[List].fill(?l)`: under `?l: List[Bool]` each is the goal at `List[Bool]`. Where
+/// the clause gives none the goal is refused at load. MEASURED before (2026-12-30): over untyped
+/// facts, `cand(?n, ?l), SortDomain[List].check(?l)` held of a list of any elements, and the `fill`
+/// gave lists whose elements had no value.
+///
+/// AFTER the typer, whose stamps are the types read here, and BEFORE every pass that reads a
+/// `SortDomain` goal's bracket.
+///
+/// A GOAL THE LOAD WROTE IS LEFT AS IT IS where its value has no type: a field that leaves an
+/// argument out holds a value at any argument (kernel-language §5.2), and the `fill` derived for
+/// its sort holds the goal at that type (`fill_derive::emit_fill_clauses`). So is a copy of a
+/// written `fill` in a derived `check`, whose original is refused.
+pub(super) fn fill_left_out_arguments(
+    kb: &mut KnowledgeBase,
+) -> Vec<(TypeError, Option<crate::span::SourceId>)> {
+    let mut refused = Vec::new();
+    for rid in kb.live_rule_ids() {
+        if kb.is_fact(rid)
+            || rule_body_is_typed_once(kb, rid)
+            || kb.is_clause_of_a_refused_load(rid)
+            || kb.is_directional_equation(rid)
+        {
+            continue;
+        }
+        let of_the_load = kb.rule_label(rid).is_some_and(|l| kb.is_derived_label(l))
+            || kb.written_check_copy_of(rid).is_some();
+        let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
+        for site in goal_sites(kb, rid) {
+            match goal_at_its_values_type(kb, &site) {
+                Some(Ok(at)) => wraps.push((site, at)),
+                Some(Err(refusal)) if !of_the_load => refused.push(refusal),
+                Some(Err(_)) | None => {}
+            }
+        }
+        if !wraps.is_empty() {
+            let body = sites_replaced(kb, kb.rule_body_nodes(rid), &wraps);
+            kb.set_rule_body_nodes(rid, body);
+        }
+    }
+    refused
+}
+
+/// `site`, a `SortDomain` or `SortDomainFill` goal that leaves a type argument out, with the
+/// argument its value's type gives, or its refusal ([`fill_left_out_arguments`]); `None` for any
+/// other goal. A query's goal is asked too.
+pub(super) fn goal_at_its_values_type(
+    kb: &mut KnowledgeBase,
+    site: &Rc<NodeOccurrence>,
+) -> Option<Result<Rc<NodeOccurrence>, (TypeError, Option<crate::span::SourceId>)>> {
+    let Some(Expr::Apply {
+        functor,
+        pos_args,
+        named_args,
+        type_args,
+        recv_type: Some(recv),
+    }) = site.as_expr()
+    else {
+        return None;
+    };
+    let ([value], true, true) = (pos_args.as_slice(), named_args.is_empty(), type_args.is_empty()) else {
+        return None;
+    };
+    let owner = rule_member_spec(kb, *functor)?;
+    let spec = kb.canonical_sort_sym(recv.head(kb).functor_sym()?);
+    DomainMember::of_spec(kb, spec)?;
+    if !spec_reaches(kb, spec, owner) {
+        return None;
+    }
+    let key = spec_carrier_param_or_sole(kb, spec)?;
+    let written = recv.named_field(kb, kb.local_name_of(key))?.to_value();
+    if !instance_names_no_variable(kb, &written) || !leaves_a_slot_open(kb, &written) {
+        return None;
+    }
+    let own = goal_arg_type(kb, value);
+    if let Some(own) = &own {
+        let open = expand_sorts_deep(kb, &written, SlotVar::Flexible);
+        let mut subst = Substitution::new();
+        let fits = unify_types(kb, &mut subst, &open, own);
+        let at = walk_type_deep_value(kb, &subst, &open);
+        if fits && instance_is_concrete(kb, &at) {
+            let base = kb.make_sort_ref(spec);
+            let bracket = parameterized_value(kb, base, &[(key, at)], site.span, site.owner);
+            return Some(Ok(site.rebuilt_expr(Expr::Apply {
+                functor: *functor,
+                pos_args: pos_args.clone(),
+                named_args: Vec::new(),
+                type_args: Vec::new(),
+                recv_type: Some(bracket),
+            })));
+        }
+    }
+    // A value with no type, one at another sort, and one whose type is not given in full. Among
+    // the last is a type that holds the rule's own type parameter: such a goal is refused where
+    // it is written in full too (`refuse_unread_brackets`), so its author has no spelling of it.
+    let actual = match own.filter(|ty| !matches!(ty.head(kb), ViewHead::Var(_))) {
+        Some(own) => format!("a value of the type `{}`", type_display_name_value(kb, &own)),
+        None => "a value that the rule gives no type".to_string(),
+    };
+    Some(Err((
+        TypeError::Other {
+            site: TypeError::here(),
+            span: Some(site.span.span),
+            context: TypeErrorContext::rule(kb.canonical_sym(*functor), RuleField::Body),
+            expected: format!(
+                "a value whose type gives in full the type argument that `{}` leaves out",
+                type_display_name_value(kb, &written),
+            ),
+            actual,
+        },
+        Some(site.span.source),
+    )))
+}
+
 /// The parameter reads [`lower_parameter_check_goal`] gives one clause: each parameter's
 /// canonical variable with the frame slot its read's dictionary is bound to, and the reads.
 #[derive(Default)]

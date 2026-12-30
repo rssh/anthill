@@ -6177,6 +6177,183 @@ pub(super) fn install_type_param_defaults(
     install_type_param_defaults_of(kb, subst, &op.type_params);
 }
 
+/// Kernel-language §5.4 (the user, 2026-12-30) — a type parameter that the call leaves free, and
+/// that stands only where an argument has no value, is `Nothing`: `bags([])` over `bags[T](bs:
+/// List[Bag[T]])` is `bags[Nothing]([])`. The argument is read as the value a name is bound to
+/// ([`closed_where_named`]): `[]` and `nil` are a `List[Nothing]`, `none()` an `Option[Nothing]`.
+/// A row that stands so is the empty row: `row([])` over `row[E](ss: List[Stream[Int64, E]])`.
+///
+/// First what a provider says ([`bind_what_a_provider_says`]).
+///
+/// ONLY WHERE NO VALUE STANDS. A parameter that another argument names too, at a value whose type
+/// leaves it open, stays free and is refused as before.
+pub(super) fn fix_params_left_free(
+    kb: &mut KnowledgeBase,
+    subst: &mut Substitution,
+    op: &OperationInfoFull,
+    supplied: &[(Symbol, Value, Value)],
+    span: crate::span::SourceSpan,
+) {
+    if first_unconstrained_type_param(kb, subst, op).is_none() {
+        return;
+    }
+    for (_, declared, actual) in supplied {
+        bind_what_a_provider_says(kb, subst, declared, actual);
+    }
+    let mut read = NoValueStands::default();
+    for (_, declared, actual) in supplied {
+        let declared = walk_type_deep_value(kb, subst, declared);
+        let actual = closed_where_named(kb, actual.clone(), None, BinderOf::Value, span, None);
+        read.argument(kb, &declared, &actual);
+    }
+    // A default is typed where it is declared, at a parameter's type as no call has fixed it, so
+    // it is a value of that type at every instance: `bs: List[Bag] = []`.
+    for (param, declared) in &op.params {
+        if supplied.iter().all(|(p, _, _)| p != param) {
+            let declared = walk_type_deep_value(kb, subst, declared);
+            read.no_value(kb, &declared);
+        }
+    }
+    for (_, var) in &op.type_params {
+        let whole = TermIdView(type_param_var_term(kb, *var));
+        let walked = walk_view(kb, subst, &whole);
+        let Some(vid) = resolved_var(kb, &walked) else {
+            continue;
+        };
+        if read.may_stand.contains(&vid) {
+            continue;
+        }
+        let least = if read.rows.contains(&vid) {
+            let empty = kb.make_effect_expression_empty_row();
+            kb.make_effects_rows_type(empty)
+        } else if read.none_stands.contains(&vid) {
+            kb.make_nothing_type()
+        } else {
+            continue;
+        };
+        subst.bind_term(kb, vid, least);
+    }
+}
+
+/// The type arguments of a spec that `declared` leaves free, from the provision of the sort that
+/// `actual` has there: `count(cs)` over `count(xs: List[Sp])` and `cs: List[Car]` is at `Sp[Int64]`
+/// where `Car provides Sp[Int64]`. The argument check, which follows, compares the whole types.
+fn bind_what_a_provider_says(kb: &mut KnowledgeBase, subst: &mut Substitution, declared: &Value, actual: &Value) {
+    let declared = walk_type_deep_value(kb, subst, declared);
+    if type_vars_of(kb, &declared).is_empty() {
+        return;
+    }
+    let actual = walk_type_deep_value(kb, subst, actual);
+    let (Some((d_base, d_slots)), Some((a_base, a_slots))) =
+        (sort_application_parts(kb, &declared), sort_application_parts(kb, &actual))
+    else {
+        return;
+    };
+    let same = same_sort_canonical(kb, d_base, a_base);
+    let said = if same {
+        a_slots
+    } else {
+        match subtype_provider_view(kb, a_base, d_base) {
+            Some((view, _)) => provider_view_at_instance(kb, subst, a_base, &a_slots, view).0.into_vec(),
+            None => return,
+        }
+    };
+    for (label, declared) in d_slots {
+        let short = short_name_of(kb.local_name_of(label)).to_owned();
+        let Some((_, actual)) = said.iter().find(|(k, _)| short_name_of(kb.local_name_of(*k)) == short) else {
+            continue;
+        };
+        if same {
+            bind_what_a_provider_says(kb, subst, &declared, actual);
+        } else {
+            unify_types(kb, subst, &declared, actual);
+        }
+    }
+}
+
+/// The variables of a call's parameter types, by where its arguments have a value
+/// ([`fix_params_left_free`]).
+#[derive(Default)]
+struct NoValueStands {
+    /// Met where the argument's type is `Nothing`, below a sort: a list with no element.
+    none_stands: Vec<VarId>,
+    /// Met there, in a row.
+    rows: Vec<VarId>,
+    /// Met anywhere else.
+    may_stand: Vec<VarId>,
+}
+
+impl NoValueStands {
+    /// `declared`, the type of a part that no value stands at, or of a default that a call takes.
+    fn no_value(&mut self, kb: &mut KnowledgeBase, declared: &Value) {
+        if let Some((base, slots)) = sort_application_parts(kb, declared) {
+            for (label, ty) in slots {
+                let short = short_name_of(kb.local_name_of(label)).to_owned();
+                if sort_param_is_effect_row(kb, base, &short) {
+                    self.rows.extend(type_vars_of(kb, &ty));
+                } else {
+                    self.no_value(kb, &ty);
+                }
+            }
+        } else if let Some((param, result, row)) = arrow_parts(kb, declared) {
+            for ty in param.iter().chain(std::iter::once(&result)) {
+                self.no_value(kb, ty);
+            }
+            if let Some(row) = row {
+                self.rows.extend(type_vars_of(kb, &row));
+            }
+        } else {
+            self.none_stands.extend(type_vars_of(kb, declared));
+        }
+    }
+
+    /// `declared`, a parameter's type or a part of it, met by an argument of type `actual`.
+    fn argument(&mut self, kb: &mut KnowledgeBase, declared: &Value, actual: &Value) {
+        if let (Some((d_base, d_slots)), Some((a_base, a_slots))) =
+            (sort_application_parts(kb, declared), sort_application_parts(kb, actual))
+        {
+            if same_sort_canonical(kb, d_base, a_base) {
+                for (label, declared) in d_slots {
+                    let short = short_name_of(kb.local_name_of(label)).to_owned();
+                    let actual = a_slots
+                        .iter()
+                        .find(|(k, _)| short_name_of(kb.local_name_of(*k)) == short)
+                        .map(|(_, v)| v.clone());
+                    match actual {
+                        Some(a) if matches!(extract_type(kb, &a), TypeExtractor::Nothing) => {
+                            self.no_value(kb, &declared);
+                        }
+                        Some(a) => self.argument(kb, &declared, &a),
+                        None => self.may_stand.extend(type_vars_of(kb, &declared)),
+                    }
+                }
+                return;
+            }
+        }
+        if both_named_tuples(kb, declared, actual) {
+            let d_fields = named_tuple_fields(kb, declared);
+            let a_fields = named_tuple_fields(kb, actual);
+            if let Some(slots) = align_named_tuple_slots(kb, &d_fields, &a_fields, TupleAlign::PARAM_LIST) {
+                let pairs: Vec<(Value, Value)> = aligned_pairs(&slots, &d_fields, &a_fields)
+                    .map(|(d, a)| (d.clone(), a.clone()))
+                    .collect();
+                for (d, a) in pairs {
+                    self.argument(kb, &d, &a);
+                }
+                return;
+            }
+        }
+        self.may_stand.extend(type_vars_of(kb, declared));
+    }
+}
+
+/// The variables that the type `ty` holds.
+fn type_vars_of(kb: &KnowledgeBase, ty: &Value) -> Vec<VarId> {
+    let mut vars = Vec::new();
+    crate::kb::node_occurrence::collect_value_type(kb, ty, &mut vars, &mut std::collections::HashSet::new());
+    vars
+}
+
 /// 077 S3b, one `TypeValue` (decided with the user, 2026-12-18: "All answer ?") — A TYPE NOTHING
 /// SAYS IS `?` WHERE ITS `TypeValue` IS NEEDED. A type the call needs the `TypeValue` of as a
 /// whole — a type parameter of `op` that a `requires TypeValue[T = B]` clause names, and the

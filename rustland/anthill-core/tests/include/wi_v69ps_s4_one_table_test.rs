@@ -29,11 +29,10 @@
 //! No answer of a sort that writes no domain moves by the last two parts: the rows over [`MADE`]
 //! pass on the build before the step too, all but the row that reads the stored rules.
 //!
-//! TWO THINGS A PROGRAM MAY WRITE NOW, both of them goals that the compiler's rule holds:
-//! a `SortDomain` goal at a type that leaves a parameter unwritten
-//! ([`a_field_type_that_leaves_a_parameter_unwritten_is_read`]) — refused before as "a sort's type
-//! bracket … is not read", a limit of the build and no decision. NOT the second: the goal over a
-//! function with an effect, which the compiler's rule holds and a program's rule is still refused
+//! TWO GOALS THAT THE COMPILER'S RULE HOLDS AND A PROGRAM'S RULE MAY NOT: a `SortDomain` goal at a
+//! type that leaves a parameter unwritten, where the type of its value does not give the parameter
+//! ([`a_field_type_that_leaves_a_parameter_unwritten_is_read`]; proposal 077.1 §5), and the goal
+//! over a function with an effect
 //! ([`a_field_that_holds_a_function_with_an_effect_keeps_its_domain`]).
 //!
 //! BACK-OUTS, measured 2026-12-25, each a temporary mutation of one file in one build, over the
@@ -47,7 +46,7 @@
 //! | [W] | `resolve.rs` `routed_member_goal`: a read of a provision's condition is handed the whole provider, as the removed arm did | four: the three rows over a typed rule that a block or a line calls and the row over a `check` that the block writes; each goal has no answer |
 //! | [J] | `typing/block_members.rs` `route_member_reads`: the waiting clause of `check` and the copies of `fill` are judged too | `with_no_condition_to_read_the_rule_is_refused_once_naming_it`: three refusals of the one fault |
 //! | [P] | `typing/block_members.rs` `lower_concrete_member_goal`: a `SortDomain` goal is handed the type in its bracket, not the provider built from it | `no_rule_that_the_compiler_makes_hands_a_type`, which lists them (`apply_domain(Int64, ?#3)` …); every answer stays |
-//! | [U] | `typing/block_members.rs` `concrete_member_goal`: a type that leaves a parameter unwritten is not read | two: `a_field_type_that_leaves_a_parameter_unwritten_is_read`, the load refused three times, at the compiler's rule for `Holder` and at the program's two goals; and `a_goal_at_a_sort_with_no_type_argument_leaves_every_parameter_unwritten`, the load refused |
+//! | [U] | `typing/block_members.rs` `concrete_member_goal`: a type that leaves a parameter unwritten is not read | `a_field_type_that_leaves_a_parameter_unwritten_is_read`, the load refused at the compiler's rule for `Holder` |
 //! | [E] | `typing/rule_dispatch.rs`: the compiler's rule is asked whether it hands a function with an effect | `a_field_that_holds_a_function_with_an_effect_keeps_its_domain`: the load is refused, at the compiler's `fill` and at its `check` |
 //! | [D] | `fill_derive.rs` `run`: a sort with a field is not declined where `SortDomain` is not declared | `where_sort_domain_is_not_declared_a_sort_with_a_field_has_no_domain`: the load panics where the rule is made, "a sort with a field is declined where `SortDomain` is not declared" |
 //! | [X] | `fill_derive.rs` `run`: the `check` of a sort that writes no domain is not copied from its `fill` | 36 of the 37: every row that loads the standard library, whose load stops at the first sort that has `fill` rules and no case of `check` (`MappedStream`) |
@@ -236,8 +235,7 @@ namespace s5m
 end
 "#;
 
-/// `Holder` has a field whose type leaves `Duo`'s second parameter unwritten. `viaGoal` and
-/// `isDuo` write the goal at that type themselves.
+/// `Holder` has a field whose type leaves `Duo`'s second parameter unwritten.
 const UNWRITTEN: &str = r#"
 namespace s5u
   import anthill.prelude.{Bool, Int64}
@@ -255,12 +253,6 @@ namespace s5u
 
   rule anyHolder(?h: Holder) :- true
   rule holderHolds(1) :- anyHolder(holder(duo(true, 3)))
-  rule viaGoal(?d) :- SortDomainFill[Duo[A = Bool]].fill(?d)
-
-  fact cand(1, duo(true, 3))
-  fact cand(2, duo(3, 3))
-  fact cand(3, 7)
-  rule isDuo(?n) :- cand(?n, ?v), SortDomain[Duo[A = Bool]].check(?v)
 end
 "#;
 
@@ -506,14 +498,14 @@ fn the_compilers_check_tests_what_its_fill_gives() {
 /// holds at any type (`holderHolds`), and a part with no value stays open: each of the two answers
 /// of `anyHolder(?h)` is one that is not decided, as before the step (MEASURED 2026-12-24).
 ///
-/// A PROGRAM MAY WRITE THE SAME GOAL NOW, in `fill` and in `check`: `viaGoal(?d)` has the same two
-/// answers, and `isDuo(?n)` holds of `duo(true, 3)` alone. Before the step the load refused both
-/// goals, "a sort's type bracket … is not read". FAILS under [U]: the load is refused.
+/// FAILS under [U]: the load is refused. A program's own goal at such a type takes the parameter
+/// from the type of its value (proposal 077.1 §5, `wi_c0gk0_argument_left_out_test`).
 #[test]
 fn a_field_type_that_leaves_a_parameter_unwritten_is_read() {
     let mut kb = load_kb_with(UNWRITTEN);
     assert_eq!(all(&mut kb, "s5u.holderHolds(?n)"), ["1"]);
-    for (pattern, shown) in [("s5u.anyHolder(?h)", "holder(d: duo(first: "), ("s5u.viaGoal(?d)", "duo(first: ")] {
+    {
+        let (pattern, shown) = ("s5u.anyHolder(?h)", "holder(d: duo(first: ");
         let rows = shown_pattern_rows(&mut kb, pattern);
         assert_eq!(rows.len(), 2, "{pattern}: one answer for each boolean: {rows:?}");
         for (bool_value, (row, definite)) in ["true", "false"].iter().zip(&rows) {
@@ -521,7 +513,6 @@ fn a_field_type_that_leaves_a_parameter_unwritten_is_read() {
             assert!(!definite, "{pattern}: `{row}` leaves its second part open, and is not decided");
         }
     }
-    assert_eq!(all(&mut kb, "s5u.isDuo(?n)"), ["1"]);
 }
 
 /// A FIELD THAT HOLDS A FUNCTION WITH AN EFFECT KEEPS ITS DOMAIN: `mbox(f: () -> String @
@@ -637,22 +628,13 @@ namespace s5a
 end
 "#;
 
-/// A `SortDomain` GOAL AT A SORT WRITTEN WITH NO TYPE ARGUMENT IS READ AS ONE THAT LEAVES EVERY
-/// PARAMETER UNWRITTEN: `SortDomain[List].check(?v)` holds of a list of any elements, and
-/// `SortDomainFill[List].fill(?l)` gives the empty list and then lists whose elements are not decided
-/// (kernel-language §5.3: "A condition at a type nothing fixes holds for a bound value, at some
-/// type, and binds nothing"). It is the reading of `Duo[A = Bool]`
-/// ([`a_field_type_that_leaves_a_parameter_unwritten_is_read`]) with no parameter written.
-/// Before the step the load refused each of the three goals, "a sort's type bracket … is not
-/// read"; the step admitted them with the goal at `Duo[A = Bool]`, and this row is what holds
-/// their answers (found by `/code-review`). NOT DECIDED: a FIELD of such a type still gives its
-/// sort no domain (WI-743), so the compiler writes no such goal. FAILS under [U]: the load is
-/// refused.
+/// A `SortDomain` GOAL AT A SORT WRITTEN WITH NO TYPE ARGUMENT IS AT THE TYPE OF ITS VALUE (proposal
+/// 077.1 §5), and the rules here give theirs none: three refusals. From this step until stage 5 of
+/// 077.1 (2026-12-30) the goals loaded, at a list of elements of any type.
+/// `wi_c0gk0_argument_left_out_test` has the rule.
 #[test]
-fn a_goal_at_a_sort_with_no_type_argument_leaves_every_parameter_unwritten() {
-    let mut kb = load_kb_with(NO_ARGUMENT);
-    assert_eq!(all(&mut kb, "s5a.isList(?n)"), ["1", "2"]);
-    assert_eq!(all(&mut kb, "s5a.isOptionalList(?n)"), ["4"]);
-    let rows = crate::common::first_pattern_unary(&mut kb, "s5a.anyList(?l)", 3);
-    assert_eq!(rows.len(), 3, "{rows:?}");
+fn a_goal_at_a_sort_with_no_type_argument_takes_it_from_its_value() {
+    let errs = load_errors_of(NO_ARGUMENT);
+    assert_eq!(errs.len(), 3, "{errs:#?}");
+    assert!(errs.iter().all(|e| e.contains("gives in full the type argument that `")), "{errs:#?}");
 }

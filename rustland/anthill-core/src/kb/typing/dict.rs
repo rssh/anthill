@@ -6243,7 +6243,11 @@ fn meet_rigid(
     cls: VarId,
     met: &mut Vec<MetParam>,
 ) -> Option<String> {
-    let (kind, spelling) = match cx.params.iter().find(|p| p.rigid == cls) {
+    // A slot left out inside a parameter's type is a type parameter that no clause can name.
+    let named = cx.params.iter().find(|p| {
+        p.rigid == cls && !matches!(kb.minted_param(p.name), Some(MintedParam::UnwrittenSlot { .. }))
+    });
+    let (kind, spelling) = match named {
         Some(param) => (
             MetKind::Param {
                 owner: param.owner,

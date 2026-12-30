@@ -4279,12 +4279,25 @@ fn unconstrained_type_param_text(
              fixes it by neither. Where neither can, write the parameter in `{op_short}`'s own \
              bracket, which a call can bind"
         ),
-        // An unwritten slot's unknown is a body's, never a parameter on a record; a rule's slot
-        // and spelling, and a refused annotation's stand-in, are no operation's parameter.
+        // Nor has one the signature leaves out inside a parameter's type (proposal 077.1 §5).
+        Some(MintedParam::UnwrittenSlot { slot }) => {
+            let sort = kb
+                .qualified_name_of(slot)
+                .rsplit('.')
+                .nth(1)
+                .unwrap_or_default();
+            format!(
+                "a parameter of `{op_short}` leaves out `{sort}`'s `{}`: at a call an argument, or \
+                 the type the result is expected at, gives its type, and this call has neither. \
+                 Write the parameter in `{op_short}`'s own bracket, which a call can bind",
+                short_name_of(kb.local_name_of(slot)),
+            )
+        }
+        // A rule's slot and spelling, and a refused annotation's stand-in, are no operation's
+        // parameter.
         None
         | Some(
-            MintedParam::UnwrittenSlot { .. }
-            | MintedParam::PatternSlot
+            MintedParam::PatternSlot
             | MintedParam::RuleSlot { .. }
             | MintedParam::RuleOpen
             | MintedParam::RuleSpelled

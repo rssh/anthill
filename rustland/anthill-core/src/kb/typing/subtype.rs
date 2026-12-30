@@ -1949,7 +1949,7 @@ pub(super) fn compute_branch_join_type(
             if types_compatible(kb, &mut subst, &acc, &exp) {
                 Ok(acc)
             } else {
-                Ok(exp)
+                Ok(expected_as_result(kb, &exp))
             }
         }
         // No climb-computed join, but every branch conforms to `expected`
@@ -1973,7 +1973,7 @@ pub(super) fn compute_branch_join_type(
                     actual: bt.clone(),
                 })
             } else {
-                Ok(exp)
+                Ok(expected_as_result(kb, &exp))
             }
         }
         // No expected type and no common supertype — the top-less lattice
@@ -1987,6 +1987,14 @@ pub(super) fn compute_branch_join_type(
             actual: bt.clone(),
         }),
     }
+}
+
+/// The expected type as the type of a branching expression whose branches have no join of their
+/// own: a type argument it leaves out is ONE UNKNOWN TYPE (proposal 077.1 §5), as in the result of a
+/// call. Left out in the result too, it met any other: `[if c then bag([true]) else bag([3]),
+/// bag([3])]` was a `List[Bag]` (MEASURED 2026-12-30), where a `let` of the same `if` was refused.
+fn expected_as_result(kb: &mut KnowledgeBase, expected: &Value) -> Value {
+    expand_sorts_where_it_stands(kb, expected, SlotVar::Rigid)
 }
 
 /// WI-RKMD4: the bare↔bare subtype relation, carrier-agnostically — nominal identity /

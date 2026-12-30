@@ -29,11 +29,11 @@
 //! §8.1). A literal at no expected type joins as before. The alternative — keep the join, and
 //! take the slot's type where the elements have none — was declined.
 //!
-//! A parameter the call instantiates is a WRITTEN one (user, 2026-10-14: "When variable is
-//! not written - we can't reference it"). `List[T = Sp]` and `List[T = Sp[T = ?]]` leave `T`
-//! unwritten, so each element is checked against `Sp` on its own and a list may hold
-//! providers at different `T`; `List[T = Sp[T = X]]` over the operation's own `[X]` is one
-//! `X` for the list, and its literal joins.
+//! A TYPE ARGUMENT LEFT OUT IS SUCH A PARAMETER TOO (user, 2026-12-30, proposal 077.1 §5; it
+//! replaces the decision of 2026-10-14 that each element was checked against `Sp` on its own).
+//! Where `Sp` has a parameter `T`, `List[T = Sp]` and `List[T = Sp[T = ?]]` mean `List[T = Sp[T =
+//! X]]` over an `[X]` of the operation, one `X` for the list, and the literal joins; the author
+//! writes `[X]` and the call's bracket fixes it. `Sp` with no parameter leaves nothing out.
 //!
 //! And, in the same change, a call of an ARROW-TYPED VARIABLE reads its slots off the arrow,
 //! the list its check already reads, so it takes every slot hint a named operation's call
@@ -129,17 +129,21 @@ fn plain(ns: &str, rest: &str) -> String {
     program(ns, "", "provides Sp", rest)
 }
 
-/// THE TICKET'S PROGRAM, in both spellings of `Sp` — with no type parameter, and with
-/// `sort T = ?` provided at `Int64` — answers 42.
+/// THE TICKET'S PROGRAM answers 42. Over a `Sp` with a parameter `sort T = ?`, provided at `Int64`,
+/// the parameter `xs: List[T = Sp]` leaves `T` out: the literal joins, and is refused.
 ///
-/// BACKED OUT (1): refused, `list.element 2 (collection-element-join): expected Car, got Van`.
+/// BACKED OUT (1): the first is refused, `list.element 2 (collection-element-join): expected Car,
+/// got Van`.
 #[test]
-fn the_ticket_program_answers_42_in_both_spellings_of_the_spec() {
+fn the_ticket_program_answers_42_at_a_spec_with_no_parameter() {
     let rest = "  operation q() -> Int64 = total([car(n: 1), van(n: 2)])";
     let bare = plain("bare", rest);
     assert_eq!(run(&bare, "test.m32c2.bare.q"), 42);
-    let param = program("param", "    sort T = ?\n", "provides Sp[T = Int64]", rest);
-    assert_eq!(run(&param, "test.m32c2.param.q"), 42);
+    assert_reports(
+        &program("param", "    sort T = ?\n", "provides Sp[T = Int64]", rest),
+        "list.element 2 (collection-element-join): expected Car, got Van",
+        "`Sp` leaves its `T` out",
+    );
 }
 
 /// A LITERAL WHOSE ELEMENTS HAVE NO COMMON TYPE AT THE SLOT is still refused, at the
@@ -162,16 +166,14 @@ fn an_element_the_slot_does_not_admit_is_refused_naming_the_slots_type() {
     );
 }
 
-/// AN UNWRITTEN PARAMETER IS NO PARAMETER OF THE CALL: `Sp` bare and `Sp[T = ?]` leave `T`
-/// to each element, so a list may hold providers at different `T` and the anonymous `?`
-/// declares exactly as the bare spelling does. A WRITTEN one — the operation's own `[X]` —
-/// is one `X` for the list, which the call instantiates: the literal is left to its join,
-/// and two providers have none, unless the bracket fixes `X`.
+/// AN ARGUMENT LEFT OUT IS A TYPE PARAMETER OF THE OPERATION, as a written one is (user,
+/// 2026-12-30): `Sp`, `Sp[T = ?]` and `Sp[T = X]` over the operation's own `[X]` are each one
+/// type for the list, which the call instantiates. The literal is left to its join, and two
+/// providers have none, at one `T` or at two, unless the bracket fixes `X`.
 ///
-/// BACKED OUT (8): the first program does not load, `anonymous`'s literal refused by the
-/// join. The written-`X` refusal is green either way, by design.
+/// The written-`X` rows are green before the change too, by design.
 #[test]
-fn an_unwritten_parameter_is_each_elements_own_and_a_written_one_the_calls() {
+fn an_argument_left_out_is_one_type_for_the_list_as_a_written_one_is() {
     let mixed = program(
         "mixed",
         "    sort T = ?\n",
@@ -179,18 +181,24 @@ fn an_unwritten_parameter_is_each_elements_own_and_a_written_one_the_calls() {
         "  sort Bike\n    entity bike(n: Int64)\n    provides Sp[T = String]\n    \
          operation size(b: Bike) -> Int64 = 5\n  end\n  \
          operation anon(xs: List[T = Sp[T = ?]]) -> Int64 = List.length(xs)\n  \
-         operation bare() -> Int64 = total([car(n: 1), bike(n: 2)])\n  \
          operation anonymous() -> Int64 = anon([car(n: 1), van(n: 2)])\n  \
-         operation fixedX[X](xs: List[T = Sp[T = X]]) -> Int64 = List.length(xs)\n  \
-         operation bracketed() -> Int64 = fixedX[X = Int64]([car(n: 1), van(n: 2)])",
+         operation bare() -> Int64 = total([car(n: 1), bike(n: 2)])",
     );
-    for (entry, want) in [("bare", 45), ("anonymous", 2), ("bracketed", 2)] {
-        assert_eq!(
-            run(&mixed, &format!("test.m32c2.mixed.{entry}")),
-            want,
-            "{entry}"
+    for got in ["Van", "Bike"] {
+        assert_reports(
+            &mixed,
+            &format!("list.element 2 (collection-element-join): expected Car, got {got}"),
+            "left out, and written as `?`",
         );
     }
+    let bracketed = program(
+        "bracketed",
+        "    sort T = ?\n",
+        "provides Sp[T = Int64]",
+        "  operation fixedX[X](xs: List[T = Sp[T = X]]) -> Int64 = List.length(xs)\n  \
+         operation bracketed() -> Int64 = fixedX[X = Int64]([car(n: 1), van(n: 2)])",
+    );
+    assert_eq!(run(&bracketed, "test.m32c2.bracketed.bracketed"), 2);
     let written = program(
         "written",
         "    sort T = ?\n",

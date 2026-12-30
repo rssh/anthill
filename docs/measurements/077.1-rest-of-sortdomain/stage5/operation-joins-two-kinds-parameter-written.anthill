@@ -1,0 +1,15 @@
+namespace demo2
+  import anthill.prelude.{Bool, Int64, List}
+
+  sort Bag[T]
+    entity bag(l: List[T])
+  end
+
+  operation join[T](bs: List[Bag[T]]) -> List[T] =
+    match bs
+      case nil() -> []
+      case cons(bag(l), rest) -> List.append(l, join(rest))
+
+  operation bags[T](bs: List[Bag[T]]) -> Int64 = List.length(join(bs))
+  operation twoKinds() -> Int64 = bags([bag([true]), bag([3])])
+end

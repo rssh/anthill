@@ -335,10 +335,9 @@ pub(super) enum SlotOwner {
 /// its sort (`List.append`'s `T`, a constructor's `V`). A slot holding one declares nothing —
 /// the literal joins, and the call instantiates the parameter from that join (§8.1). A
 /// parameter the slot leaves UNWRITTEN — `Sp` bare, or `Sp[T = ?]`, an anonymous variable —
-/// is no such parameter: nothing names it, so nothing ties one element's instance to
-/// another's, and the slot declares `Sp`, each element checked against it alone. So
-/// `List[T = Sp]` and `List[T = Sp[T = ?]]` declare alike, and `total[X](xs: List[T = Sp[T =
-/// X]])` does not: its `X` is one for the whole list.
+/// is no such parameter, and the slot reaches the literal, whose elements say what it is: one
+/// type for the whole list ([`hint_declares_the_element`]). An operation's own parameter holds no
+/// such slot below its top, the loader having opened it ([`open_slots_below_the_top`]).
 ///
 /// A variable that is a rigid (the caller's own parameter, carried in by an instantiation) or
 /// a de Bruijn index counts as written; so does every variable at a function value's slot,

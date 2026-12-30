@@ -2401,8 +2401,13 @@ pub(super) fn constrain_application<A: ConstrainedArg>(
         // The position first, as an operation body reads an expected type into the
         // construction: its parameters are the fields' — `h(inner: w2(a: ?x, b: "s"))` over
         // `inner: W2[A = E, B = Int64]` checks `b` against `Int64`.
+        // A type argument that the position leaves out is one unknown type for the
+        // whole construction (proposal 077.1 §5): `hold([bag([true]), bag([3])])` over `entity
+        // hold(bs: List[Bag])` is refused, as it is in an operation body
+        // ([`hint_declares_the_element`]).
         if let Some(position) = position {
-            constrain_constructed(kb, functor, position, &mut inst, &mut st.subst);
+            let position = expand_sorts_where_it_stands(kb, position, SlotVar::Flexible);
+            constrain_constructed(kb, functor, &position, &mut inst, &mut st.subst);
         }
         for (field_sym, field_type) in &field_types {
             if let Some(named) = named_args.iter().position(|(s, _)| s == field_sym) {

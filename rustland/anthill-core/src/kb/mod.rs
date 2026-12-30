@@ -1742,8 +1742,9 @@ pub enum MintedParam {
     Member { head: Symbol, at: Option<VarId> },
     /// A variable an operation's signature writes in a parameter type (`via(b: Box[?t])`).
     Inline,
-    /// The unknown a body check opens for a slot its signature leaves unwritten inside a
-    /// parameter's type (`xs: List[T = Box]`'s `Box.V`): no clause can name it. `slot` is
+    /// The unknown for a slot a signature leaves unwritten inside a parameter's type (`xs:
+    /// List[T = Box]`'s `Box.V`), a type parameter of the operation (proposal 077.1 §5): no
+    /// clause can name it. `slot` is
     /// the sort's parameter the slot is (`Box.V`).
     UnwrittenSlot { slot: Symbol },
     /// An open slot of a boundary's type pattern (proposal 071 §1.6): a slot the labels the
@@ -4711,6 +4712,14 @@ impl KnowledgeBase {
         let name = self.mint_param_name(&short, MintedParam::UnwrittenSlot { slot });
         self.unwritten_slot_names.insert(slot, name);
         name
+    }
+
+    /// Proposal 077.1 §5 — the name of the type parameter an operation has for `slot`, a sort's
+    /// parameter that one of its parameters' types leaves out below the top: a name of its own
+    /// for each, for two are two parameters, and reading as [`Self::unwritten_slot_name`]'s.
+    pub(crate) fn mint_unwritten_slot_param_name(&mut self, slot: Symbol) -> Symbol {
+        let short = crate::kb::typing::short_name_of(self.local_name_of(slot)).to_owned();
+        self.mint_param_name(&short, MintedParam::UnwrittenSlot { slot })
     }
 
     /// 060.1 §9 item 3 — the name of the variable minted for a slot a rule head's bound leaves

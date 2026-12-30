@@ -140,17 +140,16 @@ fn a_member_spelling_no_argument_fixes_is_refused_naming_it() {
     assert!(matches!(answer(&mut interp, "add3", &[Value::Int(1), Value::Int(2)]), Value::Int(3)));
 }
 
-/// An argument that mentions `X` and does not fix it: the empty list fixes no element type,
-/// and the two-element one does.
-/// The empty-list half FAILS with the unfixed-parameter refusal backed out; the other half is
-/// a control.
+/// An empty list gives `X` no type, so `X` is `Nothing` (kernel-language §5.4), and three sorts
+/// provide `Additive` there: refused, as the body twin is. The two-element list is a control.
 #[test]
 fn an_argument_that_leaves_the_parameter_open_fixes_nothing() {
     let mut interp = interp_for(SRC);
     let two = list_of(&interp, vec![Value::Int(1), Value::Int(2)]);
     assert!(matches!(answer(&mut interp, "sumList", &[two]), Value::Int(3)));
     let empty = list_of(&interp, Vec::new());
-    refused_at(&mut interp, "sumList", &[empty], "X");
+    let shown = refused_at(&mut interp, "sumList", &[empty], "ambiguous among providers");
+    the_body_twin_says("  operation twin() -> Int64 =\n    let z = sumList(List.nil)\n    1", &shown);
 }
 
 /// 074 §1.4: `x` takes a dictionary, and `7` is none: refused as `add2(7, 2, 3)` is in a body.

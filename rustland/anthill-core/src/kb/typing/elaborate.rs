@@ -299,7 +299,13 @@ pub(super) fn rigidify_unwritten_sort_params(
             && position.is_said_to_be_nothing(kb, base, *param)
         {
             Value::term(kb.make_nothing_type())
-        } else if matches!((fill, position), (UnwrittenFill::Anonymous, SlotPosition::Body)) {
+        } else if matches!(
+            (fill, position),
+            (
+                UnwrittenFill::Anonymous,
+                SlotPosition::Body | SlotPosition::Named { declared: true, .. }
+            )
+        ) {
             unwritten_signature_slot(kb, *param)
         } else {
             fill.mint(kb, *param, span)
@@ -917,6 +923,7 @@ pub(super) fn closed_where_named(
         // starts as it goes on under an invariant slot.
         SlotPosition::Named {
             covariant: bound == BinderOf::Value,
+            declared: bound == BinderOf::Declaration,
         },
         span,
         owner,
@@ -1244,7 +1251,10 @@ pub(super) enum SlotPosition<'a> {
     /// meets. Closed, every call returned ONE unknown and `Bag.add(mk(1), 5)` was refused
     /// (MEASURED: `wi_80zv8_named_open_slot_test`, the first cut of the naming rule, which
     /// borrowed [`Self::CallResult`]).
-    Named { covariant: bool },
+    ///
+    /// `declared`: the type is a DECLARATION's, a lambda parameter's annotation, and a slot it
+    /// leaves out is named as an operation's parameter's is ([`unwritten_signature_slot`]).
+    Named { covariant: bool, declared: bool },
 }
 
 impl SlotPosition<'_> {
@@ -1253,8 +1263,9 @@ impl SlotPosition<'_> {
     /// parameter.
     fn under(self, kb: &KnowledgeBase, sort: Symbol, param: Symbol) -> Self {
         match self {
-            SlotPosition::Named { covariant } => SlotPosition::Named {
+            SlotPosition::Named { covariant, declared } => SlotPosition::Named {
                 covariant: covariant && param_is_covariant(kb, sort, param),
+                declared,
             },
             other => other,
         }
@@ -1263,7 +1274,7 @@ impl SlotPosition<'_> {
     /// Is an open slot of `sort`'s parameter `param` here the bottom type? See
     /// [`Self::Named`].
     fn is_said_to_be_nothing(self, kb: &mut KnowledgeBase, sort: Symbol, param: Symbol) -> bool {
-        if !matches!(self, SlotPosition::Named { covariant: true })
+        if !matches!(self, SlotPosition::Named { covariant: true, .. })
             || !param_is_covariant(kb, sort, param)
         {
             return false;

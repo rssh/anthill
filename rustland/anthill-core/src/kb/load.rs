@@ -17851,6 +17851,11 @@ fn load_phase_inner(
     // gets a generator at all.
     all_errors.extend(expand_rule_head_bound_type_params(kb));
     mark!("expand_rule_head_bound_type_params");
+    // Proposal 077.1 §5 — the same for the operations of this load, for the same reason HERE:
+    // whether a slot holds an effect row is read off the `requires` of a sort that a later file
+    // may declare.
+    open_operation_parameters(kb, phase_first_rule);
+    mark!("open_operation_parameters");
     // WI-20260911-5G28A S3; 077 S3b — the one layout of every `SortDomain` dictionary, checked
     // after the derivation above and before the typer. No row is stored: a sort's `SortDomain`
     // is made at the call (`typing::domain_made_at_the_call`).
@@ -22312,6 +22317,99 @@ pub(crate) fn written_domain_conditions(
         }
     }
     made
+}
+
+/// Proposal 077.1 §5 — a type argument left out inside the type of an operation's parameter is a
+/// type parameter of the operation: `bags(bs: List[Bag])` over `sort Bag[T]` is `bags[T](bs:
+/// List[Bag[T]])`, one `T` for the list. The record of each operation of this load is stored
+/// anew with a variable written into each such slot ([`super::typing::open_slots_below_the_top`])
+/// and listed after the type parameters the signature writes, as an inline `?t` is
+/// (`Loader::mint_inline_type_params`). An operation that leaves none out keeps its record.
+fn open_operation_parameters(kb: &mut KnowledgeBase, phase_first_rule: usize) {
+    let Some(relation) = kb.try_resolve_symbol("anthill.reflect.OperationInfo") else {
+        return;
+    };
+    let [params_key, type_params_key, type_key] =
+        ["params", "type_params", "type_name"].map(|k| kb.intern(k));
+    let rows: Vec<super::RuleId> = kb
+        .rules_by_functor_iter(relation)
+        .filter(|rid| rid.index() >= phase_first_rule && kb.is_rule_alive(*rid) && kb.is_fact(*rid))
+        .collect();
+    for rid in rows {
+        let head = kb.rule_head_value(rid).clone();
+        let mut minted: Vec<TermId> = Vec::new();
+        let mut params: Vec<Value> = Vec::new();
+        for field in super::op_info::clause_list_field(kb, &head, "params") {
+            let mut entries = record_fields(kb, &field);
+            for (key, value) in &mut entries.1 {
+                if *key == type_key {
+                    if let Some(open) =
+                        super::typing::open_slots_below_the_top(kb, value, &mut minted)
+                    {
+                        *value = open;
+                    }
+                }
+            }
+            params.push(record_value(kb, entries));
+        }
+        if minted.is_empty() {
+            continue;
+        }
+        let mut type_params: Vec<Value> =
+            super::op_info::clause_list_field(kb, &head, "type_params");
+        type_params.extend(minted.into_iter().map(Value::term));
+        let (functor, mut named) = record_fields(kb, &head);
+        for (key, value) in &mut named {
+            if *key == params_key {
+                *value = value_or_ground_list(kb, params.clone()).0;
+            } else if *key == type_params_key {
+                *value = value_or_ground_list(kb, type_params.clone()).0;
+            }
+        }
+        let owner = super::op_info::head_name_ref(kb, &head)
+            .expect("an operation's record names its operation");
+        let domain = kb.rule_domain(rid);
+        kb.retract(rid);
+        match record_value(kb, (functor, named)) {
+            Value::Term { id, .. } => {
+                kb.assert_metadata_fact(id, ClauseKind::Operation, domain, None, owner)
+            }
+            head => kb.assert_metadata_fact_value(head, ClauseKind::Operation, domain, None, owner),
+        };
+    }
+}
+
+/// A record's functor and its fields, off either carrier.
+fn record_fields(kb: &KnowledgeBase, record: &Value) -> (Symbol, Vec<(Symbol, Value)>) {
+    match record {
+        Value::Entity { functor, named, .. } => (*functor, named.to_vec()),
+        Value::Term { id, .. } => match kb.get_term(*id) {
+            Term::Fn { functor, named_args, .. } => {
+                (*functor, named_args.iter().map(|(k, t)| (*k, Value::term(*t))).collect())
+            }
+            other => unreachable!("a record is an application, got {other:?}"),
+        },
+        other => unreachable!("a record is a term or an entity, got {other:?}"),
+    }
+}
+
+/// The record of `fields`: a hash-consed term where every field is one.
+fn record_value(kb: &mut KnowledgeBase, (functor, fields): (Symbol, Vec<(Symbol, Value)>)) -> Value {
+    if fields.iter().all(|(_, v)| matches!(v, Value::Term { .. })) {
+        let named_args: SmallVec<[(Symbol, TermId); 2]> = fields
+            .iter()
+            .filter_map(|(k, v)| match v {
+                Value::Term { id, .. } => Some((*k, *id)),
+                _ => None,
+            })
+            .collect();
+        return Value::term(kb.alloc(Term::Fn { functor, pos_args: SmallVec::new(), named_args }));
+    }
+    Value::Entity {
+        functor,
+        pos: std::rc::Rc::from(Vec::<Value>::new()),
+        named: std::rc::Rc::from(fields),
+    }
 }
 
 /// WI-20260911-5G28A — the SWEEP: expand every live rule's head bounds

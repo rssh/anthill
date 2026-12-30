@@ -1,0 +1,32 @@
+namespace demo
+  import anthill.prelude.{Bool, Int64, String}
+
+  sort HList[L]
+    operation size(l: L) -> Int64
+  end
+
+  sort HNil
+    entity hnil
+    provides HList[HNil]
+    operation size(l: HNil) -> Int64 = 0
+  end
+
+  sort HCons[H, Tail]
+    requires HList[Tail]
+    entity hcons(head: H, tail: Tail)
+    provides HList[HCons[H, Tail]]
+    operation size(l: HCons[H, Tail]) -> Int64 = 1 + HList.size(l.tail)
+  end
+
+  operation three() -> HCons[Bool, HCons[Int64, HNil]] =
+    hcons(true, hcons(3, hnil))
+
+  operation second[A, B, R](l: HCons[A, HCons[B, R]]) -> B
+    requires HList[R]
+    = match l
+      case hcons(_, hcons(b, _)) -> b
+
+  operation useInt(n: Int64) -> Int64 = n
+  operation good() -> Int64 = useInt(second(three()))
+  operation len() -> Int64 = HList.size(three())
+end

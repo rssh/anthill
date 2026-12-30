@@ -2926,5 +2926,9 @@ mod wi_c0gk0_every_type_has_a_fill_test;
 mod wi_c0gk0_no_test_without_sort_domain_test;
 #[path = "include/wi_c0gk0_requirement_on_a_sort_test.rs"]
 mod wi_c0gk0_requirement_on_a_sort_test;
+#[path = "include/wi_c0gk0_argument_left_out_test.rs"]
+mod wi_c0gk0_argument_left_out_test;
+#[path = "include/wi_c0gk0_parameter_left_out_test.rs"]
+mod wi_c0gk0_parameter_left_out_test;
 #[path = "include/wi_0h77h_some_coercion_by_type_test.rs"]
 mod wi_0h77h_some_coercion_by_type_test;

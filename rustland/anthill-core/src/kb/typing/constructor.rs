@@ -396,8 +396,17 @@ pub(super) const EMPTY_LITERAL_ELEMENT: &str = "?T";
 /// {}]` loaded, and applying the element wrote `q` from an operation declaring nothing; at a
 /// call, `eachL([lambda () -> now()])` over `fs: List[T = () -> String @ {Rho}]` was refused
 /// "unconstrained" and its `cons(…, nil())` spelling too (MEASURED).
-pub(super) fn hint_declares_the_element(kb: &KnowledgeBase, hint: &Value) -> bool {
-    !type_head_is_callable(kb, hint) || type_is_ground(kb, hint)
+///
+/// NOR ONE THAT LEAVES A TYPE ARGUMENT OUT (proposal 077.1 §5): it is one unknown type for the
+/// whole written type, left out or a variable (`List[Bag[T = ?A]]`), so `-> List[Bag]` over `sort
+/// Bag[T]` is a list of bags of ONE type, and the elements say which by their join. Taken as the element type, `[bag([true]), bag([3])]` loaded at a
+/// result, a `let` and a field, and `join[T](bs: List[Bag[T]]) -> List[T]` over it gave a list
+/// holding `true` and `3` (MEASURED 2026-12-30).
+pub(super) fn hint_declares_the_element(kb: &mut KnowledgeBase, hint: &Value) -> bool {
+    if type_head_is_callable(kb, hint) {
+        return type_is_ground(kb, hint);
+    }
+    type_is_determined(kb, hint) && !leaves_an_argument_out(kb, hint)
 }
 
 /// The refusal of a literal's element that has no join with the elements before it (`acc`),

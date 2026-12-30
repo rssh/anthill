@@ -1,0 +1,23 @@
+namespace demo
+  import anthill.prelude.{Bool, Int64, List, Additive, Nothing}
+  import anthill.prelude.List.{nil}
+  sort Bag[T]
+    entity bag(l: List[T])
+  end
+  sort Rank[T]
+    operation rank(x: T) -> Int64
+  end
+  sort R1
+    provides Rank[Int64]
+    operation rank(x: Int64) -> Int64 = 77
+  end
+  operation need[T](l: List[T]) -> Int64 requires Rank[T] = 1
+  operation needB[T](bs: List[Bag[T]]) -> Int64 requires Rank[T] = 1
+  operation n1() -> Int64 = need([])
+  operation n2() -> Int64 = need(nil)
+  operation n3() -> Int64 = needB([])
+  operation n4() -> Int64 = let xs = nil  need(xs)
+  operation n6() -> Int64 = needB[Nothing]([])
+  operation n7() -> Int64 = need[Nothing]([])
+  operation n5() -> Int64 = need[Int64]([])
+end

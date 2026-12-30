@@ -2996,7 +2996,12 @@ pub(super) fn paired_type_params(
         sig.type_params
             .iter()
             .copied()
-            .filter(|(name, _)| kb.minted_param(*name) != Some(MintedParam::Inline))
+            .filter(|(name, _)| {
+                !matches!(
+                    kb.minted_param(*name),
+                    Some(MintedParam::Inline | MintedParam::UnwrittenSlot { .. })
+                )
+            })
             .collect()
     };
     let (member_declared, spec_declared) = (declared(&member), declared(&spec_op));

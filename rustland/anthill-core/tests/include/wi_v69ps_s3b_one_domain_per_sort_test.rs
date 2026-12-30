@@ -316,11 +316,14 @@ fn a_value_of_a_sort_with_a_domain_is_no_sortdomain_value() {
         ("fW.x (op-arg)", "SortDomain[T = Wrap[T = Colour]]", "Wrap[T = Colour]"),
         ("fWAny.x (op-arg)", "SortDomain", "Wrap[T = Colour]"),
         ("holder.d (entity-field)", "SortDomain", "Colour"),
-        ("list.element 1 (collection-element)", "SortDomain", "Colour"),
     ] {
         let text = format!("type mismatch in {position}: expected {expected}, got {got} — {SPEC}");
         assert!(errs.iter().any(|e| e.contains(&text)), "{position}: {errs:#?}");
     }
+    // `SortDomain` leaves its argument out inside the list's type, so the literal has a type of its
+    // own first (proposal 077.1 §5).
+    let list = "type mismatch in count.xs (op-arg): expected List[T = SortDomain], got List[T = Colour]";
+    assert!(errs.iter().any(|e| e.contains(list)), "{errs:#?}");
     assert!(
         errs.iter().any(|e| e.contains("a rule variable is typed `anthill.reflect.SortDomain`, a spec over its parameter `T`")),
         "{errs:#?}"

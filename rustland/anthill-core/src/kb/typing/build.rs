@@ -1125,7 +1125,10 @@ pub(super) fn build_type(
             };
             if let (Some(ann), Some(vty)) = (annotation.as_ref(), value_ty.as_ref()) {
                 let mut subst = Substitution::new();
-                if !types_compatible(kb, &mut subst, vty, ann) {
+                if !types_compatible(kb, &mut subst, vty, ann)
+                    // As at an operation's result (proposal 077.1 §5).
+                    || function_takes_less(kb, &mut Substitution::new(), vty, ann)
+                {
                     let var = extract_pattern_var_name(&pattern).unwrap_or_else(|| kb.intern("_"));
                     // WI-801: through the shared renderer — `let f: Function[A =
                     // (Int64, Int64), B = Int64] = lambda (p, q, r) -> p` is the

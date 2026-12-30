@@ -1386,6 +1386,18 @@ pub(super) fn check_bare_ref(
                     // leaves the operation's own tuple; the call meets it there
                     // ([`callable_written_at_slot`]).
                     let params = CallableParams::of_operation(kb, sym);
+                    // Proposal 077.1 §5 — asked of the operation's own type, before it is
+                    // re-expressed at the slot: there `intBag(b: Bag[Int64])` reads `Bag`.
+                    if function_takes_less(kb, &mut Substitution::new(), &fn_ty, exp) {
+                        return Err(TypeError::TypeMismatch {
+                            site: TypeError::here(),
+                            span,
+                            context: TypeErrorContext::OperationAsFunctionValue { op_name: sym },
+                            expected: exp.clone(),
+                            quoted: None,
+                            actual: fn_ty,
+                        });
+                    }
                     let mut at = Substitution::new();
                     let (fn_ty, slot_labels) = match callable_at_slot(kb, &mut at, &fn_ty, params, exp) {
                         CallableAtSlot::AtSlot { ty, slot_labels } => {

@@ -953,7 +953,17 @@ fn type_application_display<V: TermView>(
     let mut keys = v.named_keys(kb);
     match order {
         NamedOrder::Stored => {}
-        NamedOrder::Declared => declared_order(kb, functor, &mut keys),
+        NamedOrder::Declared => {
+            declared_order(kb, functor, &mut keys);
+            // A slot that a signature leaves out below the top is a type parameter of the
+            // operation with no name (proposal 077.1 §5): shown as written, `List[T = Bag]`.
+            keys.retain(|k| match v.named_arg(kb, *k).map(|c| c.head(kb)) {
+                Some(ViewHead::Var(Var::Global(g))) => {
+                    !matches!(kb.minted_param(g.name()), Some(crate::kb::MintedParam::UnwrittenSlot { .. }))
+                }
+                _ => true,
+            });
+        }
         NamedOrder::ByName => keys.sort_by(|a, b| kb.local_name_of(*a).cmp(kb.local_name_of(*b))),
     }
     if !keys.is_empty() {

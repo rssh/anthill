@@ -28,7 +28,9 @@ fn call(interp: &mut Interpreter, op: &str) -> String {
 }
 
 /// T10's declarations: `Num`, which states `requires TypeValue[T = T]`, provided at `Int64` and
-/// `Float`; and a dictionary of `Additive` and of `Num` at each.
+/// `Float`; and a dictionary of `Additive` and of `Num` at each. `AnyNum` holds a dictionary of
+/// `Num` at any type: a `List[Num]` is a list of dictionaries at ONE type (proposal 077.1 §5, the
+/// user, 2026-12-30), so one of two types is a `List[AnyNum]`.
 const T10: &str = "
   sort Num
     sort T = ?
@@ -47,6 +49,9 @@ const T10: &str = "
   operation af() -> Additive[T = Float] = Dictionary.instance[Additive[T = Float]]()
   operation ni() -> Num[T = Int64] = Dictionary.instance[Num[T = Int64]]()
   operation nf() -> Num[T = Float] = Dictionary.instance[Num[T = Float]]()
+  sort AnyNum
+    entity anyNum(n: Num)
+  end
 ";
 
 fn program(ns: &str, body: &str) -> String {
@@ -205,8 +210,7 @@ fn off_a_lambdas_binder_an_open_member_is_refused() {
         let text = refusal(
             ns,
             &format!(
-                "  operation go() -> List[T = Type] =
-      let l: List[T = Num] = [ni(), nf()]
+                "  operation go(l: List[T = Num]) -> List[T = Type] =
       l.map(lambda (y: Num) -> {read}).collect()"
             ),
         );
@@ -294,7 +298,7 @@ fn a_type_parameter_read_as_a_value_is_unchanged() {
 // ── Part 3: where `x`'s spec states it, the clause is supplied from `x` ──────────────────
 
 /// T10, second half: over `Num`, a call site supplies nothing for the clause, so the direct
-/// calls answer and the list mapped through `tOf` answers `[Int64, Float]`. MEASURED before the
+/// calls answer and a list mapped through `tOf` answers the type of each dictionary. MEASURED before the
 /// stage: the `map` was refused "cannot be supplied for `tOf` used as a function value"; and,
 /// since stage 9, the direct call was refused too, the clause and `x` two handed dictionaries.
 #[test]
@@ -302,12 +306,13 @@ fn t10_over_num_the_clause_is_supplied_from_the_parameter() {
     let body = "  operation tOf(x: Num) -> Type requires TypeValue[T = x.T] = x.T
   operation spelled(x: Num) -> Type requires TypeValue[T = x.T] = TypeValue.type_value[T = x.T]()
   operation direct() -> (Type, Type) = (tOf(ni()), spelled(nf()))
+  operation tOfAny(a: AnyNum) -> Type = match a case anyNum(n) -> tOf(n)
   operation mapped() -> List[T = Type] =
-      let l: List[T = Num] = [ni(), nf()]
-      l.map(tOf).collect()
-  operation mappedSpelled() -> List[T = Type] =
-      let l: List[T = Num] = [ni(), nf()]
-      l.map(spelled).collect()
+      let l: List[T = AnyNum] = [anyNum(ni()), anyNum(nf())]
+      l.map(tOfAny).collect()
+  operation at(l: List[T = Num]) -> List[T = Type] = l.map(tOf).collect()
+  operation atSpelled(l: List[T = Num]) -> List[T = Type] = l.map(spelled).collect()
+  operation mappedOne() -> (List[T = Type], List[T = Type]) = (at([nf(), nf()]), atSpelled([ni(), ni()]))
   operation outer(x: Num) -> Type requires TypeValue[T = x.T] = tOf(x)
   operation through() -> (Type, Type) = (outer(ni()), outer(nf()))";
     answers(
@@ -316,7 +321,7 @@ fn t10_over_num_the_clause_is_supplied_from_the_parameter() {
         &[
             ("direct", "(Int64, Float)"),
             ("mapped", "[Int64, Float]"),
-            ("mappedSpelled", "[Int64, Float]"),
+            ("mappedOne", "([Float, Float], [Int64, Int64])"),
             ("through", "(Int64, Float)"),
         ],
     );
@@ -344,7 +349,7 @@ fn over_additive_the_map_is_refused() {
         "addmap",
         "  operation tOf(x: Additive) -> Type requires TypeValue[T = x.T] = x.T
   operation go() -> List[T = Type] =
-      let l: List[T = Additive] = [ai(), af()]
+      let l: List[T = Additive] = [ai(), ai()]
       l.map(tOf).collect()",
     );
     assert!(
@@ -384,9 +389,15 @@ const SPEC_PROGRAM: &str = "namespace p074s6.spec
   operation addOf(x: Additive) -> Type requires TypeValue[x.T] = x.T
   operation viaNum() -> (Type, Type) = (numOf(ni()), numOf(nf()))
   operation viaAdd() -> (Type, Type) = (addOf(ai()), addOf(af()))
+  sort AnyNum
+    entity anyNum(n: Num)
+  end
+  operation typeOf(a: AnyNum) -> Type =
+    match a
+      case anyNum(n) -> numOf(n)
   operation mapNum() -> List[Type] =
-    let l: List[Num] = [ni(), nf()]
-    l.map(numOf).collect()
+    let l: List[AnyNum] = [anyNum(ni()), anyNum(nf())]
+    l.map(typeOf).collect()
   operation same(o: Ord, a: o.T, b: o.T) -> Bool requires PartialEq[o.T] = PartialEq.eq(a, b)
   operation go() -> (Bool, Bool) =
     (same(Dictionary.instance[Ord[Int64]](), 2, 2),
@@ -415,7 +426,7 @@ fn the_spec_program_answers_as_written() {
 fn the_spec_programs_refusals() {
     let text = load_errors_of(&format!(
         "{SPEC_PROGRAM}  operation mapAdd() -> List[Type] =
-    let l: List[Additive] = [ai(), af()]
+    let l: List[Additive] = [ai(), ai()]
     l.map(addOf).collect()
 end
 "

@@ -1181,6 +1181,10 @@ pub(super) fn check_operation_bodies(
                         }
                         None => false,
                     };
+                // Proposal 077.1 §5 — nor does a function that takes less than the declared one:
+                // `-> (b: Bag) -> Int64 = lambda (b: Bag[Int64]) -> 1`, as at an argument.
+                let conforms =
+                    conforms && !function_takes_less(kb, &mut Substitution::new(), &body_ty, &effective_return);
                 if !conforms {
                     // WI-801: through the shared renderer — an operation RETURNING a
                     // callback (`-> Function[A = (Int64, Int64), B = Int64]`) is the

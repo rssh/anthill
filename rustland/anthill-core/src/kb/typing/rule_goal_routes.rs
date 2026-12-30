@@ -496,7 +496,16 @@ fn lower_query_member_goals(
     }
     let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
     for site in sites {
-        match lower_concrete_member_goal(kb, &site) {
+        // Proposal 077.1 §5 — a goal that leaves a type argument out, at its value's type first.
+        let goal = match goal_at_its_values_type(kb, &site) {
+            Some(Ok(at)) => at,
+            Some(Err(refusal)) => {
+                refused.push(refusal);
+                continue;
+            }
+            None => Rc::clone(&site),
+        };
+        match lower_concrete_member_goal(kb, &goal) {
             Some(Ok(lowered)) => wraps.push((site, lowered)),
             Some(Err(refusal)) => refused.push(refusal),
             None => {}
@@ -4759,7 +4768,7 @@ fn entity_construction_type(kb: &mut KnowledgeBase, arg: &Rc<NodeOccurrence>) ->
 /// fresh variable where it stamps none: a type the clause has not fixed), a literal's, and a
 /// constructor's at its arguments' types. `None` for a constructor whose type the value typer
 /// reads with a wildcard: it cannot tell a variable of the clause there from any other type.
-fn goal_arg_type(kb: &mut KnowledgeBase, arg: &Rc<NodeOccurrence>) -> Option<Value> {
+pub(super) fn goal_arg_type(kb: &mut KnowledgeBase, arg: &Rc<NodeOccurrence>) -> Option<Value> {
     // A ground construction is at the type its value carries — `[5]`, a `cons` over `nil`,
     // whose `nil` alone leaves the element open.
     let construction = match arg.as_expr() {
