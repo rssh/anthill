@@ -109,7 +109,7 @@ pub(super) fn hold_call_to_guarded_row(
     kb: &mut KnowledgeBase,
     env: &TypingEnv,
     flow: &FlowEnv,
-    sigma: &HashMap<Symbol, TermId>,
+    sigma: &CallSigma,
     kept: &[Value],
     callee: Symbol,
     span: Option<Span>,
@@ -150,6 +150,8 @@ pub(super) fn hold_application_to_guarded_row(
     callee: Symbol,
     pos_args: &[Rc<NodeOccurrence>],
     named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    pos_results: &[Result<TypeResult, TypeError>],
+    named_results: &[Result<TypeResult, TypeError>],
     span: Option<Span>,
 ) -> Result<(), TypeError> {
     if env.guarded_row().is_none() {
@@ -192,23 +194,19 @@ pub(super) fn hold_application_to_guarded_row(
             kb.intern(&name)
         })
         .collect();
-    let mut sigma: HashMap<Symbol, TermId> = HashMap::new();
+    let mut sigma = CallSigma::default();
     // Each positional argument fills the slot the call's ranking gives it.
     let slots = positional_param_indices(kb, &binders, pos_args.len(), named_args);
-    for (arg, slot) in pos_args.iter().zip(slots) {
+    for (i, (arg, slot)) in pos_args.iter().zip(slots).enumerate() {
         if let Some(binder) = slot.and_then(|p| binders.get(p)) {
-            if let Some(t) = guard_arg_term(kb, arg) {
-                sigma.insert(*binder, t);
-            }
+            sigma.bind(kb, *binder, arg, result_at(pos_results, i));
         }
     }
-    for (label, arg) in named_args {
+    for (k, (label, arg)) in named_args.iter().enumerate() {
         let name = short_name_of(kb.local_name_of(*label)).to_owned();
         let binder = kb.intern(&name);
         if binders.contains(&binder) {
-            if let Some(t) = guard_arg_term(kb, arg) {
-                sigma.insert(binder, t);
-            }
+            sigma.bind(kb, binder, arg, result_at(named_results, k));
         }
     }
     hold_incurred(kb, env, flow, &sigma, &incurred, callee, span, None)
@@ -217,7 +215,7 @@ pub(super) fn hold_application_to_guarded_row(
 /// Where the enclosing operation's row admits a label `L` a call incurs only under guards, one
 /// of them must be proved at the call: from Γ (`flow` — branch conditions, match arms, the
 /// knowledge base's laws), with the callee's own guard for `L` as a hypothesis, its parameters
-/// substituted by `sigma`. A write through a local name is read as the memory it reaches at the
+/// substituted by `sigma` ([`guard_at_call`]). A write through a local name is read as the memory it reaches at the
 /// call (§5.6). Otherwise the call is refused, naming `L` and the guard — into `refusals` where
 /// it is given ([`hold_call_to_guarded_row`]).
 #[allow(clippy::too_many_arguments)]
@@ -225,7 +223,7 @@ fn hold_incurred(
     kb: &mut KnowledgeBase,
     env: &TypingEnv,
     flow: &FlowEnv,
-    sigma: &HashMap<Symbol, TermId>,
+    sigma: &CallSigma,
     incurred: &[(Value, Option<Vec<Value>>)],
     callee: Symbol,
     span: Option<Span>,
@@ -264,7 +262,7 @@ fn hold_incurred(
             };
             let mut at_call = flow.clone();
             for conjunct in own_guard.iter().flatten() {
-                if let Some(hypothesis) = guard_at_call(kb, conjunct, sigma) {
+                for hypothesis in guard_at_call(kb, callee, conjunct, sigma) {
                     at_call = at_call.assume(kb, hypothesis);
                 }
             }
@@ -272,7 +270,7 @@ fn hold_incurred(
                 g.conjuncts.as_ref().is_some_and(|conjuncts| {
                     conjuncts.iter().all(|c| {
                         let goal = goal_form(kb, c.clone());
-                        prove_from_gamma(kb, &at_call, &goal)
+                        prove_from_gamma_over(kb, env, &at_call, &goal)
                     })
                 })
             });
@@ -290,22 +288,27 @@ fn hold_incurred(
     Ok(())
 }
 
-/// A conjunct of the callee's own guard as it reads at the call, `sigma` substituted — or
-/// `None` where it names a parameter `sigma` binds no argument for. That parameter is the
-/// callee's, and it is the caller's own where the call is recursive: `f(if c then 0 else 1)`
-/// in `f(n) effects { E :- eq(n, 0) }` would assume `eq(n, 0)` of the caller's `n`.
+/// A conjunct of the callee's own guard as it reads at the call, `sigma` substituted
+/// ([`CallSigma::clause_as_facts`]). Nothing where it names a parameter `sigma` does not bind.
+/// That parameter is the callee's, and it is the caller's own where the call is recursive.
 fn guard_at_call(
     kb: &mut KnowledgeBase,
+    callee: Symbol,
     conjunct: &Value,
-    sigma: &HashMap<Symbol, TermId>,
-) -> Option<Value> {
+    sigma: &CallSigma,
+) -> Vec<Value> {
     let placeholder = kb.alloc(Term::Const(Literal::Bool(true)));
-    let bound: HashMap<Symbol, TermId> = sigma.keys().map(|p| (*p, placeholder)).collect();
+    let bound: HashMap<Symbol, TermId> = sigma.params().map(|p| (p, placeholder)).collect();
     let probe = substitute_ref_terms(kb, conjunct, &bound);
     if kb.value_has_open_world_ref(&probe, &Substitution::new()) {
-        return None;
+        return Vec::new();
     }
-    Some(substitute_ref_terms(kb, conjunct, sigma))
+    // A function value's binders are at the types of the arguments they are given.
+    let params = crate::kb::op_info::lookup_operation_info(kb, callee)
+        .map(|op| op.params.clone())
+        .unwrap_or_default();
+    let env = sigma.clause_env(kb, &params);
+    sigma.clause_as_facts(kb, &env, conjunct)
 }
 
 fn guarded_row_refusal(

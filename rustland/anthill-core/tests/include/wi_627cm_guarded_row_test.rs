@@ -418,10 +418,10 @@ fn a_call_pinned_to_an_override_is_held_to_its_effects() {
     );
 }
 
-/// A recursive call whose argument has no term to substitute keeps its parameter in its
-/// guard, and that parameter is the caller's own: the guard is not assumed there. Fails with
-/// every conjunct of the callee's guard assumed (`unbound`): `f` loaded, though its recursive
-/// call raises where its argument is 0, at `n` = 3.
+/// A recursive call whose argument has no term to substitute is not told of the caller's own
+/// parameter by its guard: the argument is an unknown there (`typing::CallSigma::bind`). Fails
+/// with the callee's parameter left in the guard and every conjunct assumed: `f` loaded, though
+/// its recursive call raises where its argument is 0, at `n` = 3.
 #[test]
 fn a_recursive_calls_unbound_guard_is_not_assumed() {
     refused_at(

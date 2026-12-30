@@ -2163,6 +2163,8 @@ mod wi_r1w5a_effectful_call_refused_test;
 mod wi_rydnv_one_classification_test;
 #[path = "include/wi_wpvvy_labelled_builtin_call_test.rs"]
 mod wi_wpvvy_labelled_builtin_call_test;
+#[path = "include/a_set_literal_in_a_contract_test.rs"]
+mod a_set_literal_in_a_contract_test;
 #[path = "include/goal_list_is_a_conjunction_test.rs"]
 mod goal_list_is_a_conjunction_test;
 #[path = "include/rewrite_tag_off_equation_test.rs"]

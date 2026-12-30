@@ -263,6 +263,20 @@ impl Interpreter {
         v: Value,
     ) -> Result<Value, EvalError> {
         use crate::kb::term_view::{TermView, ViewHead};
+        if let crate::kb::typing::TypeExtractor::NamedTuple(components) =
+            crate::kb::typing::extract_type(&self.kb, ty)
+        {
+            let holds_instances = components
+                .iter()
+                .any(|(_, at)| crate::kb::typing::type_names_abstract_carrier(&self.kb, at));
+            return match v.tuple_components(&self.kb).filter(|_| holds_instances) {
+                Some(tuple) => {
+                    let (pos, named) = (tuple.pos.to_vec(), tuple.named.to_vec());
+                    self.pair_tuple_components(op, index, &components, pos, named)
+                }
+                None => Ok(v),
+            };
+        }
         let Some(head) = crate::kb::typing::sort_functor_of_view(&self.kb, ty) else {
             return Ok(v);
         };
@@ -360,6 +374,55 @@ impl Interpreter {
         })
     }
 
+    /// [`Self::pair_at_type`] for the tuple of `pos` and `named`, each component at the type its
+    /// label has in `at`.
+    fn pair_tuple_components(
+        &mut self,
+        op: Symbol,
+        index: usize,
+        at: &[(Symbol, Value)],
+        mut pos: Vec<Value>,
+        mut named: Vec<(Symbol, Value)>,
+    ) -> Result<Value, EvalError> {
+        let type_of = |kb: &crate::kb::KnowledgeBase, label: &str| {
+            at.iter()
+                .find(|(l, _)| kb.local_name_of(*l) == label)
+                .map(|(_, ty)| ty.clone())
+        };
+        for (i, component) in pos.iter_mut().enumerate() {
+            if let Some(ty) = type_of(&self.kb, &crate::intern::positional_label(i)) {
+                self.pair_tuple_component(op, index, &ty, component)?;
+            }
+        }
+        for (label, component) in named.iter_mut() {
+            if let Some(ty) = type_of(&self.kb, self.kb.local_name_of(*label)) {
+                self.pair_tuple_component(op, index, &ty, component)?;
+            }
+        }
+        Ok(Value::Tuple {
+            pos: pos.into(),
+            named: named.into(),
+        })
+    }
+
+    /// One component, paired in place. One no dictionary is found for stays as it is: the call may
+    /// never read it, and a body that does is not answered. Refused here, `snd2((a:
+    /// Set.insert({1}, 2), b: 7))`, whose body reads `b` alone, had no answer.
+    fn pair_tuple_component(
+        &mut self,
+        op: Symbol,
+        index: usize,
+        ty: &Value,
+        component: &mut Value,
+    ) -> Result<(), EvalError> {
+        match self.pair_at_type(op, index, ty, component.clone()) {
+            Ok(paired) => *component = paired,
+            Err(EvalError::UnpinnedRequirement { .. }) => {}
+            Err(why) => return Err(why),
+        }
+        Ok(())
+    }
+
     /// The instance of the abstract sort `head` a host passes `v` as: the dictionary of the
     /// value's own sort's provision ([`Self::pair_host_arguments`], stage 4's step).
     /// The collection a list or set literal held as a term builds (`List`, `Set`); `None` for
@@ -418,12 +481,16 @@ impl Interpreter {
             &crate::kb::typing::DictChain::empty(),
             &[],
         )
-        .map_err(|why| {
-            EvalError::Internal(format!(
+        // The program's to repair, and no invariant of the evaluator: a `HashSet` does not say what
+        // its elements are, and no load paired it (`hs(Set.insert({1}, 2))` in a rule body,
+        // WI-20261130-VB19N). As an internal error it stopped a debug build in the resolver's bridge.
+        .map_err(|why| EvalError::UnpinnedRequirement {
+            detail: format!(
                 "a host call of `{}` passes no instance at its parameter {}: {why}",
                 self.kb.qualified_name_of(op),
                 index + 1
-            ))
+            ),
+            unprovided: false,
         })?;
         let dict = self.eval_stored_requirement(dict_term)?;
         self.make_instance(dict, v)

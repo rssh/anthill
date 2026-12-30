@@ -2692,7 +2692,7 @@ impl CallClass {
     /// The provider of the dictionary this call enters its spec's own body through: a call of
     /// `neq` typed at an instance, whose body is in `PartialEq`. `None` for a call that enters a
     /// member, enters with no dictionary, or reads the dictionary from the caller's scope.
-    fn spec_body_provider(&self) -> Option<Symbol> {
+    pub(super) fn spec_body_provider(&self) -> Option<Symbol> {
         match self {
             CallClass::ConcreteApplyWithin {
                 fn_target_sym,

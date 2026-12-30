@@ -897,13 +897,25 @@ pub(super) fn one_arg_hint(
     // because the LOADER recorded it so (`Expr::TypeValue`, proposal 055 §1), in an
     // operation body and in a rule body alike; the declared `Type` of the slot VALIDATES
     // that value in the argument check and decides nothing about what it is.
+    // A constructor takes its variant from its slot (§8.2), and the slot is what the call's own
+    // bracket or receiver fixes it at, as a literal's is: `HashSet[T = Colour.red].insert(s,
+    // red(v: 1))`, which a set literal at that type is built by, was refused, "expected red, got
+    // Colour". Where they fix a part of it the slot is read as it is written: an `if` in a tuple
+    // was held to the callee's own `?B`.
+    let variant_pt = match (inst, &pt) {
+        (Some(s), Some(t)) if arg_is_constructor_application(kb, arg) && !type_is_ground(kb, t) => {
+            Some(walk_type_deep_value(kb, s, t)).filter(|t| type_is_determined(kb, t))
+        }
+        _ => None,
+    }
+    .or_else(|| pt.clone());
     let base = hof_arg_hint(kb, arg, pt_hof)
         .or_else(|| silent_spec_call_hint(kb, arg, pt.as_ref(), inst))
         .or_else(|| spec_instance_arg_hint(kb, arg, pt.as_ref()))
         .or_else(|| {
             nested_call_arg_hint(kb, arg, pt.as_ref().filter(|t| !value_contains_projection(kb, t)))
         })
-        .or_else(|| variant_slot_arg_hint(kb, arg, pt.as_ref()))
+        .or_else(|| variant_slot_arg_hint(kb, arg, variant_pt.as_ref()))
         .or_else(|| seq_slot_arg_hint(kb, arg, seq_pt, SlotOwner::Call(functor)));
     if base.is_some() {
         return base;
@@ -1977,7 +1989,7 @@ pub(super) fn ctor_arg_unlocks_a_field_hint(
 /// a rule body write one: its constructor, `None` for a tuple literal, which declares no
 /// fields, and its arguments.
 #[allow(clippy::type_complexity)]
-fn construction_parts<'a>(
+pub(super) fn construction_parts<'a>(
     kb: &KnowledgeBase,
     arg: &'a Rc<NodeOccurrence>,
 ) -> Option<(Option<Symbol>, &'a [Rc<NodeOccurrence>], &'a [(Symbol, Rc<NodeOccurrence>)])> {

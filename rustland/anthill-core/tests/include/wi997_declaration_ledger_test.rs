@@ -146,6 +146,81 @@ end
     );
 }
 
+/// AN ENTITY DECLARED AGAIN WITH ANOTHER NUMBER OF FIELDS is refused as any type declared twice
+/// is, free-standing and in a sort's body, whichever declaration has more. The load goes on past
+/// the refusal, to report what else is wrong, and the two declarations were then taken for one:
+/// it stopped at "the declaration pass registered 2 field type(s) for 1 declared field(s)" and
+/// the author was told nothing. The second error shows that the load does go on.
+///
+/// Fails, each row, with `declared_field_values` asserting for such a declaration as it did
+/// (measured 2026-12-29). The control, the same fields twice, passes either way by design.
+#[test]
+fn an_entity_declared_again_with_other_fields_is_refused() {
+    let (one, two) = ("entity Rec(n: Int64)", "entity Rec(n: Int64, m: Int64)");
+    for (first, second) in [(one, two), (two, one), (one, one)] {
+        for (open, close) in [("", ""), ("sort Holder\n", "\nend")] {
+            let src = format!(
+                "namespace wi997.flds\n  import anthill.prelude.Int64\n{open}{first}\n{second}{close}\n  \
+                 operation bad() -> Int64 = \"text\"\nend\n"
+            );
+            let errs = crate::common::load_errors_of(&src);
+            for says in [
+                "type 'Rec' is declared more than once",
+                "expected Int64, got String",
+            ] {
+                assert_eq!(
+                    errs.iter().filter(|e| e.contains(says)).count(),
+                    1,
+                    "`{first}` then `{second}`, in `{open}`: one error says `{says}`; got {errs:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The same where the two declarations stand in two scopes: a sort's own constructor, of the
+/// sort's name, beside a free-standing entity, and an entity in a `namespace` of the type's name
+/// beside the type (§6.3, a constructor written there is refused). Each stopped the loader.
+///
+/// Fails, each row, with `is_declared_twice` asking the name in its scope and not the entity
+/// (measured 2026-12-29). In the control a namespace of the type's name holds an operation, and
+/// loads: it passes either way by design.
+#[test]
+fn an_entity_declared_again_in_another_scope_is_refused() {
+    let twice = "type 'Rec' is declared more than once";
+    let secondary = "`entity` 'Rec' is not allowed in a secondary entry of sort";
+    let free = "entity Rec(n: Int64)";
+    for (first, second, says) in [
+        (
+            "sort Rec\n    entity Rec(n: Int64, m: Int64)\n  end",
+            free,
+            twice,
+        ),
+        (
+            "enum Rec\n    entity Rec(n: Int64, m: Int64)\n  end",
+            free,
+            twice,
+        ),
+        (
+            free,
+            "namespace Rec\n    entity Rec(n: Int64, m: Int64)\n  end",
+            secondary,
+        ),
+    ] {
+        let errs = crate::common::load_errors_of(&format!(
+            "namespace wi997.scopes\n  import anthill.prelude.Int64\n  {first}\n  {second}\nend\n"
+        ));
+        assert!(
+            errs.iter().any(|e| e.contains(says)),
+            "`{first}` then `{second}`: an error says `{says}`; got {errs:?}"
+        );
+    }
+    crate::common::load_kb_with(
+        "namespace wi997.scopes\n  import anthill.prelude.Int64\n  entity Rec(n: Int64)\n  \
+         namespace Rec\n    operation one() -> Int64 = 1\n  end\nend\n",
+    );
+}
+
 /// ACROSS FILES — the case that makes the rule worth having, and the reason the
 /// ledger spans every file and the message pre-renders both locations instead of
 /// riding `LoadError::Located` (which can name only one file).

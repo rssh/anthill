@@ -4841,7 +4841,7 @@ pub(super) fn dispatched_impl_effects_of(
         // the paragraph stating this rule had been displaced off this function. Pairing a
         // MIXED call's positional arg by its index is the same wrong operand again.
         if impl_has_guarded {
-            guard_sigma.bind(kb, *impl_param_sym, arg_occ);
+            guard_sigma.bind(kb, *impl_param_sym, arg_occ, call.result(u));
         }
     }
     let eff_rekey = places.eff_rekey();
@@ -4943,7 +4943,7 @@ pub(super) fn dispatched_impl_effects_of(
                 kb,
                 call.env,
                 flow,
-                &guard_sigma.terms,
+                &guard_sigma,
                 &out[before..],
                 impl_op_sym,
                 span,

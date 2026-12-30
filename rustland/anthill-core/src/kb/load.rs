@@ -28489,7 +28489,23 @@ fn convert_query_node(
                 }
             }
 
-            let expr = nullary_query_canon(kb, kb_functor, new_pos, new_named.into_vec(), fold);
+            // A set literal is the node a rule body's is, which the query's typing builds a set
+            // from ([`super::typing::route_query_goals`]), and a tuple the node whose components
+            // it pairs. Left an application of the marker, an operation it was handed to was run
+            // on the marker.
+            let literal = ReflectForm::of(kb, kb_functor);
+            let expr = match literal {
+                Some(ReflectForm::SetLiteral) if new_named.is_empty() => Expr::SetLit(new_pos),
+                Some(ReflectForm::TupleLiteral)
+                    if !(new_pos.is_empty() && new_named.is_empty()) =>
+                {
+                    Expr::TupleLit {
+                        positional: new_pos,
+                        named: new_named.into_vec(),
+                    }
+                }
+                _ => nullary_query_canon(kb, kb_functor, new_pos, new_named.into_vec(), fold),
+            };
             // 077 S3.4 — a goal over an entity's facts fixes the type it selects them by with its
             // receiver bracket (`Holder[E = Int64].holder(h: ?x)`), read as a rule body's is
             // ([`Loader::with_goal_receiver_bracket`]) and typed with the query.
@@ -47208,7 +47224,17 @@ impl<'a> Loader<'a> {
     /// item tree, so that is a broken invariant, not a case to lower away. Lowering
     /// here as a fallback would silently reinstate exactly what this ticket removes:
     /// a second lowering, in whichever order the load happened to reach the entity.
-    fn declared_field_values(&self, e: &Entity, functor: Symbol) -> Vec<crate::eval::value::Value> {
+    ///
+    /// `None` for one declaration of an entity the program declares twice, where the registry
+    /// holds the other, with another number of fields. The program is refused for it
+    /// ([`LoadError::DuplicateTypeDeclaration`], or for an entity in a secondary entry) and the
+    /// load goes on, for the errors that are left to report; this declaration has no field types
+    /// to go on with.
+    fn declared_field_values(
+        &self,
+        e: &Entity,
+        functor: Symbol,
+    ) -> Option<Vec<crate::eval::value::Value>> {
         let declared = self.kb.entity_field_types(functor).unwrap_or_else(|| {
             unreachable!(
                 "entity `{}` reached the load pass with no declared field types — the \
@@ -47216,16 +47242,36 @@ impl<'a> Loader<'a> {
                 self.kb.qualified_name_of(functor),
             )
         });
-        assert_eq!(
-            declared.len(),
-            e.fields.len(),
-            "entity `{}`: the declaration pass registered {} field type(s) for {} \
-             declared field(s)",
-            self.kb.qualified_name_of(functor),
-            declared.len(),
-            e.fields.len(),
-        );
-        declared.iter().map(|(_, v)| v.clone()).collect()
+        if declared.len() != e.fields.len() {
+            assert!(
+                self.is_declared_twice(functor),
+                "entity `{}`: the declaration pass registered {} field type(s) for {} \
+                 declared field(s)",
+                self.kb.qualified_name_of(functor),
+                declared.len(),
+                e.fields.len(),
+            );
+            return None;
+        }
+        Some(declared.iter().map(|(_, v)| v.clone()).collect())
+    }
+
+    /// Does the program declare the entity `functor` more than once, in this load or beside a
+    /// sealed one? Asked of the symbol, which a sort's own constructor shares with it (§6.3), as
+    /// the declarations of one entity may stand in two scopes: `sort Rec entity Rec(…) end`
+    /// beside `entity Rec(…)`, and `namespace Rec entity Rec(…) end` beside either.
+    fn is_declared_twice(&self, functor: Symbol) -> bool {
+        self.kb
+            .sealed
+            .sorts
+            .contains(&self.kb.canonical_sort_sym(functor))
+            || self
+                .kb
+                .scan_type_decls
+                .iter()
+                .filter(|(_, keyword, _, symbol)| *keyword == "entity" && *symbol == Some(functor))
+                .count()
+                > 1
     }
 
     /// WI-936 — the type-param SortAlias pre-load, lifted out of
@@ -48434,7 +48480,10 @@ impl<'a> Loader<'a> {
                 } else {
                     self.kb.register_entity_of(ctor_term, sort_term);
                 }
-                let lowered = self.declared_field_values(e, self.kb.name_term_sym(ctor_term));
+                let Some(lowered) = self.declared_field_values(e, self.kb.name_term_sym(ctor_term))
+                else {
+                    continue;
+                };
                 self.emit_entity_info(e, ctor_term, &lowered, &ei_syms, parent_domain);
             }
         }
@@ -49204,7 +49253,9 @@ impl<'a> Loader<'a> {
         // load-order-independent — and the types followed, one ticket later, because
         // the three decisions keyed on THEM (list-literal desugaring, `Option` wrap,
         // absent-optional fill) were order-dependent in exactly the same way.
-        let lowered = self.declared_field_values(e, functor);
+        let Some(lowered) = self.declared_field_values(e, functor) else {
+            return;
+        };
         // Proposal 074 stage 8 (G1): a row its fields write at a higher-kinded parameter.
         let field_types: Vec<&TypeExpr> = e.fields.iter().map(|f| &f.ty).collect();
         self.record_hk_rows_written(&field_types, self.current_scope, None, e.span);

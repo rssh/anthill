@@ -811,7 +811,7 @@ pub(super) fn check_operation_bodies(
         // obligation a body raises against a constrained callee. Built here because this
         // is the one place holding both the clauses and the `rigidify` that puts them in
         // the body's vocabulary.
-        let gamma0 = op_requires_gamma(kb, &op.requires, &op.rigidify);
+        let gamma0 = op_requires_gamma(kb, &env, &op.requires, &op.rigidify);
         // Proposal 050.1 §1.2: the separations it requires are hypotheses of its body's
         // memory record, answered in either spelling.
         env.assume_required_separations(kb, &op.requires);
@@ -1428,7 +1428,7 @@ fn type_contract_comparisons(
         let mut refused = Vec::new();
         // An `ensures` is proved over the operation's parameters and has no call to be typed
         // at; a `requires` and a guard are decided at each call, typed at its arguments
-        // (`CallSigma::clause_goal`).
+        // (`CallSigma::goal_typed_at_the_call`).
         let proved_only = matches!(part, ContractPart::Ensures);
         type_conjunct_comparisons(kb, &cenv, op_sym, &conj, site, proved_only, &mut refused);
         errors.extend(refused.into_iter().map(|(comparison, cause)| match cause {

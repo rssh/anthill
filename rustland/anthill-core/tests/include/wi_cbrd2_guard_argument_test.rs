@@ -11,8 +11,9 @@
 //!   `dot_apply(…)`, of `four()` the bare name `four`, and of a function parameter's `g(4)` a
 //!   call no clause answers; the resolver compares each as a datum unequal to every number, so
 //!   `eq(n, 4)` was refuted and the effect it guards dropped at a call that incurs it, and
-//!   `neq(n, 0)` proved over `zero()`. Such an argument is not substituted
-//!   (`typing::guard_arg_term`): the guard is undecided and the effect kept.
+//!   `neq(n, 0)` proved over `zero()`. Such an argument is an unknown
+//!   (`typing::guard_arg_term`, `typing::CallSigma::bind`): the guard is undecided and the effect
+//!   kept.
 //!
 //! The rows of the first part measure the reading (`resolve::bridge_derivations_by_this_thread`)
 //! beside the verdicts.
@@ -136,6 +137,57 @@ fn a_precondition_over_a_selected_call_is_proved_at_its_dictionary() {
     }
 }
 
+/// EACH ARGUMENT OF A CONSTRUCTION KEEPS ITS OWN DICTIONARY, however its fields are given: an
+/// argument by position fills the next field not written by name, so in `two(B, a: A)` it is `b`.
+/// The two calls differ by their `Score` alone, and which field holds which the value tells.
+///
+/// Fails with the i-th argument by position taken for the i-th field, `B` first and `a` by its
+/// name: the call is refused where `holds` is true. Before 2026-12-29 an argument by position took
+/// no dictionary to its field, and the last three were refused so. The first passes either way.
+#[test]
+fn a_constructions_argument_keeps_its_dictionary_beside_a_named_field() {
+    let one = "scored[A = Int64, Score = ByOne](5)";
+    let zero = "scored[A = Int64, Score = ByZero](5)";
+    for (n, built) in [
+        format!("two(a: {zero}, b: {one})"),
+        format!("two({one}, a: {zero})"),
+        format!("two({zero}, b: {one})"),
+        format!("two({zero}, {one})"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (field, value, holds) in [
+            ("a", 0, true),
+            ("a", 1, false),
+            ("b", 1, true),
+            ("b", 0, false),
+        ] {
+            let decls = format!(
+                "  entity two(a: Int64, b: Int64)\n  \
+                 operation holds(t: two, n: Int64) -> Bool = eq(t.{field}, n)\n  \
+                 operation g(t: two) -> Int64 requires holds(t, {value}) = 1\n  \
+                 operation c() -> Int64 = g({built})"
+            );
+            let (errs, derived) =
+                errors_and_derived(&src(&format!("test.cbrd2.ga.f{n}{field}{value}"), &decls));
+            assert_eq!(
+                derived, 0,
+                "{built}, {field}: a dictionary derived from the values"
+            );
+            assert_eq!(
+                errs.len(),
+                usize::from(!holds),
+                "{built}, {field} is {value}: {errs:?}"
+            );
+            assert!(
+                errs.iter().all(|e| e.contains("g.requires")),
+                "{built}, {field}: {errs:?}"
+            );
+        }
+    }
+}
+
 /// `risky4(n)` incurs `Boom` where `n` is `4`. Over `four()`, `mkn(4).c`, `listOf(4).head`,
 /// `(c: 4).c` and a function parameter's `g(4)` and `g()` the guard is undecided and the effect
 /// kept; over `id(4)` it holds, and over `id(3)` it is refuted.
@@ -174,4 +226,42 @@ fn a_precondition_over_an_argument_whose_term_is_not_its_value_is_unproved() {
             "safe({arg}): {errs:?}"
         );
     }
+}
+
+/// IN A RECURSIVE CALL TOO (found while fixing a set literal in a contract, 2026-12-29). The
+/// callee's parameter was left in the goal for such an argument, and it is the caller's own there:
+/// `again(n) requires neq(n, 0) = again(zero())` was proved by the caller's contract, which speaks
+/// of the `n` it was given, and the effect under `eq(n, 0)` was dropped where the caller had tested
+/// its own `n`. A parameter handed on as it is stays proved, beside such an argument.
+///
+/// Fails with the argument left out of σ (`typing::CallSigma::bind`): the three refused programs
+/// load. The one that loads does so either way.
+#[test]
+fn a_recursive_call_over_an_argument_whose_term_is_not_its_value_is_not_proved_by_its_caller() {
+    for (n, arg) in ["zero()", "if eq(n, 1) then 0 else 1"]
+        .into_iter()
+        .enumerate()
+    {
+        let decls =
+            format!("  operation again(n: Int64) -> Int64 requires neq(n, 0) = again({arg})");
+        let errs = load_errors_of(&src(&format!("test.cbrd2.rec.r{n}"), &decls));
+        assert!(
+            errs.len() == 1 && errs[0].contains("again.requires") && errs[0].contains("neq(n, 0)"),
+            "again({arg}): {errs:?}"
+        );
+    }
+    let errs = load_errors_of(&src(
+        "test.cbrd2.rec.guard",
+        "  operation again(n: Int64) -> Int64 effects {Boom :- eq(n, 0)} = \
+         if neq(n, 0) then again(zero()) else 1",
+    ));
+    assert!(
+        errs.len() == 1 && errs[0].contains("again.effects") && errs[0].contains("Boom"),
+        "the recursive call incurs `Boom` at 0: {errs:?}"
+    );
+    let errs = load_errors_of(&src(
+        "test.cbrd2.rec.own",
+        "  operation again(n: Int64, m: Int64) -> Int64 requires neq(n, 0) = again(n, zero())",
+    ));
+    assert_eq!(errs, Vec::<String>::new(), "proved by its own contract");
 }
