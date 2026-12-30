@@ -645,6 +645,7 @@ fn discharge_contract_proof(
     if let Some(result_sym) = super::region::resolve_op_result_sym(kb, op_sym) {
         sigma.insert(result_sym, body_sub);
     }
+    let sigma = super::typing::CallSigma::of_terms(sigma);
 
     // Seed Γ with the predicate preconditions (assumed on body entry): an
     // `ensures` that follows from a `requires` reads its premise straight from Γ.
@@ -793,7 +794,7 @@ fn discharge_contract_proof(
 
 /// A conjunct of a contract clause as the goal the proof runs: σ (each parameter ↦ its
 /// skolem, `result` ↦ the body) substituted on the carrier the conjunct rides
-/// ([`substitute_ref_terms`], the typer's own `requires` seed walk), then the occurrence
+/// (`substitute_ref_terms`, the typer's own `requires` seed walk), then the occurrence
 /// the resolver folds its op-calls on ([`value_as_occurrence`]). A term conjunct takes
 /// the term path of both, so its goal is the occurrence `materialize_from_handle` makes
 /// of the substituted term, as before.
@@ -815,14 +816,13 @@ fn contract_goal(
     kb: &mut KnowledgeBase,
     op_sym: Symbol,
     conj: &Value,
-    sigma: &HashMap<Symbol, TermId>,
+    sigma: &super::typing::CallSigma,
 ) -> Option<Value> {
     super::typing::clause_goal(
         kb,
         op_sym,
         conj,
         sigma,
-        &HashMap::new(),
         super::typing::ClauseReading::Proved,
     )
 }

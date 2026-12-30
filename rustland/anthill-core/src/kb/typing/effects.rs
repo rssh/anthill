@@ -1084,7 +1084,7 @@ pub(super) fn var_ref_name_symbol(kb: &KnowledgeBase, named_args: &[(Symbol, Ter
 ///
 /// σ grounds the goal over the actual arguments: a parameter `var_ref(b)` whose
 /// argument is a concrete literal becomes that literal (refutes by evaluation); one
-/// with no clean arg twin stays `var_ref(b)` — the open-world parameter the
+/// with no clean arg twin becomes an unknown, a `var_ref` too ([`CallSigma::bind`]) — which the
 /// resolver flounders on, so nothing is refuted. The goal already carries `var_ref`
 /// for its binders from load (WI-552); σ substitutes the whole variable. Returns
 /// `true` only on a DECIDED refutation — a symbolic float, or an `eq`/`neq` the
@@ -1140,14 +1140,32 @@ fn conjunct_refuted(
     sigma: &CallSigma,
     conj: &Value,
 ) -> bool {
-    match negated_comparison_term(kb, conj) {
-        Some(negated) => sigma
-            .clause_goal(kb, op, &Value::term(negated), ClauseReading::Refuted)
-            .is_some_and(|goal| prove_from_gamma(kb, flow, &goal)),
-        None => sigma
-            .clause_goal(kb, op, conj, ClauseReading::Refuted)
-            .is_some_and(|goal| refute_guard(kb, flow, &goal)),
+    if let Some(negated) = negated_comparison_term(kb, conj) {
+        return sigma.proves_conjunct(kb, flow, op, &Value::term(negated), ClauseReading::Refuted);
     }
+    // As [`CallSigma::proves_conjunct`] asks it, of `¬conj`.
+    let known = |kb: &mut KnowledgeBase, goal: &Value| {
+        negate_goal(kb, goal).is_some_and(|negated| flow.holds_as_written(kb, &negated))
+    };
+    let Some(written) = sigma.goal_as_written(kb, op, conj, ClauseReading::Refuted) else {
+        return false;
+    };
+    if known(kb, &written)
+        || sigma
+            .clause_as_built(kb, conj)
+            .is_some_and(|built| known(kb, &built))
+    {
+        return true;
+    }
+    let Some(typed) = sigma.goal_typed_at_the_call(kb, op, conj, written, ClauseReading::Refuted)
+    else {
+        return false;
+    };
+    if known(kb, &typed) {
+        return true;
+    }
+    let goal = sigma.instances_paired_at_the_call(kb, typed);
+    refute_guard(kb, flow, &goal)
 }
 
 /// Is a guarded atom's guard `G` REFUTED (so the effect drops)? `G` is a
@@ -1216,8 +1234,8 @@ pub(super) fn eq_neq_functors(kb: &mut KnowledgeBase) -> (Symbol, Option<Symbol>
 /// the guard `eq(b, true)` refuted at an argument whose value is not known until the rule
 /// runs. So for an argument whose term is not its value ([`term_is_the_value`]): the term of
 /// `listOf(4).head` is the reflect datum `dot_apply(…)`, and of `four()` the bare name `four`,
-/// and `eq(n, 4)` was refuted over both. Without an entry the parameter stays symbolic and the
-/// guard is undecided, as it is at an operation's own parameter.
+/// and `eq(n, 4)` was refuted over both. Such an argument is unknown to the proof
+/// ([`CallSigma::bind`]), and the guard is undecided, as it is at an operation's own parameter.
 pub(super) fn guard_arg_term(kb: &mut KnowledgeBase, arg: &Rc<NodeOccurrence>) -> Option<TermId> {
     if !term_is_the_value(kb, arg) {
         return None;
@@ -1360,19 +1378,65 @@ fn term_is_the_value(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>) -> bool {
 /// decided there — its member and the dictionaries the call passes ([`clause_goal`]): the term
 /// keeps neither, and the resolver read `made[A = Int64, WeakOrd = Descending](1, 5)` as
 /// `made(1, 5)`, deriving `WeakOrd`'s provider from the values.
+///
+/// An argument that holds a set literal has two terms, the caller's words and what the typer
+/// built of them, and the place that reads the argument says which it is given
+/// ([`Self::clause_at_the_call`]).
 #[derive(Default)]
 pub(crate) struct CallSigma {
-    pub(crate) terms: HashMap<Symbol, TermId>,
+    /// The caller's words.
+    terms: HashMap<Symbol, TermId>,
+    /// What the typer built ([`arg_as_proved`]), for an argument that holds a set literal; an
+    /// unknown where that has no term, an element rewritten to `one()`.
+    built: HashMap<Symbol, TermId>,
     args: HashMap<Symbol, Rc<NodeOccurrence>>,
 }
 
 impl CallSigma {
-    /// `param` ↦ `arg`, where the argument has a term to substitute ([`guard_arg_term`]).
-    pub(super) fn bind(&mut self, kb: &mut KnowledgeBase, param: Symbol, arg: &Rc<NodeOccurrence>) {
-        if let Some(t) = guard_arg_term(kb, arg) {
-            self.terms.insert(param, t);
-            self.args.insert(param, Rc::clone(arg));
+    /// σ of a contract proof, which stands at no call: each parameter ↦ its term.
+    pub(crate) fn of_terms(terms: HashMap<Symbol, TermId>) -> Self {
+        CallSigma {
+            terms,
+            ..CallSigma::default()
         }
+    }
+
+    /// `param` ↦ the argument `written`, `typed` what typing it gave: its term
+    /// ([`guard_arg_term`]), or, where it has none, a name of its own that nothing is known of.
+    ///
+    /// The parameter itself is no such name. It is the callee's, and in a recursive call the
+    /// caller's too, of which the caller's own contract speaks: left in the goal,
+    /// `g(n: Int64) requires neq(n, 0) = g(zero())` was proved by it, and the effect of
+    /// `g(n) effects {E :- eq(n, 0)}` was dropped under `if neq(n, 0)`.
+    pub(super) fn bind(
+        &mut self,
+        kb: &mut KnowledgeBase,
+        param: Symbol,
+        written: &Rc<NodeOccurrence>,
+        typed: Option<&TypeResult>,
+    ) {
+        let unknown = |kb: &mut KnowledgeBase| {
+            let shown = short_name_of(kb.local_name_of(param)).to_owned();
+            let name = kb.intern_unique(&shown);
+            kb.make_var_ref_term(name)
+        };
+        let proved = arg_as_proved(kb, written, typed);
+        let Some(words) = guard_arg_term(kb, written) else {
+            let unknown = unknown(kb);
+            self.terms.insert(param, unknown);
+            return;
+        };
+        if !Rc::ptr_eq(proved, written) {
+            let built = guard_arg_term(kb, proved).unwrap_or_else(|| unknown(kb));
+            self.built.insert(param, built);
+        }
+        self.terms.insert(param, words);
+        self.args.insert(param, Rc::clone(proved));
+    }
+
+    /// `name` ↦ `term`, a value that is no argument of the call: its `result`.
+    fn bind_term(&mut self, name: Symbol, term: TermId) {
+        self.terms.insert(name, term);
     }
 
     /// `to` reads what `from` is bound to.
@@ -1380,23 +1444,179 @@ impl CallSigma {
         if let Some(&t) = self.terms.get(&from) {
             self.terms.insert(to, t);
         }
+        if let Some(&t) = self.built.get(&from) {
+            self.built.insert(to, t);
+        }
         if let Some(arg) = self.args.get(&from).cloned() {
             self.args.insert(to, arg);
         }
     }
+
+    /// The parameters σ binds.
+    pub(super) fn params(&self) -> impl Iterator<Item = Symbol> + '_ {
+        self.terms.keys().copied()
+    }
+
+    /// `clause` over the callee's parameters with the call's arguments in it, in the caller's
+    /// words, which is the text a refusal shows.
+    pub(super) fn clause_as_written(&self, kb: &mut KnowledgeBase, clause: &Value) -> Value {
+        substitute_ref_terms(kb, clause, &self.terms)
+    }
+
+    /// `clause` with the call's arguments in it, each as the typer built it, wherever it stands —
+    /// the form a called operation's `ensures` is assumed in, whose arguments are the typed
+    /// call's ([`assume_call_ensures`]). `None` where no argument holds a set literal.
+    fn clause_as_built(&self, kb: &mut KnowledgeBase, clause: &Value) -> Option<Value> {
+        if self.built.is_empty() {
+            return None;
+        }
+        let mut terms = self.terms.clone();
+        terms.extend(self.built.iter().map(|(p, t)| (*p, *t)));
+        Some(substitute_ref_terms(kb, clause, &terms))
+    }
+
+    /// `clause` with the call's arguments in it, as a proof evaluates it: a set literal the call
+    /// hands over is the set the typer built where an operation's call reads it, and the caller's
+    /// words where none does — a relation's column and an entity's field are compared with a clause
+    /// or a fact, which holds a literal as written, and a quote holds what is written.
+    ///
+    /// Given the set at every place, `requires tagged(s)` over `rule tagged(?s) :- ?s <=> {1, 2}`
+    /// was refused of `{1, 2}`, `not(tagged(s))` was proved of it, and the effect under the guard
+    /// `tagged(s)` was dropped. Given the words at every place, `requires firstIs(s, 1)` was proved
+    /// of a set whose first element is 3 ([`arg_as_proved`]).
+    fn clause_at_the_call(&self, kb: &mut KnowledgeBase, clause: &Value) -> Value {
+        let written = self.clause_as_written(kb, clause);
+        match self.clause_as_built(kb, clause) {
+            Some(built) => sets_where_a_call_reads_them(kb, &written, &built, false),
+            None => written,
+        }
+    }
+
+    /// `clause`, one that holds at this call, as the facts Γ takes it for: in its own words, and,
+    /// where it writes a set literal a call reads, with the sets built. `env` types the names of
+    /// the clause ([`Self::clause_env`]).
+    pub(super) fn clause_as_facts(
+        &self,
+        kb: &mut KnowledgeBase,
+        env: &TypingEnv,
+        clause: &Value,
+    ) -> Vec<Value> {
+        let mut facts = vec![self.clause_at_the_call(kb, clause)];
+        if let Some((built, _)) = clause_with_its_sets(kb, env, clause) {
+            facts.push(self.clause_at_the_call(kb, &built));
+        }
+        facts
+    }
+
+    /// The environment a clause over the callee's parameters `params` is typed in at this call
+    /// ([`signature_env`]). A name σ binds that is none of them — a parameter of the override whose
+    /// row the call is charged, a binder of a function value's type — is at its argument's type.
+    pub(super) fn clause_env(&self, kb: &KnowledgeBase, params: &[(Symbol, Value)]) -> TypingEnv {
+        let mut env = signature_env(kb, params, &self.args);
+        for (name, arg) in &self.args {
+            if let Some(ty) = arg.inferred_type() {
+                if params.iter().all(|(param, _)| param != name) {
+                    env.bind_var(*name, ty);
+                }
+            }
+        }
+        env
+    }
+}
+
+/// `written` and `built`, one clause with a call's arguments in it in the caller's words and as
+/// the typer built them, as one: `built` at a place an operation's call reads — every place, where
+/// `handed` says they are at one — and `written` elsewhere ([`CallSigma::clause_at_the_call`]).
+fn sets_where_a_call_reads_them(
+    kb: &mut KnowledgeBase,
+    written: &Value,
+    built: &Value,
+    handed: bool,
+) -> Value {
+    if matches!((written, built), (Value::Term { id: w, .. }, Value::Term { id: b, .. }) if w == b)
+    {
+        return written.clone();
+    }
+    let application = |v: &Value| match v.head(kb) {
+        ViewHead::Functor {
+            functor, pos_arity, ..
+        } => Some((functor, pos_arity, v.named_keys(kb))),
+        _ => None,
+    };
+    let Some((functor, pos_arity, labels)) =
+        application(written).filter(|head| Some(head) == application(built).as_ref())
+    else {
+        return if handed { built } else { written }.clone();
+    };
+    if kb.is_quote_functor(functor) {
+        return written.clone();
+    }
+    let mut pos = Vec::with_capacity(pos_arity);
+    for i in 0..pos_arity {
+        let (w, b) = (written.pos_arg(kb, i), built.pos_arg(kb, i));
+        let (w, b) = (
+            w.expect("within arity").to_value(),
+            b.expect("within arity").to_value(),
+        );
+        let handed = hands_on(kb, functor, pos_arity, Some(i), handed);
+        pos.push(sets_where_a_call_reads_them(kb, &w, &b, handed));
+    }
+    let handed = hands_on(kb, functor, pos_arity, None, handed);
+    let mut named = Vec::with_capacity(labels.len());
+    for label in labels {
+        let (w, b) = (written.named_arg(kb, label), built.named_arg(kb, label));
+        let (w, b) = (
+            w.expect("a label read").to_value(),
+            b.expect("a label read").to_value(),
+        );
+        named.push((label, sets_where_a_call_reads_them(kb, &w, &b, handed)));
+    }
+    kb.fn_value(functor, pos, named)
+}
+
+/// The argument `written` as an operation's call in a proof reads it: as written — Γ holds the
+/// caller's own words — but one that holds a set literal as the typer left it ([`typed_arg`]), the
+/// literal the construction it built ([`desugar_set_literal`]).
+///
+/// The words `{1, 3}` are no set until a type picks the provider that builds one: at `s:
+/// SortedSet[T = Int64, O = Descending]` they are 3 and then 1, and read again at a contract's
+/// own `Set[T = Int64]` they were 1 and then 3, so `requires firstIs(s, 1)` was proved of a set
+/// whose first element is 3.
+fn arg_as_proved<'a>(
+    kb: &KnowledgeBase,
+    written: &'a Rc<NodeOccurrence>,
+    typed: Option<&'a TypeResult>,
+) -> &'a Rc<NodeOccurrence> {
+    if holds_a_set_literal(kb, written) {
+        typed_arg(written, typed)
+    } else {
+        written
+    }
+}
+
+/// What typing the argument at `i` gave, where it typed.
+pub(super) fn result_at(
+    results: &[Result<TypeResult, TypeError>],
+    i: usize,
+) -> Option<&TypeResult> {
+    results.get(i).and_then(|r| r.as_ref().ok())
 }
 
 /// Build the call substitution σ: callee parameter ↦ the actual argument
 /// ([`CallSigma::bind`]). Used by guard discharge to ground a guard over the
-/// actual arguments before refuting it. An argument with no term is absent from
-/// σ — its param stays symbolic, so its guard flounders and the effect is
-/// conservatively kept.
+/// actual arguments before refuting it. An argument with no term is an unknown, so its guard
+/// flounders and the effect is conservatively kept.
+///
+/// `pos_results` and `named_results` are what typing the arguments gave ([`CallSigma::bind`]), and
+/// are empty where the arguments given are already the typed ones.
 pub(super) fn build_call_guard_sigma(
     kb: &mut KnowledgeBase,
     params: &[(Symbol, Value)],
     pos_params: &[Option<usize>],
     pos_args: &[Rc<NodeOccurrence>],
     named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    pos_results: &[Result<TypeResult, TypeError>],
+    named_results: &[Result<TypeResult, TypeError>],
 ) -> CallSigma {
     let mut sigma = CallSigma::default();
     // WI-20260929-0RP29: the parameter each positional argument FILLS (`pos_params`, the call's
@@ -1404,13 +1624,13 @@ pub(super) fn build_call_guard_sigma(
     // reads the operand the call binds.
     for (j, arg_occ) in pos_args.iter().enumerate() {
         if let Some((param_sym, _)) = pos_params[j].and_then(|p| params.get(p)) {
-            sigma.bind(kb, *param_sym, arg_occ);
+            sigma.bind(kb, *param_sym, arg_occ, result_at(pos_results, j));
         }
     }
-    for (arg_name, arg_occ) in named_args {
+    for (k, (arg_name, arg_occ)) in named_args.iter().enumerate() {
         if let Some((param_sym, _)) = match_named_arg_param(kb, params, *arg_name) {
             let param_sym = *param_sym;
-            sigma.bind(kb, param_sym, arg_occ);
+            sigma.bind(kb, param_sym, arg_occ, result_at(named_results, k));
         }
     }
     sigma
@@ -1534,8 +1754,8 @@ pub(crate) fn clause_conjuncts(kb: &KnowledgeBase, clause: &Value) -> Vec<Value>
 
 /// WI-539: does a goal `view` reference any of `syms` (the callee's parameter
 /// symbols)? Used to keep an assumed `ensures` fact CALLER-CLOSED: after σ a conjunct
-/// still naming a callee parameter (an argument with no clean term twin, so
-/// `build_call_guard_sigma` omitted it) is DROPPED, not assumed. The parameter symbol
+/// still naming a callee parameter (one the call gives no argument, or, in a recursive call, the
+/// caller's own of that name) is DROPPED, not assumed. The parameter symbol
 /// `<callee>.p` is SHARED across every call to that callee, so a fact over it would
 /// let a SECOND same-callee call's guard / `requires` query — which builds the
 /// identical `<callee>.p` reference — spuriously match (an unsound proof / effect
@@ -1772,17 +1992,13 @@ pub(super) fn precondition_proved(
     // A multi-goal clause is `conjunction(g1, …)`; ALL conjuncts must prove
     // (split carrier-neutrally, WI-621). The clause carries `var_ref` for its
     // parameters from load (WI-552); σ substitutes a parameter variable whose actual
-    // argument is concrete, and a parameter with no clean arg twin stays `var_ref` —
+    // argument is concrete, and one with no clean arg twin becomes an unknown `var_ref` —
     // floundering under `Residuals::Drop`, so the precondition is unproved (the
     // obligation default). `is_value_precondition_clause` already gated `clause` to a
     // functor-headed goal, so an unreadable carrier simply fails to prove (the same
     // conservative UNPROVED default as the dual `guarded_atom_refuted`'s `false`).
     for conj in clause_conjuncts(kb, clause) {
-        // A conjunct with no goal reads a term that is not its value: unproved.
-        let Some(goal) = sigma.clause_goal(kb, op_sym, &conj, ClauseReading::Proved) else {
-            return false;
-        };
-        if !prove_from_gamma(kb, flow, &goal) {
+        if !sigma.proves_conjunct(kb, flow, op_sym, &conj, ClauseReading::Proved) {
             return false;
         }
     }
@@ -1790,25 +2006,90 @@ pub(super) fn precondition_proved(
 }
 
 impl CallSigma {
-    /// The goal a proof asks of `op`'s contract or guard conjunct `conj` at this call
-    /// ([`clause_goal`]), each comparison its signature leaves with no member typed at the
-    /// call ([`comparisons_typed_at_the_call`]), and each argument at a parameter typed by a
-    /// sort with abstract values paired with its sort's dictionary
-    /// ([`Self::instances_paired_at_the_call`]).
-    pub(super) fn clause_goal(
+    /// Is `op`'s conjunct `conj` true at this call? One with no goal reads a term that is not its
+    /// value: unproved.
+    ///
+    /// What the caller's own contract or branch says in the same words is known, and needs no
+    /// evaluation: Γ holds it as written, and the goal asked of the resolver has its values paired
+    /// with their dictionaries, which the fact has not.
+    fn proves_conjunct(
+        &self,
+        kb: &mut KnowledgeBase,
+        flow: &FlowEnv,
+        op: Symbol,
+        conj: &Value,
+        reading: ClauseReading,
+    ) -> bool {
+        let Some(written) = self.goal_as_written(kb, op, conj, reading) else {
+            return false;
+        };
+        if flow.holds_as_written(kb, &written)
+            || self
+                .clause_as_built(kb, conj)
+                .is_some_and(|built| flow.holds_as_written(kb, &built))
+        {
+            return true;
+        }
+        let Some(typed) = self.goal_typed_at_the_call(kb, op, conj, written, reading) else {
+            return false;
+        };
+        if flow.holds_as_written(kb, &typed) {
+            return true;
+        }
+        let goal = self.instances_paired_at_the_call(kb, typed);
+        prove_from_gamma(kb, flow, &goal)
+    }
+
+    /// `op`'s conjunct `conj` with the call's arguments in it ([`clause_goal`]), its own text as
+    /// the clause writes it: the form a fact Γ holds is in.
+    fn goal_as_written(
         &self,
         kb: &mut KnowledgeBase,
         op: Symbol,
         conj: &Value,
         reading: ClauseReading,
     ) -> Option<Value> {
-        let goal = clause_goal(kb, op, conj, &self.terms, &self.args, reading)?;
+        clause_goal(kb, op, conj, self, reading)
+    }
+
+    /// `goal`, [`Self::goal_as_written`] of `op`'s `conj`, typed at the call: each comparison its
+    /// signature leaves with no member ([`comparisons_typed_at_the_call`]). The resolver evaluates
+    /// it with each argument at a parameter typed by a sort with abstract values paired with its
+    /// sort's dictionary ([`Self::instances_paired_at_the_call`]).
+    ///
+    /// Where the clause itself writes a set literal, the clause is typed FIRST, over the
+    /// parameters it names ([`signature_env`]), and the arguments put in it after: an argument
+    /// alone may not say its type — `[]`, or a name the caller binds — and typed with it the goal
+    /// `both([], {1, 2})` was refused. `None` where the clause does not type. One the CALL hands
+    /// over is given to each place in the form it reads ([`Self::clause_at_the_call`]).
+    fn goal_typed_at_the_call(
+        &self,
+        kb: &mut KnowledgeBase,
+        op: Symbol,
+        conj: &Value,
+        goal: Value,
+        reading: ClauseReading,
+    ) -> Option<Value> {
         // The clause as stored, which the substitution left as it was, is no copy to type.
         if matches!((conj, &goal), (Value::Node(a), Value::Node(b)) if Rc::ptr_eq(a, b)) {
             return Some(goal);
         }
-        let goal = comparisons_typed_at_the_call(kb, goal);
-        Some(self.instances_paired_at_the_call(kb, goal))
+        let goal = if hands_a_call_a_set_literal(kb, conj) {
+            let params = crate::kb::op_info::lookup_operation_info(kb, op)?.params;
+            let env = self.clause_env(kb, &params);
+            let (built, typed) = clause_with_its_sets(kb, &env, conj)?;
+            let clause = Some(Rc::clone(&typed));
+            let at_call = self.clause_at_the_call(kb, &built);
+            let goal = goal_of_typed_clause(kb, &built, clause, at_call, &self.args, reading)?;
+            // Each call runs as it was typed in the clause: a set is built with its element's order.
+            if let Value::Node(goal) = &goal {
+                carry_call_stamps(kb, &typed, goal);
+            }
+            goal
+        } else {
+            goal
+        };
+        Some(comparisons_typed_at_the_call(kb, goal))
     }
 
     /// Proposal 073 §2 — `goal`, a clause's conjunct at this call, with each argument of an
@@ -1837,7 +2118,11 @@ impl CallSigma {
             .args
             .iter()
             .filter(|(_, arg)| !names_a_binding(kb, arg))
-            .filter_map(|(param, arg)| Some((*self.terms.get(param)?, arg.inferred_type()?)))
+            .filter_map(|(param, arg)| {
+                // The term an operation's call is given.
+                let given = self.built.get(param).or_else(|| self.terms.get(param))?;
+                Some((*given, arg.inferred_type()?))
+            })
             .collect();
         let terms: Vec<TermId> = typed.iter().map(|(t, _)| *t).collect();
         typed.retain(|(t, _)| terms.iter().filter(|u| *u == t).count() == 1);
@@ -1882,6 +2167,22 @@ fn names_a_binding(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>) -> bool {
     false
 }
 
+/// Is the comparison `call` typed at a sort with abstract values, whose providers supply the
+/// member (`Set.sameElements`), so that a value says which it is? A `neq` enters the spec's own
+/// body, and names the sort as the provider it enters it through.
+fn compares_at_an_abstract_sort(kb: &KnowledgeBase, call: &Rc<NodeOccurrence>) -> bool {
+    let Some(class) = call.call_class() else {
+        return false;
+    };
+    let at = class.spec_body_provider().or_else(|| {
+        call.classified_target()
+            .filter(|member| !op_has_runnable_body(kb, *member))
+            .and_then(|member| impl_parent_sort_of_op(kb, member))
+    });
+    matches!(class, CallClass::OnInstance { .. })
+        || at.is_some_and(|sort| is_abstract_carrier_sort(kb, sort))
+}
+
 /// `goal`, a clause's conjunct at a call, with each comparison that holds no member, or one
 /// deferred to the callee's requirement, typed at the call's arguments, as the same comparison
 /// written in an operation body is: one at the callee's type parameter (`eq(c, d)` over `c: T`,
@@ -1903,13 +2204,19 @@ fn comparisons_typed_at_the_call(kb: &mut KnowledgeBase, goal: Value) -> Value {
         if let Some((functor, pos, named)) = expr_call_parts(expr) {
             let arity = pos.len() + named.len();
             // A comparison deferred to the callee's requirement is typed here too: at the call
-            // the requirement is at the call's types, and its member is theirs.
-            if (is_equality_comparison(kb, functor)
+            // the requirement is at the call's types, and its member is theirs. So is one at a
+            // sort with abstract values, `eq(s, {1, 2})` over `s: Set[T = Int64]`: its member
+            // there is declared for each provider to supply, and the values handed over are a
+            // provider's.
+            let is_comparison = is_equality_comparison(kb, functor);
+            if (is_comparison
                 || is_contract_member_goal(kb, functor, arity)
                 || is_contract_default_goal(kb, functor, arity))
-                && !node
-                    .call_class()
-                    .is_some_and(|class| goal_reads_member(kb, functor, arity, &class) && !class.at_a_requirement())
+                && !node.call_class().is_some_and(|class| {
+                    goal_reads_member(kb, functor, arity, &class)
+                        && !class.at_a_requirement()
+                        && !(is_comparison && compares_at_an_abstract_sort(kb, &node))
+                })
             {
                 let class = typable_comparison(kb, &node, node.span).ok().and_then(|copy| {
                     type_check_node(kb, &TypingEnv::empty(), &copy, None).ok()?;
@@ -1943,7 +2250,29 @@ pub(crate) fn clause_goal(
     kb: &mut KnowledgeBase,
     op_sym: Symbol,
     conj: &Value,
-    sigma: &HashMap<Symbol, TermId>,
+    sigma: &CallSigma,
+    reading: ClauseReading,
+) -> Option<Value> {
+    let typed = typed_twin(kb, op_sym, conj);
+    let substituted = sigma.clause_at_the_call(kb, conj);
+    goal_of_typed_clause(kb, conj, typed, substituted, &sigma.args, reading)
+}
+
+/// The copy of `op`'s conjunct `conj` that its signature typed, where it typed one.
+fn typed_twin(kb: &KnowledgeBase, op: Symbol, conj: &Value) -> Option<Rc<NodeOccurrence>> {
+    match conj {
+        Value::Term { id, .. } => kb.typed_contract_conjunct(op, *id),
+        _ => None,
+    }
+}
+
+/// [`clause_goal`] of the conjunct `conj` whose typed twin is `typed`, `substituted` it with the
+/// call's arguments in it.
+fn goal_of_typed_clause(
+    kb: &mut KnowledgeBase,
+    conj: &Value,
+    typed: Option<Rc<NodeOccurrence>>,
+    substituted: Value,
     args: &HashMap<Symbol, Rc<NodeOccurrence>>,
     reading: ClauseReading,
 ) -> Option<Value> {
@@ -1951,11 +2280,6 @@ pub(crate) fn clause_goal(
     if !goal_reads_as_written(kb, &written, reading) {
         return None;
     }
-    let substituted = substitute_ref_terms(kb, conj, sigma);
-    let typed = match conj {
-        Value::Term { id, .. } => kb.typed_contract_conjunct(op_sym, *id),
-        _ => None,
-    };
     if typed.is_none() && args.is_empty() {
         return Some(substituted);
     }
@@ -1978,6 +2302,42 @@ pub(crate) fn clause_goal(
     } else {
         substituted
     })
+}
+
+/// The environment a clause over the parameters `params` is typed in at a call that hands them
+/// `args`: each at its declared type, or, where that holds a type parameter, at its argument's.
+fn signature_env(
+    kb: &KnowledgeBase,
+    params: &[(Symbol, Value)],
+    args: &HashMap<Symbol, Rc<NodeOccurrence>>,
+) -> TypingEnv {
+    let mut env = TypingEnv::empty();
+    for (param, declared) in params {
+        let handed = args.get(param).filter(|_| !type_is_fixed(kb, declared));
+        let ty = handed
+            .and_then(|arg| arg.inferred_type())
+            .unwrap_or_else(|| declared.clone());
+        env.bind_var(*param, ty);
+    }
+    env
+}
+
+/// `conj`, a conjunct of a contract or a guard that writes a set literal, with each the
+/// construction of the set it is where the clause stands ([`goal_with_its_sets_built`]), over the
+/// names `env` holds: the clause a fact or a goal is made of, and its typed twin. `None` where it
+/// writes none, or does not type.
+fn clause_with_its_sets(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    conj: &Value,
+) -> Option<(Value, Rc<NodeOccurrence>)> {
+    if !hands_a_call_a_set_literal(kb, conj) {
+        return None;
+    }
+    let Value::Node(typed) = goal_with_its_sets_built(kb, env, conj)? else {
+        unreachable!("goal_with_its_sets_built: a typed goal is an occurrence");
+    };
+    Some((Value::term(code_goal_term(kb, &typed)?), typed))
 }
 
 /// Where `written`, a clause's conjunct, names a parameter `args` binds, the calls of the goal
@@ -2057,24 +2417,54 @@ pub(super) fn carry_comparison_members(kb: &KnowledgeBase, from: &Rc<NodeOccurre
 /// `a` and `b` walked pairwise from the root while they agree on a call's functor and arity:
 /// `visit` sees each pair reached, with `a`'s functor and arity where the two are such calls,
 /// and the walk goes on into their arguments, matched by position and by label.
+///
+/// `b` is a goal, and holds the data `a` writes in the form a goal's term has it: a list literal
+/// as the cells of the list, a construction's fields by their names, a tuple's components by their
+/// labels. Not read so, `[{1, 3}]`, `some({1, 3})` and `(a: {1, 3}, b: 2)` handed the goal a set
+/// with no type and none of its calls' dictionaries.
 fn walk_call_pairs(
     kb: &KnowledgeBase,
     a: &Rc<NodeOccurrence>,
     b: &Rc<NodeOccurrence>,
     visit: &mut impl FnMut(&Rc<NodeOccurrence>, &Rc<NodeOccurrence>, Option<(Symbol, usize)>),
 ) {
+    if let Some(cells) =
+        list_literal_elements(kb, a).and_then(|elements| list_cells(kb, elements, b))
+    {
+        visit(a, b, None);
+        for (x, y) in &cells {
+            walk_call_pairs(kb, x, y, visit);
+        }
+        return;
+    }
+    if let (Some(from), Some(to)) = (tuple_components(kb, a), tuple_components(kb, b)) {
+        visit(a, b, None);
+        for (label, x) in &from {
+            if let Some((_, y)) = to.iter().find(|(l, _)| l == label) {
+                walk_call_pairs(kb, x, y, visit);
+            }
+        }
+        return;
+    }
     let (Some((f1, p1, n1)), Some((f2, p2, n2))) =
         (a.as_expr().and_then(expr_call_parts), b.as_expr().and_then(expr_call_parts))
     else {
         visit(a, b, None);
         return;
     };
-    if kb.canonical_sym(f1) != kb.canonical_sym(f2) || p1.len() != p2.len() {
+    let positional = if kb.canonical_sym(f1) != kb.canonical_sym(f2) {
+        None
+    } else if p1.len() == p2.len() {
+        Some(p1.iter().zip(p2.iter()).collect::<Vec<_>>())
+    } else {
+        fields_by_name(kb, f1, p1, n1, n2)
+    };
+    let Some(positional) = positional else {
         visit(a, b, None);
         return;
-    }
+    };
     visit(a, b, Some((f1, p1.len() + n1.len())));
-    for (x, y) in p1.iter().zip(p2.iter()) {
+    for (x, y) in positional {
         walk_call_pairs(kb, x, y, visit);
     }
     for (k, x) in n1.iter() {
@@ -2082,6 +2472,105 @@ fn walk_call_pairs(
             walk_call_pairs(kb, x, y, visit);
         }
     }
+}
+
+/// The components of the tuple `occ` writes, each by its label, a positional one's its `_N`.
+fn tuple_components(
+    kb: &KnowledgeBase,
+    occ: &Rc<NodeOccurrence>,
+) -> Option<Vec<(Symbol, Rc<NodeOccurrence>)>> {
+    let ViewHead::Functor { functor, .. } = occ.head(kb) else {
+        return None;
+    };
+    if Some(functor) != crate::kb::term_view::tuple_literal_functor(kb) {
+        return None;
+    }
+    occ.named_keys(kb)
+        .into_iter()
+        .map(|label| match occ.named_arg(kb, label)? {
+            ViewItem::Node(component) => Some((label, component)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The elements of the list literal `occ` is.
+fn list_literal_elements<'a>(
+    kb: &KnowledgeBase,
+    occ: &'a Rc<NodeOccurrence>,
+) -> Option<&'a [Rc<NodeOccurrence>]> {
+    match occ.as_expr()? {
+        Expr::ListLit(elements) => Some(elements),
+        Expr::Constructor { name, pos_args, .. }
+            if SeqLiteral::of_constructor(kb, *name) == Some(SeqLiteral::List) =>
+        {
+            Some(pos_args)
+        }
+        _ => None,
+    }
+}
+
+/// Each of `elements` beside the one the list `cells` holds in its place, or `None` where `cells`
+/// is no list written out, cell by cell.
+fn list_cells(
+    kb: &KnowledgeBase,
+    elements: &[Rc<NodeOccurrence>],
+    cells: &Rc<NodeOccurrence>,
+) -> Option<Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)>> {
+    let mut rest = Rc::clone(cells);
+    let mut pairs = Vec::with_capacity(elements.len());
+    for element in elements {
+        let (functor, _, named) = expr_call_parts(rest.as_expr()?)?;
+        if kb.qualified_name_of(functor) != "anthill.prelude.List.cons" {
+            return None;
+        }
+        let field = |name: &str| {
+            let (_, field) = named
+                .iter()
+                .find(|(label, _)| kb.local_name_of(*label) == name)?;
+            Some(Rc::clone(field))
+        };
+        let (head, tail) = (field("head")?, field("tail")?);
+        pairs.push((Rc::clone(element), head));
+        rest = tail;
+    }
+    Some(pairs)
+}
+
+/// Each argument `positional` of the construction by `ctor`, which writes the fields `by_name`
+/// beside them, with the field of `fields` it fills: the i-th of those not written by name
+/// ([`KnowledgeBase::rank_positional_among_unnamed`]). `None` where one fills none.
+fn fields_by_name<'a>(
+    kb: &KnowledgeBase,
+    ctor: Symbol,
+    positional: &'a [Rc<NodeOccurrence>],
+    by_name: &[(Symbol, Rc<NodeOccurrence>)],
+    fields: &'a [(Symbol, Rc<NodeOccurrence>)],
+) -> Option<Vec<(&'a Rc<NodeOccurrence>, &'a Rc<NodeOccurrence>)>> {
+    fn labelled<'f>(
+        kb: &KnowledgeBase,
+        fields: &'f [(Symbol, Rc<NodeOccurrence>)],
+        name: Symbol,
+    ) -> Option<&'f Rc<NodeOccurrence>> {
+        fields
+            .iter()
+            .find(|(label, _)| kb.local_name_of(*label) == kb.local_name_of(name))
+            .map(|(_, field)| field)
+    }
+    let crate::kb::resolve::PositionalPlan::Assign(filled) =
+        KnowledgeBase::rank_positional_among_unnamed(
+            kb.entity_field_names(ctor)?,
+            |field| labelled(kb, by_name, field).is_some(),
+            positional.len(),
+        )
+    else {
+        return None;
+    };
+    positional
+        .iter()
+        .zip(filled)
+        .map(|(argument, name)| Some((argument, labelled(kb, fields, name)?)))
+        .collect()
 }
 
 /// WI-K88TN — Γ₀ for an operation body: the operation's OWN value preconditions,
@@ -2117,8 +2606,13 @@ fn walk_call_pairs(
 /// only in the substitution it walks through — σ_value skolemization there, `rigidify`
 /// here — because it is proving the contract from OUTSIDE while this assumes it from
 /// INSIDE. If either grows a rule about WHICH clauses are assumable, the other wants it.
+///
+/// `env` is the body's, holding the operation's parameters: a clause that writes a set literal is
+/// assumed beside its own words as the set it says there ([`clause_with_its_sets`]), which is what
+/// a call in the body hands over: `requires ok({k})`, and `g({k})` under `g`'s `requires ok(s)`.
 pub(super) fn op_requires_gamma(
     kb: &mut KnowledgeBase,
+    env: &TypingEnv,
     requires: &[Value],
     rigidify: &Substitution,
 ) -> FlowEnv {
@@ -2133,7 +2627,11 @@ pub(super) fn op_requires_gamma(
     let mut flow = FlowEnv::empty();
     for c in values {
         let c = walk_type_deep_value(kb, rigidify, &c);
+        let with_sets = clause_with_its_sets(kb, env, &c);
         flow = flow.assume(kb, c);
+        if let Some((built, _)) = with_sets {
+            flow = flow.assume(kb, built);
+        }
     }
     flow
 }
@@ -2179,10 +2677,9 @@ pub(super) fn precondition_refuted(
 /// parameter / `result` occurrences carry `var_ref` from load (WI-552), and σ
 /// substitutes them as variables (`result` ↦ `var_ref(binder)`), so producer and
 /// consumer speak one form. A conjunct that, after σ, still references a callee
-/// PARAMETER (an argument with no clean term twin) is DROPPED rather than
+/// PARAMETER ([`view_references_any`]) is DROPPED rather than
 /// assumed: the `<callee>.param` symbol is shared across calls, so assuming a fact
-/// over it would let a second same-callee call's query spuriously match it
-/// ([`view_references_any`], which finds the param inside its `var_ref` wrapper).
+/// over it would let a second same-callee call's query spuriously match it.
 /// Returns Γ unchanged for a non-call value or a callee with no `ensures`.
 pub(super) fn assume_call_ensures(
     kb: &mut KnowledgeBase,
@@ -2212,10 +2709,26 @@ pub(super) fn assume_call_ensures(
     // σ: callee params ↦ actual arg terms, plus `result` ↦ var_ref(binder). The
     // reserved `result` is the op scope's (proposal 041).
     let pos_params = positional_param_indices(kb, &rec.params, pos_args.len(), &named_args);
-    let mut sigma = build_call_guard_sigma(kb, &rec.params, &pos_params, &pos_args, &named_args).terms;
+    let mut sigma = build_call_guard_sigma(
+        kb,
+        &rec.params,
+        &pos_params,
+        &pos_args,
+        &named_args,
+        &[],
+        &[],
+    );
+    // The clause's own set literals are typed over the callee's parameters and its result.
+    let mut env = sigma.clause_env(kb, &rec.params);
     if let Some(result_sym) = crate::kb::region::resolve_op_result_sym(kb, functor) {
         let binder_term = kb.make_var_ref_term(binder);
-        sigma.insert(result_sym, binder_term);
+        sigma.bind_term(result_sym, binder_term);
+        env.bind_var(
+            result_sym,
+            value_node
+                .inferred_type()
+                .unwrap_or_else(|| rec.return_type.clone()),
+        );
     }
     // The callee parameter symbols — a conjunct still naming one after σ is not
     // caller-closed and is dropped (sound: never assume over a shared `<op>.param`).
@@ -2230,11 +2743,12 @@ pub(super) fn assume_call_ensures(
             if is_memory_clause(kb, &conj) {
                 continue;
             }
-            let conj = substitute_ref_terms(kb, &conj, &sigma);
-            if view_references_any(kb, &conj, &param_syms) {
-                continue;
+            for conj in sigma.clause_as_facts(kb, &env, &conj) {
+                if view_references_any(kb, &conj, &param_syms) {
+                    continue;
+                }
+                flow = flow.assume(kb, conj);
             }
-            flow = flow.assume(kb, conj);
         }
     }
     flow

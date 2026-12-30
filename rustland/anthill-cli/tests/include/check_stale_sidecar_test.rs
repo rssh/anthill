@@ -147,6 +147,56 @@ fn check_reports_a_derivation_sidecar_stale_after_its_fact_changes() {
     );
 }
 
+/// …and when the body of an operation it ran changes, and with it the claim: the edit makes
+/// `shines` false. Found by /code-review 2026-12-29 of the change that stopped storing an equation
+/// of every operation: the `=` row was caught by those equations alone, and the `<=>` row never.
+///
+/// BACKED OUT, `dispatch_derivation` recording the rule's own name: both rows fail.
+#[test]
+fn check_reports_a_derivation_sidecar_stale_after_an_operation_it_ran_changes() {
+    for (name, equals) in [("opeq", "="), ("opunify", "<=>")] {
+        let dir = project(
+            name,
+            &format!(
+                r#"
+        namespace test.stale.{name}
+          import anthill.prelude.{{Int64}}
+          entity Light(level: Int64)
+          fact Light(level: 3)
+          operation helper(n: Int64) -> Int64 = n + 1
+
+          rule shines(?b) :- Light(level: ?b), ?b {equals} helper(2)
+          proof shines by derivation end
+        end
+    "#
+            ),
+        );
+        let qn = format!("test.stale.{name}.shines");
+        let filter = format!("test.stale.{name}.*");
+        let strict = ["check", "--filter", &filter, "--require-proofs"];
+
+        let proved = anthill(&dir, &["prove"]);
+        assert!(proved.status.success(), "prove failed: {}", both(&proved));
+        // Control: nothing changed, nothing stale.
+        let fresh = anthill(&dir, &["check", "--report-stale"]);
+        assert!(stdout(&fresh).contains("0 stale"), "{}", both(&fresh));
+        assert!(
+            anthill(&dir, &strict).status.success(),
+            "`{equals}`, unedited"
+        );
+
+        edit(&dir, "= n + 1", "= n + 100");
+        let listed = anthill(&dir, &["check", "--report-stale"]);
+        assert!(
+            stdout(&listed).contains(&stale_line(&qn)),
+            "`{equals}`: {}",
+            both(&listed)
+        );
+        let refused = anthill(&dir, &strict);
+        assert!(!refused.status.success(), "`{equals}`: {}", both(&refused));
+    }
+}
+
 /// The reported bug: after an edit that makes an SMT proof FALSE, the witness
 /// replay printed `✓` — it re-ran the recorded document, which is still unsat.
 #[test]

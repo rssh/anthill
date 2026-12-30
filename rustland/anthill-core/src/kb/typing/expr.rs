@@ -380,6 +380,17 @@ pub(super) enum TypeBuildFrame {
         /// ([`WalkSolutions::freeze_shapes`]).
         shape_mark: usize,
     },
+    /// An `if`'s condition is typed (its result stays on the stack for
+    /// [`TypeBuildFrame::IfExpr`]): visit the branches, each under Γ with what the condition says
+    /// where that branch is taken.
+    IfBranches {
+        condition: Rc<NodeOccurrence>,
+        then_branch: Rc<NodeOccurrence>,
+        else_branch: Rc<NodeOccurrence>,
+        env: Env,
+        expected: Option<Value>,
+        fuel: usize,
+    },
     /// WI-285: all three If sub-expressions finished (drained in
     /// `[condition, then, else]` order); merge their effects and return
     /// the if's `TypeResult`. WI-287: the type is the join of the then /

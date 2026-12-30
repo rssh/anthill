@@ -9,7 +9,7 @@
 //! stores one takes a `ClauseLabel` — `Written` (the source's, or the converter's),
 //! `Derived` (named by the derivation: `IntList.induction`, `IntList.domain-i_cons`),
 //! `Content` (a bodyless clause its derivation does not name — a reflect row, a
-//! provision, an operation's equation — labeled by what it stores, as a written fact is,
+//! provision — labeled by what it stores, as a written fact is,
 //! under the declaration it is about) or `Runtime` (a fact a program asserts while it
 //! runs, which stays unlabeled, §7 question 2). A label the loader mints is a symbol of
 //! the clause's own, listed in no name table.
@@ -96,17 +96,17 @@ fn assert_all_labeled(kb: &KnowledgeBase, what: &str) {
 /// stored has a label.
 ///
 /// BACKED OUT, any derivation stored with `Runtime` (B1 the induction axiom, B2 the
-/// domain cases, B3 the `MemberInfo` rows, B13 an operation's equation): FAILS.
+/// domain cases, B3 the `MemberInfo` rows): FAILS.
 #[test]
 fn every_clause_the_standard_library_load_stores_has_a_label() {
     assert_all_labeled(&load_stdlib_kb(), "the standard library's load");
 }
 
 /// …and after a program's load on top of it: the program's written clauses, its sorts'
-/// induction axioms and domains, its operation's equation, its reflect rows, its
+/// induction axioms and domains, its reflect rows, its
 /// constraint's two clauses.
 ///
-/// BACKED OUT as the row above (B1, B2, B3, B13): FAILS.
+/// BACKED OUT as the row above (B1, B2, B3): FAILS.
 #[test]
 fn every_clause_a_program_load_stores_has_a_label() {
     let library = load_stdlib_kb().live_rule_ids_iter().count();
@@ -124,7 +124,7 @@ fn every_clause_a_program_load_stores_has_a_label() {
 /// and has no label. It is the one clause of the KB that has none.
 ///
 /// BACKED OUT, the run-time row labeled (B4, `Content` at that door): FAILS — and so does
-/// any back-out that leaves a loader clause unlabeled (B1, B2, B3, B13), at its last line.
+/// any back-out that leaves a loader clause unlabeled (B1, B2, B3), at its last line.
 #[test]
 fn a_fact_a_program_asserts_while_it_runs_has_no_label() {
     let mut kb = load_kb_with(PROGRAM);
@@ -355,30 +355,6 @@ fn a_derived_row_is_labeled_by_what_it_stores() {
     assert_ne!(sort_info_label(&other), label, "another row, another label");
 }
 
-/// An operation's equation is labeled as the equation written `rule double(?x) <=> …`
-/// would be: the operation's name and a hash of the clause.
-///
-/// BACKED OUT, the equation stored with `Runtime` (B13): FAILS.
-#[test]
-fn an_operations_equation_is_labeled_by_its_operation() {
-    let kb = load_kb_with(PROGRAM);
-    let double = kb.resolve_symbol("g8e02.double");
-    let equations: Vec<RuleId> = kb
-        .rules_by_functor(kb.resolve_symbol("anthill.prelude.PartialEq.eq"))
-        .into_iter()
-        .filter(|&rid| match kb.get_term(kb.rule_head(rid)) {
-            Term::Fn { pos_args, .. } => matches!(
-                kb.get_term(pos_args[0]),
-                Term::Fn { functor, .. } if *functor == double
-            ),
-            _ => false,
-        })
-        .collect();
-    assert_eq!(equations.len(), 1, "{equations:?}");
-    let label = label_qn(&kb, equations[0]);
-    assert!(is_generated(&label, "g8e02.double"), "{label}");
-}
-
 /// A constraint stores two clauses: its reflection row, which the source wrote and
 /// which carries the constraint's label, and the clause of its goals, derived, which
 /// carries `<label>-goals`. Each label cites its clause alone. A denial: since 077 S3.5c a
@@ -445,7 +421,5 @@ fn a_constraints_two_clauses_have_two_labels() {
 // * B11 — a sort's cases share the first case's label: the library's load stops at the
 //   store's refusal, every row fails. B11 with B12 (the refusal taken out): the domain row
 //   and the no-shared-label row fail.
-// * B13 — `emit_operation_equation` stores the equation with `Runtime`: 5 fail (both
-//   every-clause rows, the run-time row, the no-shared-label row, the equation row).
 //
 // Every row fails under one of them; none passes them all.

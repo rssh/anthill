@@ -404,8 +404,8 @@ pub enum ClauseKind {
     Member,
     /// An `operation` declaration.
     Operation,
-    /// A `rule` — including the equations `emit_operation_equation` derives
-    /// from a body-less operation's defining `=` / `<=>`.
+    /// A `rule` — an equation (`=` / `<=>`) that defines a body-less operation or states a
+    /// law among them.
     Rule,
     /// A `fact` — including loader-synthesized metadata facts.
     Fact,
@@ -464,10 +464,10 @@ pub(crate) struct PredicateDeclaration {
 ///
 /// [`ClauseKind`] answers a different question and cannot stand in for this one. It
 /// records the SYNTACTIC FORM, and its own doc says so: `Fact` covers "a `fact` —
-/// **including loader-synthesized metadata facts**", `Rule` covers the equations
-/// `emit_operation_equation` derives. So every reflect row the loader banks for a
-/// `provides` clause is a `ClauseKind::Fact` indistinguishable from one a program
-/// typed out.
+/// **including loader-synthesized metadata facts**", and `Rule` covers the clauses the
+/// loader derives beside the written ones (an induction principle). So every reflect row the
+/// loader banks for a `provides` clause is a `ClauseKind::Fact` indistinguishable from one a
+/// program typed out.
 ///
 /// The distinction is load-bearing for a checker that loads UNTRUSTED source into a
 /// discardable layer and then asks what that source contributed
@@ -489,7 +489,7 @@ pub enum ClauseOrigin {
     /// A `fact`, `rule` or `constraint` item written in a loaded file.
     Source,
     /// Everything the loader derives: reflect metadata rows, subsort and provision
-    /// clauses, operation equations, flow clauses, and every clause a host built by
+    /// clauses, flow clauses, and every clause a host built by
     /// hand through the `assert_*` API.
     Derived,
 }
@@ -516,11 +516,10 @@ pub enum ClauseLabel {
     Derived(Symbol),
     /// The loader derives a bodyless clause its derivation does not name — a reflect row,
     /// a provision, a flow edge — ABOUT the declaration this names: it is labeled by what
-    /// it stores, as a written fact is (WI-20261121-MVQP8), the predicate's name (an
-    /// equation's subject's), `-` and a hash of the stored head, and the label is a name
-    /// under that declaration (`anthill.prelude.List.SortInfo-K3M9Q2XA`), as every derived
-    /// label is a name of what derived it — never one of `<global>`, where a clause's
-    /// domain can be. Two different such clauses have two different labels; one stored
+    /// it stores, as a written fact is (WI-20261121-MVQP8), the predicate's name, `-` and a
+    /// hash of the stored head, and the label is a name under that declaration
+    /// (`anthill.prelude.List.SortInfo-K3M9Q2XA`), as every derived label is a name of what
+    /// derived it — never one of `<global>`, where a clause's domain can be. Two different such clauses have two different labels; one stored
     /// twice is one clause.
     Content(Symbol),
     /// Asserted while a program runs — a `KB` operation, a store's rows read back, a
@@ -1957,12 +1956,6 @@ pub struct KnowledgeBase {
     /// One per goal of an effect guard the loader lowered, drained by the post-load
     /// undefined-name check. See [`Self::record_effect_guard_site`].
     effect_guard_sites: Vec<EffectGuardSite>,
-    /// WI-20261227-0H77H — the equations of operations whose bodies give an `Option` field a
-    /// computed value, held until the typer has typed those bodies
-    /// ([`load::store_pending_equations`]).
-    pending_equations: Vec<load::PendingEquation>,
-    /// Where the typer put a value in `some(…)` ([`Self::note_option_payload`]).
-    option_payloads: HashSet<crate::span::SourceSpan>,
     /// WI-20261117-8J8NG — where the loader refused a bracket written alone on a relation or an
     /// operation (`LoadError::BracketOnCallable`), which it leaves as the bare name: the typer
     /// routes no citation there, whose refusal would say again that the bracket is not read
@@ -3881,8 +3874,6 @@ impl KnowledgeBase {
             head_name_sites: Vec::new(),
             refused_replacements: HashSet::new(),
             effect_guard_sites: Vec::new(),
-            pending_equations: Vec::new(),
-            option_payloads: HashSet::new(),
             refused_bracket_sites: HashSet::new(),
             sort_goal_declarations: Vec::new(),
             next_var: 0,
@@ -5515,6 +5506,13 @@ impl KnowledgeBase {
             .get(site.span.start as usize..site.span.end as usize)
     }
 
+    /// The text of every source this KB was loaded from. One with no text is left out, and
+    /// states nothing: an empty file, or the one the types read from their text ride.
+    pub fn source_texts(&self) -> impl Iterator<Item = &str> + '_ {
+        (0..self.sources.len())
+            .filter_map(|i| self.sources.text(crate::span::SourceId::from_raw(i as u32)))
+    }
+
     /// WI-656 — the unified per-operation record (cached signature, body node, defaults,
     /// typed contract conjuncts, contract as written), if this operation has one. Backs `op_info::lookup_operation_info`'s O(1)
     /// fast path.
@@ -6778,8 +6776,7 @@ impl KnowledgeBase {
 
     /// WI-20261121-G8E02 — [`ClauseLabel::Content`]'s label for the bodyless clause `id`,
     /// derived about `about`: `<about>.<name>-<HASH>`, `<name>` the last segment of the
-    /// predicate its head states (an equation's subject's, as WI-20261121-MVQP8 names a
-    /// written equation; the clause kind's where the head names none) and `<HASH>` the
+    /// predicate its head states (the clause kind's where the head names none) and `<HASH>` the
     /// [`crate::parse::LABEL_HASH_CHARS`]-character digest of the clause's kind, its
     /// domain and its stored head — what a clause is ([`Self::assert_fact`]'s dedup key) —
     /// each variable numbered by its first occurrence. The digest reads qualified names,
@@ -6800,11 +6797,6 @@ impl KnowledgeBase {
         );
         let (head, kind, domain) = (entry.head.clone(), entry.clause_kind, entry.domain);
         let named = match term_view::TermView::head(&head, self) {
-            term_view::ViewHead::Functor { functor, .. } if self.has_equational_head(id) => {
-                term_view::TermView::pos_arg(&head, self, 0)
-                    .and_then(|subject| term_view::TermView::head(&subject, self).functor_sym())
-                    .or(Some(functor))
-            }
             term_view::ViewHead::Functor { functor, .. } => Some(functor),
             _ => None,
         };
@@ -8100,9 +8092,7 @@ impl KnowledgeBase {
     //
     // NOT routed here (correctly): user `fact` heads (`load_fact`), the
     // sort/namespace *existence* facts (head is the sort/namespace's own identity
-    // — not a data predicate the user constrains), and the `eq(op(…), body)`
-    // operation-definition equations (a *rule*, shielded from structural
-    // var-queries by `BuiltinTag::SemEq` dispatch — WI-627).
+    // — not a data predicate the user constrains).
 
     /// Functor symbol at the head of a term (`Fn` / `Ref` / `Ident`), or `None`
     /// for a non-functor head (`Var`, `Const`, …). One place for the extraction
@@ -12467,8 +12457,8 @@ impl KnowledgeBase {
             //
             // NOTHING REACHES IT, by the callers (read 2026-12-23): every production
             // caller of the two rule-assert paths that land here hands an INTERNED
-            // head term, a `Value::Term` — the loader's four (a rule's heads, an
-            // operation's defining equation, an induction rule, a constraint's `⊥`),
+            // head term, a `Value::Term` — the loader's three (a rule's heads, an
+            // induction rule, a constraint's `⊥`),
             // `fill_derive`'s, `body_specialize`'s and the CLI's `prove` step rule.
             // A `Value::Node` / `Entity` / `Tuple` head is WI-373's carrier-agnostic
             // surface, which only the unit tests below pass.
@@ -15615,28 +15605,6 @@ impl KnowledgeBase {
     /// ownership, as [`Self::record_parameterized_type_site`] just above.
     pub(crate) fn record_head_name_site(&mut self, site: HeadNameSite) {
         self.head_name_sites.push(site);
-    }
-
-    /// Hold an operation's equation until its body is typed ([`load::PendingEquation`]).
-    pub(crate) fn hold_equation(&mut self, equation: load::PendingEquation) {
-        self.pending_equations.push(equation);
-    }
-
-    /// Take the held equations, leaving none: a later load stores its own.
-    pub(crate) fn take_pending_equations(&mut self) -> Vec<load::PendingEquation> {
-        std::mem::take(&mut self.pending_equations)
-    }
-
-    /// The typer put the value written at `at` in `some(…)`, the payload of the `Option` slot it
-    /// stands in (kernel-language §4.4). Recorded where it is done, since the typed body may no
-    /// longer hold the place: a `@[simp]` equation can rewrite the construction around it.
-    pub(crate) fn note_option_payload(&mut self, at: crate::span::SourceSpan) {
-        self.option_payloads.insert(at);
-    }
-
-    /// Take the places [`Self::note_option_payload`] recorded, leaving none.
-    pub(crate) fn take_option_payloads(&mut self) -> HashSet<crate::span::SourceSpan> {
-        std::mem::take(&mut self.option_payloads)
     }
 
     /// WI-20260904-B8ESG — take the recorded head-name sites, leaving the registry

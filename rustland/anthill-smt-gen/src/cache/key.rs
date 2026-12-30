@@ -7,9 +7,13 @@
 //! invalidate the cache key — no silent stale hits.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use anthill_core::intern::Symbol;
-use anthill_core::kb::node_occurrence::{for_each_child, Expr, NodeOccurrence};
+use anthill_core::kb::node_occurrence::{
+    child_labels, for_each_child, for_each_pattern_child, Expr, NodeOccurrence, Pattern,
+};
+use anthill_core::kb::op_info::lookup_operation_info;
 use anthill_core::kb::term::Var;
 use anthill_core::kb::{KnowledgeBase, RuleId};
 use anthill_core::persistence::print::TermPrinter;
@@ -20,7 +24,9 @@ use sha2::{Digest, Sha256};
 // pre-WI-246 cached keys must not false-hit.
 // v3: `walk_visited` changed its byte stream (a name's clauses label-first plus
 // head-functor, loaded rules only, a visited operation's body).
-pub const CACHE_FORMAT_VERSION: u32 = 3;
+// v4: what each referenced name declares is hashed (an entity's fields, an operation's
+// parameters), and a node's labels, its number of children and its patterns.
+pub const CACHE_FORMAT_VERSION: u32 = 4;
 
 // ASCII control codes used as framing separators in the hash input
 // stream. Naming makes the structure of `build_key` explicit.
@@ -41,6 +47,29 @@ const GROUP_SEP: u8 = 0x1d; // group separator (between dep-set entries)
 /// no record made before this holds one of these.
 const LAWS_OF: &str = "laws of ";
 const REQUIRES_OF: &str = "requires of ";
+
+/// THE WHOLE PROGRAM, as a dependency: what a proof by DERIVATION visited. It runs operations
+/// and resolves goals, and what those reach is not one rule's slice: a provider chosen by the
+/// types, a spec's default, a refining spec, a const, a rule asked by its bare name, the order of
+/// an operation's parameters. A z3 proof has a slice, what its document was written from; a
+/// derivation has no document to say what it was read from.
+///
+/// [`walk_visited`] hashes it as the TEXT of every source loaded, the library's too, so no edit is
+/// missed, and one that changes nothing (a comment) asks for the proof again, which costs a
+/// resolution.
+///
+/// MEASURED 2026-12-29, when the entry was the rule's own name: `helper`'s body edited so that
+/// `shines(?b) :- Light(level: ?b), ?b <=> helper(2)` is false, the record read as current and
+/// `check --require-proofs` passed. With `=` in place of `<=>` it was caught, by accident: `=`
+/// brought in, as facts, the equation the loader stored of every operation in the KB, until it
+/// stopped storing them (`anthill-core`'s `operation_equation_test`). A walk of what the rule
+/// reaches, to any depth, was written and reviewed first, and missed six more routes.
+const PROGRAM: &str = "the loaded program";
+
+/// The visited-set entry for the whole loaded program ([`PROGRAM`]).
+pub fn visited_program() -> String {
+    PROGRAM.to_string()
+}
 
 /// The visited-set entry for the laws of the spec named `spec_qn`.
 pub fn visited_laws_of(spec_qn: &str) -> String {
@@ -98,7 +127,11 @@ pub fn build_key(kb: &KnowledgeBase, inputs: &KeyInputs<'_>) -> String {
 ///
 /// v3: a visited name's clauses are its labeled rules and those it heads, only rules the load
 /// produced are hashed, and a visited operation's body is (see `walk_visited`).
-pub const STATE_HASH_FORMAT_VERSION: u32 = 3;
+///
+/// v4: so is what each referenced name declares (see `fact_dep_hash_from`), and a node's labels,
+/// its number of children and its patterns. And a record of a derivation made before names the rule it proved where it now
+/// names the program ([`PROGRAM`]): the move is what makes it stale.
+pub const STATE_HASH_FORMAT_VERSION: u32 = 4;
 
 /// Per-`ProofRecord` state hash (proposal 030 phase α.4): canonical
 /// hash of the kb-state slice a discharge depended on. Composed of
@@ -185,6 +218,19 @@ fn walk_visited(kb: &KnowledgeBase, visited: &BTreeSet<String>) -> (String, BTre
             h.update([GROUP_SEP]);
             continue;
         }
+        if qn == PROGRAM {
+            // By content, not by path or by the order the files were handed over.
+            let texts: BTreeSet<String> = kb
+                .source_texts()
+                .map(|text| hex::encode(Sha256::digest(text.as_bytes())))
+                .collect();
+            for text in texts {
+                h.update(text.as_bytes());
+                h.update([ITEM_SEP]);
+            }
+            h.update([GROUP_SEP]);
+            continue;
+        }
         if let Some(scope) = qn.strip_prefix(REQUIRES_OF) {
             // A relation that cannot be read is hashed as that: it is not the relation
             // the proof was discharged against.
@@ -205,6 +251,7 @@ fn walk_visited(kb: &KnowledgeBase, visited: &BTreeSet<String>) -> (String, BTre
             continue;
         };
         if let Some(body) = kb.op_body_node(sym) {
+            referenced.insert(sym.to_bits());
             h.update(b"op-body:");
             hash_occurrence(kb, body, &mut h, &mut referenced);
             h.update([FIELD_SEP]);
@@ -241,6 +288,9 @@ fn visited_clauses(kb: &KnowledgeBase, sym: Symbol) -> Vec<RuleId> {
     ids
 }
 
+/// The loaded facts of each referenced functor, and what it declares: an entity's fields, an
+/// operation's parameters, with their types, in the order written, by which a positional
+/// construction, pattern or call gives them.
 fn fact_dep_hash_from(kb: &KnowledgeBase, referenced: &BTreeSet<u32>) -> String {
     let mut h = Sha256::new();
     let printer = TermPrinter::new(kb);
@@ -253,6 +303,13 @@ fn fact_dep_hash_from(kb: &KnowledgeBase, referenced: &BTreeSet<u32>) -> String 
             h.update(b"[]");
         }
         h.update([ITEM_SEP]);
+        let params = lookup_operation_info(kb, functor).map(|op| op.params);
+        let declared = kb.entity_field_types(functor).or(params.as_deref());
+        for (name, ty) in declared.unwrap_or_default() {
+            leaf_sym(kb, b"decl", *name, &mut h);
+            h.update(printer.print_value(ty).as_bytes());
+            h.update([ITEM_SEP]);
+        }
         for rid in kb.rules_by_functor_iter(functor) {
             if !kb.is_fact(rid) || !kb.is_loaded_rule(rid) {
                 continue;
@@ -272,16 +329,23 @@ fn fact_dep_hash_from(kb: &KnowledgeBase, referenced: &BTreeSet<u32>) -> String 
 /// rule's body element may be an `If` / `Let` / `Match` / requirement form, not
 /// just an `Apply`): every node contributes a discriminant tag plus its
 /// identifying content, and Fn-shaped nodes also contribute their functor to
-/// the referenced set (which drives `fact_dep_hash_from`). The byte stream is
-/// for cache invalidation only — stable + sensitive, not a human rendering.
+/// the referenced set (which drives `fact_dep_hash_from`). A node's children are framed by
+/// their number and each by its label ([`child_labels`]): `f(a: 1, b: 2)` is not
+/// `f(b: 1, a: 2)`. The byte stream is for cache invalidation only — stable + sensitive, not a
+/// human rendering.
 fn hash_occurrence(
     kb: &KnowledgeBase,
     occ: &NodeOccurrence,
     h: &mut Sha256,
     out: &mut BTreeSet<u32>,
 ) {
+    if let Some(pattern) = occ.as_pattern() {
+        hash_pattern(kb, pattern, h, out);
+        for_each_pattern_child(occ, |child| hash_occurrence(kb, child, h, out));
+        return;
+    }
     let Some(expr) = occ.as_expr() else {
-        // Bodies are always `Expr`-kind; be total regardless.
+        // A written type: what it decides of a call is in the elaborated call.
         h.update(b"#");
         return;
     };
@@ -344,7 +408,51 @@ fn hash_occurrence(
         Expr::Bottom => h.update(b"_"),
     }
     h.update([ITEM_SEP]);
-    for_each_child(expr, |child| hash_occurrence(kb, child, h, out));
+    let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
+    for_each_child(expr, |child| children.push(Rc::clone(child)));
+    h.update((children.len() as u64).to_le_bytes());
+    for (label, child) in child_labels(kb, expr, children.len()).iter().zip(&children) {
+        h.update(label.as_bytes());
+        h.update([ITEM_SEP]);
+        hash_occurrence(kb, child, h, out);
+    }
+}
+
+/// What a pattern matches and binds, its sub-patterns apart ([`for_each_pattern_child`]).
+fn hash_pattern(kb: &KnowledgeBase, pattern: &Pattern, h: &mut Sha256, out: &mut BTreeSet<u32>) {
+    let labels: Vec<Symbol> = match pattern {
+        Pattern::Var { name } => {
+            leaf_sym(kb, b"pV", *name, h);
+            Vec::new()
+        }
+        Pattern::Wildcard => {
+            h.update(b"p_");
+            Vec::new()
+        }
+        Pattern::Literal { value } => {
+            h.update(b"pk");
+            h.update(format!("{value:?}").as_bytes());
+            Vec::new()
+        }
+        Pattern::Constructor {
+            name,
+            pos_args,
+            named_args,
+        } => {
+            fn_node(kb, b"pC", *name, h, out);
+            h.update((pos_args.len() as u64).to_le_bytes());
+            named_args.iter().map(|(label, _)| *label).collect()
+        }
+        Pattern::Tuple { positional, labels } => {
+            h.update(b"pT");
+            h.update((positional.len() as u64).to_le_bytes());
+            labels.clone()
+        }
+    };
+    for label in labels {
+        leaf_sym(kb, b":", label, h);
+    }
+    h.update([ITEM_SEP]);
 }
 
 fn fn_node(

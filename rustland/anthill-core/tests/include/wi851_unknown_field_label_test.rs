@@ -9,12 +9,16 @@
 //! value's type is never checked. `mk(a: 1, bogus: 2)` and `mk(a: 1)` are therefore
 //! DIFFERENT terms, and a query written the other way silently fails to match.
 //!
-//! ONE check closes all of it, in `Loader::convert_term`'s constructor arm beside the
-//! POSITIONAL over-arity check that was already there. Deliberately NOT one check per
-//! producer — that is the WI-805 / WI-839 mistake, and the operation-body cases
-//! (`op_body_constructor`, `nested_constructor_in_operation_body`) were the ones a
-//! producer list would have missed: they reach the same loader arm, which is why no
-//! second site in the typer is needed.
+//! ONE check, `Loader::refuse_unknown_labels`, beside the POSITIONAL over-arity one,
+//! `Loader::refuse_over_arity`, asked by each of the loader's two walks of a written
+//! construction: a CLAUSE's term (`Loader::convert_term`) and an EXPRESSION THAT RUNS, an
+//! operation's body, a const's value, a parameter's default, a rule's compound expression
+//! (`Loader::refuse_misfitting_construction`). Deliberately NOT one check per producer: that
+//! is the WI-805 / WI-839 mistake.
+//!
+//! The second walk asks since 2026-12-28. Before, an operation's body was converted a second
+//! time, as a clause's term, for the equation stored of it (`operation_equation_test`), and that
+//! alone refused a body's construction; the other three places loaded clean (MEASURED).
 //!
 //! This is the member the WI-805 (tuple labels) / WI-808 (entity field names) / WI-809
 //! (named-argument lists) family was missing. Those made every label list DISTINCT;
@@ -125,6 +129,72 @@ fn constraint_body() {
         "bogus",
         "a constraint body's unknown field label",
     );
+}
+
+/// WHEREVER AN EXPRESSION RUNS, a construction its entity's fields do not fit is refused: by a
+/// label none has, and by more positional arguments than there are fields left. CONTROL, each
+/// place: the construction that fits loads there.
+///
+/// BACKED OUT, `refuse_misfitting_construction` not asked: every row but the controls loads.
+#[test]
+fn a_construction_that_does_not_fit_is_refused_wherever_an_expression_runs() {
+    let places = [
+        ("an operation's body", "  operation go() -> Box = @"),
+        (
+            "a `let` value",
+            "  operation go() -> Int64 = let x = @\n    1",
+        ),
+        (
+            "an `if` branch",
+            "  operation go(b: Bool) -> Box = if b then @ else mk(a: 1)",
+        ),
+        (
+            "a lambda's body",
+            "  operation run(g: (Int64) -> Box) -> Int64 = 1\n  \
+             operation go() -> Int64 = run(lambda x -> @)",
+        ),
+        ("a list", "  operation go() -> List[T = Box] = [@]"),
+        ("a receiver", "  operation go() -> Int64 = (@).a"),
+        ("a const's value", "  const c: Box = @"),
+        (
+            "a parameter's default",
+            "  operation go(m: Box = @) -> Int64 = 1",
+        ),
+        (
+            "a rule's compound expression",
+            "  rule r(?x) :- mk(a: ?y), ?x <=> (if ?y > 0 then @ else mk(a: 1))",
+        ),
+    ];
+    let load = |place: &str, construction: &str| {
+        crate::common::load_errors_of(&with_box(&format!(
+            "  import anthill.prelude.{{Bool, List}}\n  import test.wi851.Box.{{mk}}\n{}",
+            place.replace('@', construction)
+        )))
+    };
+    for (what, place) in places {
+        for (construction, refusal) in [
+            ("mk(a: 1, bogus: 2)", "'mk' has no field 'bogus'"),
+            (
+                "mk(1, 2)",
+                "constructor 'mk' given 2 positional argument(s) but has 1 unfilled field(s)",
+            ),
+            (
+                "mk(2, a: 1)",
+                "constructor 'mk' given 1 positional argument(s) but has 0 unfilled field(s)",
+            ),
+        ] {
+            let errors = load(place, construction);
+            assert!(
+                errors.len() == 1 && errors[0].contains(refusal),
+                "{what}, `{construction}`: {errors:?}"
+            );
+        }
+        assert_eq!(
+            load(place, "mk(a: 1)"),
+            Vec::<String>::new(),
+            "CONTROL, {what}"
+        );
+    }
 }
 
 /// CONTROL 1 — a well-formed fact still loads. Without this, every test above would

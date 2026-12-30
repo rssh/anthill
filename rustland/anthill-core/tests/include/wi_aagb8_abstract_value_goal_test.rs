@@ -450,7 +450,7 @@ fn a_variable_only_a_column_types_stays_refused() {
 //   `a_pair_at_a_parameter_takes_its_type_there`, `a_pair_no_place_types_is_refused`,
 //   `a_pair_that_does_not_fit_its_place_is_refused`, `pairs_in_a_field_compare_as_a_whole`,
 //   `without_a_declared_equality_eq_at_sp_is_refused` fail.
-// * D2, an entity constructor's field hint to a pair (`instance_pair_field_hints`): the pair under
+// * D2, an entity constructor's field hint to a pair (`placed_value_field_hints`): the pair under
 //   `Holder(x: …)` has no place — `pairs_in_a_field_compare_as_a_whole`,
 //   `without_a_declared_equality_eq_at_sp_is_refused` fail.
 // * D3, a query's pinned call not left to a clause (`calls_left_to_a_clause`'s `PinNow` arm):

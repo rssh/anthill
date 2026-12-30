@@ -307,6 +307,9 @@ pub struct TypingEnv {
     /// before the call holding it is (`rule_dispatch::dispatch_calls_in_occ`), so a call held
     /// there is said, or refused, by that later walk ([`HeldCall`]).
     pub(super) typed_again_by_its_parent: bool,
+    /// Is the text typed here the code a quote of a clause holds, which is data and stays as it
+    /// is written ([`Self::in_a_quote`])?
+    pub(super) in_a_quote: bool,
     pub diagnostics: Vec<String>,
     /// WI-20260830-JM7A8 — WHERE A VALUE PRECONDITION'S FAILURE IS RECORDED INSTEAD OF
     /// RAISED, so the SAME call's effects are still attributed and an independent effect
@@ -408,6 +411,7 @@ impl TypingEnv {
             clause_vars: ClauseVars::None,
             rule_body_dispatch: None,
             typed_again_by_its_parent: false,
+            in_a_quote: false,
             diagnostics: Vec::new(),
             // WI-20260830-JM7A8: OFF by default — see the field doc. Only a caller that
             // drains installs a sink.
@@ -558,6 +562,26 @@ impl TypingEnv {
     pub(super) fn typed_again(&self) -> TypingEnv {
         let mut env = self.clone();
         env.typed_again_by_its_parent = true;
+        env
+    }
+
+    /// This env, for a goal that a proof asks while the body is typed. The body's own channels stay
+    /// behind: what typing the goal refuses leaves it unproved, and is no error of the body, and
+    /// what a call in it would perform the body does not.
+    pub(super) fn for_a_proofs_goal(&self) -> TypingEnv {
+        let mut env = self.clone();
+        env.deferred_preconditions = None;
+        env.option_payloads = None;
+        env.guarded_row = None;
+        env.preconditions_vouched_for = None;
+        env
+    }
+
+    /// This env, for the code a quote of a clause holds (proposal 068 §1.3): a set literal there
+    /// is typed and not built, since the fact the quote is compared with holds the literal.
+    pub(super) fn in_a_quote(&self) -> TypingEnv {
+        let mut env = self.clone();
+        env.in_a_quote = true;
         env
     }
 
@@ -1300,18 +1324,32 @@ impl FlowEnv {
         // one terminal node and each path-copy clones that growing `leaves` Vec
         // → O(depth²). A *distinct* fact per level still grows Γ by one (the
         // genuine flow-sensitive cost); only exact repeats are elided.
-        if !self.facts.is_empty()
-            && self
-                .facts
-                .query_raw(kb, &fact)
-                .iter()
-                .any(|(stored, _)| views_structurally_equal(kb, stored, &fact))
-        {
+        if self.holds(kb, &fact) {
             return self.clone();
         }
         let mut next = self.clone();
         Rc::make_mut(&mut next.facts).insert_pattern(kb, &fact, fact.clone());
         next
+    }
+
+    /// Is `fact`, in the Γ vocabulary ([`goal_form`]), one Γ holds?
+    fn holds(&self, kb: &KnowledgeBase, fact: &Value) -> bool {
+        !self.facts.is_empty()
+            && self
+                .facts
+                .query_raw(kb, fact)
+                .iter()
+                .any(|(stored, _)| views_structurally_equal(kb, stored, fact))
+    }
+
+    /// Does Γ hold `goal` word for word? Asked before the goal is made ready to be evaluated: a
+    /// fact is never evaluated, and stays as it was written.
+    pub(super) fn holds_as_written(&self, kb: &mut KnowledgeBase, goal: &Value) -> bool {
+        if self.facts.is_empty() {
+            return false;
+        }
+        let goal = goal_form(kb, goal.clone());
+        crate::kb::discrim::view_is_indexable(kb, &goal) && self.holds(kb, &goal)
     }
 
     /// The Γ index, to hand to the resolver as its [`ResolveConfig::gamma`]

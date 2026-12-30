@@ -25,7 +25,40 @@ use super::*;
 /// `requires`-check) relies on. A Γ fact `neq(b, 0)` over a rigid parameter `b`
 /// proves the query `neq(b, 0)` over the same `b` (the overlay keys it
 /// `RigidVar(b)`); a *symbolic* `neq(b, 0)` with empty Γ flounders → unproven.
+///
+/// Γ is asked for the goal as written, and the resolver for the goal it can evaluate: a fact is
+/// never evaluated, and holds the `{1, 2}` its text writes, where a call that runs is handed the
+/// set ([`goal_with_its_sets_built`]).
 pub fn prove_from_gamma(kb: &mut KnowledgeBase, flow: &FlowEnv, goal: &Value) -> bool {
+    prove_from_gamma_over(kb, &TypingEnv::empty(), flow, goal)
+}
+
+/// [`prove_from_gamma`] of a goal over the names `env` holds, which type the set literals it
+/// writes.
+pub(super) fn prove_from_gamma_over(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    flow: &FlowEnv,
+    goal: &Value,
+) -> bool {
+    if !hands_a_call_a_set_literal(kb, goal) {
+        return proved_by_search(kb, flow, goal);
+    }
+    if flow.holds_as_written(kb, goal) {
+        return true;
+    }
+    let Some(built) = goal_with_its_sets_built(kb, env, goal) else {
+        return false;
+    };
+    if flow.holds_as_written(kb, &built) {
+        return true;
+    }
+    let paired = goal_paired(kb, &built);
+    proved_by_search(kb, flow, &paired)
+}
+
+/// [`prove_from_gamma`] of a goal the resolver can evaluate as it stands.
+fn proved_by_search(kb: &mut KnowledgeBase, flow: &FlowEnv, goal: &Value) -> bool {
     let config = crate::kb::resolve::ResolveConfig {
         residuals: crate::kb::resolve::Residuals::Drop,
         max_solutions: 1,
@@ -49,6 +82,111 @@ fn in_gamma_proof<R>(kb: &mut KnowledgeBase, prove: impl FnOnce(&mut KnowledgeBa
     let r = prove(kb);
     kb.gamma_proof_depth -= 1;
     r
+}
+
+/// The fact a condition that holds `cond` teaches beside its own words, where it holds a set
+/// literal: `typed`, the condition as the typer left it, each literal the set it built. The words
+/// are the ones a contract writing the same text asks for, and the sets are the ones a call hands
+/// over ([`arg_as_proved`]): `if ok({n}) then g({n})` under `g(s: Set[T = Int64]) requires ok(s)`.
+pub(super) fn condition_with_its_sets(
+    kb: &KnowledgeBase,
+    cond: &Rc<NodeOccurrence>,
+    typed: Option<&TypeResult>,
+) -> Option<Value> {
+    let typed = typed.filter(|_| holds_a_set_literal(kb, cond))?;
+    Some(Value::Node(Rc::clone(&typed.node)))
+}
+
+/// Is a set literal written anywhere in `v`?
+pub(super) fn holds_a_set_literal<V: TermView>(kb: &KnowledgeBase, v: &V) -> bool {
+    set_literal_under(kb, v, true)
+}
+
+/// Is a call in `goal` handed a set literal, itself or in the data it is handed?
+pub(super) fn hands_a_call_a_set_literal<V: TermView>(kb: &KnowledgeBase, goal: &V) -> bool {
+    set_literal_under(kb, goal, false)
+}
+
+/// Is a set literal at `v` or under it, at a place a call is handed — every place, where `handed`
+/// says `v` is at one? One in a quote is at none: a quote holds what is written.
+fn set_literal_under<V: TermView>(kb: &KnowledgeBase, v: &V, handed: bool) -> bool {
+    let ViewHead::Functor {
+        functor, pos_arity, ..
+    } = v.head(kb)
+    else {
+        return false;
+    };
+    if SeqLiteral::of_constructor(kb, functor) == Some(SeqLiteral::Set) {
+        return handed;
+    }
+    if kb.is_quote_functor(functor) {
+        return false;
+    }
+    (0..pos_arity).any(|i| {
+        let handed = hands_on(kb, functor, pos_arity, Some(i), handed);
+        v.pos_arg(kb, i)
+            .is_some_and(|c| set_literal_under(kb, &c, handed))
+    }) || v.named_keys(kb).into_iter().any(|label| {
+        let handed = hands_on(kb, functor, pos_arity, None, handed);
+        v.named_arg(kb, label)
+            .is_some_and(|c| set_literal_under(kb, &c, handed))
+    })
+}
+
+/// Is an argument of `functor`, its positional one at `index` or a named one, at a place an
+/// operation's call reads, where `functor`'s own place is one as `handed` says? An operation's
+/// call reads all of its own but a goal: `not(tagged({1, 2}))` hands the literal to `tagged`.
+/// `===`, `!==` and `<=>` compare what their sides are written as, as in a rule's body: two sets
+/// built of `{1, 2}` are two values, and `{1, 2} === {1, 2}` holds.
+pub(super) fn hands_on(
+    kb: &KnowledgeBase,
+    functor: Symbol,
+    pos_arity: usize,
+    index: Option<usize>,
+    handed: bool,
+) -> bool {
+    use crate::kb::resolve::BuiltinTag::{StructEq, StructNeq, Unify};
+    let structural = matches!(kb.builtin_of(functor), Some(StructEq | StructNeq | Unify));
+    let a_goal = |i| {
+        kb.goal_slot_readings(functor, pos_arity)
+            .iter()
+            .any(|slot| slot.index == i)
+    };
+    handed || (kb.op_record(functor).is_some() && !structural && !index.is_some_and(a_goal))
+}
+
+/// `goal`, a goal of a contract or of a guard that hands a call a set literal
+/// ([`hands_a_call_a_set_literal`]), as the same goal of a rule's body is typed at load: each such
+/// literal the construction of the provider of `Set` its element type selects
+/// ([`desugar_set_literal`]), and each call at the member that answers for it. `env` types the
+/// names it is over. Its values are not paired with their dictionaries yet, which a proof at a
+/// call does by the call's types.
+///
+/// A contract is stored as written, `ok(SetLiteral(1, 2))`, and no set was made of that: no
+/// contract over a set literal was provable (`requires Set.contains({1, 2}, n)`), and an operation
+/// handed one failed in the evaluator, as an error of the evaluator's own, on which a debug build
+/// stops.
+///
+/// `None` where it does not type over `env`: nothing can be evaluated of it.
+pub(super) fn goal_with_its_sets_built(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    goal: &Value,
+) -> Option<Value> {
+    let occ = crate::kb::node_occurrence::value_as_occurrence(kb, goal);
+    let mut env = env.for_a_proofs_goal();
+    env.mark_rule_body_dispatch();
+    let mut refused = Vec::new();
+    let typed = goal_dispatched(kb, &env, &occ, &mut refused);
+    refused.is_empty().then_some(Value::Node(typed))
+}
+
+/// `goal`, typed, with its calls' arguments paired by what the goal alone says of them
+/// ([`calls_paired`]). The result of a call at `Set` that is handed on, `ok(Set.insert({1}, 2))`,
+/// is paired with no dictionary, nor is it in a rule's body (WI-20261130-VB19N): undecided.
+fn goal_paired(kb: &mut KnowledgeBase, goal: &Value) -> Value {
+    let occ = crate::kb::node_occurrence::value_as_occurrence(kb, goal);
+    Value::Node(calls_paired(kb, &occ))
 }
 
 /// WHAT Γ SAYS ABOUT A GOAL — three answers, because a proof bridge has three.
@@ -142,6 +280,15 @@ pub fn prove_from_gamma_verdict(
     if prove_from_gamma(kb, flow, goal) {
         return GammaVerdict::Proved;
     }
+    let built = if hands_a_call_a_set_literal(kb, goal) {
+        match goal_with_its_sets_built(kb, &TypingEnv::empty(), goal) {
+            Some(built) => Some(goal_paired(kb, &built)),
+            None => return GammaVerdict::Undecided { universal: false },
+        }
+    } else {
+        None
+    };
+    let goal = built.as_ref().unwrap_or(goal);
     let config = crate::kb::resolve::ResolveConfig {
         residuals: crate::kb::resolve::Residuals::Yield,
         max_solutions: 0,

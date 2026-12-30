@@ -104,12 +104,6 @@ const WAYS_OUT: &[&str] = &[
 /// also at the site.
 const PINNED: &[(&str, usize, &str)] = &[
     (
-        "include/wi_0h77h_some_coercion_by_type_test.rs",
-        1,
-        "one row reads the KB between a load that stops before the typer and the typer's run, \
-         which stores the equations that load held",
-    ),
-    (
         "include/wi_v69ps_s4_primitive_domains_test.rs",
         1,
         "loads a copy of the library with one file's text changed (`Bool`'s domain block, \

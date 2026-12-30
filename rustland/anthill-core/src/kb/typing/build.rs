@@ -632,10 +632,16 @@ pub(super) fn build_type(
                 }
                 node
             };
+            let is_set_literal = kb.qualified_name_of(ctor_sym) == dt::qualified(dt::SET_LITERAL);
+            let pos_results = match is_set_literal {
+                true => untyped_query_variables_join(kb, &env, pos_results),
+                false => pos_results,
+            };
             // WI-20260926-QCJ0B — a set literal in an operation body's text is built by the
             // provider of `Set` its element type selects: typed again as that construction.
             if env.written_as_an_operation_body()
-                && kb.qualified_name_of(ctor_sym) == dt::qualified(dt::SET_LITERAL)
+                && !env.in_a_quote
+                && is_set_literal
                 && literal_is_a_set_value(kb, expected.as_ref())
             {
                 let whole = env.in_rule_body_evaluation();
@@ -1642,6 +1648,7 @@ pub(super) fn build_type(
                 // returns the scrutinee's own `Err` above.
                 // The guard as it is checked; what typing makes of it takes its slot.
                 let checked_guard = branch_guard.clone();
+                let mut with_sets = None;
                 if let Some(g) = &checked_guard {
                     if guard_error.is_none() {
                         // WI-657(9): reuse the gate build_type already holds.
@@ -1681,11 +1688,15 @@ pub(super) fn build_type(
                                 // that loaded clean, where the same call in the arm's
                                 // body, or in an `if` condition, ran.
                                 *branch_guard = Some(Rc::clone(&r.node));
+                                with_sets = condition_with_its_sets(kb, g, Some(&r));
                             }
                             Err(e) => guard_error = Some(e),
                         }
                     }
                     arm_flow = arm_flow.assume(kb, Value::Node(Rc::clone(g)));
+                    if let Some(fact) = with_sets {
+                        arm_flow = arm_flow.assume(kb, fact);
+                    }
                 }
                 branch_envs.push(Env {
                     types: Rc::new(branch_env),
@@ -1986,6 +1997,48 @@ pub(super) fn build_type(
                 }
                 Err(e) => results.push(Err(e)),
             }
+        }
+        TypeBuildFrame::IfBranches {
+            condition,
+            then_branch,
+            else_branch,
+            env,
+            expected,
+            fuel,
+        } => {
+            // WI-537 / proposal 050: fork Γ at the branch — the then-branch
+            // assumes the condition, the else-branch its negation — so a guard
+            // refutable from the flow (`if neq(b, 0) then div(a, b)`) finds the
+            // fact in its env's Γ. The condition rides as a carrier-agnostic
+            // `Value::Node` goal ("start raw", open Q A); it is read only by
+            // the resolver bridge (WI-067 discharge), so narrowing is additive
+            // — the branches' *types/effects* are unchanged from before.
+            let typed = results.last().and_then(|r| r.as_ref().ok());
+            let with_sets = condition_with_its_sets(kb, &condition, typed);
+            let mut then_flow = env.flow.clone();
+            let mut else_flow = env.flow.clone();
+            for cond_fact in std::iter::once(Value::Node(condition)).chain(with_sets) {
+                then_flow = then_flow.assume(kb, cond_fact.clone());
+                if let Some(is_true) = variable_condition_is(kb, &cond_fact, true) {
+                    then_flow = then_flow.assume(kb, is_true);
+                }
+                if let Some(neg) = negate_goal(kb, &cond_fact) {
+                    else_flow = else_flow.assume(kb, neg);
+                }
+                if let Some(is_false) = variable_condition_is(kb, &cond_fact, false) {
+                    else_flow = else_flow.assume(kb, is_false);
+                }
+            }
+            // Proposal 050.1: each branch is an arm of a fork of its own, so a connection a
+            // store makes in one is not read in the other ([`FlowEnv::in_branch`]).
+            let fork = env.types.new_fork();
+            // An `if` binds nothing of its own, so its branches keep the enclosing scope's mark.
+            let mark = env.flow.scope_mark;
+            let then_env = env.with_flow(then_flow.in_branch(fork, 0, mark));
+            let else_env = env.with_flow(else_flow.in_branch(fork, 1, mark));
+            // Both branches share the if's `expected` (WI-270), now under their narrowed Γ.
+            push_visit(work, else_branch, else_env, expected.clone(), fuel);
+            push_visit(work, then_branch, then_env, expected, fuel);
         }
         TypeBuildFrame::IfExpr { occ, env, expected } => {
             // Children drained in [condition, then, else] order.

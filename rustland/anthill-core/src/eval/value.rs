@@ -692,8 +692,8 @@ pub struct TupleComponents<'a> {
     /// (or a `Value::Term`), whose components have to be read out through
     /// [`TermView`] and therefore owned. The native carrier still borrows and
     /// allocates nothing — see [`Value::tuple_components`].
-    pos: Cow<'a, [Value]>,
-    named: Cow<'a, [(Symbol, Value)]>,
+    pub(super) pos: Cow<'a, [Value]>,
+    pub(super) named: Cow<'a, [(Symbol, Value)]>,
 }
 
 /// [`Value::tuple_components`] for a tuple that is NOT a `Value::Tuple` — the

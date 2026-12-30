@@ -872,7 +872,7 @@ pub(super) fn type_instance_pair(
     }
 }
 
-/// How deep below an argument [`instance_pair_field_hints`] looks for a pair: deep enough for a
+/// How deep below an argument [`placed_value_field_hints`] looks for a pair: deep enough for a
 /// pair under the parameter-typed fields of the data a decoded value nests it in (`Box(v: some(
 /// value: <pair>))`, `S(xs: cons(head: <pair>, …))`), and bounded so that a long spine built by
 /// name is walked a fixed number of levels at each constructor, not to its end at every one.
@@ -902,18 +902,19 @@ fn holds_instance_pair(instance: Symbol, node: &Rc<NodeOccurrence>) -> bool {
     false
 }
 
-/// WI-20261129-AAGB8 — the hints an entity constructor written as an application, as a goal
-/// built term to term holds one (`Parked(v: <pair>)`), gives an argument that is or holds a
-/// pair: the field's type at the construction's instance, read off `expected` where the field is
-/// typed in the sort's parameters (`some(value: <pair>)` at `Option[T = Sp]`), the declared type
-/// where it names none (`v: Sp`). That is the place [`type_instance_pair`] types the pair at.
-/// A hint another reading already gave is kept, and only a ground type is given.
+/// The hints an entity constructor written as an application, as a goal built term to term holds
+/// one, gives an argument whose type its place says, and not the argument alone: one that is or
+/// holds a pair (`Parked(v: <pair>)`, WI-20261129-AAGB8), which [`type_instance_pair`] types at
+/// its place, and one that is or holds a set literal (`box(s: {1, 3})`), whose provider and whose
+/// element, where it writes none, are its field's ([`desugar_set_literal`]). The hint is the
+/// field's type at the construction's instance, read off `expected` where the field is typed in
+/// the sort's parameters (`some(value: <pair>)` at `Option[T = Sp]`), the declared type where it
+/// names none (`v: Sp`). A hint another reading already gave is kept, and only a ground type is
+/// given.
 ///
-/// What it reaches is a goal holding a pair, which the typer refused whole before
-/// (`<bottom>.expr`), so no program that loaded reads anything new here. A pair deeper than
-/// [`PAIR_HINT_DEPTH`] below a field typed in the sort's parameters takes no place from it, and
-/// is refused asking for one.
-pub(super) fn instance_pair_field_hints(
+/// A pair deeper than [`PAIR_HINT_DEPTH`] below a field typed in the sort's parameters takes no
+/// place from it, and is refused asking for one.
+pub(super) fn placed_value_field_hints(
     kb: &mut KnowledgeBase,
     ctor: Symbol,
     pos_args: &[Rc<NodeOccurrence>],
@@ -922,10 +923,11 @@ pub(super) fn instance_pair_field_hints(
     pos_hints: &mut [Option<Value>],
     named_hints: &mut [Option<Value>],
 ) {
-    let Some(instance) = kb.try_resolve_symbol(INSTANCE_QNAME) else {
-        return;
+    let instance = kb.try_resolve_symbol(INSTANCE_QNAME);
+    let holds = |a: &Rc<NodeOccurrence>| {
+        instance.is_some_and(|instance| holds_instance_pair(instance, a))
+            || holds_a_set_literal(kb, a)
     };
-    let holds = |a: &Rc<NodeOccurrence>| holds_instance_pair(instance, a);
     let pos_holds: Vec<bool> = pos_args.iter().map(holds).collect();
     let named_holds: Vec<bool> = named_args.iter().map(|(_, a)| holds(a)).collect();
     if !pos_holds.iter().chain(&named_holds).any(|h| *h) {
@@ -981,6 +983,11 @@ pub(crate) fn type_names_abstract_carrier(kb: &KnowledgeBase, ty: &Value) -> boo
         if is_abstract_carrier_sort(kb, head) {
             return true;
         }
+    }
+    if matches!(type_head(kb, ty), TypeHead::NamedTuple) {
+        return named_tuple_fields(kb, ty)
+            .iter()
+            .any(|(_, component)| type_names_abstract_carrier(kb, component));
     }
     parametric_view_parts(kb, ty)
         .is_some_and(|(_, args)| args.iter().any(|(_, a)| type_names_abstract_carrier(kb, a)))

@@ -7026,7 +7026,7 @@ fn register_entity_field_names_scan(
     // YES for a name that is not this entity and may not be an entity at all. An
     // `entity f` made `intern("f")` a 0-field constructor and the prelude's applied
     // callback parameters `f` were read as over-arity constructor applications, until
-    // `emit_operation_equation` stopped resolving parameters at the last rung.
+    // an operation's body stopped being lowered outside the operation's own scope.
     //
     // SO THE WRITTEN-NAME WALKS DO NOT READ THIS TABLE DIRECTLY — they go through
     // [`KnowledgeBase::written_entity_field_names`], which answers `None` for a name that
@@ -26261,190 +26261,6 @@ pub(crate) fn is_written_option<V: TermView>(kb: &KnowledgeBase, value: &V) -> b
     })
 }
 
-/// WI-20261227-0H77H — a computed value an operation's body gives an `Option` field, as the
-/// term of the operation's equation holds it before the body is typed: a variable in its place,
-/// since whether the field holds the value or `some(…)` of it is its type's to say.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct UndecidedOption {
-    stands_as: VarId,
-    value: TermId,
-    at: SourceSpan,
-}
-
-/// The equation of an operation whose body gives an `Option` field a computed value: stored once
-/// the typer has typed the body ([`store_pending_equations`]), and not before, so no equation in
-/// the KB holds an [`UndecidedOption`].
-#[derive(Clone, Debug)]
-pub(crate) struct PendingEquation {
-    op: Symbol,
-    domain: Symbol,
-    body: TermId,
-    params: Vec<(Symbol, VarId)>,
-    undecided: Vec<UndecidedOption>,
-}
-
-/// Store each equation that waited for its operation's body to be typed, an undecided value in
-/// `some(…)` where the typer put it in one ([`KnowledgeBase::note_option_payload`]). MEASURED
-/// while the loader decided it, before the typer: `operation mkNamed(n: Option[T = String]) ->
-/// Item = item(id: 1, note: n)` stored `mkNamed(?a) = item(id: 1, note: some(?a))`, with no
-/// message, where the operation gives `item(id: 1, note: ?a)`.
-///
-/// AT THE END OF THE TYPER'S RUN, and nothing in the run reads one before: no proof the typer makes
-/// of a contract is made with an operation's equation. MEASURED with every equation held to here, of
-/// the 11 962 tests of the crate's library and `wi_tests` one failed, the test of an untyped load,
-/// which has no such run (`an_untyped_load_holds_the_equation_for_the_typer`).
-pub(crate) fn store_pending_equations(kb: &mut KnowledgeBase) {
-    let payloads = kb.take_option_payloads();
-    for eq in kb.take_pending_equations() {
-        store_operation_equation(kb, eq, &payloads);
-    }
-}
-
-/// Store `op(?p1, …, ?pn) = body` as a rule with no body, each of the body's references to a
-/// parameter the variable that stands for it.
-fn store_operation_equation(
-    kb: &mut KnowledgeBase,
-    eq: PendingEquation,
-    payloads: &HashSet<SourceSpan>,
-) {
-    let body = equation_side(kb, eq.body, &eq, payloads);
-    let call_pos: SmallVec<[TermId; 4]> = eq
-        .params
-        .iter()
-        .map(|(_, vid)| kb.alloc(Term::Var(Var::Global(*vid))))
-        .collect();
-    let call = kb.alloc(Term::Fn {
-        functor: eq.op,
-        pos_args: call_pos,
-        named_args: SmallVec::new(),
-    });
-    // WI-644: head this operation-definition equation with the CANONICAL equation
-    // functor (`eq_functor` = `anthill.prelude.PartialEq.eq` since the ops moved off
-    // `Eq`), so SLD / `@[simp]` (`rules_by_functor(eq_functor())`) find it — a bare
-    // `intern("eq")` would head a symbol nothing looks up (WI-283).
-    let eq_sym = kb.eq_functor();
-    let head = kb.alloc(Term::Fn {
-        functor: eq_sym,
-        pos_args: SmallVec::from_slice(&[call, body]),
-        named_args: SmallVec::new(),
-    });
-
-    // WI-922: a derived defining equation is a RULE; `PartialEq` was the sort it
-    // is about, not a clause kind.
-    let eq_kind = ClauseKind::Rule;
-    // WI-20261121-G8E02 — labeled as the equation written `rule op(…) <=> body` would
-    // be: the operation's name and a hash of what the clause stores, beside the
-    // operation in the scope it is declared in.
-    let beside = kb
-        .symbols
-        .declaring_scope(eq.op)
-        .expect("a bodied operation is declared in a scope")
-        .owner();
-    kb.assert_rule_debruijn_with_nodes(
-        head,
-        vec![],
-        eq_kind,
-        eq.domain,
-        None,
-        ClauseLabel::Content(beside),
-    );
-}
-
-/// Replace `Ident(s)`/`Ref(s)` matching a parameter symbol with the
-/// corresponding `Var::Global`.
-///
-/// IT USED TO SAY "doesn't alpha-rename inside lambda or let bodies — shadowing
-/// param names is unsupported", and WI-20260911-073GH's binder frames made that
-/// false for the BODY: a binder that shadows a parameter resolves to its own
-/// `binder_sym` gensym, which is not in `param_vars`, so this walk cannot reach it.
-/// MEASURED on `operation shadow(x: Int64) = let x = 100 <newline> x + 1`:
-///
-/// ```text
-///   eq(shadow(?#0), let_expr(pattern_var(?#0), 100, add(x, 1)))
-/// ```
-///
-/// — one symbol `x` in BOTH slots, as the source says. Before that ticket the body's
-/// `x` was the same bare `intern("x")` the parameter was, so this walk substituted it
-/// and the whole `let` came out `let_expr(pattern_var(?#0), 100, add(?#0, 1))` — the
-/// binder erased by the parameter it shadows.
-///
-/// THE PATTERN SLOT WAS BRIEFLY THE RESIDUE and is not any more. The first cut put the
-/// binder frame over `[first_scoped..]` only, leaving the binding occurrence outside
-/// it, so `pattern_var` resolved to the op's Param place and was substituted HERE
-/// while its use — inside the frame — was not: `let_expr(pattern_var(?#0), 100,
-/// add(x, 1))`, one binder with two symbols and a free name in the body.
-/// `convert_term_inner` scopes `{pat_idx} ∪ [first_scoped..]` now, and
-/// `a_shadowing_binder_binds_its_own_use_in_the_emitted_equation` is the reader.
-/// Found by `/code-review`.
-///
-/// `param_vars` carries the OP-SCOPED place symbols (WI-20260911-073GH), which is
-/// what [`Self::emit_operation_equation`]'s conversion produces for a parameter
-/// reference AT A LEAF now that it runs in the operation's own scope.
-///
-/// AT A LEAF IS THE WHOLE REACH, and saying so is the point of this paragraph. The
-/// `Term::Fn` arm rebuilds the arguments and passes `functor` THROUGH, so a parameter
-/// at a FUNCTOR position is not rewritten and the equation drops it:
-/// `operation twice(k: (v: Int64) -> Int64, n: Int64) = k(k(n))` emits
-/// `eq(twice(?#1, ?#0), k(k(?#0)))` — the head variable minted for `k` occurs nowhere
-/// in the body, and the functor denotes nothing. Every higher-order equation the
-/// stdlib emits has that shape (`optionMap`, `optionFlatMap`, `foldLeft`,
-/// `foldRight`, `mapElemsOnto`, `resultMap`, `resultFlatMap`, `delayFlatMap` — the
-/// same eight bodies WI-20260911-073GH's headline measurement names, for the same
-/// reason: they apply a callback parameter), and always has: before that ticket the
-/// functor was the bare `intern(name)` and equally undenoting.
-///
-/// So this is NOT a regression and it is NOT fixed here. What the ticket changed is
-/// that the case where the parameter's name COLLIDED with an entity used to fail the
-/// load loudly — about a constructor, which was the wrong diagnosis — and is now as
-/// quiet as the non-colliding case has always been. Expressing such a body through an
-/// apply form, or refusing to emit an equation for it, is a question about the
-/// equation channel rather than about name capture. Found by `/code-review`.
-fn equation_side(
-    kb: &mut KnowledgeBase,
-    term: TermId,
-    eq: &PendingEquation,
-    payloads: &HashSet<SourceSpan>,
-) -> TermId {
-    match kb.get_term(term).clone() {
-        Term::Ident(s) | Term::Ref(s) => match eq.params.iter().find(|(p, _)| *p == s) {
-            Some((_, vid)) => kb.alloc(Term::Var(Var::Global(*vid))),
-            None => term,
-        },
-        // The value that stands here, as the typer left it.
-        Term::Var(Var::Global(v)) => match eq.undecided.iter().find(|u| u.stands_as == v) {
-            Some(undecided) => {
-                let value = equation_side(kb, undecided.value, eq, payloads);
-                if payloads.contains(&undecided.at) {
-                    build_some(kb, value)
-                } else {
-                    value
-                }
-            }
-            None => term,
-        },
-        Term::Fn {
-            functor,
-            pos_args,
-            named_args,
-        } => {
-            let pos_args = pos_args
-                .iter()
-                .map(|&t| equation_side(kb, t, eq, payloads))
-                .collect();
-            let named_args = named_args
-                .iter()
-                .map(|&(n, t)| (n, equation_side(kb, t, eq, payloads)))
-                .collect();
-            kb.alloc(Term::Fn {
-                functor,
-                pos_args,
-                named_args,
-            })
-        }
-        _ => term,
-    }
-}
-
 /// The type an explicit `some(payload)` gives its payload where `expected` is the `Option` it
 /// stands at: the element type. `some`'s own field is typed by its parameter `T` alone, so without
 /// it the `["WI-1"]` of `depends_on: some(["WI-1"])` loses its `List[T = String]` (WI-408), and
@@ -28851,7 +28667,23 @@ fn convert_query_node(
                 }
             }
 
-            let expr = nullary_query_canon(kb, kb_functor, new_pos, new_named.into_vec(), fold);
+            // A set literal is the node a rule body's is, which the query's typing builds a set
+            // from ([`super::typing::route_query_goals`]), and a tuple the node whose components
+            // it pairs. Left an application of the marker, an operation it was handed to was run
+            // on the marker.
+            let literal = ReflectForm::of(kb, kb_functor);
+            let expr = match literal {
+                Some(ReflectForm::SetLiteral) if new_named.is_empty() => Expr::SetLit(new_pos),
+                Some(ReflectForm::TupleLiteral)
+                    if !(new_pos.is_empty() && new_named.is_empty()) =>
+                {
+                    Expr::TupleLit {
+                        positional: new_pos,
+                        named: new_named.into_vec(),
+                    }
+                }
+                _ => nullary_query_canon(kb, kb_functor, new_pos, new_named.into_vec(), fold),
+            };
             // 077 S3.4 — a goal over an entity's facts fixes the type it selects them by with its
             // receiver bracket (`Holder[E = Int64].holder(h: ?x)`), read as a rule body's is
             // ([`Loader::with_goal_receiver_bracket`]) and typed with the query.
@@ -31257,12 +31089,6 @@ struct Loader<'a> {
     // an op body the primitives stay the default. (`and` is value-only — handled by the
     // general fallback — and `neg`→`Numeric.neg` is not position-directed.)
     in_op_body_value: bool,
-    /// While an operation's body is lowered a second time, as a term, for its defining
-    /// equation (`load_operation`): the same text `convert_expr_term` built, which the typer
-    /// checks as the operation body it is, so a clause-term reading does not apply to it.
-    lowering_op_body_term: bool,
-    // The computed values that term gives an `Option` field ([`UndecidedOption`]).
-    undecided_options: Vec<UndecidedOption>,
     // WI-1046: true while building a rule-body occurrence that sits in a GOAL position
     // — a top-level body atom, or a goal slot of a connective above it
     // (`KnowledgeBase::goal_arg_slots`). The MIRROR of `in_op_body_value`, and the half
@@ -31285,10 +31111,9 @@ struct Loader<'a> {
     // identical `ordinary(?a & ?b)` loaded — its ARGUMENT is data in both.
     in_body_goal_wrapper: bool,
     // True while a rule body's occurrence walk builds a node ([`Self::build_body_atom_occurrence`]),
-    // and so while it converts that node's term. A paren-less `Sort[…].T` is read there, and
-    // in an operation body's term (`lowering_op_body_term`), as the dot `(Sort[…]).T`
-    // ([`Self::citation_read_as_dot`]); a clause's own term — a fact, a rule head — keeps the
-    // citation.
+    // and so while it converts that node's term. A paren-less `Sort[…].T` is read there as the
+    // dot `(Sort[…]).T` ([`Self::citation_read_as_dot`]); a clause's own term — a fact, a rule
+    // head — keeps the citation.
     in_body_occurrence: bool,
     // Building the body of a rule's clause, whose goals the typer routes: where a goal's own
     // bracket is read (060.1 §2). A constraint's body is also converted for its guard, which
@@ -31971,8 +31796,6 @@ impl<'a> Loader<'a> {
             hk_slot: false,
             written_binder_anns: HashMap::new(),
             in_op_body_value: false,
-            lowering_op_body_term: false,
-            undecided_options: Vec::new(),
             in_body_goal: false,
             in_body_goal_wrapper: false,
             in_body_occurrence: false,
@@ -33659,9 +33482,6 @@ impl<'a> Loader<'a> {
     /// `opt(n) -> Option[T = String]`: the goal `item(id: 1, note: opt(1))` was refused, "expected
     /// Option[T = String], got Option[T = Option[T = String]]", and the fact written so held
     /// `some(opt(1))`, with no message.
-    ///
-    /// In the term of an operation's body that its equation stores, a computed value stands as an
-    /// [`UndecidedOption`] until the typer has typed the body.
     fn wrap_bare_option_value(
         &mut self,
         parse_id: ParseTermId,
@@ -33672,8 +33492,8 @@ impl<'a> Loader<'a> {
         else {
             return term;
         };
-        // An equation's side, a contract and an operation's body keep a dotted name as the chain
-        // it is written as (`K.seven`), and a const as its name: each is read here as what it names.
+        // An equation's side and a contract keep a dotted name as the chain it is written as
+        // (`K.seven`), and a const as its name: each is read here as what it names.
         let read = match self.declaration_named_by(parse_id, term) {
             // A const is its value (kernel-language §4.4). One with none before the evaluator runs
             // may be an `Option`, and is its type's to decide.
@@ -33687,26 +33507,10 @@ impl<'a> Loader<'a> {
             && !self.is_call_of_nothing(parse_id, term)
             && !self.is_bound_locally(term);
         if data {
-            return build_some(self.kb, term);
+            build_some(self.kb, term)
+        } else {
+            term
         }
-        // An option written out is the slot's own, but for `some(…)` where nothing says yet that
-        // the slot holds no options (`v: Option[T = E]`); where it does hold them, what the
-        // `some(…)` holds stands at an `Option` of its own, and is held there.
-        let own = is_written_option(self.kb, &term)
-            && !(super::typing::holds_a_type_unknown(self.kb, slot)
-                && matches!(self.kb.get_term(term), Term::Fn { .. }));
-        if !self.lowering_op_body_term || own {
-            return term;
-        }
-        let name = self.kb.intern("undecided");
-        let stands_as = self.kb.fresh_var(name);
-        let at = self.source_span_of(parse_id);
-        self.undecided_options.push(UndecidedOption {
-            stands_as,
-            value: term,
-            at,
-        });
-        self.kb.alloc(Term::Var(Var::Global(stands_as)))
     }
 
     /// [`entity_slots::complete_named_slots`] at this loader's own value/pattern
@@ -35708,7 +35512,7 @@ impl<'a> Loader<'a> {
     }
 
     fn convert_term_inner(&mut self, parse_id: ParseTermId, expected: Option<Value>) -> TermId {
-        let dot = if self.in_body_occurrence || self.lowering_op_body_term {
+        let dot = if self.in_body_occurrence {
             self.citation_read_as_dot(parse_id)
         } else {
             parse_id
@@ -36040,7 +35844,6 @@ impl<'a> Loader<'a> {
                 // body, a const's value, a rule body's compound expression) is the typer's
                 // to refuse, where a pattern is told apart from a construction.
                 if !self.in_op_body_value
-                    && !self.lowering_op_body_term
                     && !self.parsed.terms.is_minted(parse_id)
                     && self.kb.runtime_account_of(new_functor).is_some()
                 {
@@ -36292,8 +36095,8 @@ impl<'a> Loader<'a> {
                 // Proposal 060.1 §5: the kernel's `find_dictionary` is not written. The
                 // converter mints none, so an application of it here is the removed
                 // requirement form by another spelling — its address, its qualified name, an
-                // import — and refused, here and in the occurrence walk: a rule's head rides
-                // this walk and its body the other.
+                // import — and refused, here and in the two occurrence walks: a rule's head rides
+                // this walk, its body's goals one, and an expression that runs the other.
                 self.refuse_written_find_dictionary(functor, new_functor, parse_id);
 
                 // WI-20260911-073GH — BINDER SCOPING, THE TWIN OF [`Self::visit_load`]'s.
@@ -36323,23 +36126,17 @@ impl<'a> Loader<'a> {
                 // gated on `is_minted` like every other desugar-target reader, so a user
                 // who writes a call named `let_expr` gets an ordinary application.
                 // `build_pattern_scope_frame` mints through `binder_sym`, which caches per
-                // `pattern_var` parse node — the occurrence walk ran first over these very
-                // nodes, so both walks resolve a binder to ONE symbol rather than two.
+                // `pattern_var` parse node, so where the occurrence walk reads these nodes too
+                // both walks resolve a binder to ONE symbol rather than two.
                 //
                 // WHICH CHILDREN ARE IN THE SCOPE: the PATTERN itself, plus everything
                 // from `first_scoped` on. The pattern is in it — that is the correction
                 // `/code-review` found after the first cut put the frame only over
                 // `first_scoped..`. A binder's own name is a BINDING occurrence and must
-                // denote the binder, not whatever the enclosing scope calls it; with the
-                // pattern outside the frame and the equation now lowering in `op_scope`,
-                // `operation shadow(x: Int64) = let x = 100 <newline> x + 1` emitted
-                //
-                //   eq(shadow(?p), let_expr(pattern_var(?p), 100, add(x, 1)))
-                //
-                // — the binding occurrence substituted by `equation_side` (it had
-                // resolved to the op's Param place) while its USE, inside the frame,
-                // stayed `intern("x")`. One binder, two symbols, and a `let` body with a
-                // free name in a rule SLD consults. It is `{pat_idx} ∪ [first_scoped..]`
+                // denote the binder, not whatever the enclosing scope calls it: with the
+                // pattern outside the frame a binder that shadows a name in scope is that
+                // name where it is bound and the binder where it is used, one binder with two
+                // symbols and a body with a free name. It is `{pat_idx} ∪ [first_scoped..]`
                 // and not "everything", because a `let`'s VALUE is the one child that
                 // genuinely sees the outer scope — which is what `binder_form_layout`
                 // says, and why the set has a hole in it for `let_expr`.
@@ -36627,16 +36424,7 @@ impl<'a> Loader<'a> {
                             }
                         }
                         PositionalPlan::OverArity { declared, unfilled } => {
-                            let fields = self.kb.render_field_list(&declared);
-                            self.errors.push(LoadError::Other {
-                                message: format!(
-                                    "constructor '{}' given {} positional argument(s) but has {} unfilled field(s) (declares: {})",
-                                    self.kb.local_name_of(new_functor),
-                                    new_pos.len(),
-                                    unfilled,
-                                    fields,
-                                ),
-                            });
+                            self.refuse_over_arity(new_functor, new_pos.len(), &declared, unfilled);
                         }
                     }
                 }
@@ -36645,53 +36433,22 @@ impl<'a> Loader<'a> {
                 // names no declared field. Checked HERE, at the one term-conversion
                 // funnel, rather than at each producer: a fact head, a rule head, a
                 // rule-body atom and a constraint body all arrive through this arm, and
-                // "enumerate the producers" is the WI-805 / WI-839 mistake. Placed AFTER
+                // "enumerate the producers" is the WI-805 / WI-839 mistake. An expression
+                // that RUNS does not arrive here: its walk asks the same two questions
+                // ([`Self::refuse_misfitting_construction`]). Placed AFTER
                 // the positional block so a label the desugar just assigned (always a
                 // declared field) is included and any bug there is caught too.
-                let unknown: SmallVec<[Symbol; 2]> = if is_type_app || !written_entity_functor
-                {
-                    // WI-927: a bracket's labels are type-parameter names, checked by
-                    // `check_sort_type_args` below against the DECLARED params — not
-                    // field labels.
-                    //
-                    // WI-20260911-073GH: and a functor that resolved to nothing declares
-                    // no labels to be unknown OF — reporting `unknown field 'x'` against a
-                    // stranger's schema names a declaration the author never wrote.
-                    SmallVec::new()
-                } else {
-                    let named_syms: SmallVec<[Symbol; 2]> =
-                        new_named.iter().map(|(s, _)| *s).collect();
-                    self.kb.unknown_named_labels(new_functor, &named_syms)
-                };
-                if !unknown.is_empty() {
-                    // Rendered once, not per offending label: the declared list is a
-                    // property of the functor, and a term with two bad labels would
-                    // otherwise rebuild it twice. `entity_field_names` is `Some` here by
-                    // construction — `unknown_named_labels` returns non-empty only after
-                    // reading it — so a missing schema is a broken invariant, not a case
-                    // to default away (a defaulting unwrap would print the bare
-                    // `(declares: )` that reads as the bug it would be hiding).
-                    let declared = match self.kb.written_entity_field_names(new_functor) {
-                        Some(f) => self.kb.render_field_list(f),
-                        None => unreachable!(
-                            "unknown_named_labels reported a label for a functor with no \
-                             registered field schema"
-                        ),
-                    };
-                    let ctor = self.kb.local_name_of(new_functor).to_string();
-                    // Span-bearing so the message renders `path:line:col` and so
-                    // `dedup_load_errors` keeps two violations of the same entity+label
-                    // apart — it keys on the rendered string, and a span-less `Other`
-                    // would collapse every occurrence in the load into one.
-                    let span = self.parsed.terms.span(parse_id);
-                    for label in unknown {
-                        self.errors.push(LoadError::UnknownEntityField {
-                            entity: ctor.clone(),
-                            field: self.kb.local_name_of(label).to_string(),
-                            declared: declared.clone(),
-                            span,
-                        });
-                    }
+                //
+                // WI-927: not for a bracket, whose labels are type-parameter names, checked by
+                // `check_sort_type_args` below against the DECLARED params — not
+                // field labels.
+                //
+                // WI-20260911-073GH: and not for a functor that resolved to nothing, which
+                // declares no labels to be unknown OF — reporting `unknown field 'x'` against a
+                // stranger's schema names a declaration the author never wrote.
+                if written_entity_functor {
+                    let labels: SmallVec<[Symbol; 2]> = new_named.iter().map(|(s, _)| *s).collect();
+                    self.refuse_unknown_labels(parse_id, new_functor, &labels);
                 }
 
                 // Expand partial named args: fill missing entity fields so every
@@ -36803,9 +36560,9 @@ impl<'a> Loader<'a> {
                 // it fixes before the written ones, as in a type position (§5.1) — wherever
                 // a nested type application is read here but a quote's content. In a data slot the term is otherwise as written
                 // (§5.4): `IntPair[B = String]` over `sort IntPair = Pair[A = Int64]` is the
-                // term `Pair[A = Int64, B = String]` is. An operation's equation reads its
-                // body through this walk as well as the occurrence walk does, which refuses
-                // the same rebinding at the same place (one report: `dedup_load_errors`).
+                // term `Pair[A = Int64, B = String]` is. Where the occurrence walk reads the same
+                // text it refuses the same rebinding at the same place (one report:
+                // `dedup_load_errors`).
                 if self.term_depth > 1
                     && is_type_app
                     && !self.in_quoted_term
@@ -37014,9 +36771,7 @@ impl<'a> Loader<'a> {
                 // `Q(pattern: 7)`, the quote lost and the name evaluated; kept, the fired
                 // replacement still meets `fact held2(q: Q(pattern: quoted(term: seven)))`. A rule body's occurrence keeps the
                 // quote for the typer and the term view sees through it (`quoted_name_inner`).
-                let in_stored_head = self.clause_head.is_some()
-                    && !self.in_body_occurrence
-                    && !self.lowering_op_body_term;
+                let in_stored_head = self.clause_head.is_some() && !self.in_body_occurrence;
                 // WI-20261129-ZY2BQ — a call in a fact keeps its bracket, the instance it is
                 // made at (`Map.empty[K = String, V = Int64]()`).
                 if let Some(bracket) = self.fact_call_bracket(parse_id, new_functor, is_type_app, new_pos.is_empty() && new_named.is_empty()) {
@@ -37077,21 +36832,6 @@ impl<'a> Loader<'a> {
                         self.term_map.insert(parse_id, child);
                         return child;
                     }
-                }
-                // In an operation body, a bracket's entry written `dd.T`, rooted at a value,
-                // is the dot on that value, as the operation-body walk builds it
-                // (`try_value_rooted_entry`).
-                if let Some((root, member)) = self
-                    .lowering_op_body_term
-                    .then(|| self.value_rooted_name(sym, parse_id))
-                    .flatten()
-                {
-                    let receiver = self.mk_var_ref(root);
-                    let name_ref = self.kb.alloc(Term::Ref(member));
-                    let args_list = self.kb.build_list(&[]);
-                    let kb_id = self.mk_dot_apply(receiver, name_ref, args_list);
-                    self.term_map.insert(parse_id, kb_id);
-                    return kb_id;
                 }
                 let new_sym = self.remap_symbol_strict(sym, span);
                 // WI-20261001-KDMQS — a const in a clause data slot is its value, and a
@@ -39445,6 +39185,19 @@ impl<'a> Loader<'a> {
                 let names_constructor = self.kb.symbols.get(kb_functor).has_kind(SymbolKind::Entity)
                     || self.kb.is_entity_constructor(kb_functor);
                 let is_entity = !bracketed && names_constructor;
+                // What a clause's term is refused for, an expression that runs is too: the
+                // kernel's own read, and a construction its entity's fields do not fit.
+                self.refuse_written_find_dictionary(parse_functor, kb_functor, outer_parse_id);
+                if !bracketed {
+                    let labels: SmallVec<[Symbol; 2]> =
+                        named_keys.iter().map(|&key| self.reintern(key)).collect();
+                    self.refuse_misfitting_construction(
+                        outer_parse_id,
+                        kb_functor,
+                        &labels,
+                        pos_count,
+                    );
+                }
                 // Proposal 055 §2 / design §1 — CLASSIFY ONCE, HERE. WI-927 already
                 // asked this exact question one line up, to keep a bracketed
                 // application from being read as a construction, and then discarded the
@@ -40132,7 +39885,6 @@ impl<'a> Loader<'a> {
             || self.in_quoted_term
             || !self.in_value_position
             || self.in_body_occurrence
-            || self.lowering_op_body_term
             || self.clause_head.is_some_and(|h| h.node == parse_id)
             || self.kb.op_record(functor).is_none()
         {
@@ -47703,7 +47455,17 @@ impl<'a> Loader<'a> {
     /// item tree, so that is a broken invariant, not a case to lower away. Lowering
     /// here as a fallback would silently reinstate exactly what this ticket removes:
     /// a second lowering, in whichever order the load happened to reach the entity.
-    fn declared_field_values(&self, e: &Entity, functor: Symbol) -> Vec<crate::eval::value::Value> {
+    ///
+    /// `None` for one declaration of an entity the program declares twice, where the registry
+    /// holds the other, with another number of fields. The program is refused for it
+    /// ([`LoadError::DuplicateTypeDeclaration`], or for an entity in a secondary entry) and the
+    /// load goes on, for the errors that are left to report; this declaration has no field types
+    /// to go on with.
+    fn declared_field_values(
+        &self,
+        e: &Entity,
+        functor: Symbol,
+    ) -> Option<Vec<crate::eval::value::Value>> {
         let declared = self.kb.entity_field_types(functor).unwrap_or_else(|| {
             unreachable!(
                 "entity `{}` reached the load pass with no declared field types — the \
@@ -47711,16 +47473,36 @@ impl<'a> Loader<'a> {
                 self.kb.qualified_name_of(functor),
             )
         });
-        assert_eq!(
-            declared.len(),
-            e.fields.len(),
-            "entity `{}`: the declaration pass registered {} field type(s) for {} \
-             declared field(s)",
-            self.kb.qualified_name_of(functor),
-            declared.len(),
-            e.fields.len(),
-        );
-        declared.iter().map(|(_, v)| v.clone()).collect()
+        if declared.len() != e.fields.len() {
+            assert!(
+                self.is_declared_twice(functor),
+                "entity `{}`: the declaration pass registered {} field type(s) for {} \
+                 declared field(s)",
+                self.kb.qualified_name_of(functor),
+                declared.len(),
+                e.fields.len(),
+            );
+            return None;
+        }
+        Some(declared.iter().map(|(_, v)| v.clone()).collect())
+    }
+
+    /// Does the program declare the entity `functor` more than once, in this load or beside a
+    /// sealed one? Asked of the symbol, which a sort's own constructor shares with it (§6.3), as
+    /// the declarations of one entity may stand in two scopes: `sort Rec entity Rec(…) end`
+    /// beside `entity Rec(…)`, and `namespace Rec entity Rec(…) end` beside either.
+    fn is_declared_twice(&self, functor: Symbol) -> bool {
+        self.kb
+            .sealed
+            .sorts
+            .contains(&self.kb.canonical_sort_sym(functor))
+            || self
+                .kb
+                .scan_type_decls
+                .iter()
+                .filter(|(_, keyword, _, symbol)| *keyword == "entity" && *symbol == Some(functor))
+                .count()
+                > 1
     }
 
     /// WI-936 — the type-param SortAlias pre-load, lifted out of
@@ -48945,7 +48727,10 @@ impl<'a> Loader<'a> {
                 } else {
                     self.kb.register_entity_of(ctor_term, sort_term);
                 }
-                let lowered = self.declared_field_values(e, self.kb.name_term_sym(ctor_term));
+                let Some(lowered) = self.declared_field_values(e, self.kb.name_term_sym(ctor_term))
+                else {
+                    continue;
+                };
                 self.emit_entity_info(e, ctor_term, &lowered, &ei_syms, parent_domain);
             }
         }
@@ -49715,7 +49500,9 @@ impl<'a> Loader<'a> {
         // load-order-independent — and the types followed, one ticket later, because
         // the three decisions keyed on THEM (list-literal desugaring, `Option` wrap,
         // absent-optional fill) were order-dependent in exactly the same way.
-        let lowered = self.declared_field_values(e, functor);
+        let Some(lowered) = self.declared_field_values(e, functor) else {
+            return;
+        };
         // Proposal 074 stage 8 (G1): a row its fields write at a higher-kinded parameter.
         let field_types: Vec<&TypeExpr> = e.fields.iter().map(|f| &f.ty).collect();
         self.record_hk_rows_written(&field_types, self.current_scope, None, e.span);
@@ -50648,6 +50435,84 @@ impl<'a> Loader<'a> {
         let span = self.parsed.terms.span(value);
         self.report_dropped_spec_binding(spec, &declared, value, span);
         false
+    }
+
+    /// Refuse a construction written in an expression that RUNS — an operation's body, a const's
+    /// value, a parameter's default, a rule's compound expression — whose arguments the fields of
+    /// its entity do not fit. The typer types an argument by the field it fills and has nothing to
+    /// say of one that fills none, so with no refusal here `mk(a: 1, bogus: 2)` loads and runs as
+    /// `mk(a: 1)`.
+    ///
+    /// The walk that builds the expression asks, since 2026-12-28. Before, an operation's body was
+    /// converted a second time, as a term, for the equation stored of it, and that conversion
+    /// alone refused it; the other three places are never converted so, and there it loaded.
+    fn refuse_misfitting_construction(
+        &mut self,
+        parse_id: ParseTermId,
+        functor: Symbol,
+        labels: &[Symbol],
+        pos_count: usize,
+    ) {
+        if self.kb.written_entity_field_names(functor).is_none() {
+            return;
+        }
+        if let PositionalPlan::OverArity { declared, unfilled } =
+            self.kb.positional_to_named_plan(functor, labels, pos_count)
+        {
+            self.refuse_over_arity(functor, pos_count, &declared, unfilled);
+        }
+        self.refuse_unknown_labels(parse_id, functor, labels);
+    }
+
+    /// Refuse `given` positional arguments of a construction whose fields not given by name are
+    /// `unfilled` ([`PositionalPlan::OverArity`]).
+    fn refuse_over_arity(
+        &mut self,
+        functor: Symbol,
+        given: usize,
+        declared: &[Symbol],
+        unfilled: usize,
+    ) {
+        self.errors.push(LoadError::Other {
+            message: format!(
+                "constructor '{}' given {given} positional argument(s) but has {unfilled} unfilled \
+                 field(s) (declares: {})",
+                self.kb.local_name_of(functor),
+                self.kb.render_field_list(declared),
+            ),
+        });
+    }
+
+    /// WI-851 — refuse each label of a construction that names no field of its entity.
+    fn refuse_unknown_labels(&mut self, parse_id: ParseTermId, functor: Symbol, labels: &[Symbol]) {
+        let unknown = self.kb.unknown_named_labels(functor, labels);
+        if unknown.is_empty() {
+            return;
+        }
+        // `written_entity_field_names` is `Some` here by construction — `unknown_named_labels`
+        // answers a label only after reading the schema — so a missing one is a broken
+        // invariant, not a case to default away (a defaulting unwrap would print the bare
+        // `(declares: )` that reads as the bug it would be hiding).
+        let declared = match self.kb.written_entity_field_names(functor) {
+            Some(fields) => self.kb.render_field_list(fields),
+            None => unreachable!(
+                "unknown_named_labels reported a label for a functor with no registered field \
+                 schema"
+            ),
+        };
+        let entity = self.kb.local_name_of(functor).to_string();
+        // Span-bearing so the message renders `path:line:col` and so `dedup_load_errors` keeps
+        // two violations of the same entity+label apart — it keys on the rendered string, and a
+        // span-less `Other` would collapse every occurrence in the load into one.
+        let span = self.parsed.terms.span(parse_id);
+        for label in unknown {
+            self.errors.push(LoadError::UnknownEntityField {
+                entity: entity.clone(),
+                field: self.kb.local_name_of(label).to_string(),
+                declared: declared.clone(),
+                span,
+            });
+        }
     }
 
     /// Refuse an application of the kernel's `find_dictionary` written in a program —
@@ -52949,10 +52814,8 @@ impl<'a> Loader<'a> {
             None => false,
         };
         // WI-605: capture before any later convert_expr_term call could reset it;
-        // gates the OperationImpl fact and the eq-rewrite equation below, which
-        // would otherwise re-lower the poisoned body via convert_term (a path the
-        // bare-arrow arm does not cover) into a live SLD rewrite rule carrying
-        // the mis-parsed arrow term.
+        // gates the OperationImpl fact below, which would otherwise claim a body the
+        // loader refused.
         let body_poisoned = self.expr_body_bottom_recovery;
 
         // Proposal 069 §1.1 — the parameter defaults, lowered in the operation's scope
@@ -53092,17 +52955,6 @@ impl<'a> Loader<'a> {
                     .assert_metadata_fact(op_impl, impl_kind, domain, None, functor);
             }
         }
-
-        // WI-605: skip the equation for a poisoned body — emit_operation_equation
-        // re-lowers the body via `convert_term` (which the bare-arrow arm does not
-        // cover), and the resulting `eq(op(...), <garbage arrow term>)` would be a
-        // live SLD rewrite rule consulted by the still-running post-load passes
-        // (constraint guards, provider-operation coverage).
-        if !body_poisoned {
-            if let Some(body_parse_id) = o.body {
-                self.emit_operation_equation(o, functor, op_scope, body_parse_id, domain);
-            }
-        }
     }
 
     /// The symbol an operation's parameter named `name` is DECLARED under: the
@@ -53124,122 +52976,6 @@ impl<'a> Loader<'a> {
             .iter()
             .copied()
             .find(|&s| self.kb.local_name_of(s) == name)
-    }
-
-    /// Build `eq(<op>(?p1, ?p2, ...), body[params -> ?p_i])` and
-    /// assert it as a rule with empty body, so SLD can apply operation
-    /// definitions as rewrite rules during proof search.
-    fn emit_operation_equation(
-        &mut self,
-        o: &Operation,
-        op_functor: Symbol,
-        op_scope: ScopeId,
-        body_parse_id: ParseTermId,
-        domain: Symbol,
-    ) {
-        // WI-20260911-073GH — LOWERED IN THE OPERATION'S OWN SCOPE, where its
-        // parameters are the names they are. This call sits after `load_operation`
-        // restored the enclosing scope, so the body used to be converted with its own
-        // parameters INVISIBLE: every parameter reference fell through the resolution
-        // ladder to the bare `intern(pname)` (WI-476's "resolves to nothing" symbol),
-        // and `equation_side` then recognised a parameter by that bare
-        // spelling. That is a scope-less global name, and
-        // `register_entity_field_names_scan` deliberately registers each entity's field
-        // schema under it too — so an entity named `f` ANYWHERE in the load gave
-        // `intern("f")` a 0-field schema, and this walk read every APPLIED parameter
-        // named `f` as an over-arity constructor application:
-        //
-        //   error: constructor 'f' given 1 positional argument(s) but has 0 unfilled
-        //          field(s) (declares: none)
-        //
-        // MEASURED: `sort Bit { entity t; entity f }` ALONE, in a file with no
-        // operation of its own, refused the load with five such errors (8 raises, after
-        // the CLI's dedup) and no location. They were raised from the PRELUDE — from the
-        // eight bodies that apply a parameter named `f`: `List.foldLeft` / `foldRight` /
-        // `mapElemsOnto`, `Option.optionMap` / `optionFlatMap`, `Result.resultMap` /
-        // `resultFlatMap`, `Delay.delayFlatMap`. The scan defines every name across
-        // every file before any load pass runs, so a user file's `entity f` was already
-        // in the KB when the prelude's bodies were converted. The whole language lost
-        // the identifier `f` — and `g`, and any short name an entity anywhere happened
-        // to take. Renaming the entity to `ff` loaded clean.
-        //
-        // Converting HERE, in `op_scope`, is what makes the parameter shadow: the
-        // scope's own locals short-circuit `resolve_in_scope`, so `f` is the declared
-        // `SymbolKind::Param` place and carries no field schema — at a functor position
-        // exactly as at a leaf. The shadowing is the SCOPE's, not a second table
-        // consulted ahead of it (`rule_param_vars`' shape), so no resolution position
-        // has to remember to ask.
-        //
-        // IT IS HALF THE ANSWER AND NOT THE WHOLE ONE. This scope, and the binder frames
-        // `convert_term_inner` pushes, answer for a name that RESOLVES — they shadow a
-        // constructor the citing scope can see, which for the prelude's `f` it cannot but
-        // for an `entity f` in the operation's OWN namespace it can (§8.6's
-        // variant-exposure edge). A name that resolves to NOTHING is the complementary
-        // case, and [`KnowledgeBase::written_entity_field_names`] is what answers it.
-        // MEASURED by backing each out: with only the gate, an `entity f` beside the
-        // operation still captures; with only the scope, a stranger in another file still
-        // reshapes a fact term. Neither subsumes the other.
-        //
-        // THE TWO LOWERINGS NOW AGREE ON SCOPE AND STILL DIFFER ON ONE THING, said here
-        // so this comment is not read as "they agree". `convert_expr_term` sets
-        // `in_op_body_value`, which `remap_name_str` reads to route `not` / `or` / `and`
-        // to the dispatched `Bool` VALUE ops (WI-529); this walk does not set it, so the
-        // equation keeps the resolver primitives for those three names. That predates
-        // this ticket and is untouched by it.
-        let prev_scope = std::mem::replace(&mut self.current_scope, op_scope);
-        let prev_lowering = std::mem::replace(&mut self.lowering_op_body_term, true);
-        let body_kb = self.convert_term(body_parse_id);
-        self.lowering_op_body_term = prev_lowering;
-        self.current_scope = prev_scope;
-
-        let mut param_vars: Vec<(Symbol, VarId)> = Vec::new();
-        for p in &o.params {
-            let pname = self.parsed.symbols.local_name(p.name).to_owned();
-            // …and the rewrite below reads a parameter by the symbol that conversion
-            // ACTUALLY produced, which is now the op-scoped place, not the bare intern.
-            // The fallback is unreachable for a well-formed operation (see
-            // [`Self::op_param_symbol`]) and keeps a `result`-named parameter — already
-            // a reported load error — lowering as it did.
-            let kb_sym = match self.op_param_symbol(op_functor, &pname) {
-                Some(sym) => sym,
-                None => {
-                    // NOT A SILENT SKIP, ASSERTED. `scan_operation_params` registers every
-                    // parameter but one — a parameter named `result`, which `load_operation`
-                    // has already reported as colliding with the reserved return-value name
-                    // — so this arm is reachable only on a load that has already failed. If
-                    // a future skip is added there, a parameter would instead go unrewritten
-                    // and be DROPPED from the equation with no diagnostic; the assert is on
-                    // the necessary condition rather than on the message, so rewording that
-                    // diagnostic cannot trip it. Found by `/code-review`.
-                    // The condition is LOCAL to this operation and not "some error was
-                    // recorded": the loader's error list is global, so any unrelated
-                    // earlier failure anywhere in the load would satisfy that and the
-                    // assert would never fire where it matters (`/code-review`).
-                    debug_assert!(
-                        pname == "result",
-                        "operation parameter `{pname}` has no registered arg place: \
-                         `scan_operation_params` skips only a parameter named `result`, \
-                         and that skip is what makes this fallback safe",
-                    );
-                    self.kb.intern(&pname)
-                }
-            };
-            let var = self.kb.fresh_var(kb_sym);
-            param_vars.push((kb_sym, var));
-        }
-
-        let eq = PendingEquation {
-            op: op_functor,
-            domain,
-            body: body_kb,
-            params: param_vars,
-            undecided: std::mem::take(&mut self.undecided_options),
-        };
-        if eq.undecided.is_empty() {
-            store_operation_equation(self.kb, eq, &HashSet::new());
-        } else {
-            self.kb.hold_equation(eq);
-        }
     }
 
     fn load_constraint(&mut self, c: &Constraint, domain: Symbol) {

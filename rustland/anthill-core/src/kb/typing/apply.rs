@@ -2868,8 +2868,15 @@ fn check_apply_call(
         // its call, not one a rewrite reaches — is the field's doc
         // ([`TypingEnv::vouch_for_preconditions_of`]).
         if !value_reqs.is_empty() && !env.vouches_for_preconditions_of(kb, fn_sym, occ) {
-            let req_sigma =
-                build_call_guard_sigma(kb, &op.params, &pos_call_params, pos_args, named_args);
+            let req_sigma = build_call_guard_sigma(
+                kb,
+                &op.params,
+                &pos_call_params,
+                pos_args,
+                named_args,
+                pos_results,
+                named_results,
+            );
             let in_rule_body = env.in_rule_body();
             for clause in &value_reqs {
                 // WI-9PGCM — σ_TYPE BEFORE Γ. A `requires` clause may name a variable
@@ -2967,10 +2974,13 @@ fn check_apply_call(
                     // `flows_to(Untrusted[], Public[])`, not `flows_to(?l, Public[])`,
                     // which says only that some label failed. σ_value goes on top of the
                     // σ_type walk already done above; a parameter with no clean
-                    // argument twin survives it, and the diagnostic quotes it in SOURCE
-                    // spelling (`TermPrinter::quoting_source`), as the `c` its author
+                    // argument twin is shown by its name, and the diagnostic quotes it in
+                    // SOURCE spelling (`TermPrinter::quoting_source`), as the `c` its author
                     // wrote rather than the loader's `var_ref` wrapper.
-                    let judged = substitute_ref_terms(kb, &clause, &req_sigma.terms);
+                    //
+                    // Its arguments are the caller's text, a `{3, 2}` too, where the proof
+                    // read the set it built ([`CallSigma`]).
+                    let judged = req_sigma.clause_as_written(kb, &clause);
                     // WI-K88TN: a surviving RIGID is what says a DECLARATION is owed
                     // rather than a fact at this call — the same question the gate above
                     // asked, read at the other end. Asked on `judged` and not on the
@@ -3035,11 +3045,18 @@ fn check_apply_call(
         // does not touch. σ is applied to a copy for the refutation only, so an atom the
         // call keeps still names the callee's own parameters — why a function value's row
         // carries its label and not the atom (`make_arrow_value`). An argument with no
-        // clean twin is absent — its param stays symbolic and the guard flounders,
+        // clean twin is an unknown ([`CallSigma::bind`]) and the guard flounders,
         // conservatively kept.)
         let guard_sigma: CallSigma = if op_has_guarded {
-            let mut sigma =
-                build_call_guard_sigma(kb, &op.params, &pos_call_params, pos_args, named_args);
+            let mut sigma = build_call_guard_sigma(
+                kb,
+                &op.params,
+                &pos_call_params,
+                pos_args,
+                named_args,
+                pos_results,
+                named_results,
+            );
             // WI-20260929-0RP29: effects the WI-606 fallback threaded are the OVERRIDE's, and a
             // guard's operands are binder references (`var_ref(name: d)`) the parameter rename
             // does not touch — so the override's parameters, aligned with the spec's by
@@ -3132,7 +3149,7 @@ fn check_apply_call(
                 kb,
                 env,
                 flow,
-                &guard_sigma.terms,
+                &guard_sigma,
                 &substituted_op_effects[before..],
                 fn_sym,
                 span,
@@ -7009,6 +7026,8 @@ fn check_apply_call(
                 fn_sym,
                 pos_args,
                 named_args,
+                pos_results,
+                named_results,
                 span,
             )?;
             let mut effects: Vec<Value> = Vec::with_capacity(call_effects.len());

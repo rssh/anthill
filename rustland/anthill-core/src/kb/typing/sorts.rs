@@ -436,9 +436,6 @@ pub(super) fn type_check_sorts_collect(
     sources.resize(errors.len(), None);
     type_constraint_goals(kb, &mut errors, &mut sources);
 
-    // The equation of each operation whose body waited for its typing can be stored.
-    crate::kb::load::store_pending_equations(kb);
-
     // WI-745: `sources` stays parallel to `errors` — the sealed-code passes below push in
     // pairs, and the caller zips the two, so a refusal pushed above without its source would
     // otherwise take the ones after it with it.

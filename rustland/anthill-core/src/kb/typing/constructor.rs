@@ -432,6 +432,36 @@ fn no_join_with_siblings(
     }
 }
 
+/// The elements of a set literal about to be built ([`desugar_set_literal`]), a query's variable
+/// that its goals give no type at the wildcard a rule body's is at, which joins with every
+/// sibling. The query gives it a type of its own, open for its call to fix, and that joins with
+/// none: `gen({?y, 2})`, which a rule may write, was refused in a query, "expected ?y, got Int64".
+/// A list literal is `cons` there and asks no join.
+pub(super) fn untyped_query_variables_join(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    elements: Vec<Result<TypeResult, TypeError>>,
+) -> Vec<Result<TypeResult, TypeError>> {
+    let untyped = |kb: &KnowledgeBase, r: &TypeResult| {
+        let Some(Expr::Var(Var::Global(var))) = r.node.as_expr() else {
+            return false;
+        };
+        env.lookup_query_var(*var, &r.node)
+            .is_some_and(|ty| bindable_type_var(kb, &ty).is_some())
+    };
+    elements
+        .into_iter()
+        .map(|element| {
+            let mut r = element?;
+            if untyped(kb, &r) {
+                let wildcard = kb.intern("?logical_var");
+                r.ty = Value::term(kb.make_type_var(wildcard));
+            }
+            Ok(r)
+        })
+        .collect()
+}
+
 pub(super) fn seq_literal_element_type(
     kb: &mut KnowledgeBase,
     kind: SeqLiteral,
@@ -827,6 +857,10 @@ pub(super) fn desugar_set_literal(
             NodeOccurrence::synthesized_expr(call, Rc::clone(node), pass, node.owner)
         }
     };
+    // An element is typed at its place in `insert`, and a constructor takes its variant from that
+    // place: `{red(v: 1)}` at `Set[T = Colour.red]` was refused, "expected red, got Colour", where
+    // `[red(v: 1)]` at the list's was not.
+    let element_place = type_mentions_an_entity(kb, &elem).then(|| provider_ty.clone());
     let mut built = build(
         Expr::Apply {
             functor: empty,
@@ -844,7 +878,7 @@ pub(super) fn desugar_set_literal(
                 pos_args: vec![built, element],
                 named_args: Vec::new(),
                 type_args: Vec::new(),
-                recv_type: None,
+                recv_type: element_place.clone(),
             },
             i + 1 == count,
         );
@@ -875,6 +909,41 @@ pub(super) fn literal_is_a_set_value(kb: &KnowledgeBase, expected: Option<&Value
         }
         TypeHead::TypeVar(_) | TypeHead::FlexVar(_) => true,
         _ => false,
+    }
+}
+
+/// What a set literal is typed at, where it is expected at `expected`: with no element type where
+/// the one it has is too open to choose a provider by. A parameter's type may hold a type
+/// parameter its call is yet to fix (`Set[T = (A, Int64)]`), and nothing builds a set of `(?A,
+/// Int64)`: `pairs({(1, 1), (2, 3)})` was refused in an operation's body, "no provider of `Set` to
+/// build it". Such a slot declares no element type (kernel-language §4.6), so the elements say it,
+/// each typed as it is written, and the call checks the set they make against the slot.
+///
+/// A type parameter of the operation the literal is written in is no such one: it is fixed there
+/// (`let s: HashSet[T = A] = {x}`). And `{}` has no element to say anything.
+pub(super) fn set_literal_expected(
+    kb: &mut KnowledgeBase,
+    expected: Value,
+    literal: &Rc<NodeOccurrence>,
+) -> Value {
+    let is_empty = matches!(literal.as_expr(), Some(Expr::Constructor { pos_args, .. }) if pos_args.is_empty());
+    let Some(element) = set_literal_element_hint(kb, Some(&expected)).filter(|_| !is_empty) else {
+        return expected;
+    };
+    if type_is_determined(kb, &element) || set_literal_provider(kb, &element, None).is_ok() {
+        return expected;
+    }
+    let TypeExtractor::Parameterized { base, bindings } = extract_type(kb, &expected) else {
+        return expected;
+    };
+    let rest: Vec<(Symbol, Value)> = bindings
+        .into_iter()
+        .filter(|(param, _)| short_name_of(kb.local_name_of(*param)) != "T")
+        .collect();
+    let base = kb.make_sort_ref(base);
+    match rest.is_empty() {
+        true => Value::term(base),
+        false => parameterized_value(kb, base, &rest, literal.span, literal.owner),
     }
 }
 
@@ -2044,24 +2113,6 @@ pub(super) fn check_constructor_iter(
     let occ = if some_wraps.is_empty() {
         occ
     } else {
-        // Each payload by the place it is WRITTEN at, for the operation's equation: its typed node
-        // may be what a `@[simp]` equation put there, at the equation's place or at a place inside
-        // the argument.
-        // And what a payload written `some(…)` holds, by its own: `some(txt(n))` with a `some` put
-        // around it is `txt(n)` with one, which is where the loader holds it.
-        let written = pos_args.iter().chain(named_args.iter().map(|(_, arg)| arg));
-        let written: Vec<_> = written.map(Rc::clone).collect();
-        for (idx, _) in &some_wraps {
-            let mut payload = Rc::clone(&written[*idx]);
-            loop {
-                kb.note_option_payload(payload.span);
-                let in_some = crate::kb::load::is_written_option(kb, &payload);
-                match in_some.then(|| held_in_some(kb, &payload)).flatten() {
-                    Some(Value::Node(held)) => payload = held,
-                    _ => break,
-                }
-            }
-        }
         env.note_option_payloads(&some_wraps, pos_args, named_args);
         rebuilt_occ = wrap_some_children(kb, occ, &some_wraps, pos_results, named_results);
         &rebuilt_occ

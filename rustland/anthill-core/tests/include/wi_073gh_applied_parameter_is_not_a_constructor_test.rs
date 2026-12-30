@@ -21,6 +21,10 @@
 //!
 //! ## WHERE IT CAME FROM
 //!
+//! SINCE 2026-12-28 THE SECOND LOWERING BELOW IS GONE, and `emit_operation_equation` and
+//! `equation_side` with it: an operation's equation is not stored (`operation_equation_test`).
+//! What follows says how the defect came about, and the rows hold the names a body reads.
+//!
 //! `emit_operation_equation` lowers an operation's body a SECOND time (the first is
 //! `convert_expr_term`'s occurrence walk) to build the defining equation
 //! `eq(op(?p…), body[params → ?pᵢ])`. It is called from the tail of `load_operation`,
@@ -110,7 +114,7 @@
 //!   the_prelude_still_folds_beside_an_entity_named_f          fixture does not LOAD
 //!   a_callback_parameter_named_after_a_constructor_applies    fixture does not LOAD
 //!   a_let_bound_name_that_is_also_a_constructor_still_applies fixture does not LOAD
-//!   a_shadowing_binder_binds_its_own_use_in_the_emitted_equation
+//!   a_shadowing_binder_binds_its_own_use                      as it read the equation
 //!   a_stranger_entity_decides_nothing_about_a_written_term
 //!   wi994 …one_variant_name_exposed_by_two_namespaces_is_ambiguous   2 errors, not 1
 //!   wi994 …two_distinct_references_…_still_report_twice              4 errors, not 2
@@ -140,6 +144,9 @@
 //! `dedup_key` (WI-745) collapses them, which is WI-1005's "eliminate a producer rather
 //! than widen the key" reached from the other side. The numbers are at those rows.
 
+use std::rc::Rc;
+
+use anthill_core::kb::node_occurrence::{Expr, NodeOccurrence, Pattern};
 use anthill_core::kb::KnowledgeBase;
 
 /// The POISONED fixture: the declaration that used to take the identifier away
@@ -255,74 +262,46 @@ fn kb() -> KnowledgeBase {
     crate::common::load_kb_with(SRC)
 }
 
-/// The `(binding occurrence, use)` symbol pair of the `let` in `<op>`'s emitted defining
-/// equation — `eq(<op>(?p…), let_expr(pattern_var(B), value, body))`, where `B` is the
-/// binding occurrence and the use is the leaf of the same name inside `body`.
-///
-/// Reads the EQUATION (`rules_by_functor(PartialEq.eq)`) rather than the op-body
-/// occurrence, because the equation is the artifact `emit_operation_equation` builds and
-/// the only one this ticket's scope change reaches.
-fn shadow_equation_binder_symbols(
-    kb: &mut KnowledgeBase,
+/// The `(binding occurrence, use)` symbol pair of the `let` in `<op>`'s body: the name its
+/// pattern binds, and the reference of the same name inside what the `let` scopes.
+fn let_binder_symbols(
+    kb: &KnowledgeBase,
     op_short: &str,
 ) -> (anthill_core::intern::Symbol, anthill_core::intern::Symbol) {
-    use anthill_core::kb::term::Term;
-    let eq_sym = kb
-        .try_resolve_symbol("anthill.prelude.PartialEq.eq")
-        .expect("the equation functor must resolve");
-    for rid in kb.rules_by_functor(eq_sym) {
-        let head = kb.rule_head(rid);
-        let Term::Fn { pos_args, .. } = kb.get_term(head) else {
-            continue;
-        };
-        if pos_args.len() != 2 {
-            continue;
-        }
-        let (call, body) = (pos_args[0], pos_args[1]);
-        let Term::Fn { functor, .. } = kb.get_term(call) else {
-            continue;
-        };
-        if kb.local_name_of(*functor) != op_short {
-            continue;
-        }
-        // `let_expr(pattern_var(B), value, body)` — the layout `binder_form_layout` names.
-        let Term::Fn { pos_args: le, .. } = kb.get_term(body) else {
-            panic!("{op_short}: equation body is not a `let_expr`");
-        };
-        assert_eq!(le.len(), 3, "{op_short}: `let_expr` takes pattern/value/body");
-        let (pat, let_body) = (le[0], le[2]);
-        let Term::Fn { pos_args: pv, .. } = kb.get_term(pat) else {
-            panic!("{op_short}: `let` pattern is not a `pattern_var`");
-        };
-        let binding = match kb.get_term(pv[0]) {
-            Term::Ident(s) | Term::Ref(s) => *s,
-            other => panic!("{op_short}: binding occurrence is {other:?}"),
-        };
-        let name = kb.local_name_of(binding).to_string();
-        let usage = find_leaf_named(kb, let_body, &name)
-            .unwrap_or_else(|| panic!("{op_short}: no use of `{name}` in the `let` body"));
-        return (binding, usage);
-    }
-    panic!("no defining equation found for `{op_short}`");
+    let op = kb.resolve_symbol(&format!("test.wi073gh.shadow.S.{op_short}"));
+    let body = kb.op_body_node(op).expect("a body");
+    let Some(Expr::Let { pattern, body, .. }) = body.as_expr() else {
+        panic!("{op_short}: the body is not a `let`");
+    };
+    let Some(Pattern::Var { name }) = pattern.as_pattern() else {
+        panic!("{op_short}: the `let` binds no plain name");
+    };
+    let written = kb.local_name_of(*name);
+    let usage = find_reference_named(kb, body, written)
+        .unwrap_or_else(|| panic!("{op_short}: no use of `{written}` in the `let` body"));
+    (*name, usage)
 }
 
-/// The first `Ident`/`Ref` leaf under `tid` whose local name is `name`.
-fn find_leaf_named(
+/// The first reference under `occ` whose local name is `name`.
+fn find_reference_named(
     kb: &KnowledgeBase,
-    tid: anthill_core::kb::term::TermId,
+    occ: &Rc<NodeOccurrence>,
     name: &str,
 ) -> Option<anthill_core::intern::Symbol> {
-    use anthill_core::kb::term::Term;
-    match kb.get_term(tid) {
-        Term::Ident(s) | Term::Ref(s) if kb.local_name_of(*s) == name => Some(*s),
-        Term::Fn {
+    match occ.as_expr()? {
+        Expr::VarRef { name: s } | Expr::Ref(s) | Expr::Ident(s)
+            if kb.local_name_of(*s) == name =>
+        {
+            Some(*s)
+        }
+        Expr::Apply {
             pos_args,
             named_args,
             ..
         } => pos_args
             .iter()
-            .chain(named_args.iter().map(|(_, t)| t))
-            .find_map(|&c| find_leaf_named(kb, c, name)),
+            .chain(named_args.iter().map(|(_, arg)| arg))
+            .find_map(|child| find_reference_named(kb, child, name)),
         _ => None,
     }
 }
@@ -403,8 +382,7 @@ fn a_callback_parameter_named_after_a_constructor_applies() {
 /// CONTROL — PASSES EITHER WAY, BY DESIGN, and in its own fixture so it can.
 ///
 /// `keep(h) = h` with `entity h` declared beside it. A parameter in VALUE position is a
-/// `Term::Ident`/`Ref` leaf that `equation_side` matched by name under both the old
-/// bare spelling and the new op-scoped one, and no field schema is consulted for a leaf.
+/// `Term::Ident`/`Ref` leaf, and no field schema is consulted for a leaf.
 /// It is here because it is the half of the ticket's (d) that was never broken: without
 /// it, "an entity `h` beside a parameter `h`" would look like part of what moved.
 #[test]
@@ -418,41 +396,68 @@ fn a_value_only_parameter_was_never_affected() {
     );
 }
 
-/// ONE BINDER, ONE SYMBOL — the equation's own consistency, which the scope half broke
-/// once and this row exists to keep.
+/// ONE BINDER, ONE SYMBOL: a `let` that shadows the operation's parameter binds its own use, and
+/// is not the parameter.
 ///
-/// `emit_operation_equation` lowers in `op_scope` now, and `binder_form_layout` puts a
-/// binder's PATTERN at index 0, before `first_scoped`. The first cut therefore pushed the
-/// frame over the scoped children only, leaving the pattern outside it — so in
-/// `operation shadow(x: Int64) = let x = 100 <newline> x + 1` the BINDING occurrence
-/// resolved to the operation's own `x` (the Param place) and `equation_side`
-/// substituted it, while the USE, inside the frame, stayed `intern("x")`:
+/// It read the operation's stored equation until 2026-12-28, whose own lowering of the body once
+/// had the two apart (the pattern left outside the binder's frame); the equation is not stored
+/// since (`operation_equation_test`). It reads the body that runs.
 ///
-/// ```text
-///   broken: eq(shadow(?p), let_expr(pattern_var(?p), 100, add(x, 1)))
-///   now:    eq(shadow(?p), let_expr(pattern_var(x),  100, add(x, 1)))
-/// ```
-///
-/// A `let` body with a free name, in a rule SLD consults. The frame covers
-/// `{pattern} ∪ [first_scoped..]` now — the `let` VALUE stays outside, which
-/// `the_let_value_still_sees_the_enclosing_scope` is the other half of.
-///
-/// This walks the emitted equation rather than calling the operation, deliberately:
-/// CALLING it answers 101 through eval's own lowering either way, so a value assertion
-/// measures nothing here. Found by `/code-review`.
+/// FAILS with a binder that does not shadow a name of the operation's scope.
 #[test]
-fn a_shadowing_binder_binds_its_own_use_in_the_emitted_equation() {
-    let mut kb = crate::common::load_kb_with(SRC_SHADOW);
-    let (pattern_sym, use_sym) = shadow_equation_binder_symbols(&mut kb, "shadow");
+fn a_shadowing_binder_binds_its_own_use() {
+    let kb = crate::common::load_kb_with(SRC_SHADOW);
+    let (pattern_sym, use_sym) = let_binder_symbols(&kb, "shadow");
     assert_eq!(
         pattern_sym, use_sym,
-        "the `let`'s binding occurrence and its use must be ONE symbol; they were two \
-         (the binding substituted to the parameter's var, the use left as `x`)"
+        "the `let`'s binding occurrence and its use must be ONE symbol"
     );
-    assert_eq!(
-        kb.local_name_of(pattern_sym),
-        "x",
-        "and that one symbol is the binder's own name, not the parameter it shadows"
+    let parameter = kb
+        .try_resolve_symbol("test.wi073gh.shadow.S.shadow.x")
+        .expect("the parameter's place");
+    assert_ne!(
+        pattern_sym, parameter,
+        "and that one symbol is the binder's own, not the parameter it shadows"
+    );
+    assert_eq!(kb.local_name_of(pattern_sym), "x");
+}
+
+/// THE SAME IN A STORED TERM: a clause's own term holds a `lambda`, a `let` or a `match` too, in a
+/// quote, in a fact or in an equation's side, and a name its binder binds is the binder's there,
+/// whatever entity has that name. CONTROL: with no binder the name is the entity, and `f(1)` is
+/// refused as too many arguments for it.
+///
+/// FAILS with the term walk's binder frame backed out: each is refused as the control is.
+#[test]
+fn a_binder_in_a_stored_term_is_not_the_entity_of_its_name() {
+    let load = |code: &str| {
+        crate::common::load_errors_of(&format!(
+            r#"
+namespace test.wi073gh.stored
+  import anthill.prelude.{{Int64}}
+  import anthill.reflect.quoted
+  sort Bit
+    entity t
+    entity f
+  end
+  import test.wi073gh.stored.Bit.{{f}}
+  entity holds(code: anthill.reflect.quoted)
+  fact holds(quoted(term: {code}))
+end
+"#
+        ))
+    };
+    for code in [
+        "lambda f -> f(1)",
+        "(let f = 1\n f(1))",
+        "(match 1 case f -> f(1))",
+    ] {
+        assert_eq!(load(code), Vec::<String>::new(), "{code}");
+    }
+    crate::common::assert_refused_naming(
+        &load("f(1)"),
+        &["constructor 'f'", "0 unfilled field"],
+        "CONTROL: no binder",
     );
 }
 
@@ -467,13 +472,22 @@ fn a_shadowing_binder_binds_its_own_use_in_the_emitted_equation() {
 /// was not built.
 #[test]
 fn the_let_value_still_sees_the_enclosing_scope() {
-    let mut kb = crate::common::load_kb_with(SRC_SHADOW);
-    let (pattern_sym, use_sym) = shadow_equation_binder_symbols(&mut kb, "reads_param");
+    let kb = crate::common::load_kb_with(SRC_SHADOW);
+    let (pattern_sym, use_sym) = let_binder_symbols(&kb, "reads_param");
     assert_eq!(
         pattern_sym, use_sym,
         "`let y = n + 1` then `y * 2`: the binder and its use are one symbol"
     );
     assert_eq!(kb.local_name_of(pattern_sym), "y");
+    // …and the value reads the parameter.
+    let op = kb.resolve_symbol("test.wi073gh.shadow.S.reads_param");
+    let Some(Expr::Let { value, .. }) = kb.op_body_node(op).expect("a body").as_expr() else {
+        panic!("the body is a `let`");
+    };
+    let parameter = kb
+        .try_resolve_symbol("test.wi073gh.shadow.S.reads_param.n")
+        .expect("the parameter's place");
+    assert_eq!(find_reference_named(&kb, value, "n"), Some(parameter));
 }
 
 /// THE SILENT RENAME, DRIVEN WHERE WI-20260904-B8ESG DOES NOT REACH: a QUERY pattern.

@@ -1254,8 +1254,8 @@ pub(crate) fn guard_goals_typed_at(
         .iter()
         .map(|atom| {
             let opened = crate::kb::node_occurrence::open_debruijn_node(kb, atom, &mine);
-            let typed =
-                dispatch_calls_in_occ(kb, &env, &(false, Vec::new()), &opened, None, &mut errors);
+            let typed = goal_dispatched(kb, &env, &opened, &mut errors);
+            let typed = calls_paired(kb, &typed);
             crate::kb::node_occurrence::substitute_occurrence(kb, &typed, &back)
         })
         .collect();

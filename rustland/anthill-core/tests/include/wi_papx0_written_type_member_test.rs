@@ -28,8 +28,6 @@
 //!     a_member_through_an_applied_alias_after_a_bracket
 //!   that arm reading only an alias, not the sort the name writes — FAIL:
 //!     an_internal_member_after_a_bracket_is_hidden_as_through_the_dot
-//!   the operation's equation term keeping the citation — FAIL:
-//!     an_internal_member_after_a_bracket_is_hidden_as_through_the_dot (a second error)
 //!   the walk it is read in (the clause term walk reading the dot as well) — FAIL:
 //!     a_clause_term_keeps_the_citation
 //!   the type position's reading (`bracket_member_child` lowering the written

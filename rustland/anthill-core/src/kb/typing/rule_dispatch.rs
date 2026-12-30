@@ -146,6 +146,13 @@ fn walk_calls_in_occ(
                 && !env.typed_again_by_its_parent)
                 .then(|| env.typed_again());
             let child_env = again.as_ref().unwrap_or(env);
+            // The code a quote holds is dispatched, a method call read as the call it is, and is
+            // otherwise as written: no set is built of a literal in it, and no equation applied.
+            let quote = expr_call_parts(expr).is_some_and(|(f, ..)| kb.is_quote_functor(f));
+            let quoted_env = quote.then(|| child_env.in_a_quote());
+            let child_env = quoted_env.as_ref().unwrap_or(child_env);
+            let no_equations = (false, Vec::new());
+            let simp = if quote { &no_equations } else { simp };
             // WI-20260904-50B2K — AND WHAT EACH SLOT DECLARES, which is a WIDER list than
             // the hints and answers a different question. A hint is only supplied where a
             // top-down type is CORRECT to impose (a lambda in a callable slot, a call in a

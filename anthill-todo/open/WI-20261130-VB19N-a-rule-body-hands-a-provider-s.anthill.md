@@ -21,3 +21,9 @@ WHY. Proposal 073 §2: a value at a place typed by a sort with abstract values i
 
 ACCEPTANCE (cargo-test via rustland/scripts/test.sh; every row driven): in a rule body, `Set.intersection({1, 2}, {2}) = {2}` holds and `not(...)` over it fails; `Set.union({1}, {2}) = {1, 2}` holds; `?s <=> {1, 2}, Set.contains(?s, 1)` holds and `Set.contains(?s, 3)` fails; the same over a user sort with abstract values and two providers. CONTROLS: the operation-body twins unchanged; a rule-body argument the call's text types, paired at load as before (`pack_call_arguments`).
 
+## Changes
+
+### 2026-12-30T08:14:33Z — feedback — user
+
+THE CRASH OF THESE SHAPES IS GONE, 2026-12-30; they are still undecided, and the ticket is as open as it was. Where such a value was handed on to an ordinary operation, and not to a member of `Set`, a debug build stopped ("bridged_value: internal evaluator error … a host call of `hs` passes no instance at its parameter 1"). With `operation hs(s: Set[T = Int64]) -> Bool = Set.contains(s, 1)`, MEASURED on 272f2047b and on the change that has this note: the rules `t(1) :- hs(Set.intersection({1, 2}, {1}))` and `t(1) :- ?s <=> {1, 2}, hs(?s)`, and the query `hs(Set.intersection({1, 2}, {1}))`, stopped the first; the second answers them conditionally, with a warning that names the operation, the parameter and what was missing. The ticket's own `Set.intersection({1, 2}, {2}) = {2}` and `?s <=> {1, 2}, Set.contains(?s, 1)` are undecided in both, and a contract over such a value (`requires hs(Set.intersection({1, 2}, {1}))`) is refused as unsatisfied in both.
+

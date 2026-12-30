@@ -479,7 +479,10 @@ fn route_goals(
         });
         return Err(refused);
     }
-    Ok(sites_replaced(kb, &walked, &wraps))
+    // Paired last, as a rule body's calls are after its requirements are read: a requirement is
+    // read off the argument's type, which the pair does not say.
+    let routed = sites_replaced(kb, &walked, &wraps);
+    Ok(routed.iter().map(|goal| calls_paired(kb, goal)).collect())
 }
 
 /// The query's `goals` with each spec's rule member at a concrete bracket lowered, at any depth
@@ -1611,10 +1614,37 @@ fn pack_call_arguments(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<Rc<Nod
         .then_some(packed)
 }
 
+/// `goal`, one no rule's body holds, with its calls' arguments paired as a rule body's are at load
+/// ([`pack_call_arguments`]). Not every instance can be read off a value when the call runs: a
+/// `HashSet` does not say what its elements are, and `ok({1, 2})` over `s: Set[T = Int64]` failed
+/// there, as an error of the evaluator's own.
+pub(super) fn calls_paired(
+    kb: &mut KnowledgeBase,
+    goal: &Rc<NodeOccurrence>,
+) -> Rc<NodeOccurrence> {
+    match kb.try_resolve_symbol("anthill.realization.runtime.Instance") {
+        Some(instance) => pack_calls_under(kb, goal, instance, &[], &[]),
+        None => Rc::clone(goal),
+    }
+}
+
+/// `goal`, an equation's guard or a goal of a contract, with its calls dispatched as a rule body's
+/// are ([`dispatch_calls_in_occ`]). It is no clause's, and no equation is applied in it. Its
+/// calls' arguments are yet to be paired ([`calls_paired`]).
+pub(super) fn goal_dispatched(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    goal: &Rc<NodeOccurrence>,
+    errors: &mut Vec<TypeError>,
+) -> Rc<NodeOccurrence> {
+    dispatch_calls_in_occ(kb, env, &(false, Vec::new()), goal, None, errors)
+}
+
 /// [`pack_call_arguments`] for the tree under `node`, children first. `known` gives the type of
 /// an argument by its term where the caller knows more of it than the argument itself says (a
 /// call's argument substituted into its callee's guard), and `unpaired` the terms of the arguments
-/// that are a name the caller binds, which are not paired, whatever type their place carries.
+/// that are a name the caller binds, which are not paired, whatever type their place carries. A
+/// call held in a quote is data, and nothing in it is paired.
 pub(super) fn pack_calls_under(
     kb: &mut KnowledgeBase,
     node: &Rc<NodeOccurrence>,
@@ -1625,6 +1655,10 @@ pub(super) fn pack_calls_under(
     let Some(expr) = node.as_expr() else {
         return Rc::clone(node);
     };
+    // A quote holds what is written: a pair put in it is no part of the fact that has the quote.
+    if expr_call_parts(expr).is_some_and(|(functor, ..)| kb.is_quote_functor(functor)) {
+        return Rc::clone(node);
+    }
     let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
     for_each_child(expr, |c| children.push(Rc::clone(c)));
     let rebuilt: Vec<Rc<NodeOccurrence>> =
@@ -1719,8 +1753,9 @@ pub(super) fn pack_calls_under(
 }
 
 /// `arg` as a value at type `expected`: paired where `expected` is a sort with abstract values
-/// and `arg` is of a sort that provides it, its fields so where it is a construction at a type
-/// that holds such a sort (`cons(car(n: 1), nil)` at `List[T = Sp]`). `None` where nothing is
+/// and `arg` is of a sort that provides it, its fields so where it is a construction, or a tuple,
+/// at a type that holds such a sort (`cons(car(n: 1), nil)` at `List[T = Sp]`, `(a: car(n: 1), b:
+/// 2)` at `(a: Sp, b: Int64)`). `None` where nothing is
 /// paired: a value at the abstract sort already, or one whose type is not known here.
 fn pack_at_type(
     kb: &mut KnowledgeBase,
@@ -1770,6 +1805,31 @@ fn pack_at_type(
     }
     if !type_names_abstract_carrier(kb, expected) {
         return None;
+    }
+    if matches!(type_head(kb, expected), TypeHead::NamedTuple) {
+        let Some((None, positional, named)) = construction_parts(kb, arg) else {
+            return None;
+        };
+        let labelled: Vec<(String, Rc<NodeOccurrence>)> = positional
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (crate::intern::positional_label(i), Rc::clone(a)))
+            .chain(
+                named
+                    .iter()
+                    .map(|(label, a)| (kb.local_name_of(*label).to_owned(), Rc::clone(a))),
+            )
+            .collect();
+        let components: Vec<Rc<NodeOccurrence>> = labelled
+            .into_iter()
+            .map(|(label, a)| {
+                tuple_component_type(kb, expected, &label)
+                    .and_then(|ty| pack_at_type(kb, &a, &ty, instance_sym, known, unpaired))
+                    .unwrap_or(a)
+            })
+            .collect();
+        let packed = crate::kb::simp_rewrite::reassemble(arg, &components);
+        return (!Rc::ptr_eq(&packed, arg)).then_some(packed);
     }
     let (_, type_args) = parametric_view_parts(kb, expected)?;
     match arg.as_expr()? {

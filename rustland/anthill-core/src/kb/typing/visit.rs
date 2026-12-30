@@ -949,23 +949,26 @@ pub(super) fn visit_type(
                 .chain(named_args.iter().map(|(_, a)| a))
                 .any(|a| yields_spec_application(kb, a, None));
             // A literal of a rule's own term or of a contract, where its slot may say that a value
-            // it holds is an option's payload ([`option_payload_hint`]). An operation body's is a
+            // it holds is an option's payload ([`option_payload_hint`]), or which set a `{…}` in
+            // it is: at `SortedSet[T = Int64, O = Descending]` another than at `Set[T = Int64]`,
+            // and `{}` none at all where nothing says of what. An operation body's is a
             // constructor.
-            let has_payload_arg = pos_args
+            let has_literal_arg = pos_args
                 .iter()
                 .chain(named_args.iter().map(|(_, a)| a))
                 .any(|a| {
                     matches!(
                         a.as_expr(),
                         Some(Expr::ListLit(_) | Expr::SetLit(_) | Expr::TupleLit { .. })
-                    ) && fills_an_option_field_with_a_computed_value(kb, a)
+                    ) && (holds_a_set_literal(kb, a)
+                        || fills_an_option_field_with_a_computed_value(kb, a))
                 });
             let reads_params = has_hof_arg
                 || has_call_arg
                 || has_ctor_arg
                 || has_fn_value_arg
                 || has_spec_application_arg
-                || has_payload_arg;
+                || has_literal_arg;
             // WI-20261013-M32C2: WHAT THE CALLEE IS decides where its slots are read. A value
             // in scope — a parameter, a `let` — is a function value, whose slots are its
             // arrow's ([`function_value_param_slots`]); any other name is an operation, whose
@@ -1058,9 +1061,9 @@ pub(super) fn visit_type(
                 let mut pos_at: Vec<Option<Value>> = vec![None; pos_args.len()];
                 let mut named_at: Vec<Option<Value>> = vec![None; named_args.len()];
                 // A field that holds a pair a goal was built with is the pair's place
-                // (WI-20261129-AAGB8).
+                // (WI-20261129-AAGB8), and one that holds a `{…}` says which set it is.
                 if kb.is_entity_constructor(functor) {
-                    instance_pair_field_hints(
+                    placed_value_field_hints(
                         kb,
                         functor,
                         pos_args,
@@ -1341,8 +1344,17 @@ pub(super) fn visit_type(
             // UNCONDITIONAL, matching what the `Expr::ListLit` build frame already does
             // for the other carrier — the two spellings of one literal must not differ by
             // which hints their elements get.
-            let seq_element_expected: Option<Value> = SeqLiteral::of_constructor(kb, name)
-                .and_then(|k| declared_element_type(kb, k, expected.as_ref()));
+            let seq_literal = SeqLiteral::of_constructor(kb, name);
+            let builds_a_set = seq_literal == Some(SeqLiteral::Set)
+                && env.written_as_an_operation_body()
+                && !env.in_a_quote
+                && literal_is_a_set_value(kb, expected.as_ref());
+            let expected = match builds_a_set {
+                true => expected.map(|exp| set_literal_expected(kb, exp, &occ)),
+                false => expected,
+            };
+            let seq_element_expected: Option<Value> =
+                seq_literal.and_then(|k| declared_element_type(kb, k, expected.as_ref()));
             // The instance the fields are hinted at: what the construction's own bracket
             // and receiver bind, then what the expectation says of the rest
             // ([`constructor_instance_for_hint`]).
@@ -1560,42 +1572,22 @@ pub(super) fn visit_type(
             let condition = Rc::clone(condition);
             let then_branch = Rc::clone(then_branch);
             let else_branch = Rc::clone(else_branch);
-            // WI-537 / proposal 050: fork Γ at the branch — the then-branch
-            // assumes the condition, the else-branch its negation — so a guard
-            // refutable from the flow (`if neq(b, 0) then div(a, b)`) finds the
-            // fact in its env's Γ. The condition rides as a carrier-agnostic
-            // `Value::Node` goal ("start raw", open Q A); it is read only by
-            // the resolver bridge (WI-067 discharge), so narrowing is additive
-            // — the branches' *types/effects* are unchanged from before.
-            let cond_fact = Value::Node(Rc::clone(&condition));
-            // Proposal 050.1: each branch is an arm of a fork of its own, so a connection a
-            // store makes in one is not read in the other ([`FlowEnv::in_branch`]).
-            let fork = env.types.new_fork();
-            // An `if` binds nothing of its own, so its branches keep the enclosing scope's mark.
-            let mark = env.flow.scope_mark;
-            let mut then_flow = env.flow.assume(kb, cond_fact.clone());
-            if let Some(is_true) = variable_condition_is(kb, &cond_fact, true) {
-                then_flow = then_flow.assume(kb, is_true);
-            }
-            let then_env = env.with_flow(then_flow.in_branch(fork, 0, mark));
-            let mut else_flow = match negate_goal(kb, &cond_fact) {
-                Some(neg) => env.flow.assume(kb, neg),
-                None => env.flow.clone(),
-            };
-            if let Some(is_false) = variable_condition_is(kb, &cond_fact, false) {
-                else_flow = else_flow.assume(kb, is_false);
-            }
-            let else_env = env.with_flow(else_flow.in_branch(fork, 1, mark));
-            // Drain order [cond, then, else]: push reversed. The
-            // condition is always `Bool` (no hint); both branches share
-            // the if's `expected` (WI-270), now under their narrowed Γ.
+            // Drain order [cond, then, else]: push reversed. The condition is always `Bool` (no
+            // hint); the branches are visited once it is typed
+            // ([`TypeBuildFrame::IfBranches`]).
             work.push(TypeWorkOp::Build(TypeBuildFrame::IfExpr {
                 occ: Rc::clone(&occ),
                 env: Rc::clone(&env.types),
                 expected: expected.clone(),
             }));
-            push_visit(work, else_branch, else_env, expected.clone(), fuel);
-            push_visit(work, then_branch, then_env, expected, fuel);
+            work.push(TypeWorkOp::Build(TypeBuildFrame::IfBranches {
+                condition: Rc::clone(&condition),
+                then_branch,
+                else_branch,
+                env: env.clone(),
+                expected,
+                fuel,
+            }));
             push_visit_no_hint(work, condition, env, fuel);
         }
         Expr::Proof {
