@@ -324,7 +324,7 @@ fn a_clause_backed_operation_is_reached_from_a_rule_body() {
     let mut kb = load_kb_with(&boxed(
         "rm247clause",
         "    operation open(b: Box[V]) -> V\n    rule open(mk(v: ?v), ?v) :- true\n    operation full(b: Box[V]) -> Bool\n    rule full(mk(v: ?v)) :- true",
-        "  rule r(?x) :- Box.open(Box.mk(4), ?x)\n  rule held(?x) :- ?x <=> 1, Box.full(Box.mk(4))",
+        "  rule r(?x: Int64) :- Box.open(Box.mk(4), ?x)\n  rule held(?x) :- ?x <=> 1, Box.full(Box.mk(4))",
     ));
     let r = query_unary(&mut kb, "test.rm247clause.r");
     assert!(matches!(r.as_slice(), [(Value::Int(4), true)]), "{r:?}");

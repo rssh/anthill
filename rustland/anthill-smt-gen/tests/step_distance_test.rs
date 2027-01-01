@@ -44,29 +44,29 @@ fn lf1_with_step_bound_kb() -> anthill_core::kb::KnowledgeBase {
 
           entity GpsErrorBound(epsilon: Float)
 
-          rule comm_delay_max(?tau)
+          rule comm_delay_max(?tau: Float)
             :- LinkParameters(range_max: ?r,
                               signal_speed: ?c,
                               baud_rate: ?br,
                               byte_size: ?bs,
                               packet_size: ?ps),
                KinematicAssumptions(control_period: ?tc),
-               ?prop  = div(?r, ?c),
-               ?bits  = mul(?ps, ?bs),
-               ?trans = div(?bits, ?br),
-               ?sum1  = add(?prop, ?trans),
+               ?prop  <=> div(?r, ?c),
+               ?bits  <=> mul(?ps, ?bs),
+               ?trans <=> div(?bits, ?br),
+               ?sum1  <=> add(?prop, ?trans),
                ?tau   = add(?sum1, ?tc)
 
-          rule step_distance_bound(?delta)
+          rule step_distance_bound(?delta: Float)
             :- KinematicAssumptions(leader_speed_max:    ?vL,
                                     follower_speed_max:  ?vF,
                                     control_period:      ?tc),
                GpsErrorBound(epsilon: ?eps),
                comm_delay_max(?tau),
-               ?phys     = mul(add(?vL, ?vF), ?tc),
-               ?gps_term = mul(4.0, ?eps),
-               ?stale    = mul(?tau, ?vL),
-               ?sum1     = add(?phys, ?gps_term),
+               ?phys     <=> mul(add(?vL, ?vF), ?tc),
+               ?gps_term <=> mul(4.0, ?eps),
+               ?stale    <=> mul(?tau, ?vL),
+               ?sum1     <=> add(?phys, ?gps_term),
                ?delta    = add(?sum1, ?stale)
 
           fact LinkParameters(

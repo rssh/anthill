@@ -32,10 +32,10 @@ namespace demo720
 
   entity Paint(id: String, c: Color)
 
-  rule is_red(?id)
+  rule is_red(?id: anthill.prelude.String)
     :- Paint(id: ?id, c: red())
 
-  rule is_green(?id)
+  rule is_green(?id: anthill.prelude.String)
     :- Paint(id: ?id, c: green())
 end
 "#;

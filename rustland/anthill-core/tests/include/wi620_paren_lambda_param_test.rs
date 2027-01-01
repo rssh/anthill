@@ -128,7 +128,7 @@ namespace test.wi620.logic
     requires all_match(xs, lambda (x) -> is_pos(x))
     ensures all_match(xs, lambda (x) -> is_pos(x)) = true
 
-  rule all_pos(?xs) :- all_match(?xs, lambda (x) -> is_pos(x))
+  rule all_pos(?xs: List[Int64]) :- all_match(?xs, lambda (x) -> is_pos(x))
 end
 "#;
     let errs = try_load_kb_with(src).err().unwrap_or_default();

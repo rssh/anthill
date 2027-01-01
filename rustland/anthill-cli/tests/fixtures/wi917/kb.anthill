@@ -21,7 +21,7 @@ namespace wi917.alpha
   fact w917a(v: 1)
   fact box917(inner: load917(n: 7))
 
-  rule contested917(?v) :- w917a(v: ?v)
+  rule contested917(?v: anthill.prelude.Int64) :- w917a(v: ?v)
 end
 
 namespace wi917.beta
@@ -34,5 +34,5 @@ namespace wi917.beta
 
   fact w917b(v: 2)
 
-  rule contested917(?v) :- w917b(v: ?v)
+  rule contested917(?v: anthill.prelude.Int64) :- w917b(v: ?v)
 end

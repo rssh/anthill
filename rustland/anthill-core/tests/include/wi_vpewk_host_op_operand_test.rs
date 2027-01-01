@@ -186,18 +186,18 @@ fn a_mapped_host_op_answers_at_both_positions() {
 #[test]
 fn an_unground_host_operand_suspends_rather_than_answering() {
     let mut kb = crate::common::load_kb_with(
-        "namespace vpewkd\n  import anthill.prelude.{Bool}\n  \
-         rule ung(?b)  :- Bool.and(?b, true) = true\n  \
-         rule gnd(1)   :- Bool.and(true, true) = true\nend\n",
+        "namespace vpewkd\n  import anthill.prelude.{String}\n  \
+         rule ung(?s: String)  :- String.contains(?s, \"b\") = true\n  \
+         rule gnd(1)   :- String.contains(\"abc\", \"b\") = true\nend\n",
     );
     assert_eq!(
-        answers(&mut kb, "vpewkd.ung(?b)"),
+        answers(&mut kb, "vpewkd.ung(?s)"),
         0,
         "an unground operand decides NOTHING — `=` is `PartialEq.eq`, a test that \
-         never binds (§8.3), so `?b` is not solved for"
+         never binds (§8.3), so `?s` is not solved for, and a `String`'s values are not listed"
     );
     assert!(
-        total(&mut kb, "vpewkd.ung(?b)") > 0,
+        total(&mut kb, "vpewkd.ung(?s)") > 0,
         "…and it SUSPENDS rather than failing: the floundered solution is present, \
          which is what distinguishes a delay from a decided `false`. This is the \
          half a `.len()`-based counter would have blessed as an answer"
@@ -407,8 +407,8 @@ fn an_eq_between_a_host_call_and_a_bodied_call_does_not_depend_on_operand_order(
          sort Colour\n    entity red\n    entity green\n    \
            operation isRed(c: Colour) -> Bool =\n      match c\n        \
              case red() -> true\n        case green() -> false\n  end\n  \
-         rule hostFirst(?c)   :- String.contains(\"abc\", \"b\") = Colour.isRed(?c)\n  \
-         rule bodiedFirst(?c) :- Colour.isRed(?c) = String.contains(\"abc\", \"b\")\nend\n",
+         rule hostFirst(?c: Colour)   :- String.contains(\"abc\", \"b\") = Colour.isRed(?c)\n  \
+         rule bodiedFirst(?c: Colour) :- Colour.isRed(?c) = String.contains(\"abc\", \"b\")\nend\n",
     );
     let (hf, bf) = (
         answers(&mut kb, "vpewkg.hostFirst(?c)"),
@@ -459,14 +459,14 @@ fn the_arity_plus_one_view_runs_a_host_op() {
          provides MyS language rust\n    artifact \"scratch\"\n    \
            carrier { MyS: \"String\" }\n    \
            operation_map {\n      trimIt: \"string_trim\",\n      trimFx: \"string_trim\",\n      trimClk: \"string_trim\"\n    }\n  end\n  \
-         rule len(?n)   :- String.length(\"abc\", ?n)\n  \
-         rule up(?r)    :- String.toUpper(\"abc\", ?r)\n  \
-         rule bound(?n) :- ?n <=> String.length(\"abc\")\n  \
+         rule len(?n: Int64)   :- String.length(\"abc\", ?n)\n  \
+         rule up(?r: String)    :- String.toUpper(\"abc\", ?r)\n  \
+         rule bound(?n: Int64) :- ?n <=> String.length(\"abc\")\n  \
          rule len3(1)   :- String.length(\"abc\", 3)\n  \
          rule len4(1)   :- String.length(\"abc\", 4)\n  \
          rule nlen(1)   :- not(String.length(\"abc\", 3))\n  \
-         rule pure(?r)  :- MyS.trimIt(\"  a  \", ?r)\n  \
-         rule fx(?r)    :- MyS.trimFx(\"  a  \", ?r)\nend\n",
+         rule pure(?r: String)  :- MyS.trimIt(\"  a  \", ?r)\n  \
+         rule fx(?r: String)    :- MyS.trimFx(\"  a  \", ?r)\nend\n",
     );
     use anthill_core::eval::Value;
     use crate::common::definite_unary;

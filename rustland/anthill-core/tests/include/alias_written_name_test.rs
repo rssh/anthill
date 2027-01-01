@@ -154,10 +154,10 @@ fn a_rule_reads_the_type_and_no_alias() {
          operation pay(m: Money) -> Int64 = m + 1\n  \
          operation price() -> Money = 5\n  \
          fact asks(Int64)\n  fact asks_by_alias(Money)\n  \
-         rule takes_one_int(?op) :- asks(?t), OperationInfo(name: ?op, params: [FieldInfo(name: ?, type_name: ?t)])\n  \
-         rule takes_one_money(?op) :- asks_by_alias(?t), OperationInfo(name: ?op, params: [FieldInfo(name: ?, type_name: ?t)])\n  \
-         rule gives_int(?op) :- asks(?t), OperationInfo(name: ?op, return_type: ?t)\n  \
-         rule gives_money(?op) :- asks_by_alias(?t), OperationInfo(name: ?op, return_type: ?t)",
+         rule takes_one_int(?op: anthill.reflect.Symbol) :- asks(?t), OperationInfo(name: ?op, params: [FieldInfo(name: ?, type_name: ?t)])\n  \
+         rule takes_one_money(?op: anthill.reflect.Symbol) :- asks_by_alias(?t), OperationInfo(name: ?op, params: [FieldInfo(name: ?, type_name: ?t)])\n  \
+         rule gives_int(?op: anthill.reflect.Symbol) :- asks(?t), OperationInfo(name: ?op, return_type: ?t)\n  \
+         rule gives_money(?op: anthill.reflect.Symbol) :- asks_by_alias(?t), OperationInfo(name: ?op, return_type: ?t)",
     ));
     let pay = kb.resolve_symbol("test.awnrule.pay");
     let price = kb.resolve_symbol("test.awnrule.price");

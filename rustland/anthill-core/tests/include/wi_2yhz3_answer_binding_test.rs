@@ -57,12 +57,12 @@ namespace probe.wi2yhz3
   -- The minimal case: ONE goal, ONE builtin, no operation anywhere in it.
   rule builtin_bound(?x) :- ?x <=> 6
   -- The control: the compressed path, which one hop always read correctly.
-  rule fact_bound(?x)    :- B(v: ?x)
+  rule fact_bound(?x: Int64)    :- B(v: ?x)
   -- The deep case: `?x`'s own CHILD sits behind a second uncompressed link.
-  rule nested(?x)        :- ?x <=> B(v: ?y), ?y <=> 6
+  rule nested(?x: Box)        :- ?x <=> B(v: ?y), ?y <=> 6
   -- A LONGER chain. One splice hop is not enough here, at top level or nested.
   rule chain3(?x)        :- ?x <=> ?y, ?y <=> ?z, ?z <=> 6
-  rule deep_chain(?x)    :- ?x <=> B(v: ?y), ?y <=> ?z, ?z <=> 6
+  rule deep_chain(?x: Box)    :- ?x <=> B(v: ?y), ?y <=> ?z, ?z <=> 6
 
   -- The eval-bridge reader. A 1-arg rule cited by name IS a `Relation[(x: Int64)]`;
   -- draining it runs `materialize_solution`, which reads each column out of the

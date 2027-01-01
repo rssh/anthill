@@ -71,7 +71,7 @@ fn a_rewrite_tag_off_an_equation_is_refused() {
         ("rt.fact", "  fact b(1) @[simp]", "a fact"),
         (
             "rt.constraint",
-            "  constraint c: eq(?x, 1) :- a(?x) @[simp]",
+            "  constraint c: eq(?x, 1) :- a(?x: Int64) @[simp]",
             "a constraint",
         ),
         ("rt.sort", "  sort S = ? @[simp]", "a sort"),

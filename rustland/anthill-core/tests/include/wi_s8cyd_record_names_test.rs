@@ -477,8 +477,8 @@ namespace test.s8w
     strategy: anthill.realization.ProofStrategyOpen,
     body: anthill.realization.ProofBodyNone,
     result: anthill.realization.ObligationStatus.Pending,
-    dependencies: nil,
-    using: nil,
+    dependencies: [],
+    using: [],
     witness: anthill.realization.witness.ProofWitness.TrustedAxiom(reason: "a record a program wrote"),
     state_hash: "by-hand",
     parametric_context: nil)

@@ -63,7 +63,7 @@ namespace test.wi433.match
     import test.wi433.match.Status
     entity WorkItem(id: String, status: Status)
   end
-  rule has_verified(?id) :- WorkItem(id: ?id, status: Verified(?))
+  rule has_verified(?id: String) :- WorkItem(id: ?id, status: Verified(?))
   fact WorkItem(id: "a", status: Verified(at: "now"))
   fact WorkItem(id: "b", status: Opened)
 end
@@ -91,7 +91,7 @@ namespace test.wi433.fact
     import test.wi433.fact.Status
     entity WorkItem(id: String, status: Status)
   end
-  rule done(?id) :- WorkItem(id: ?id, status: Verified(at: ?))
+  rule done(?id: String) :- WorkItem(id: ?id, status: Verified(at: ?))
   fact WorkItem(id: "a", status: Verified("now"))
 end
 "#;
@@ -115,7 +115,7 @@ namespace test.wi433.mixed
     import anthill.prelude.String
     entity duo(a: String, b: String)
   end
-  rule both(?id) :-
+  rule both(?id: String) :-
     duo(a: ?id, b: "y"),
     duo(?id, b: "y"),
     duo(b: "y", ?id)
@@ -173,7 +173,7 @@ namespace test.wi433.nullary
     import test.wi433.nullary.Status
     entity WorkItem(id: String, status: Status)
   end
-  rule is_open(?id) :- WorkItem(id: ?id, status: Opened)
+  rule is_open(?id: String) :- WorkItem(id: ?id, status: Opened)
   fact WorkItem(id: "a", status: Opened)
 end
 "#;

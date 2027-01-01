@@ -1,6 +1,6 @@
 //! 077 S3b step 6b+ (proposal 077 §9; WI-20261127-V69PS) — A RULE TAKES THE `SortDomain` ITS
 //! GOALS NEED, WITH NO LINE WRITTEN; AN OPERATION WRITES IT. Since proposal 077.1 stage 3 a rule
-//! that tests a value at its type parameter, with `SortDomain[A].check(?x)` or at a goal's column,
+//! that tests a value at its type parameter, with `SortDomain[A].check(?x, [], ?)` or at a goal's column,
 //! writes the requirement too, `SortDomain[A]`: the rows below write it, and the ones with no
 //! value to test (`counted`, `polyH`) do not. Decided with the user (2026-12-12):
 //! "We can make exception for SortDomain and say, that rule implicitly require SortDomain. When
@@ -105,18 +105,18 @@ fn a_rule_of_a_sort_takes_the_domain_at_its_sorts_parameter() {
   sort Fwd
     sort A = ?
     entity fw
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
     rule goO(?x: Option[T = A], ?t) :- SortDomain[A], opts(?t, ?x), Wrap[T = Option[T = A]].el(?x)
     rule goF(?t: String) :- SortDomain[A], FH[E = (A) -> A].fh(t: ?t)
     rule viaGo(?t) :- SortDomain[A], go(?t)
-    rule viaGoF(?t) :- SortDomain[A], goF(?t)
+    rule viaGoF(?t: String) :- SortDomain[A], goF(?t)
   end
   rule goInt(?t) :- Fwd[A = Int64].viaGo(?t)
   rule goStr(?t) :- Fwd[A = String].viaGo(?t)
   rule optInt(?t) :- Fwd[A = Int64].goO(?, ?t)
   rule optStr(?t) :- Fwd[A = String].goO(?, ?t)
-  rule fnInt(?t) :- Fwd[A = Int64].viaGoF(?t)
-  rule fnStr(?t) :- Fwd[A = String].viaGoF(?t)
+  rule fnInt(?t: String) :- Fwd[A = Int64].viaGoF(?t)
+  rule fnStr(?t: String) :- Fwd[A = String].viaGoF(?t)
 "#,
     );
     for (name, want) in [
@@ -155,13 +155,9 @@ fn a_goal_with_no_bracket_on_its_own_sort_stands_at_the_clauses_own_parameters()
   end
   sort Pair[T]
     rule dom(?w: Box[T = T]) :- true
-    rule counted(?n) :- dom(?w), rank(?w, ?n)
+    rule counted(?w: Box[T], ?v: T) :- dom(?w), ?w <=> box(v: ?v)
   end
-  fact rank(Box.box(v: Colour.red), 1)
-  fact rank(Box.box(v: Colour.green), 2)
-  fact rank(Box.box(v: Colour.blue), 3)
-  fact rank(Box.box(v: 7), 4)
-  rule colours(?n) :- Pair[T = Colour].counted(?n)
+  rule colours(?v: Colour) :- Pair[T = Colour].counted(?, ?v)
   sort Driver
     operation cited() -> Int64 effects {Error, Error[EmptyStream]} = Pair[T = Colour].counted.takeN(9).length()
   end
@@ -169,17 +165,20 @@ fn a_goal_with_no_bracket_on_its_own_sort_stands_at_the_clauses_own_parameters()
     let src = program(part);
     let mut got = answers(&src, "colours");
     got.sort();
-    assert_eq!(got, ["1", "2", "3"], "`Colour`'s three boxes, not the box at `Int64`");
+    assert_eq!(got, ["blue", "green", "red"], "`Colour`'s three boxes");
     assert_eq!(run_int64(&src, "s3b6p.Driver.cited"), Ok(3), "from an operation, the same three");
-    let open = program(&format!("{part}  rule open(?n) :- Pair.counted(?n)\n"));
+    // No column of `held` is at `T`: one that is, is refused as a column's type that is left open,
+    // before the `SortDomain` is asked.
+    let held = part.replace("    rule counted", "    rule held(?n: Int64) :- dom(?w), ?n <=> 1\n    rule counted");
+    let open = program(&format!("{held}  rule open() :- Pair.held(?)\n"));
     let errs = load_errors_of(&open);
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     assert_refused_naming(
         &errs,
         &[
-            "expected a `SortDomain` at a type the goal of `s3b6p.Pair.counted` fixes",
-            "`counted` takes the `SortDomain` of a type that names `Pair`'s `T`, and nothing at the \
-             goal fixes it: write it in the goal's bracket, `Pair[T = …].counted(…)`",
+            "expected a `SortDomain` at a type the goal of `s3b6p.Pair.held` fixes",
+            "`held` takes the `SortDomain` at `Pair`'s `T`, and nothing at the goal fixes it: write \
+             it in the goal's bracket, `Pair[T = …].held(…)`",
         ],
         "a citation that fixes no `T`",
     );
@@ -213,9 +212,9 @@ fn a_recursion_at_a_larger_type_passes_the_larger_types_domain() {
   sort Fwd
     sort A = ?
     entity fw
-    rule poly(?t, ?d) :- SortDomain[A], ?d <=> Nat.zero, vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
-    rule poly(?t, ?d) :- SortDomain[A], ?d <=> Nat.zero, opts(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
-    rule poly(?t, ?d) :- SortDomain[A], ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].poly(?t, ?n)
+    rule poly(?t, ?d: Nat) :- SortDomain[A], ?d <=> Nat.zero, vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
+    rule poly(?t, ?d: Nat) :- SortDomain[A], ?d <=> Nat.zero, opts(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
+    rule poly(?t, ?d: Nat) :- SortDomain[A], ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].poly(?t, ?n)
   end
   rule depth0(?t) :- Fwd[A = Int64].poly(?t, Nat.zero)
   rule depth1(?t) :- Fwd[A = Int64].poly(?t, Nat.succ(p: Nat.zero))
@@ -227,44 +226,32 @@ fn a_recursion_at_a_larger_type_passes_the_larger_types_domain() {
     assert_eq!(answers(&src, "depth2"), Vec::<String>::new(), "at `Option[T = Option[T = Int64]]`");
 }
 
-/// A RECURSION AT A LARGER INSTANCE OVER A TYPE TAKEN WHOLE IS REFUSED AT LOAD: `polyH` takes the
-/// `SortDomain` of `Stream[T = A]` whole, `Stream` having no domain to build from `A`'s, and its
-/// recursion at `Option[T = A]` needs one at `Stream[T = Option[T = A]]`, the next level one
-/// deeper again, with no end. A rule takes no implicit read at a type deeper than any a program
-/// writes, and the goal is refused, naming the bracket. Until 077 S3b.6b++ the row was over
-/// `Marker[T = A]`, then taken whole too; a recursion over a type built from `A`'s loads now
-/// (`wi_v69ps_s3b6pp_provider_chains_test`, at `(A) -> Int64`).
-///
-/// Measured at `Marker[T = A]`, before 6b++ moved the row: FAILS under [D], the load does not end
-/// (MEASURED by hand, `anthill load` killed at 20 s; not run here); under [K], the recursion is
-/// taken for the clause's own and passes the clause's own read, and the program loads; under [I],
-/// refused for another reason, "which no column of `polyM` carries". Passes [S], [G], [W], [U] and
-/// [O] by design. Passes every 6b++ back-out by design: none touches a type with no domain.
+/// A RECURSION AT A LARGER TYPE, OVER A TYPE WHOSE VALUES CANNOT BE LISTED: `polyS` takes the
+/// `SortDomainFill` of `A`, and the one of `Stream[T = A]` is built from it, so the recursion at
+/// `Option[T = A]` passes the one at `Option[T = A]`, as `poly`'s does. Each answer is conditional:
+/// no `fill` gives the stream `?y` a value. Until WI-20261221-KRBX3 a rule took the `SortDomain` of
+/// `Stream[T = A]` whole, which grew with each level, and the recursion was refused at load.
 #[test]
-fn a_recursion_over_a_type_taken_whole_that_grows_is_refused() {
+fn a_recursion_over_a_type_that_has_no_list_of_values_passes_the_larger_types_fill() {
     let src = program(
         r#"
   import anthill.prelude.{Stream}
+  sort Nat
+    entity zero
+    entity succ(p: Nat)
+  end
   sort Fwd
     sort A = ?
     entity fw
-    rule polyH(?t) :- vals(?t, ?), Wrap[T = Stream[T = A, E = {}]].el(?y)
-    rule polyH(?t) :- Fwd[A = Option[T = A]].polyH(?t)
+    rule polyS(?t, ?d: Nat) :- ?d <=> Nat.zero, vals(?t, ?), Wrap[T = Stream[T = A, E = {}]].el(?y)
+    rule polyS(?t, ?d: Nat) :- ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].polyS(?t, ?n)
   end
+  rule deep(?t) :- Fwd[A = Int64].polyS(?t, Nat.succ(p: Nat.succ(p: Nat.zero)))
 "#,
     );
-    let errs = load_errors_of(&src);
-    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
-    assert_refused_naming(
-        &errs,
-        &[
-            "`polyH` cites `s3b6p.Fwd.polyH` at `Fwd[A = Option[T = A]]`, a larger type than its \
-             own: the `SortDomain` `polyH` takes implicitly grows with each citation of the \
-             recursion, with no end",
-            "cite the recursion at the clause's own parameters, or at a closed type",
-        ],
-        "the growing recursion",
-    );
+    let mut kb = load_kb_with(&src);
+    let rows = shown_rows(&mut kb, "s3b6p.deep");
+    assert_eq!(rows, [("\"v\"".to_string(), false), ("\"s\"".to_string(), false)]);
 }
 
 /// A CITATION THAT FIXES NOTHING FOR THE PARAMETER A RULE TAKES ITS `SortDomain` AT IS REFUSED
@@ -291,7 +278,7 @@ fn a_citation_that_fixes_nothing_for_the_parameter_is_refused_once() {
   sort Fwd
     sort A = ?
     entity fw
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
     rule goN(?t) :- SortDomain[A], Fwd[A = Option[T = A]].go(?t)
   end
   sort Driver
@@ -336,7 +323,7 @@ fn an_operation_writes_the_domain_it_passes_a_rule() {
   sort Fwd
     sort A = ?
     entity fw
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
     rule goF(?t: String) :- SortDomain[A], FH[E = (A) -> A].fh(t: ?t)
   end
   sort Driver

@@ -55,7 +55,7 @@ namespace s35c
   end
   fact holder(h: wrap(1))
   fact holder(h: wrap(red))
-  rule orColour(?w) :- Holder[E = Colour].holder(h: ?w) | ?w <=> wrap(v: green)
+  rule orColour(?w: Wrap[Colour]) :- Holder[E = Colour].holder(h: ?w) | ?w <=> wrap(v: green)
 
   -- The same facts read through rules: at each instance, and at the one a citation passes.
   rule tagV(?x: Wrap[T = ?t]) :- holder(h: ?x)
@@ -211,8 +211,8 @@ fn two_branches_type_one_variable_apart() {
 /// Until 077 S3.5d, `tagV` selected its facts at every type there, and the negation kept
 /// `wrap(1)`; in `nestedAll`, the vacuous `forall ?z in []: isColourW(?y)` held for each of
 /// `tagV`'s answers, `wrap(1)` and `wrap(red)`. Since S3.5d a typed column cited at a type nothing
-/// fixes is refused at load (question 6 (a) of its design doc): each clause is refused, naming
-/// `?y`. Read in the branch's scope, the negand's `isColourW(?y)` (or the quantifier's body) fixed
+/// fixes is refused at load (question 6 (a) of its design doc): each clause is refused.
+/// Read in the branch's scope, the negand's `isColourW(?y)` (or the quantifier's body) fixed
 /// `T` at `Colour`, and the clause loaded. With `?y`'s type written in the head, the repair the
 /// refusal names (`SCOPES`), each answers `wrap(1)` alone: `tagV` at `Int64`, the negand failing
 /// for it, the vacuous quantifier holding.
@@ -223,14 +223,16 @@ fn a_scope_inside_a_branch_is_a_scope_of_its_own() {
     let untyped = SCOPES
         .replace("rule nestedNot(?y: Wrap[T = Int64]) :-", "rule nestedNot(?y) :-")
         .replace("rule nestedAll(?y: Wrap[T = Int64]) :-", "rule nestedAll(?y) :-");
-    let errs = crate::common::load_errors_of(&untyped);
+    let mut errs = crate::common::load_errors_of(&untyped);
+    // `isColourW(?y)` is refused beside it: `?y` has no proof there (WI-20261221-KRBX3).
+    errs.retain(|e| !e.contains("in isColourW._1"));
     assert_eq!(errs.len(), 2, "one refusal a clause: {errs:?}");
     for clause in ["nestedNot", "nestedAll"] {
         crate::common::assert_refused_naming(
             &errs,
             &[
-                &format!("`{clause}` cites `s35c.tagV` at the type of its column `?y`, which it leaves open"),
-                &format!("write the type of `?y` in `{clause}`'s head"),
+                &format!("`{clause}` cites `s35c.tagV` at a type nothing in it fixes"),
+                "write the type in the goal's bracket, or give the argument there a type",
             ],
             clause,
         );

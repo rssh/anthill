@@ -296,7 +296,7 @@ fn a_later_calls_rule_in_an_earlier_calls_sort_is_held_to_the_pattern_fragment()
 #[test]
 fn a_well_typed_rule_in_an_earlier_calls_sort_loads() {
     let mut kb = load_kb_with(SORT);
-    let later = into_the_sort("rule held(?x) :- box(n: ?x)");
+    let later = into_the_sort("rule held(?x: anthill.prelude.Int64) :- box(n: ?x)");
     expect_loaded(load_in_a_later_call(&mut kb, &later, LoadOptions::default()));
     assert_eq!(
         crate::common::one_definite_int(&mut kb, "test.ff.rules.Rec.held"),

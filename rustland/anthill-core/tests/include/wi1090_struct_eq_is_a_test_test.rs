@@ -210,7 +210,7 @@ namespace wi1090.bodied
   sort S
     import anthill.prelude.{Int64, Bool}
     entity f1090(a: Int64)
-    rule same1090(?x) :- f1090(a: ?x) === f1090(a: 1)
+    rule same1090(?x: Int64) :- f1090(a: ?x) === f1090(a: 1)
     rule eq(?a, ?b) :- ?a === ?b
   end
 end

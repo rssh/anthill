@@ -20,7 +20,7 @@ fn by_derivation_discharges_simple_horn_rule() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule shines(?b) :- Light(state: ?b)
+          rule shines(?b: anthill.prelude.String) :- Light(state: ?b)
           proof shines by derivation end
         end
     "#;
@@ -50,7 +50,7 @@ fn by_derivation_reports_unknown_when_unsatisfiable() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule dark(?x) :- Light(state: ?x), eq(?x, "off")
+          rule dark(?x: anthill.prelude.String) :- Light(state: ?x), eq(?x, "off")
           proof dark by derivation end
         end
     "#;

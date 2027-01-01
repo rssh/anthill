@@ -3001,11 +3001,11 @@ mod s8cyd_implicit_cite_tests {
             sort T = ?
             requires anthill.prelude.Eq[T = T]
 
-            rule r(?marker) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
+            rule r(?marker: Int64) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
             proof r by z3(logic: "LIA") end
 
             sort Nested
-              rule deep(?marker) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
+              rule deep(?marker: Int64) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
               proof deep by z3(logic: "LIA") end
             end
           end
@@ -3014,7 +3014,7 @@ mod s8cyd_implicit_cite_tests {
             sort T = ?
             requires Lawless[T = T]
 
-            rule r(?marker) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
+            rule r(?marker: Int64) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
             proof r by z3(logic: "LIA") end
           end
         end
@@ -3087,7 +3087,7 @@ mod s8cyd_implicit_cite_tests {
 
             rule weight_nonneg: gte(weight(?a), 0) <=> true
             rule two_heads: gte(weight(?a), 0), gte(weight(?a), -1) :- ?a === ?a
-            rule positive(?x) :- gt(?x, 0)
+            rule positive(?x: Int64) :- gt(?x, 0)
             rule weight(?a) <=> weight(?a)
             fact gte(weight(?a), -5) <=> true
             constraint weight_sane: gte(weight(?a: T), 0) :- ?a === ?a
@@ -3131,7 +3131,7 @@ mod s8cyd_implicit_cite_tests {
             // generated for each (WI-20261121-MVQP8): its head's name and a content hash.
             "t.bvg8m.kinds.Measured.weight_nonneg at src.anthill:11:33, \
              t.bvg8m.kinds.Measured.two_heads (2 clauses) at src.anthill:12:29, \
-             t.bvg8m.kinds.Measured.positive-R745DSH5 at src.anthill:13:18, \
+             t.bvg8m.kinds.Measured.positive-DY3F2E5R at src.anthill:13:18, \
              t.bvg8m.kinds.Measured.weight-HM62G7DD at src.anthill:14:18, \
              t.bvg8m.kinds.Measured.gte-W89J5Z1P at src.anthill:15:18, \
              t.bvg8m.kinds.Measured.weight_sane at src.anthill:16:13"
@@ -3156,7 +3156,7 @@ mod wi558_tests {
         namespace t.w558
           entity Light(state: String)
           fact Light(state: "bright")
-          rule shines(?b) :- Light(state: ?b)
+          rule shines(?b: anthill.prelude.String) :- Light(state: ?b)
           proof shines by z3 end
         end
     "#;

@@ -61,10 +61,10 @@ namespace test.cbrd2.ww
   operation opConcrete(p: Pair2[T = Int64, U = Int64, O = Down]) -> Int64 =
     match p case pr(a, b) -> WeakOrd.compare(a, b)
   operation callOp() -> Int64 = opConcrete(pr(a: 4, b: 5))
-  rule cmpE(?p: Pair2[T = Int64, U = Int64, O = Down], ?c) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-  rule viaE(?c) :- cmpE(pr(a: 4, b: 5), ?c)
-  rule cmpV(?p: Pair2[T = ?v, U = ?v, O = Down], ?c) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-  rule viaV(?c) :- cmpV(pr(a: 4, b: 5), ?c)
+  rule cmpE(?p: Pair2[T = Int64, U = Int64, O = Down], ?c: Int64) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+  rule viaE(?c: Int64) :- cmpE(pr(a: 4, b: 5), ?c)
+  rule cmpV(?p: Pair2[T = ?v, U = ?v, O = Down], ?c: Int64) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+  rule viaV(?c: Int64) :- cmpV(pr(a: 4, b: 5), ?c)
 {tail}end
 "#
     )
@@ -86,7 +86,7 @@ fn a_witness_written_in_a_column_is_read_at_the_citations_type() {
 /// at load, naming it, where it answered `String`'s own order from the values.
 #[test]
 fn a_written_witness_that_does_not_answer_is_refused() {
-    let errors = load_errors_of(&program("  rule viaS(?c) :- cmpV(pr(a: \"x\", b: \"y\"), ?c)\n"));
+    let errors = load_errors_of(&program("  rule viaS(?c: Int64) :- cmpV(pr(a: \"x\", b: \"y\"), ?c)\n"));
     assert!(
         errors.iter().any(|e| e.contains("Down provides anthill.prelude.WeakOrd, but not at the bindings")),
         "refused, naming `Down`: {errors:?}"

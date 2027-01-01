@@ -2,8 +2,10 @@
 //! (proposal 060.1 §9 items 4 and 6, §8.13, §8.16, §8.17;
 //! `docs/design/077-s3-domains-by-head-and-typed-facts.md`, S3.4).
 //!
-//! A relation of facts whose column types leave a slot open is PARAMETRIZED: an entity's facts are
-//! at their sort's parameters, a bare relation's at its columns' open slots. Each fact is filed in
+//! The facts of an entity whose sort has a type parameter are at that parameter. (The fact of a bare
+//! relation writes no type, proposal 060 §2, so it is filed under none since WI-20261221-KRBX3, and a
+//! goal on it is matched against every head. Until then such a relation was filed by the open slots of
+//! its columns' inferred types.) Each fact is filed in
 //! the tree under its type, one step after its arity; a slot the fact leaves open is filed as a
 //! variable there, and the fact answers at every instance (§8.17). A goal over such a relation
 //! writes the type its clause fixes:
@@ -101,14 +103,16 @@
 //!     `a_typed_variable_on_both_sides_is_its_variable_in_the_rewrite` (its load refused).
 //!     [B], [Lf], [I], [D], [R] and [T] measured 2026-12-05 over all of `wi_tests`, at opt-level 2;
 //!     [D], [R], [T] and [W] again after the review's fix.
+//!     The rows of [Q], [V1] and [V2] were over bare relations, and state the answers of a later load
+//!     there since WI-20261221-KRBX3: no later fact changes what an earlier goal is matched against.
 //!   * [Q] an earlier load's clause left with its citation markers when a later load files its
 //!     relation's facts again (`retype_readers_of_refiled_relations`): here
 //!     `a_later_load_that_opens_a_slot_types_an_earlier_goal_again` and
-//!     `a_later_load_that_leaves_an_earlier_goal_open_is_refused_as_one_load_is`, and nothing
+//!     `a_later_fact_at_another_type_is_met_by_an_earlier_goal`, and nothing
 //!     else of `wi_tests` (measured 2026-12-05, opt-level 2).
 //!   * [V1] no refusal of a later load over a clause its own load elaborated
-//!     (`refuse_elaborated_reader`): `a_later_load_that_files_again_the_facts_a_woven_clause_selects_is_refused`
-//!     and `…_a_paired_clause_selects_is_refused`. Each later load is accepted, and its reader
+//!     (`refuse_elaborated_reader`): `a_later_fact_at_another_type_loads_over_a_woven_clause`
+//!     and `…_over_a_clause_with_a_paired_value`. Each later load is accepted, and its reader
 //!     answers nothing (probed).
 //!   * [V2] that refusal made where the later load leaves the relation filed with no key too
 //!     (`Refiled::by_type` not read): `a_later_load_that_makes_a_relation_one_of_no_type_loads_over_a_woven_clause`.
@@ -159,8 +163,8 @@ namespace s34
 
   -- At a typed column's parameter: the type its parameter read names (S3.3).
   rule tag[T](?x: Wrap[T = T]) :- holder(h: ?x)
-  rule tagInt(?x) :- tag[T = Int64](?x)
-  rule tagColour(?x) :- tag[T = Colour](?x)
+  rule tagInt(?x: Wrap[Int64]) :- tag[T = Int64](?x)
+  rule tagColour(?x: Wrap[Colour]) :- tag[T = Colour](?x)
 
   -- At a written guard: the type its dictionary names.
   rule heldAt[T]() :- SortDomain[T = T], Holder[E = T].holder(h: ?w)
@@ -168,7 +172,7 @@ namespace s34
   rule heldString(1) :- heldAt[T = String]()
 
   -- At a concrete type, through the receiver bracket.
-  rule intH(?w) :- Holder[E = Int64].holder(h: ?w)
+  rule intH(?w: Wrap[Int64]) :- Holder[E = Int64].holder(h: ?w)
 
   -- Facts open at the parameter answer at every instance.
   sort Bag[E]
@@ -179,11 +183,11 @@ namespace s34
   fact bag(items: [1])
   fact bag(items: ["a"])
   rule bagAt[T](?i: List[T = T]) :- SortDomain[T = T], Bag[E = T].bag(items: ?i)
-  rule bagInt(?i) :- bagAt[T = Int64](?i)
-  rule bagString(?i) :- bagAt[T = String](?i)
-  rule bagColour(?i) :- bagAt[T = Colour](?i)
+  rule bagInt(?i: List[Int64]) :- bagAt[T = Int64](?i)
+  rule bagString(?i: List[String]) :- bagAt[T = String](?i)
+  rule bagColour(?i: List[Colour]) :- bagAt[T = Colour](?i)
 
-  -- A bare relation of facts, at its column's open slot: `List[T = ?]`.
+  -- A bare relation of facts, which writes no type.
   fact empties([])
   fact empties([1])
   rule emptiesInt(?x: List[T = Int64]) :- empties(?x)
@@ -204,8 +208,8 @@ namespace s34
   import s34.Gen.{{gbox}}
   fact gbox(v: Box[V = Int64], n: 4)
   fact gbox(v: 7, n: 5)
-  rule boxN(?n) :- gbox(v: Box[V = Int64], n: ?n)
-  rule sevenN(?n) :- gbox(v: 7, n: ?n)
+  rule boxN(?n: Int64) :- gbox(v: Box[V = Int64], n: ?n)
+  rule sevenN(?n: Int64) :- gbox(v: 7, n: ?n)
 
 {extra}end
 "#
@@ -270,7 +274,8 @@ fn a_receiver_bracket_at_a_concrete_type_selects() {
 
 /// A fact that leaves its type's parameter open is filed open, and answers at every instance:
 /// `bag(items: [])` at `Int64`, `String` and `Colour`, the others at their own. A bare relation's
-/// too: `empties([])` at `String`, where `empties([1])` is not.
+/// fact is filed under no type, and the typed head tests its value: `empties([])` at `String`, where
+/// `empties([1])` is not.
 #[test]
 fn an_open_fact_answers_at_every_instance() {
     let mut kb = load_kb_with(&program(""));
@@ -280,7 +285,6 @@ fn an_open_fact_answers_at_every_instance() {
     assert_eq!(candidates_at_type(&mut kb, "bagColour"), 1, "`bag(items: [1])` and `bag(items: [\"a\"])` are not matched");
     assert_eq!(rows(&mut kb, "emptiesInt"), definite(&["[1]", "nil"]));
     assert_eq!(rows(&mut kb, "emptiesString"), definite(&["nil"]));
-    assert_eq!(candidates_at_type(&mut kb, "emptiesString"), 1, "`empties([1])` is not matched");
 }
 
 /// A fact's own variable is typed "not known" where its head is read, and is open in its key:
@@ -302,8 +306,8 @@ fn a_type_written_as_data_is_filed_at_type() {
 }
 
 /// §8.13: a goal that fixes no type is refused, naming the receiver bracket — in a rule body and
-/// in a query. A bare relation's goal is refused too, naming the argument's type. The bracketed
-/// query is the control.
+/// in a query. The bracketed query is the control. A goal on a bare relation fixes none and is not
+/// refused: its facts write no type (proposal 060 §3).
 #[test]
 fn a_goal_that_fixes_no_type_is_refused_naming_the_bracket() {
     assert_refused_naming(
@@ -317,29 +321,27 @@ fn a_goal_that_fixes_no_type_is_refused_naming_the_bracket() {
         &["this goal over `holder`'s facts leaves its type open", "`Holder[E = …].holder(…)`"],
         "the query `holder(h: ?x)`",
     );
-    // A bare relation's goal has no bracket to name: the refusal names the argument's type.
-    let bare = ["this goal over `empties`'s facts leaves the type of its column `_1` open", "give the argument there a type"];
-    assert_refused_naming(&load_errors_of(&program("  rule anyE() :- empties(?x)\n")), &bare, "`anyE`");
-    assert_refused_naming(&query_pattern_refusals(&mut kb, "s34.empties(?x)"), &bare, "the query `empties(?x)`");
+    let mut bare = load_kb_with(&program("  rule anyE(1) :- empties(?x)\n"));
+    assert_eq!(rows(&mut bare, "anyE"), definite(&["1"]));
+    assert_eq!(rows(&mut bare, "empties"), definite(&["[1]", "nil"]));
     let bracketed = "s34.Holder[E = anthill.prelude.Int64].holder(h: ?x)";
     assert_eq!(query_pattern_refusals(&mut kb, bracketed), Vec::<String>::new());
     let goal = query_pattern_term(&mut kb, bracketed);
     assert_eq!(kb.resolve_typed(&goal, &ResolveConfig::default()).len(), 1, "`wrap(1)` alone");
 }
 
-/// A call's receiver bracket types its arguments in the clause, so it fixes a goal over facts:
-/// `FiniteCollection[C = List[T = Int64]].size(?x, ?n)` puts `?x` at `List[T = Int64]`, and
-/// `empties(?x)` selects at `Int64`. And a relation's column the bracket types is held to it: `5`
+/// A call's receiver bracket types its arguments in the clause, beside a goal over facts:
+/// `FiniteCollection[C = List[T = Int64]].size(?x, ?n)` puts `?x` at `List[T = Int64]`. And a relation's column the bracket types is held to it: `5`
 /// is refused where `sizesOf`'s `?x` is a list.
 #[test]
 fn a_receiver_bracket_fixes_a_goal_over_facts() {
     let mut kb = load_kb_with(&program(
-        "  rule sizes(?n) :- empties(?x), FiniteCollection[C = List[T = Int64]].size(?x, ?n)\n",
+        "  rule given(?x: List[Int64]) :- empties(?x)\n  rule sizes(?n: Int64) :- given(?x), FiniteCollection[C = List[T = Int64]].size(?x, ?n)\n",
     ));
     assert_eq!(rows(&mut kb, "sizes"), definite(&["0", "1"]));
     assert_refused_naming(
         &load_errors_of(&program(
-            "  rule sizesOf(?x, ?n) :- FiniteCollection[C = List[T = Int64]].size(?x, ?n)\n  \
+            "  rule sizesOf(?x: List[Int64], ?n: Int64) :- FiniteCollection[C = List[T = Int64]].size(?x, ?n)\n  \
              rule five(?n) :- sizesOf(5, ?n)\n",
         )),
         &["type mismatch in sizesOf._1 (rule-column): expected List[T = Int64], got Int64"],
@@ -355,7 +357,7 @@ fn a_receiver_bracket_fixes_a_goal_over_facts() {
 fn a_relation_with_a_rule_is_matched_at_every_type() {
     let mut kb = load_kb_with(&program(
         "  sort Pr[E]\n    entity pr(h: Wrap[T = E])\n  end\n  import s34.Pr.{pr}\n  \
-         fact pr(h: wrap(1))\n  rule pr(h: ?x) :- ?x <=> wrap(v: red)\n  rule prAny(?x) :- pr(h: ?x)\n",
+         fact pr(h: wrap(1))\n  rule pr(h: ?x) :- ?x <=> wrap(v: red)\n  rule prAny[A](?x: Wrap[T = A]) :- pr(h: ?x)\n",
     ));
     for (at, row) in [("anthill.prelude.Int64", "wrap(v: 1)"), ("s34.Colour", "wrap(v: red)")] {
         assert_eq!(
@@ -369,7 +371,7 @@ fn a_relation_with_a_rule_is_matched_at_every_type() {
 /// The spec of the parity rows below, a provider, and a fact of its values.
 const DESC: &str = "  sort Desc\n    sort T = ?\n    operation describe(x: T) -> Int64\n  end\n  \
                     sort Leaf\n    import anthill.prelude.Int64\n    entity leaf\n    provides Desc[T = Leaf]\n    \
-                    operation describe(x: Leaf) -> Int64 = 7\n  end\n  import s34.Leaf.{leaf}\n  fact seeds(leaf())\n";
+                    operation describe(x: Leaf) -> Int64 = 7\n  end\n  import s34.Leaf.{leaf}\n  rule seeds(?x: Leaf) :- ?x <=> leaf()\n";
 
 /// A RULE IS HELD TO WHAT AN OPERATION IS HELD TO (the user, 2026-12-05; kernel-language §5.3): a
 /// guarded type parameter is rigid in the body, as an operation's is under its `requires`, so a
@@ -406,16 +408,16 @@ fn a_guarded_parameter_is_rigid_in_the_body_as_an_operations_is() {
         assert!(errs[0].contains(message), "{what}: {errs:#?}");
     }
     let mut kb = load_kb_with(&program(&format!(
-        "{DESC}  rule okG[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
-         rule okN[A](?x: A, ?r) :- require d: Desc[T = A], d.describe(?x, ?r)\n  \
+        "{DESC}  rule okG[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
+         rule okN[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.describe(?x, ?r)\n  \
          operation okOp[A](x: A) -> Int64 requires Desc[T = A] = Desc.describe(x)\n  \
-         rule viaG(?r) :- okG(leaf(), ?r)\n  rule viaN(?r) :- okN(leaf(), ?r)\n"
+         rule viaG(?r: Int64) :- okG(leaf(), ?r)\n  rule viaN(?r: Int64) :- okN(leaf(), ?r)\n"
     )));
     assert_eq!(rows(&mut kb, "viaG"), definite(&["7"]));
     assert_eq!(rows(&mut kb, "viaN"), definite(&["7"]));
 }
 
-/// A GUARDED PARAMETER'S FACTS ARE SELECTED AT IT: `emptiesAt[E](?x: List[T = E]) :- SortDomain[T =
+/// A GUARDED PARAMETER TESTS THE VALUES OF THE FACTS AT IT: `emptiesAt[E](?x: List[T = E]) :- SortDomain[T =
 /// E], empties(?x)` reads `empties`'s facts at the `E` its citation fixes, `[1]` and `nil` at
 /// `Int64` and `nil` at `String`. FAILS with a guarded parameter flexible in the body ([G1]):
 /// refused by §8.13, the body's goal binding the guarded `E`'s variable and the key reading it in no
@@ -424,8 +426,8 @@ fn a_guarded_parameter_is_rigid_in_the_body_as_an_operations_is() {
 fn a_guarded_parameters_facts_are_selected_at_it() {
     let mut kb = load_kb_with(&program(
         "  rule emptiesAt[E](?x: List[T = E]) :- SortDomain[T = E], empties(?x)\n  \
-         rule emptiesAtInt(?x) :- emptiesAt[E = Int64](?x)\n  \
-         rule emptiesAtString(?x) :- emptiesAt[E = String](?x)\n",
+         rule emptiesAtInt(?x: List[Int64]) :- emptiesAt[E = Int64](?x)\n  \
+         rule emptiesAtString(?x: List[String]) :- emptiesAt[E = String](?x)\n",
     ));
     assert_eq!(rows(&mut kb, "emptiesAtInt"), definite(&["[1]", "nil"]));
     assert_eq!(rows(&mut kb, "emptiesAtString"), definite(&["nil"]));
@@ -441,9 +443,9 @@ fn a_guarded_parameters_facts_are_selected_at_it() {
 #[test]
 fn a_guarded_clause_is_not_typed_again_at_a_later_load() {
     let mut kb = load_kb_with(&program(&format!(
-        "{DESC}  rule okG[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
-         rule okN[A](?x: A, ?r) :- require d: Desc[T = A], d.describe(?x, ?r)\n  \
-         rule viaG(?r) :- okG(leaf(), ?r)\n  rule viaN(?r) :- okN(leaf(), ?r)\n"
+        "{DESC}  rule okG[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
+         rule okN[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.describe(?x, ?r)\n  \
+         rule viaG(?r: Int64) :- okG(leaf(), ?r)\n  rule viaN(?r: Int64) :- okN(leaf(), ?r)\n"
     )));
     expect_loaded(load_in_a_later_call(
         &mut kb,
@@ -454,128 +456,67 @@ fn a_guarded_clause_is_not_typed_again_at_a_later_load() {
     assert_eq!(rows(&mut kb, "viaN"), definite(&["7"]));
 }
 
-/// The first load of the later-load rows: `kv`'s first column is `[1]` in every fact, so its one
-/// open slot is the second column's `T`. `extra` is written at its end.
-fn reslot_first(extra: &str) -> String {
+/// The first load of the later-load rows. `extra` is written at its end.
+fn later_first(extra: &str) -> String {
     format!(
         "\nnamespace s34.reslot\n  import anthill.prelude.{{Int64, String, List}}\n\n  \
          fact kv([1], [])\n  fact kv([1], [\"a\"])\n  \
-         rule kvBoth(?b: List[T = String]) :- kv([1], ?b)\n{extra}end\n"
+         rule kvBoth(?b: List[T = String]) :- kv([1], ?b)\n  \
+         rule kvSecond(?b: List[T = String]) :- kv(?a, ?b)\n{extra}end\n"
     )
 }
 
-/// The later load: `[]` in `kv`'s first column opens that column's `T`, a second slot.
-const RESLOT_LATER: &str = "namespace s34.reslot\n  fact kv([], [\"b\"])\nend\n";
-
-/// A LATER LOAD THAT OPENS A SLOT OF AN EARLIER RELATION TYPES ITS EARLIER GOALS AGAIN (Q2 of the
-/// S3.4 review). The later load files `kv`'s facts again, under two slots. `kvBoth`'s goal was
-/// keyed at one slot by the first load, so its key matched no fact, and it answered nothing; one
-/// load of both answers `nil` and `["a"]`. Its citation marker is taken off, and the rule sweep
-/// types it again at `kv`'s slots as they are now.
-///
-/// FAILS with the markers left on (`retype_readers_of_refiled_relations`): `kvBoth` answers
-/// nothing after the later load. The answers before it pass either way, by design: they are the
-/// control that the fixture answers at all.
+/// A LATER FACT AT ANOTHER TYPE IS MET BY AN EARLIER GOAL, as in one load of both. The fact of a
+/// relation writes no type (proposal 060 §2), so `kv([], ["b"])` changes nothing of what the goals
+/// of an earlier load are matched against. While such a relation was filed by the types of its
+/// values, the later load of this fact was refused over `kvSecond`.
 #[test]
-fn a_later_load_that_opens_a_slot_types_an_earlier_goal_again() {
-    let mut kb = load_kb_with(&reslot_first(""));
+fn a_later_fact_at_another_type_is_met_by_an_earlier_goal() {
+    let mut kb = load_kb_with(&later_first(""));
     assert_eq!(rows(&mut kb, "reslot.kvBoth"), definite(&["[\"a\"]", "nil"]));
-    expect_loaded(load_in_a_later_call(&mut kb, RESLOT_LATER, LoadOptions::default()));
-    assert_eq!(rows(&mut kb, "reslot.kvBoth"), definite(&["[\"a\"]", "nil"]));
-}
-
-/// A LATER LOAD THAT LEAVES AN EARLIER GOAL'S TYPE OPEN IS REFUSED AS ONE LOAD OF BOTH IS (§8.13).
-/// `kvSecond`'s goal fixes the second column's `T` and nothing of the first. That was all of
-/// `kv`'s slots in the first load, and is not once the later one opens the first column's. Typed
-/// again, the goal is refused, with the error one load of both sources gives, at the same place.
-///
-/// FAILS with the markers left on (`retype_readers_of_refiled_relations`): the later load is
-/// accepted, and `kvSecond` answers nothing.
-#[test]
-fn a_later_load_that_leaves_an_earlier_goal_open_is_refused_as_one_load_is() {
-    let second = "  rule kvSecond(?b: List[T = String]) :- kv(?a, ?b)\n";
-    let mut kb = load_kb_with(&reslot_first(second));
     assert_eq!(rows(&mut kb, "reslot.kvSecond"), definite(&["[\"a\"]", "nil"]));
-    let later = load_in_a_later_call(&mut kb, RESLOT_LATER, LoadOptions::default())
-        .err()
-        .map(crate::common::rendered_load_errors)
-        .unwrap_or_default();
-    let one = load_errors_of(&reslot_first(&format!("{second}  fact kv([], [\"b\"])\n")));
-    assert_eq!(one.len(), 1, "one load of both refuses the goal: {one:?}");
-    assert!(
-        one[0].contains("this goal over `kv`'s facts leaves the type of its column `_1` open"),
-        "{one:?}"
-    );
-    assert_eq!(later, one, "the later load is refused as one load of both is");
+    expect_loaded(load_in_a_later_call(
+        &mut kb,
+        "namespace s34.reslot\n  fact kv([], [\"b\"])\nend\n",
+        LoadOptions::default(),
+    ));
+    let mut one = load_kb_with(&later_first("  fact kv([], [\"b\"])\n"));
+    for kb in [&mut kb, &mut one] {
+        assert_eq!(rows(kb, "reslot.kvBoth"), definite(&["[\"a\"]", "nil"]));
+        assert_eq!(rows(kb, "reslot.kvSecond"), definite(&["[\"a\"]", "[\"b\"]", "nil"]));
+    }
 }
 
 /// The first load of the woven rows: `kwAt`'s requirement is woven into its body, and `kwString`
-/// selects `kw`'s facts at `String` through it. As in [`reslot_first`], `kw`'s one open slot is
-/// its second column's `T`. `extra` is written at its end.
+/// calls it at `String`. `extra` is written at its end.
 fn woven_first(extra: &str) -> String {
     format!(
         "\nnamespace s34.woven\n  import anthill.prelude.{{Int64, String, List}}\n  \
          import anthill.reflect.SortDomain\n\n  \
          fact kw([1], [])\n  fact kw([1], [\"a\"])\n  \
          rule kwAt[E](?b: List[T = E]) :- SortDomain[T = E], kw([1], ?b)\n  \
-         rule kwString(?b) :- kwAt[E = String](?b)\n{extra}end\n"
+         rule kwString(?b: List[String]) :- kwAt[E = String](?b)\n{extra}end\n"
     )
 }
 
-/// `fact kw([], ["b"])`, the later load of the woven rows: `[]` in `kw`'s first column opens that
-/// column's `T`, a second slot.
-const WOVEN_OPENS: &str = "namespace s34.woven\n  fact kw([], [\"b\"])\nend\n";
-
-/// A LATER LOAD THAT FILES AGAIN THE FACTS A WOVEN CLAUSE SELECTS IS REFUSED (Q2 of the S3.4
-/// review; the user, 2026-12-05). `kwAt`'s body was woven by the first load and is not typed
-/// again, so its goal keeps the key it was typed at: one slot. Once the later load files `kw`'s
-/// facts under two, that key matches no fact, and `kwString` would answer nothing. One load of all
-/// three answers `nil` and `["a"]`, the answers before the later load.
-///
-/// A later load that keeps `kw`'s slots files no earlier fact again, and loads: `kwString` answers
-/// its fact too.
-///
-/// The refused load does not unwind: its fact stays filed, and `kwString` still selects by the old
-/// key. So a load after it is refused again, as one after a refused equality is.
-///
-/// FAILS with the refusal backed out (`refuse_elaborated_reader`): the later load is accepted, and
-/// `kwString` answers nothing. FAILS with the refusal raised by the refused load alone, not
-/// recorded (`report_stale_fact_selections`): the load after it is accepted. The answers before it,
-/// the one load's and the load that keeps the slots pass either way, by design: they are the
-/// controls.
+/// A LATER FACT AT ANOTHER TYPE LOADS OVER A WOVEN CLAUSE, which is not typed again, and is met by
+/// its goal: `kw([1], ["c"])` adds an answer, and `kw([], ["b"])` none. While `kw` was filed by the
+/// types of its values, the later load of `kw([], ["b"])` was refused.
 #[test]
-fn a_later_load_that_files_again_the_facts_a_woven_clause_selects_is_refused() {
+fn a_later_fact_at_another_type_loads_over_a_woven_clause() {
     let mut kb = load_kb_with(&woven_first(""));
     assert_eq!(rows(&mut kb, "woven.kwString"), definite(&["[\"a\"]", "nil"]));
-    let keeps = "namespace s34.woven\n  fact kw([1], [\"c\"])\nend\n";
-    expect_loaded(load_in_a_later_call(&mut kb, keeps, LoadOptions::default()));
-    assert_eq!(rows(&mut kb, "woven.kwString"), definite(&["[\"a\"]", "[\"c\"]", "nil"]));
-
-    let mut kb = load_kb_with(&woven_first(""));
-    let later = load_in_a_later_call(&mut kb, WOVEN_OPENS, LoadOptions::default())
-        .err()
-        .map(crate::common::rendered_load_errors)
-        .unwrap_or_default();
-    // At the later load's fact, line 2, column 8.
-    assert_eq!(later.len(), 1, "{later:?}");
-    // The refused load does not unwind, and `kwString` still selects by the old key: every load
-    // after it is refused again, with the same error.
-    let after = load_in_a_later_call(&mut kb, "namespace s34.woven\n  fact other(1)\nend\n", LoadOptions::default())
-        .err()
-        .map(crate::common::rendered_load_errors)
-        .unwrap_or_default();
-    assert_eq!(after, later, "a load after the refused one is refused again");
-    assert_eq!(
-        later,
-        vec!["2:8: A fact for 's34.woven.kw' changes the types its facts are looked up by. \
-              's34.woven.kwAt' was loaded earlier and looks them up by the old types. Its body was \
-              built with its providers at that load, and is not checked again. Load them in one \
-              call"
-            .to_string()],
-    );
-
-    let mut one = load_kb_with(&woven_first("  fact kw([], [\"b\"])\n"));
-    assert_eq!(rows(&mut one, "woven.kwString"), definite(&["[\"a\"]", "nil"]));
+    for (fact, answers) in [
+        ("kw([], [\"b\"])", &["[\"a\"]", "nil"][..]),
+        ("kw([1], [\"c\"])", &["[\"a\"]", "[\"c\"]", "nil"]),
+    ] {
+        expect_loaded(load_in_a_later_call(
+            &mut kb,
+            &format!("namespace s34.woven\n  fact {fact}\nend\n"),
+            LoadOptions::default(),
+        ));
+        assert_eq!(rows(&mut kb, "woven.kwString"), definite(answers), "after `{fact}`");
+    }
 }
 
 /// A LATER LOAD THAT MAKES A RELATION ONE OF NO TYPE LOADS OVER A WOVEN CLAUSE. A rule among
@@ -610,61 +551,90 @@ fn a_later_load_that_makes_a_relation_one_of_no_type_loads_over_a_woven_clause()
 /// does. Before step 5 the open looked the slot up and panicked: "a citation marker carries one
 /// slot per position of its relation's layout".
 ///
+/// `kw`'s rules write one type at each column, so the later one changes no goal's choice (060 §4):
+/// over the facts of the rows above it does, and the next row has that load.
+///
 /// FAILS under step 5's [L] (the slot is looked up, and the open panics). The one load's answers
 /// pass either way: they are the control.
 #[test]
 fn a_later_load_whose_clause_reads_a_dictionary_loads_over_a_woven_clause() {
     let rule = "  rule kw([1], ?b: List[T = String]) :- ?b <=> [\"r\"]\n";
-    let mut kb = load_kb_with(&woven_first(""));
+    let first = |extra: &str| {
+        let facts = "fact kw([1], [])\n  fact kw([1], [\"a\"])\n";
+        let src = woven_at_string(extra);
+        assert!(src.contains(facts), "the woven program's facts");
+        src.replace(facts, "rule kw([1], ?b: List[T = String]) :- ?b <=> [\"a\"]\n")
+    };
+    let mut kb = load_kb_with(&first(""));
     expect_loaded(load_in_a_later_call(
         &mut kb,
         &format!("namespace s34.woven\n  import anthill.prelude.{{String, List}}\n{rule}end\n"),
         LoadOptions::default(),
     ));
-    let mut one = load_kb_with(&woven_first(rule));
+    let mut one = load_kb_with(&first(rule));
     let answers = rows(&mut one, "woven.kwString");
-    assert_eq!(answers, definite(&["[\"a\"]", "[\"r\"]", "nil"]));
+    assert_eq!(answers, definite(&["[\"a\"]", "[\"r\"]"]));
     assert_eq!(rows(&mut kb, "woven.kwString"), answers);
+}
+
+/// [`woven_first`] with `kwAt`'s goal at `List[T = String]`, and its `E` at another column.
+fn woven_at_string(extra: &str) -> String {
+    let (at, call) = ("kwAt[E](?b: List[T = E]) :-", "kwAt[E = String](?b)");
+    let src = woven_first(extra);
+    assert!(src.contains(at) && src.contains(call), "the woven program's two lines");
+    src.replace(at, "kwAt[E](?b: List[T = String], ?e: E) :-").replace(call, "kwAt(?b, 1)")
+}
+
+/// A LATER RULE THAT WRITES A TYPE WHERE THE FACTS WRITE NONE IS REFUSED OVER A WOVEN CLAUSE
+/// (proposal 060 §4, WI-20261221-KRBX3 S2). `kwAt`'s goal called every clause of `kw` when it was
+/// typed, and is not typed again, so nothing says whether it calls the later rule: here it does,
+/// and at another type it would not. One load of both answers: it is the control.
+///
+/// FAILS with the relation left out of what the later load filed again
+/// (`fact_goals::file_fact_type_keys`): the later load is accepted.
+#[test]
+fn a_later_rule_at_a_type_is_refused_over_a_woven_clause_on_facts() {
+    let rule = "  rule kw([1], ?b: List[T = String]) :- ?b <=> [\"r\"]\n";
+    let mut kb = load_kb_with(&woven_at_string(""));
+    let later = load_in_a_later_call(
+        &mut kb,
+        &format!("namespace s34.woven\n  import anthill.prelude.{{String, List}}\n{rule}end\n"),
+        LoadOptions::default(),
+    )
+    .err()
+    .map(crate::common::rendered_load_errors)
+    .unwrap_or_default();
+    assert_eq!(later.len(), 1, "{later:?}");
+    assert!(
+        later[0].contains("'s34.woven.kwAt' was loaded earlier, and which rules of 's34.woven.kw' it calls was chosen"),
+        "{later:?}"
+    );
+    let mut one = load_kb_with(&woven_at_string(rule));
+    assert_eq!(rows(&mut one, "woven.kwString"), definite(&["[\"a\"]", "[\"r\"]", "nil"]));
 }
 
 /// The first load of the paired row: `kpBoth` passes `["z"]` to `firstOf`, whose parameter is of a
 /// sort with abstract values, so its body holds the list paired with `List`'s dictionary (proposal
 /// 073 §2). Its goal over `kp` is at `String`, its head's bound.
-fn paired_first(extra: &str) -> String {
+fn paired_first() -> String {
     format!(
         "\nnamespace s34.paired\n  import anthill.prelude.{{Int64, String, List, Option, Stream}}\n  \
          import anthill.prelude.Option.{{some}}\n\n  \
          operation firstOf(s: Stream[T = String, E = {{}}]) -> Option[T = String] = Stream.headOption(s)\n  \
          fact kp([1], [])\n  fact kp([1], [\"a\"])\n  \
-         rule kpBoth(?b: List[T = String]) :- kp([1], ?b), firstOf([\"z\"]) <=> some(?)\n\
-         {extra}end\n"
+         rule kpBoth(?b: List[T = String]) :- kp([1], ?b), firstOf([\"z\"]) <=> some(?)\nend\n"
     )
 }
 
-/// A LATER LOAD THAT FILES AGAIN THE FACTS A CLAUSE WITH A PAIRED VALUE SELECTS IS REFUSED, as a
-/// woven one is: such a body is not typed again either.
-///
-/// FAILS with the refusal backed out (`refuse_elaborated_reader`): the later load is accepted, and
-/// `kpBoth` answers nothing. The answers before it and the one load's pass either way, by design.
+/// A LATER FACT AT ANOTHER TYPE LOADS OVER A CLAUSE WITH A PAIRED VALUE, which is not typed again
+/// either, as over a woven one.
 #[test]
-fn a_later_load_that_files_again_the_facts_a_paired_clause_selects_is_refused() {
-    let mut kb = load_kb_with(&paired_first(""));
+fn a_later_fact_at_another_type_loads_over_a_clause_with_a_paired_value() {
+    let mut kb = load_kb_with(&paired_first());
     assert_eq!(rows(&mut kb, "paired.kpBoth"), definite(&["[\"a\"]", "nil"]));
-    let opens = "namespace s34.paired\n  fact kp([], [\"b\"])\nend\n";
-    let later = load_in_a_later_call(&mut kb, opens, LoadOptions::default())
-        .err()
-        .map(crate::common::rendered_load_errors)
-        .unwrap_or_default();
-    assert_eq!(
-        later,
-        vec!["2:8: A fact for 's34.paired.kp' changes the types its facts are looked up by. \
-              's34.paired.kpBoth' was loaded earlier and looks them up by the old types. Its body \
-              was built with its providers at that load, and is not checked again. Load them in \
-              one call"
-            .to_string()],
-    );
-    let mut one = load_kb_with(&paired_first("  fact kp([], [\"b\"])\n"));
-    assert_eq!(rows(&mut one, "paired.kpBoth"), definite(&["[\"a\"]", "nil"]));
+    let later = "namespace s34.paired\n  fact kp([], [\"b\"])\n  fact kp([1], [\"c\"])\nend\n";
+    expect_loaded(load_in_a_later_call(&mut kb, later, LoadOptions::default()));
+    assert_eq!(rows(&mut kb, "paired.kpBoth"), definite(&["[\"a\"]", "[\"c\"]", "nil"]));
 }
 
 /// A GOAL MEETS A FACT BY THE NAME OF EACH TYPE ARGUMENT, not by the symbol that labels it. A type
@@ -684,14 +654,14 @@ fn a_goal_writes_the_value_its_fact_holds() {
          fact c1(id: 1, v: some(\"x\"))\n  fact c1(id: 2, v: [\"x\"])\n  \
          fact c1(id: 3, v: some([\"x\"]))\n  fact c1(id: 4, v: c1(id: 9, v: 3))\n  \
          fact c1(id: 5, v: some(1))\n  \
-         rule option(?i) :- c1(id: ?i, v: some(\"x\"))\n  \
-         rule named(?i) :- c1(id: ?i, v: ?v), ?v <=> some(\"x\")\n  \
-         rule list(?i) :- c1(id: ?i, v: [\"x\"])\n  \
-         rule nested(?i) :- c1(id: ?i, v: some([\"x\"]))\n  \
-         rule own(?i) :- c1(id: ?i, v: c1(id: 9, v: 3))\n  \
-         rule number(?i) :- c1(id: ?i, v: some(1))\n  \
-         rule other(?i) :- c1(id: ?i, v: some(\"y\"))\n  \
-         rule called(?i) :- c1(id: ?i, v: opt(1))\nend\n",
+         rule option(?i: Int64) :- c1(id: ?i, v: some(\"x\"))\n  \
+         rule named(?i: Int64) :- c1(id: ?i, v: ?v), ?v <=> some(\"x\")\n  \
+         rule list(?i: Int64) :- c1(id: ?i, v: [\"x\"])\n  \
+         rule nested(?i: Int64) :- c1(id: ?i, v: some([\"x\"]))\n  \
+         rule own(?i: Int64) :- c1(id: ?i, v: c1(id: 9, v: 3))\n  \
+         rule number(?i: Int64) :- c1(id: ?i, v: some(1))\n  \
+         rule other(?i: Int64) :- c1(id: ?i, v: some(\"y\"))\n  \
+         rule called(?i: Int64) :- c1(id: ?i, v: opt(1))\nend\n",
     );
     for (relation, found) in [
         ("option", "1"),

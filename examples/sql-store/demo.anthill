@@ -10,7 +10,8 @@
 -- resolves to nothing, while the rules below resolve — so a reader (here,
 -- `sql_store_example_test`) reaches the facts through a rule, not directly.
 namespace anthill.examples.persistence.sql.demo
-  import anthill.examples.persistence.sql.{SqlStore, QueryBinding, ColumnDef, Quoted}
+  import anthill.examples.persistence.sql.{SqlStore, SqlDialect, QueryBinding, ColumnDef, Quoted}
+  import anthill.prelude.{List, String}
   import anthill.examples.persistence.sql.SqlDialect.{Postgresql}
   import anthill.prelude.List.{cons}
 
@@ -37,17 +38,17 @@ namespace anthill.examples.persistence.sql.demo
     persist_sql:  Quoted("sql", "INSERT INTO audit_entries (account, action, amount) VALUES ($1, $2, $3)"),
     retract_sql:  Quoted("sql", "DELETE FROM audit_entries WHERE id = $1")))
 
-  rule audit_connection(?conn)
+  rule audit_connection(?conn: String)
     :- audit_db(SqlStore(connection: ?conn, schema: ?, dialect: ?))
 
-  rule audit_dialect(?d)
+  rule audit_dialect(?d: SqlDialect)
     :- audit_db(SqlStore(connection: ?, schema: ?, dialect: ?d))
 
-  rule audit_table(?t)
+  rule audit_table(?t: String)
     :- audit_binding(QueryBinding(sort_pattern: ?, table: ?t, columns: ?,
                                   retrieve_sql: ?, persist_sql: ?, retract_sql: ?))
 
-  rule audit_column_defs(?cols)
+  rule audit_column_defs(?cols: List[ColumnDef])
     :- audit_binding(QueryBinding(sort_pattern: ?, table: ?, columns: ?cols,
                                   retrieve_sql: ?, persist_sql: ?, retract_sql: ?))
 
@@ -57,14 +58,14 @@ namespace anthill.examples.persistence.sql.demo
   -- field type doing work.) Matching `name` and `field` as LITERALS pins WHICH
   -- element answered, so the returned `sql_type` says the spine was walked and this
   -- element's own fields came back.
-  rule account_column_type(?ty)
+  rule account_column_type(?ty: String)
     :- audit_column_defs(cons(head: ColumnDef(name: "account", field: "account", sql_type: ?ty),
                               tail: ?))
 
   -- CONTROL for the rule above: `action` is the SECOND column, so matching it at the
   -- spine's HEAD must answer nothing. If it answered, the pattern would be matching
   -- anywhere in the list and `account_column_type` would prove much less than it looks.
-  rule action_column_at_head(?ty)
+  rule action_column_at_head(?ty: String)
     :- audit_column_defs(cons(head: ColumnDef(name: "action", field: ?, sql_type: ?ty),
                               tail: ?))
 

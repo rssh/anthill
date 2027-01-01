@@ -8,10 +8,8 @@
 //! constrained De Bruijn var types so a receiver `?x` resolves to a concrete
 //! sort.
 //!
-//! An UNRESOLVED receiver (a polymorphic body var, or the reflect
-//! `Expr.dot_apply` constructor carried as data — which `materialize_from_handle`
-//! collapses to `Expr::DotApply`) is left untouched, not errored: only a genuine
-//! member-not-found on a KNOWN sort is a loud error.
+//! A receiver with no type is a loud error (WI-20261105-MP9C8), as a member not found on a
+//! KNOWN sort is.
 
 use anthill_core::kb::load::LoadError;
 use anthill_core::kb::node_occurrence::{for_each_child, Expr, NodeOccurrence};
@@ -110,7 +108,7 @@ fn rule_body_field_access_dispatches() {
           sort Wrapper
             entity wrap(p: Point, v: Int64)
           end
-          rule holds(?p, ?v)
+          rule holds(?p: Point, ?v: anthill.prelude.Int64)
             :- wrap(p: ?p, v: ?v), eq(?v, ?p.x)
         end
     "#;
@@ -142,7 +140,7 @@ fn rule_body_method_call_dispatches() {
           sort Holder
             entity holder(b: Box)
           end
-          rule peeks(?b, ?v)
+          rule peeks(?b: Box, ?v: anthill.prelude.Int64)
             :- holder(b: ?b), eq(?v, ?b.peek())
         end
     "#;
@@ -177,7 +175,7 @@ fn rule_body_dot_no_such_member_errors() {
           sort Wrapper
             entity wrap(p: Point, v: Int64)
           end
-          rule bad(?p, ?v)
+          rule bad(?p: Point, ?v: anthill.prelude.Int64)
             :- wrap(p: ?p, v: ?v), eq(?v, ?p.bogus)
         end
     "#;
@@ -189,13 +187,12 @@ fn rule_body_dot_no_such_member_errors() {
     );
 }
 
-// ── A polymorphic / unconstrained receiver is left alone (no error) ─────
+// ── A receiver with no type is refused ──────────────────────────────────
 
 #[test]
-fn rule_body_dot_unresolved_receiver_left_alone() {
-    // `?p` is never constrained to a sort (it only appears as a dot receiver),
-    // so its type is unresolved. The dot cannot be decided — leave it untouched,
-    // do NOT error (the pre-WI-282 status quo: it flows to SLD structurally).
+fn rule_body_dot_unresolved_receiver_is_refused() {
+    // `?p` is never constrained to a sort (it only appears as a dot receiver), so nothing
+    // decides the dot. It was left in place, and answered as data (WI-20261105-MP9C8).
     let src = r#"
         namespace wi282.poly
           sort P
@@ -205,16 +202,11 @@ fn rule_body_dot_unresolved_receiver_left_alone() {
             :- p(x: ?p.x)
         end
     "#;
-    let (kb, errs) = load_capturing_errors(src);
+    let (_kb, errs) = load_capturing_errors(src);
+    let text = errors_text(&errs);
     assert!(
-        errs.is_empty(),
-        "an unresolved-receiver dot must not error (status quo); got:\n{}",
-        errors_text(&errs)
-    );
-    // The dot was undecidable, so it is preserved (still a DotApply).
-    assert!(
-        rule_bodies_have_dot(&kb, "wi282.poly.loose"),
-        "an undecidable dot should be left in place"
+        errs.len() == 1 && text.contains("the dot `?p.x` cannot be read"),
+        "{text}"
     );
 }
 
@@ -309,7 +301,7 @@ fn dispatched_nested_field_access_resolves_without_panic() {
           sort Wrapper
             entity wrap(p: Point, v: Int64)
           end
-          rule holds(?p, ?v)
+          rule holds(?p: Point, ?v: anthill.prelude.Int64)
             :- wrap(p: ?p, v: ?v), eq(?v, ?p.x)
           fact wrap(p: point(x: 7, y: 8), v: 7)
         end
@@ -343,7 +335,7 @@ fn dispatched_top_level_field_goal_resolves_without_panic() {
           sort Holder
             entity holder(b: Box)
           end
-          rule active(?b)
+          rule active(?b: Box)
             :- holder(b: ?b), ?b.flag
           fact holder(b: box(flag: true, value: 1))
         end
@@ -384,7 +376,7 @@ fn rule_body_nested_field_access_evaluates_in_eq() {
           sort Wrapper
             entity wrap(p: Point, v: Int64)
           end
-          rule xcoord(?p, ?x)
+          rule xcoord(?p: Point, ?x: anthill.prelude.Int64)
             :- wrap(p: ?p, v: ?v), eq(?x, ?p.x)
           fact wrap(p: point(x: 7, y: 8), v: 0)
         end
@@ -430,7 +422,7 @@ fn rule_body_nested_field_access_evaluates_in_arith() {
           sort Wrapper
             entity wrap(p: Point, v: Int64)
           end
-          rule scaled(?p, ?r)
+          rule scaled(?p: Point, ?r)
             :- wrap(p: ?p, v: ?v), mul(?p.x, 10, ?r)
           fact wrap(p: point(x: 3, y: 4), v: 0)
         end
@@ -476,7 +468,7 @@ fn rule_body_nested_field_access_chain_evaluates() {
           sort Outer
             entity outer(w: Wrapper)
           end
-          rule inner(?w, ?x)
+          rule inner(?w: Wrapper, ?x: anthill.prelude.Int64)
             :- outer(w: ?w), eq(?x, ?w.p.x)
           fact outer(w: wrap(p: point(x: 5, y: 6)))
         end

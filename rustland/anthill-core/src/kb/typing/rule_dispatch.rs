@@ -51,9 +51,8 @@ use super::*;
 ///   * **One was a source error, fixed at its source.** `stdlib/anthill/prelude/bigint.anthill`'s
 ///     induction schema wrote bare `0` / `1` where `BigInt` is declared; a small literal is
 ///     an `Int64` and there is no implicit widening.
-///   * **Seven reports at 4 sites were the standing WI-282 exemption**, and stay
-///     unreported: an untyped rule-head variable as a dot receiver
-///     ([`undecidable_by_this_typer`]).
+///   * **Seven reports at 4 sites were WI-282's exemption**, an untyped rule-head variable
+///     as a dot receiver. It is gone (WI-20261105-MP9C8): such a dot was answered as data.
 ///
 /// WI-1058 WIDENED IT to every `Expr::Apply`, and what made that possible is not more
 /// readings but ONE distinction: the walk now knows whether a node is a GOAL or DATA
@@ -394,12 +393,10 @@ fn walk_calls_in_occ(
                     // argument's error unwrapped and TWO as a `Multiple`, so the exemption
                     // held for one exempt argument and silently lapsed for two. That was
                     // latent while the arithmetic ops had no default body: `?dx =
-                    // ?p1.position.x - ?p2.position.x` (`safety_common.anthill:277`, the
-                    // very site `undecidable_by_this_typer`'s doc names) reached the
-                    // BodyLessSpecOp arm, which flattens. Giving `Additive.sub` a default
-                    // body moves `-` to THIS arm ([`call_dispatch_shape`] routes a
-                    // defaulted spec op here), and the two unresolved receivers were
-                    // refused — 15 tests, the corpus among them.
+                    // ?p1.position.x - ?p2.position.x` over untyped `?p1` and `?p2`, exempt
+                    // then, reached the BodyLessSpecOp arm, which flattens. Giving
+                    // `Additive.sub` a default body moves `-` to THIS arm
+                    // ([`call_dispatch_shape`] routes a defaulted spec op here).
                     //
                     // RE-AGGREGATED with `aggregate_errors` rather than pushed as leaves,
                     // so this shape keeps pushing ONE report per call where it has one to
@@ -918,28 +915,17 @@ pub(super) fn rule_body_type_term(kb: &KnowledgeBase, expr: &Expr) -> bool {
     crate::parse::pratt::is_arrow_functor(kb.local_name_of(*functor))
 }
 
-/// WI-282 / WI-1056 — the deliberately-tolerated failures, asked at both places
+/// WI-1056 — the deliberately-tolerated failure, asked at both places
 /// [`dispatch_calls_in_occ`] can meet one: on a `Checked` shape's whole error, and on each
 /// LEAF a recursing body-less atom's type-check produced. Two spellings of an exemption is
 /// how an exemption silently stops applying — the leaf form is the one WI-1043's narrow
 /// policy never had to ask, and it is exactly where the corpus lives.
 ///
-/// Both are cases the typer CANNOT decide rather than cases it declines to report, and
-/// both hold a status quo that predates the widening. There are two, and no more:
-///
-/// **An UNRESOLVED dot receiver** (`receiver_sort: None`, WI-282) is not a value dispatch
-/// we can decide — either a polymorphic body var with no constraining goal (`rule f(?d,
-/// ?p1, ?p2) :- ?dx = ?p1.position.x - …`: a rule head declares no types, so `?p1` HAS no
-/// sort at load), or (load-bearing) the reflect `Expr.dot_apply` CONSTRUCTOR carried as
-/// data in a rule body (an `Expr` induction principle / reflection rule), which
-/// `materialize_from_handle` collapses to `Expr::DotApply` via the WI-425 isomorphism.
-/// Erroring there would reject every program defining such a sort; leave it untouched (the
-/// pre-WI-282 status quo — the dot flows to SLD structurally). This is the sole case where
-/// a `DotApply` legitimately survives type-check. MEASURED as the whole of what WI-1056's
-/// widening would otherwise have newly refused in the corpus once the three real defects
-/// were fixed: 7 reports at 4 sites, all in
-/// `examples/webots-modelling/lf1/safety_common.anthill` (`?p1.position`,
-/// `?pose_prev.roll`), every one an untyped rule-head variable.
+/// It is a case the typer CANNOT decide rather than one it declines to report, and there is
+/// one. (A dot whose receiver has no type was another since WI-282, left to the search as the
+/// text it is. No part of the search decides a dot: `===`, `!==` and `<=>` compared it as data,
+/// each a definite answer. It is refused since WI-20261105-MP9C8, and so is `Expr.dot_apply(…)`
+/// written in a goal, which is the same dot.)
 ///
 /// **An EQUATION-INTRODUCED functor applied in a rule body** (WI-898's question asked on
 /// the rule-body side; see `check_apply_iter`'s arm for where it is raised and why it must
@@ -975,13 +961,7 @@ pub(super) fn rule_body_type_term(kb: &KnowledgeBase, expr: &Expr) -> bool {
 /// exemption stands and why the atom around it is still not decided. Deriving a type from
 /// a functor's `@[simp]` clauses is what would retire it, and no ticket owns that yet.
 fn undecidable_by_this_typer(e: &TypeError) -> bool {
-    matches!(
-        e,
-        TypeError::DotDispatchNoMatch {
-            receiver_sort: None,
-            ..
-        } | TypeError::UnreducedEquationFunctor { .. }
-    )
+    matches!(e, TypeError::UnreducedEquationFunctor { .. })
 }
 
 /// WI-1056 — is `leaf` a report `errors` already carries?
@@ -1762,7 +1742,9 @@ fn refuse_handed_functions(
         return;
     };
     let functor = *functor;
-    let columns = rule_goal_columns(kb, functor).unwrap_or_default();
+    // What the relation gives, a column with no written type too: a rule's variable has no type there,
+    // and a goal that is typed as the relation's rows has the function's.
+    let columns = rule_goal_columns_unopened(kb, functor, ColumnsOf::Row);
     let slots = pos_args
         .iter()
         .enumerate()
@@ -1770,7 +1752,7 @@ fn refuse_handed_functions(
         .chain(named_args.iter().map(|(k, a)| (SlotKey::Named(*k), a)));
     let args: Vec<(SlotKey, Rc<NodeOccurrence>)> = slots.map(|(k, a)| (k, Rc::clone(a))).collect();
     for (slot, arg) in args {
-        let column = columns.iter().find_map(|(k, c)| match (k, c) {
+        let column = columns.iter().flat_map(|c| c.iter()).find_map(|(k, c)| match (k, c) {
             (k, ColumnType::Of(t)) if *k == slot => Some(t.clone()),
             _ => None,
         });
@@ -2469,7 +2451,29 @@ pub(super) fn collect_rule_var_types(
     head: TermId,
     body_nodes: &[Rc<NodeOccurrence>],
 ) -> ClauseTyping {
+    collect_types(kb, rid, head, body_nodes, ColumnsOf::Goal)
+}
+
+/// [`collect_rule_var_types`] of a clause whose columns an operation reads as the rows of a relation: a
+/// column with no written type is at the type that the relation's clauses give it ([`ColumnsOf::Row`]).
+pub(super) fn collect_row_types(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    head: TermId,
+    body_nodes: &[Rc<NodeOccurrence>],
+) -> ClauseTyping {
+    collect_types(kb, rid, head, body_nodes, ColumnsOf::Row)
+}
+
+fn collect_types(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    head: TermId,
+    body_nodes: &[Rc<NodeOccurrence>],
+    of: ColumnsOf,
+) -> ClauseTyping {
     let mut st = ClauseConstraints::new();
+    st.columns_of = of;
     st.at = kb.rule_head_span(rid);
     walk_clause(kb, rid, head, body_nodes, &mut st);
     finish_clause_typing(kb, ClauseSite::Rule { rid, head }, st, Vec::new()).0
@@ -2502,14 +2506,31 @@ pub(super) fn walk_clause(
     body_nodes: &[Rc<NodeOccurrence>],
     st: &mut ClauseConstraints,
 ) {
-    // 077 S3b — the frame a check's bracket reads, and what a bare `SortDomain.check(?x)` in the
+    // 077 S3b — the frame a check's bracket reads, and what a bare `SortDomain.check(?x, [], ?)` in the
     // body tests.
     st.type_frame = clause_type_frame(kb, ClauseSite::Rule { rid, head });
     st.domain_guard = clause_domain_guard(kb, rid, &st.type_frame.clone());
     // An equation's head is a rewrite pattern, its sides the reflect terms that write them:
     // its constructions are not data. Its guard's are.
     st.checks_constructions = !is_equation(kb, rid);
-    collect_term_type_constraints(kb, head, None, st);
+    // A pattern at a column whose type the provision gives is a value of that type: `?v` of `rule
+    // fill(lbox(?v)) :- …` in `sort LBox[E]` is at `E`.
+    let columns = unproved_values::columns_by_provision(kb, rid).map(|(_, columns)| columns).unwrap_or_default();
+    match kb.get_term(head).clone() {
+        Term::Fn { pos_args, named_args, .. } if !columns.is_empty() => {
+            for (i, &arg) in pos_args.iter().enumerate() {
+                let at = columns.iter().find(|(c, _)| *c == i).map(|(_, ty)| ty);
+                let at = at.filter(|_| !matches!(kb.get_term(arg), Term::Var(_)));
+                collect_term_type_constraints(kb, arg, at, st);
+            }
+            for (_, arg) in named_args {
+                collect_term_type_constraints(kb, arg, None, st);
+            }
+        }
+        _ => {
+            collect_term_type_constraints(kb, head, None, st);
+        }
+    }
     st.checks_constructions = true;
     for node in body_nodes {
         collect_occurrence_type_constraints(
@@ -2610,6 +2631,7 @@ pub(super) fn finish_clause_typing(
             GoalColumnTypes { goal, columns, refused }
         })
         .collect();
+    let leaf_types = std::mem::take(&mut st.leaf_types).into_iter().map(|(leaf, ty)| (leaf, resolve(kb, &ty))).collect();
     // Each value the typing settled, at its position's type in the terms `var_types` is in.
     let settled = std::mem::take(&mut st.settled)
         .into_iter()
@@ -2619,6 +2641,8 @@ pub(super) fn finish_clause_typing(
         })
         .collect();
     let extra = extra.iter().map(|ty| resolve(kb, ty)).collect();
+    let at_own = open_copies_at_own(kb, &subst, &st.at_own);
+    let for_fills = FillTypes { leaf_types, at_own };
     (
         ClauseTyping {
             var_types,
@@ -2629,6 +2653,7 @@ pub(super) fn finish_clause_typing(
             some_typed,
             fact_keys,
             column_types,
+            for_fills,
             settled,
         },
         extra,

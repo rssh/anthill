@@ -37,7 +37,7 @@ namespace test.wi321.tree
     entity Node(name: String, leaf: Leaf)
   end
 
-  rule tree_tip(?tip) :- Node(name: ?, leaf: Leaf(name: ?tip, parent: ?))
+  rule tree_tip(?tip: String) :- Node(name: ?, leaf: Leaf(name: ?tip, parent: ?))
 
   fact Node(name: "root", leaf: Leaf(name: "tip", parent: none))
 end

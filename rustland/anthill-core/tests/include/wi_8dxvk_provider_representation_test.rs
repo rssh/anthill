@@ -68,8 +68,8 @@ namespace test.dxvkAutomatic
   operation tag(x: Red) -> Int64 = 7
   operation code() -> Int64 = 7
  end
- rule keep[A](?x: A, ?r) :- require t: Tagger[C = A, Out = Int64], t.code(?r)
- rule answer(?r) :- keep(red(), ?r)
+ rule keep[A](?x: A, ?r: Int64) :- require t: Tagger[C = A, Out = Int64], t.code(?r)
+ rule answer(?r: Int64) :- keep(red(), ?r)
 end
 "#,
     );
@@ -104,7 +104,7 @@ namespace test.dxvkRigid
   operation tag(x: Red) -> Int64 = 17
   operation code() -> Int64 = 17
  end
- rule keep[A](?x: A, ?r) :- require t: Tagger[C = A, Out = Int64], t.code(?r)
+ rule keep[A](?x: A, ?r: Int64) :- require t: Tagger[C = A, Out = Int64], t.code(?r)
  sort Driver
   operation generic[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
     requires Tagger[C = A, Out = Int64], SortDomain[T = A] = keep(x).head.r
@@ -115,8 +115,8 @@ end
     for variant in 0..3 {
         let src = if variant != 0 {
             src.replace(
-                "rule keep[A](?x: A, ?r) :- require t: Tagger[C = A, Out = Int64]",
-                "rule keep[A](?x: A, ?r) :- require t: Tagger[A]",
+                "rule keep[A](?x: A, ?r: Int64) :- require t: Tagger[C = A, Out = Int64]",
+                "rule keep[A](?x: A, ?r: Int64) :- require t: Tagger[A]",
             )
         } else {
             src.into()
@@ -269,7 +269,7 @@ end
         .replace("rule keep[A](?x: A, ?y: A, ?r) :- src(?x, ?y, ?r), Marker[A], anthill.reflect.SortDomain[A]",
             "rule keep(?x: Marker.T, ?y: Marker.T, ?r) :- ?r <=> 42")
         .replace("rule answer(?r) :- keep(?x, ?y, ?r)",
-            "rule answer(?r) :- keep(?x, ?y, ?r)\n rule tags(?x: Marker.T, ?y: Marker.T, ?a, ?b) :- Marker.tag(?x, ?a), Marker.tag(?y, ?b)\n rule first(?a) :- tags(1, true, ?a, ?)\n rule second(?b) :- tags(1, true, ?, ?b)");
+            "rule answer(?r) :- keep(?x, ?y, ?r)\n rule tags(?x: Marker.T, ?y: Marker.T, ?a: anthill.prelude.Int64, ?b: anthill.prelude.Int64) :- Marker.tag(?x, ?a), Marker.tag(?y, ?b)\n rule first(?a: anthill.prelude.Int64) :- tags(1, true, ?a, ?)\n rule second(?b: anthill.prelude.Int64) :- tags(1, true, ?, ?b)");
     // `answer(?r) :- keep(?x, ?y, ?r)` puts each column at a type no caller fixes: refused at
     // load (073 §6.2). Each query at values answers, the two columns' carriers apart. The body reads
     // no `src`: a column typed by `Marker.T` names no type parameter, so the rule can write no

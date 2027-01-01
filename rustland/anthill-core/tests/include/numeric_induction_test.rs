@@ -31,12 +31,11 @@ fn rule_body_for(kb: &KnowledgeBase, qn: &str) -> Vec<Rc<NodeOccurrence>> {
 fn int_induction_loads_with_base_and_step() {
     let kb = load_stdlib();
     let body = rule_body_for(&kb, "anthill.prelude.Int64.induction");
-    assert_eq!(
-        body.len(),
-        2,
-        "Int64.induction should have 2 body goals (base + step), got {}",
-        body.len()
-    );
+    // The rule writes two goals, base and step, and the load adds none for its typed columns,
+    // `?lo: Int64` and `?hi: Int64`.
+    let printer = TermPrinter::new(&kb);
+    let written: Vec<_> = body.iter().map(|g| printer.print_occurrence(g)).collect();
+    assert_eq!(body.len(), 2, "Int64.induction writes 2 goals, base and step: {written:?}");
 
     // The step goal must be forall_impl carrying the IH.
     let printer = TermPrinter::new(&kb);

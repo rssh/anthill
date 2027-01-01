@@ -139,7 +139,7 @@ fn an_unbound_right_hand_side_still_suspends() {
 namespace wi880.refl3
   import anthill.prelude.{Int64, Option}
   import anthill.reflect.{term_as_int}
-  rule capture(?v) :- term_as_int(7) = ?v
+  rule capture(?v: Option[Int64]) :- term_as_int(7) = ?v
 end
 "#,
     );

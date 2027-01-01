@@ -1,0 +1,43 @@
+namespace m
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.reflect.{SortDomain, SortDomainFill, nonvar}
+  import anthill.prelude.PartialOrd.{gt}
+  import anthill.prelude.Numeric.{add}
+  sort Digit
+    entity digit(n: Int64)
+    provides SortDomainFill[Digit] where
+      rule fill(digit(?n)) :- ?n <=> 1
+    end
+    provides SortDomain[Digit] where
+      rule check(digit(?n)) :- SortDomain[Int64].check(?n), under(?n)
+    end
+  end
+  rule under(?n: Int64) :- gt(10, ?n)
+  operation half(d: Digit) -> Int64 = match d
+    case digit(5) -> 0
+    case digit(1) -> 1
+  operation tail1[T](x: T, y: T) -> T = tail1(y, x)
+  rule nums(?n) :- ?n <=> 50
+  rule nums(?n) :- ?n <=> 1
+  rule digits(?d) :- ?d <=> digit(50)
+  rule digits(?d) :- ?d <=> digit(1)
+  rule strs(?v) :- ?v <=> "s"
+  rule strs(?v) :- ?v <=> 1
+  rule k1(?z) :- ?z <=> half(?d), SortDomain[Digit].check(?d), digits(?d)
+  rule k2(?z) :- half(?d, ?z), SortDomain[Digit].check(?d), digits(?d)
+  rule k3(?z) :- ?d <=> digit(?n), ?z <=> half(?d), SortDomain[Digit].check(?d), nums(?n)
+  rule k4(?z) :- gt(10, ?n), SortDomain[Int64].check(?n), strs(?n), ?z <=> ?n
+  rule k5(?z) :- ?z <=> add(?n, 1), SortDomain[Int64].check(?n), strs(?n)
+  rule k6(?z) :- half(digit(?n), ?z), SortDomain[Digit].check(digit(?n)), nums(?n)
+end
+namespace m2
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.reflect.{SortDomain, SortDomainFill, nonvar}
+  import anthill.prelude.PartialOrd.{gt}
+  rule nums(?v) :- ?v <=> "s"
+  rule nums(?v) :- ?v <=> 1
+  operation less(a: Int64, b: Int64) -> Bool = gt(b, a)
+  rule g1(?n) :- gt(10, ?n), SortDomain[Int64].check(?n), nums(?n)
+  rule g2(?z) :- gt(10, ?n), SortDomain[Int64].check(?n), nums(?n), ?z <=> ?n
+  rule g3(?n) :- gt(10, ?n), gt(20, ?n), SortDomain[Int64].check(?n), nums(?n)
+end

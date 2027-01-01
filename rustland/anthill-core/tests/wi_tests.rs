@@ -2840,8 +2840,8 @@ mod wi_v69ps_s3_domain_by_head_test;
 mod wi_v69ps_s3b_check_member_test;
 #[path = "include/wi_v69ps_s3b2_written_type_test_test.rs"]
 mod wi_v69ps_s3b2_written_type_test_test;
-#[path = "include/wi_v69ps_s3b3_trust_widened_test.rs"]
-mod wi_v69ps_s3b3_trust_widened_test;
+#[path = "include/wi_v69ps_s3b3_typechecked_arguments_test.rs"]
+mod wi_v69ps_s3b3_typechecked_arguments_test;
 #[path = "include/wi_v69ps_s3b5_check_only_test.rs"]
 mod wi_v69ps_s3b5_check_only_test;
 #[path = "include/wi_v69ps_s3b4_check_in_front_test.rs"]
@@ -2934,3 +2934,31 @@ mod wi_c0gk0_argument_left_out_test;
 mod wi_c0gk0_parameter_left_out_test;
 #[path = "include/wi_0h77h_some_coercion_by_type_test.rs"]
 mod wi_0h77h_some_coercion_by_type_test;
+#[path = "include/wi_krbx3_check_lists_open_parts_test.rs"]
+mod wi_krbx3_check_lists_open_parts_test;
+#[path = "include/wi_krbx3_check_runs_first_test.rs"]
+mod wi_krbx3_check_runs_first_test;
+#[path = "include/wi_krbx3_declared_rule_call_test.rs"]
+mod wi_krbx3_declared_rule_call_test;
+#[path = "include/wi_krbx3_fill_at_a_parameter_test.rs"]
+mod wi_krbx3_fill_at_a_parameter_test;
+#[path = "include/wi_krbx3_narrow_test.rs"]
+mod wi_krbx3_narrow_test;
+#[path = "include/wi_krbx3_rule_of_a_block_test.rs"]
+mod wi_krbx3_rule_of_a_block_test;
+#[path = "include/wi_krbx3_rule_of_an_entity_test.rs"]
+mod wi_krbx3_rule_of_an_entity_test;
+#[path = "include/wi_krbx3_same_variable_twice_test.rs"]
+mod wi_krbx3_same_variable_twice_test;
+#[path = "include/wi_krbx3_unproven_value_refused_test.rs"]
+mod wi_krbx3_unproven_value_refused_test;
+#[path = "include/wi_krbx3_written_values_test.rs"]
+mod wi_krbx3_written_values_test;
+#[path = "include/wi_krbx3_value_from_a_side_test.rs"]
+mod wi_krbx3_value_from_a_side_test;
+#[path = "include/wi_krbx3_values_from_the_caller_test.rs"]
+mod wi_krbx3_values_from_the_caller_test;
+#[path = "include/wi_krbx3_choice_at_load_test.rs"]
+mod wi_krbx3_choice_at_load_test;
+#[path = "include/wi_mp9c8_dot_on_untyped_variable_test.rs"]
+mod wi_mp9c8_dot_on_untyped_variable_test;

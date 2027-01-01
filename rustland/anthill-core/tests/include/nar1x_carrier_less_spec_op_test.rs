@@ -182,8 +182,8 @@ fn answer(src: &str) -> i64 {
 fn the_carrier_less_call_answers_the_carriers_own_number() {
     for (ctor, expected) in [("sum()", 3), ("prod()", 5)] {
         let src = two_carriers(&format!(
-            "  rule via[A](?x: A, ?r) :- require z: Zeroable[T = A], z.zero(?r)\n  \
-             rule answer(?r) :- via({ctor}, ?r)\n"
+            "  rule via[A](?x: A, ?r: Int64) :- require z: Zeroable[T = A], z.zero(?r)\n  \
+             rule answer(?r: Int64) :- via({ctor}, ?r)\n"
         ));
         assert_eq!(
             answer(&src),
@@ -217,15 +217,15 @@ fn the_same_clause_without_the_require_has_no_definite_answer() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&two_carriers(
             "  rule via(?x, ?r) :- Zeroable.tag(?x, ?t), Zeroable.zero(?r)\n  \
-               rule answer(?r) :- via(sum(), ?r)\n",
+               rule answer(?r: Int64) :- via(sum(), ?r)\n",
         )),
         &["test.nar1x.Zeroable.zero", "`require s: Zeroable[…]`", "`s.zero(…)`"],
         "without the clause dictionary nothing at the call fixes the carrier",
     );
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&two_carriers(
-            "  rule via[A](?x: A, ?r) :- Zeroable[T = A], Zeroable.zero(?r)\n  \
-               rule answer(?r) :- via(sum(), ?r)\n",
+            "  rule via[A](?x: A, ?r: Int64) :- Zeroable[T = A], Zeroable.zero(?r)\n  \
+               rule answer(?r: Int64) :- via(sum(), ?r)\n",
         )),
         &["test.nar1x.Zeroable.zero", "`require s: Zeroable[…]`", "`s.zero(…)`"],
         "an unnamed guard does not say which instance the call means",
@@ -262,7 +262,7 @@ fn the_same_clause_without_the_require_has_no_definite_answer() {
 fn the_carrier_less_call_at_operand_position_answers_the_same() {
     let src = two_carriers(
         "  rule via[A](?x: A, ?r) :- require z: Zeroable[T = A], ?r <=> z.zero()\n  \
-           rule answer(?r) :- via(sum(), ?r)\n",
+           rule answer(?r: Int64) :- via(sum(), ?r)\n",
     );
     assert_eq!(answer(&src), 3, "the operand position must dispatch too");
 }
@@ -280,8 +280,8 @@ fn the_carrier_less_call_at_operand_position_answers_the_same() {
 fn a_carrier_bearing_call_answers_the_same_number_either_way() {
     for (ctor, expected) in [("sum()", 1), ("prod()", 2)] {
         let with = two_carriers(&format!(
-            "  rule via[A](?x: A, ?r) :- Zeroable[T = A], Zeroable.tag(?x, ?r)\n  \
-             rule answer(?r) :- via({ctor}, ?r)\n"
+            "  rule via[A](?x: A, ?r: Int64) :- Zeroable[T = A], Zeroable.tag(?x, ?r)\n  \
+             rule answer(?r: Int64) :- via({ctor}, ?r)\n"
         ));
         assert_eq!(answer(&with), expected);
         // Undeclared, the call at the head column `?x` is refused (060.1 §1): the guard is the
@@ -289,13 +289,13 @@ fn a_carrier_bearing_call_answers_the_same_number_either_way() {
         // value — the carrier-less admission is not what makes the row work.
         crate::common::assert_refused_naming(
             &crate::common::load_errors_of(&two_carriers(&format!(
-                "  rule via(?x, ?r) :- Zeroable.tag(?x, ?r)\n  \
-                 rule answer(?r) :- via({ctor}, ?r)\n"
+                "  rule via(?x, ?r: Int64) :- Zeroable.tag(?x, ?r)\n  \
+                 rule answer(?r: Int64) :- via({ctor}, ?r)\n"
             ))),
             &["a requirement of `Zeroable` the clause declares"],
             "the call at the head column, undeclared",
         );
-        let local = two_carriers(&format!("  rule answer(?r) :- ?x <=> {ctor}, Zeroable.tag(?x, ?r)\n"));
+        let local = two_carriers(&format!("  rule answer(?r: Int64) :- ?x <=> {ctor}, Zeroable.tag(?x, ?r)\n"));
         assert_eq!(answer(&local), expected, "a carrier-BEARING call is decided by the value");
     }
 }
@@ -316,7 +316,7 @@ fn a_builtin_backed_spec_op_is_still_not_woven() {
   import anthill.prelude.PartialEq
   import anthill.prelude.PartialEq.{eq}
   rule via[A](?x: A, ?y: A, ?r) :- PartialEq[T = A], eq(?x, ?y), ?r <=> 1
-  rule answer(?r) :- via(1, 1, ?r)
+  rule answer(?r: Int64) :- via(1, 1, ?r)
 end
 "#;
     assert_eq!(
@@ -374,8 +374,8 @@ fn the_selected_impls_own_requirement_is_filled_from_the_dictionary() {
       operation tag(x: Self) -> Int64 = 9
     end
   end
-  rule via[A](?x: A, ?r) :- require z: Zeroable[T = A], z.zero(?r)
-  rule answer(?r) :- via(wrap(inner: sum()), ?r)
+  rule via[A](?x: A, ?r: Int64) :- require z: Zeroable[T = A], z.zero(?r)
+  rule answer(?r: Int64) :- via(wrap(inner: sum()), ?r)
 end
 "#;
     assert_eq!(
@@ -426,8 +426,8 @@ fn the_filled_requirement_follows_the_element_and_is_not_a_constant() {
       operation tag(x: Self) -> Int64 = 9
     end
   end
-  rule via[A](?x: A, ?r) :- require z: Zeroable[T = A], z.zero(?r)
-  rule answer(?r) :- via(wrap(inner: {elem}), ?r)
+  rule via[A](?x: A, ?r: Int64) :- require z: Zeroable[T = A], z.zero(?r)
+  rule answer(?r: Int64) :- via(wrap(inner: {elem}), ?r)
 end
 "#
         )
@@ -592,9 +592,9 @@ fn a_dictionary_crossing_a_rule_head_is_read_on_its_own_carrier() {
       operation tag(x: Self) -> Int64 = 9
     end
   end
-  rule use[A](?x: A, ?r) :- require z: Zeroable[T = A], z.zero(?r)
-  rule mid[A](?x: A, ?r) :- require m: Zeroable[T = A], use(?x, ?r)
-  rule answer(?r) :- mid(wrap(inner: {elem}), ?r)
+  rule use[A](?x: A, ?r: Int64) :- require z: Zeroable[T = A], z.zero(?r)
+  rule mid[A](?x: A, ?r: Int64) :- require m: Zeroable[T = A], use(?x, ?r)
+  rule answer(?r: Int64) :- mid(wrap(inner: {elem}), ?r)
 end
 "#;
     // Both elements, so the row cannot pass on a constant — the same control the

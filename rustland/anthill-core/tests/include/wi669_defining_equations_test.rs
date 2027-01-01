@@ -420,6 +420,7 @@ fn synth_is_idempotent() {
 
 const SEAM_SRC: &str = r#"
 namespace test.wi669seam
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64}
   import anthill.prelude.Numeric.{add}
 
@@ -428,11 +429,13 @@ namespace test.wi669seam
   end
 
   -- `twice` is called inside `helper`, not directly in `obligation`.
-  rule helper(?r) :- Ops.twice(?x, ?r)
-  rule obligation(?w) :- helper(?w)
+  rule helper(?r: Int64) :- SortDomainFill[Int64].fill(?x), Ops.twice(?x, ?r)
+  rule obligation(?w: Int64) :- helper(?w)
 end
 "#;
 
+/// `helper` has a typed column, so the goal that calls it is handed a provider. FAILS with
+/// `goal_functor` reading a plain call alone.
 #[test]
 fn transitive_seam_synthesizes_op_called_one_level_down() {
     let mut kb = crate::common::load_kb_with(SEAM_SRC);

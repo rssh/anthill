@@ -11,7 +11,7 @@
 //! failures were 19 leaf errors rendering as **7 load errors in 4 files**, every one a
 //! program that loaded and ran.
 //!
-//! ## The 7, decided — three ways, and only the last is an exemption
+//! ## The 7, decided — three ways, and only the last was an exemption
 //!
 //! | site | verdict |
 //! |---|---|
@@ -19,7 +19,7 @@
 //! | `webots/lf1/safety_gps.anthill:154` (`Pose(position: …)`) | TYPER GAP, fixed (same fix) |
 //! | `stdlib/prelude/logical_stream.anthill:73` (`splitFirst(?a) = some(pair(…))`) | TYPER GAP, fixed (+ source clarified) |
 //! | `stdlib/prelude/bigint.anthill:39` (`sub(?n, 1)`) | SOURCE error, fixed at source |
-//! | `webots/lf1/safety_common.anthill:277,278,279` (`?p1.position`) | the standing WI-282 EXEMPTION |
+//! | `webots/lf1/safety_common.anthill:277,278,279` (`?p1.position`) | the WI-282 EXEMPTION, gone since WI-20261105-MP9C8 |
 //!
 //! * **The constructor gap.** `check_apply_iter`'s materializer-fallback gate asked
 //!   `is_constructor_symbol` — "is a constructor OF some enclosing sort" — where the
@@ -44,14 +44,14 @@
 //! made it load: written `LogicalStream[?A]` it bound T and left the WI-714 effect row to
 //! the sort's default, and it now shares one row variable across both inputs and the
 //! result — which is what fair disjunction does. That is a clarification, not the fix.
-//! * **The exemption** is not new and is not a blanket skip: an UNRESOLVED dot receiver
-//!   (`undecidable_by_this_typer`) has been tolerated since WI-282, because a rule head
-//!   declares no types. A dot on a KNOWN receiver still refuses — see
-//!   `an_unresolved_receiver_is_exempt_and_a_known_one_is_not`, whose two halves are the
-//!   pairing that makes the exemption a rule rather than a hole.
+//! * **The exemption** of an UNRESOLVED dot receiver, tolerated since WI-282, is gone
+//!   (WI-20261105-MP9C8): such a dot was answered as the text it is, so it is refused, as a
+//!   dot on a KNOWN receiver with no such member is — see
+//!   `a_dot_on_an_unresolved_receiver_is_refused_and_so_is_one_on_a_known_one`. The rule of
+//!   `safety_common` writes its types.
 //!
-//! A SECOND exemption joined it, from the same walk and for the same reason — the typer
-//! has no reading, not that it declines to report one. An EQUATION-INTRODUCED functor
+//! An exemption that stands, from the same walk — the typer has no reading, not that it
+//! declines to report one. An EQUATION-INTRODUCED functor
 //! applied in a rule body (`ite`) has no signature to check against: `bool.anthill` argues
 //! it CANNOT be an operation, because an operation evaluates both branches. WI-898 had
 //! already gated its diagnostic `!in_rule_body` and then let the node fall through to a
@@ -146,7 +146,7 @@ fn carrier(tail: &str) -> String {
 #[test]
 fn a_genuine_type_error_in_a_rule_body_is_refused_at_load() {
     let msg = refusal(&carrier(
-        "  rule bad(?r) :- ?r = W.bump(Wv(n: 1), \"not an int\")\n",
+        "  rule bad(?r: Int64) :- ?r = W.bump(Wv(n: 1), \"not an int\")\n",
     ));
     assert!(
         msg.contains("bump.by") && msg.contains("expected Int64") && msg.contains("got String"),
@@ -164,7 +164,7 @@ fn a_genuine_type_error_in_a_rule_body_is_refused_at_load() {
 #[test]
 fn the_rule_body_and_the_operation_body_report_the_same_error() {
     let bad_arg = "W.bump(Wv(n: 1), \"not an int\")";
-    let from_rule = refusal(&carrier(&format!("  rule bad(?r) :- ?r = {bad_arg}\n")));
+    let from_rule = refusal(&carrier(&format!("  rule bad(?r: Int64) :- ?r = {bad_arg}\n")));
     let from_op = refusal(&carrier(&format!(
         "  operation probe() -> Int64 = {bad_arg}\n"
     )));
@@ -248,7 +248,7 @@ fn constructor_is_checked(ns: &str, decl: &str, ctor: &str) {
              \n\
              \x20 {decl}\n\
              \n\
-             \x20 rule mk(?r) :- ?r = {ctor}(a: {field})\n\
+             \x20 rule mk(1) :- {ctor}(a: {field}) = {ctor}(a: 7)\n\
              end\n",
         )
     };
@@ -376,7 +376,7 @@ fn all_four_spellings_of_one_type_conform_alike() {
 #[test]
 fn one_leaf_inside_nested_body_less_atoms_is_reported_once() {
     let msg = refusal(&carrier(
-        "  rule bad(?r) :- ?r = W.bump(Wv(n: 1), \"not an int\") - 1\n",
+        "  rule bad(?r: Int64) :- ?r = W.bump(Wv(n: 1), \"not an int\") - 1\n",
     ));
     assert!(
         msg.contains("bump.by"),
@@ -389,37 +389,32 @@ fn one_leaf_inside_nested_body_less_atoms_is_reported_once() {
     );
 }
 
-/// THE EXEMPTION AND ITS BOUNDARY, in one test because either half alone reads as the
-/// other's absence.
-///
-/// A rule head declares no types, so a dot on a head variable has NO receiver sort at load
-/// — `tolerated_unresolved_receiver`, the WI-282 status quo, and the whole of what this
-/// ticket does not newly refuse in the corpus (7 reports at 4 sites in
-/// `examples/webots-modelling/lf1/safety_common.anthill`). The exemption is on the
-/// UNRESOLVED receiver only: a dot on a receiver the typer DOES know still refuses, from
-/// inside the same `=` goal.
-///
-/// CONTROL: drop the predicate from the leaf filter and the first arm refuses. The second
-/// arm is WI-282's own diagnostic and passes either way — it is here to show the first arm
-/// is a rule about unresolved receivers, not a skip of dot errors.
+/// A DOT ON A RECEIVER THE TYPER HAS NO SORT FOR IS REFUSED, and so is one on a receiver it knows
+/// that has no such member. The first was exempt until WI-20261105-MP9C8, for a rule head may
+/// declare no types; with the exemption back the first arm fails. The second arm passes either way.
 #[test]
-fn an_unresolved_receiver_is_exempt_and_a_known_one_is_not() {
+fn a_dot_on_an_unresolved_receiver_is_refused_and_so_is_one_on_a_known_one() {
     // Untyped head vars: `?p1`/`?p2` have no sort, so `.position` cannot be resolved.
-    crate::common::load_kb_with(
+    let errors = crate::common::load_errors_of(
         "namespace test.wi1056.unresolved\n\
          \x20 import anthill.prelude.Float\n\
-         \x20 rule dist(?dx, ?p1, ?p2) :- ?dx = ?p1.position.x - ?p2.position.x\n\
+         \x20 rule dist(?dx: Float, ?p1, ?p2) :- ?dx = ?p1.position.x - ?p2.position.x\n\
          end\n",
     );
+    // One report for the call `-`, whose first argument is said.
+    assert!(
+        errors.len() == 1 && errors[0].contains("the dot `?p1.position` cannot be read"),
+        "{errors:#?}"
+    );
     // A KNOWN receiver with no such member, inside the same `=` goal shape.
-    let msg = refusal(&carrier("  rule bad(?r) :- ?r = Wv(n: 1).nosuch\n"));
+    let msg = refusal(&carrier("  rule bad(1) :- 1 = Wv(n: 1).nosuch\n"));
     assert!(
         msg.contains("nosuch"),
         "a dot on a KNOWN receiver must still be refused: {msg}",
     );
 }
 
-/// THE SECOND EXEMPTION AND ITS BOUNDARY: an EQUATION-INTRODUCED functor applied in a
+/// THE EXEMPTION AND ITS BOUNDARY: an EQUATION-INTRODUCED functor applied in a
 /// rule body is not a call this typer can check, and the boundary is the IMPORT.
 ///
 /// `bool.anthill` argues that `ite` cannot be an operation at all — an operation would
@@ -444,7 +439,7 @@ fn an_imported_equation_functor_is_exempt_and_an_unresolved_one_is_not() {
                        \x20 import anthill.prelude.{Int64, Bool}\n\
                        \x20 import anthill.prelude.Ord.{gte}\n\
                        \x20 import anthill.prelude.Bool.{ite}\n\
-                       \x20 rule clamp(?x, ?r) :- ?r = ite(gte(?x, 0), ?x, 0)\n\
+                       \x20 rule clamp(?x: Int64, ?r: Int64) :- ?r = ite(gte(?x, 0), ?x, 0)\n\
                        end\n";
     crate::common::load_kb_with(with_import);
 

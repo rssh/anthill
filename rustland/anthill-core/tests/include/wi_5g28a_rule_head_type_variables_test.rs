@@ -9,7 +9,7 @@
 //!     make it fall through to `types_compatible`.
 //!  B. The (in, out) READ of a value's type into a bound's variables — at THREE sites since
 //!     WI-20260925-SHED7 and its review, each covering the others: `typing::pin_bound_from_value`
-//!     (the typed head's guard in front of its body, `__domain_guard`, and a written `domain`),
+//!     (a written `domain`, and until WI-20261221-KRBX3 the guard in front of a typed head's body),
 //!     `typing::pin_bound_from_value_open` (the conform of the fill after it), and
 //!     `lower_apply_domain`'s `NotYet(Some(_))` read (a condition's type, off a bound element). Back
 //!     out ONE and every row here passes (the closed pin alone reddens only WT8WG's
@@ -280,7 +280,7 @@ const NEST: &str = "namespace zz5g28an\n\
                     \x20 end\n\
                     \x20 rule nest(?w: List[T = List]) :- true\n\
                     \x20 rule anylist(?w: List) :- true\n\
-                    \x20 rule nested_row(?r) :- ?r <=> [[a()]], nest(?r)\n\
+                    \x20 rule nested_row(?r: List[List[Letter]]) :- ?r <=> [[a()]], nest(?r)\n\
                     end\n";
 
 /// The stored bound of `qn`'s single clause, rendered.
@@ -334,41 +334,6 @@ fn a_bound_body_decides_in_one_row() {
     );
 }
 
-// ── the generated member goal is PRESENT ───────────────────────────────────────
-
-/// Does `qn`'s clause carry a body goal on `functor_qn`?
-fn body_mentions(kb: &KnowledgeBase, qn: &str, functor_qn: &str) -> bool {
-    let Some(target) = kb.try_resolve_symbol(functor_qn) else {
-        return false;
-    };
-    let rid = kb
-        .rule_id_by_qn(qn)
-        .unwrap_or_else(|| panic!("no rule {qn}"));
-    kb.rule_body_nodes(rid).iter().any(|n| {
-        matches!(
-            TermView::head(&anthill_core::eval::Value::Node(n.clone()), kb),
-            ViewHead::Functor { functor: f, .. } if f == target
-        )
-    })
-}
-
-#[test]
-fn a_variable_bearing_bound_still_gets_its_member_goal() {
-    // AXES B+D's enablement: WI-743 gated the member goal at LOAD on the bound naming a
-    // determinate type, which a `?t` bound never does. Lifting that gate is what lets a
-    // typed head with an unwritten or tied parameter GENERATE at all — and it is safe only
-    // because the value now pins the type (axis B) and mode (out) delays (axis E).
-    //
-    // WI-20260925-SHED7: the goal is `apply_domain(?d, ?x, B)` — conform, then fill through
-    // the clause's `SortDomain` dictionary or, with no caller, through `B` itself.
-    let kb = crate::common::load_kb_with(NEST);
-    assert!(
-        body_mentions(&kb, "zz5g28an.anylist", "anthill.kernel.apply_domain"),
-        "the fill goal must be generated for a `?t`-bearing bound",
-    );
-    assert!(body_mentions(&kb, "zz5g28an.nest", "anthill.kernel.apply_domain"));
-}
-
 // ── E. MODE (out) OVER AN UNDETERMINED TYPE DELAYS ─────────────────────────────
 
 #[test]
@@ -416,7 +381,7 @@ fn an_unbounded_introducer_is_the_rules_type_parameter() {
     // `?t` a tie with nothing required, and one spelling must not mean both. 060.1 §9 item 1
     // decided it the other way: an introducer declares the rule's TYPE PARAMETER and nothing
     // else, a guard being written only for a requirement; rigid in the body and fixed at each
-    // citation (item 2). So `rule g[A](?a: A, ?b) :- one(?a, ?b)` over `one(1, 2)` is refused —
+    // citation (item 2). So `rule g[A](?a: A, ?b) :- one(?a, ?b)` over `one(?x: Int64, 2)` is refused —
     // its body fixes `A` at `Int64` — and the tie spelling, which fixes nothing, loads.
     //
     // FAILS with the introducer refused as before (WI-582's message), and with the parameter
@@ -426,7 +391,7 @@ fn an_unbounded_introducer_is_the_rules_type_parameter() {
             "namespace zz5g28ai\n\
              \x20 import anthill.prelude.{Int64}\n\
              \x20 rule g[A](?a: A, ?b) :- one(?a, ?b)\n\
-             \x20 rule one(1, 2) :- true\n\
+             \x20 rule one(?x: Int64, 2) :- ?x <=> 1\n\
              end\n",
         ),
         &["type mismatch in g.A (rule-type-parameter): expected A, got Int64"],
@@ -439,7 +404,7 @@ fn an_unbounded_introducer_is_the_rules_type_parameter() {
             "namespace zz5g28aj\n\
              \x20 import anthill.prelude.{Int64, List}\n\
              \x20 rule g(?a: List[T = ?A], ?b) :- one(?a, ?b)\n\
-             \x20 rule one([1], 2) :- true\n\
+             \x20 rule one(?l: List[Int64], 2) :- ?l <=> [1]\n\
              end\n",
         ),
         &["type mismatch in g.?A (rule-type-parameter): expected ?A, got Int64"],

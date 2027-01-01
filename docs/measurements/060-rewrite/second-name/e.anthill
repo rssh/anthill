@@ -1,0 +1,17 @@
+namespace m
+  import anthill.prelude.{Int64, Bool, String}
+  import anthill.reflect.{SortDomain, nonvar}
+  rule vals(?v) :- ?v <=> 5
+  rule vals(?v) :- ?v <=> "s"
+  rule vals(?v) :- ?v <=> false
+  operation code(b: Bool) -> Int64 = if b then 1 else 2
+  operation dup(n: Bool) -> Bool = if n then true else false
+  -- the same check, with nothing between the wait and the test
+  rule onlyBool(true) :- true
+  rule onlyBool(false) :- true
+  rule t1(?z) :- nonvar(?b), onlyBool(?b), code(?b, ?z), vals(?b)
+  rule t2(?z) :- SortDomain[Bool].check(?b), code(?b, ?z), ?u <=> 1, vals(?b)
+  rule t3(?z) :- code(?b, ?z), vals(?b), SortDomain[Bool].check(?b)
+  rule t4(?z) :- SortDomain[Bool].check(?b), dup(?b, ?c), code(?c, ?z), vals(?b)
+  rule t5(?z) :- SortDomain[Bool].check(?b), code(?b, ?z), ?b <=> ?w, vals(?w)
+end

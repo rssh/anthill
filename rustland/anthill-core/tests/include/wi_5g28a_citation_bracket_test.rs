@@ -183,7 +183,7 @@ fn a_rule_body_citation_keeps_the_relations_variables() {
     // CONTROL — passes either way, BY DESIGN: a rule body unifies types at run time, so
     // its citations build no `CitationSite` and nothing in S1 runs there.
     loads(
-        "  rule outside(?x) :- Wrap.dom(?x)\n",
+        "  rule outside[A](?x: Wrap[A]) :- anthill.reflect.SortDomain[A], Wrap.dom(?x)\n",
         "a rule-body citation is typed as before",
     );
 }

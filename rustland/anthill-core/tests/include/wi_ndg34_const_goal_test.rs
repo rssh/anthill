@@ -86,7 +86,7 @@ fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 /// `ns` with one `rule <name>(1) :- <body>` per row, after `decls`.
 fn rules_program(ns: &str, decls: &str, rows: &[(&str, &str, usize)]) -> String {
     let mut src = format!("namespace {ns}\n  import anthill.prelude.{{Int64, Bool}}\n{decls}");
-    src.push_str("  rule base(?x) :- ?x = 1\n");
+    src.push_str("  rule base(?x: Int64) :- ?x = 1\n");
     for (name, body, _) in rows {
         src.push_str(&format!("  rule {name}(1) :- {body}\n"));
     }
@@ -189,7 +189,7 @@ fn every_goal_position_reads_it() {
 fn a_non_bool_const_goal_is_refused() {
     let errs = refusal(
         "namespace ndg34.n\n  import anthill.prelude.{Int64, Bool}\n  \
-         const nn: Int64 = 5\n  rule base(?x) :- ?x = 1\n  \
+         const nn: Int64 = 5\n  rule base(?x: Int64) :- ?x = 1\n  \
          rule r1(1) :- nn\n  rule r2(1) :- not(nn)\n  rule r3(1) :- base(2) | nn\nend\n",
     );
     let at_goal: Vec<&String> = errs

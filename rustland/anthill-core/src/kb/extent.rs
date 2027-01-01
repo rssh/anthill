@@ -1990,12 +1990,17 @@ impl KnowledgeBase {
         // read already refuses loudly on truncation for exactly that discipline (a missing
         // answer is undecided, not refuted); a fault is the same obligation with a different
         // cause, and so is a goal its typing refuses (077 S3.5c).
-        let (solutions, stats) = self
-            .resolve_goals_with_stats(vec![goal.clone()], &config)
-            .map_err(|refused| ExtentReadError::QueryRefused {
-                functor: self.local_name_of(functor).to_string(),
-                detail: refused.to_string(),
-            })?;
+        //
+        // WITHOUT THE `fill` GOALS that a query of a program gets (proposal 060, "The rule", item
+        // 2): a row is what the fact holds, and a field that it leaves out is a variable in it, which
+        // the reader judges. With them a fact that leaves a `String` field out had a conditional
+        // answer alone, which the filter below drops, and one that leaves a `Bool` field out was two
+        // rows.
+        let query = self.type_query_values(vec![goal.clone()]).map_err(|refused| ExtentReadError::QueryRefused {
+            functor: self.local_name_of(functor).to_string(),
+            detail: refused.to_string(),
+        })?;
+        let (solutions, stats) = self.resolve_typed_with_stats(&query.as_asked(), &config);
         if let Some(err) = stats.errors.first() {
             return Err(ExtentReadError::SearchFaulted {
                 functor: self.local_name_of(functor).to_string(),

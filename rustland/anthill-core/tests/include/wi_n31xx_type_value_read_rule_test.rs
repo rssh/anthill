@@ -368,7 +368,7 @@ namespace test.n31xx.pinned
     operation probe(x: GM) -> Int64 = Tag.code[M = GM, N = GN]()
   end
 
-  rule ra(?n) :- Ghost.probe(alpha(), ?n)
+  rule ra(?n: Int64) :- Ghost.probe(alpha(), ?n)
 end
 "#,
     );
@@ -453,7 +453,7 @@ namespace test.n31xx.sluserpin
     operation get(x: U) -> Int64 = Shown.shown(x)
   end
 
-  rule names(?n) :- ?n = Holder.get(leaf())
+  rule names(?n: Int64) :- ?n = Holder.get(leaf())
 end
 "#,
     );

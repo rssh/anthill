@@ -1,0 +1,115 @@
+diff --git a/rustland/anthill-core/src/kb/typing.rs b/rustland/anthill-core/src/kb/typing.rs
+index c415712e8..e72fdc39d 100644
+--- a/rustland/anthill-core/src/kb/typing.rs
++++ b/rustland/anthill-core/src/kb/typing.rs
+@@ -107,6 +107,7 @@ mod dep_projection;
+ mod dict;
+ mod dispatch;
+ mod display;
++mod count_dots;
+ mod dot_rule;
+ mod effects;
+ mod fact_goals;
+@@ -181,6 +182,7 @@ pub use dep_projection::*;
+ pub use dict::*;
+ pub use dispatch::*;
+ pub use display::*;
++use count_dots::*;
+ use dot_rule::*;
+ pub(crate) use effects::*;
+ pub(crate) use fact_goals::*;
+diff --git a/rustland/anthill-core/src/kb/typing/count_dots.rs b/rustland/anthill-core/src/kb/typing/count_dots.rs
+new file mode 100644
+index 000000000..96427f5aa
+--- /dev/null
++++ b/rustland/anthill-core/src/kb/typing/count_dots.rs
+@@ -0,0 +1,65 @@
++//! TEMPORARY, WI-20261105-MP9C8 — THE COUNT: each dot left standing in a goal after the typer's
++//! walk, and each one in a rule's head. Not committed: kept as `count.patch` beside its result.
++use super::*;
++
++fn put(kb: &KnowledgeBase, what: &str, rule: Option<Symbol>, receiver: &str, member: &str, at: Option<crate::span::SourceSpan>) {
++    use std::io::Write;
++    let Some(path) = std::env::var_os("ANTHILL_COUNT_DOTS") else { return };
++    let test = std::thread::current().name().unwrap_or("?").to_owned();
++    let (file, pos, text) = match at {
++        Some(s) => (
++            kb.source_name(s.source).to_owned(),
++            s.span.start.to_string(),
++            kb.source_text(s).unwrap_or("?").split_whitespace().collect::<Vec<_>>().join(" "),
++        ),
++        None => ("?".to_owned(), "?".to_owned(), "?".to_owned()),
++    };
++    let rule = rule.map_or("-".to_owned(), |r| kb.qualified_name_of(r).to_owned());
++    let line = format!("{what}\t{receiver}\t{member}\t{rule}\t{file}\t{pos}\t{text}\t{test}\n");
++    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("count file");
++    f.write_all(line.as_bytes()).expect("count line");
++}
++
++/// The dots still standing in `goal`, one the walk has left; `refused` where the walk refused it.
++pub(super) fn count_dots(kb: &KnowledgeBase, goal: &Rc<NodeOccurrence>, rule: Option<Symbol>, refused: bool) {
++    if std::env::var_os("ANTHILL_COUNT_DOTS").is_none() {
++        return;
++    }
++    let what = if refused { "goal-refused" } else { "goal" };
++    let mut stack = vec![Rc::clone(goal)];
++    while let Some(o) = stack.pop() {
++        let Some(expr) = o.as_expr() else { continue };
++        if let Expr::DotApply { receiver, name, .. } = expr {
++            let r = match receiver.as_expr() {
++                Some(Expr::Var(_)) => "variable",
++                Some(Expr::DotApply { .. }) => "dot",
++                Some(Expr::Apply { .. }) => "call",
++                _ => "other",
++            };
++            put(kb, what, rule, r, kb.local_name_of(*name), Some(o.span));
++        }
++        for_each_child(expr, |c| stack.push(Rc::clone(c)));
++    }
++}
++
++/// The dots a rule's head holds: an equation's sides, a head's argument.
++pub(super) fn count_head_dots(kb: &KnowledgeBase, rid: RuleId) {
++    if std::env::var_os("ANTHILL_COUNT_DOTS").is_none() {
++        return;
++    }
++    let Value::Term { id, .. } = kb.rule_head_value(rid) else { return };
++    let (mut stack, mut seen) = (vec![*id], HashSet::new());
++    while let Some(t) = stack.pop() {
++        if !seen.insert(t) {
++            continue;
++        }
++        if let Term::Fn { functor, pos_args, named_args } = kb.get_term(t) {
++            if kb.qualified_name_of(*functor).ends_with("dot_apply") {
++                let what = if kb.is_fact(rid) { "head-of-fact-or-equation" } else { "head-of-rule" };
++                put(kb, what, kb.head_functor(*id), "?", "?", kb.rule_head_span(rid));
++            }
++            stack.extend(pos_args.iter().copied());
++            stack.extend(named_args.iter().map(|(_, a)| *a));
++        }
++    }
++}
+diff --git a/rustland/anthill-core/src/kb/typing/rule_dispatch.rs b/rustland/anthill-core/src/kb/typing/rule_dispatch.rs
+index 9543409a0..4fcee6119 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_dispatch.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_dispatch.rs
+@@ -1094,6 +1094,7 @@ pub(super) fn dispatch_calls_in_occ(
+     let pos = BodyPos::Goal(GoalCommit::Top);
+     // A top-level goal sits in no slot, so nothing hints or declares a type for it.
+     let walked = walk_calls_in_occ(kb, env, simp, goal, pos, rule_sym, None, None, errors);
++    count_dots(kb, &walked, rule_sym, errors.len() > mark);
+     if errors.len() > mark {
+         return walked;
+     }
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index f8f91a234..748cfff53 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -410,6 +410,7 @@ pub(super) fn type_rule_bodies(
+             drew.contains(&original)
+         });
+         let reports = !kb.is_clause_of_a_refused_load(rid) && !copied_clause_drew;
++        count_head_dots(kb, rid);
+         if kb.is_fact(rid) {
+             // A fact has no body; what it constructs is read as a clause's head is.
+             if reports {

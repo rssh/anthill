@@ -7,8 +7,8 @@
 
 use crate::common::{anthill, write_temp};
 
-const SRC: &str = "namespace t\n  import anthill.prelude.{Int64}\n  rule pos(?x) :- ?x > 0\n  \
-rule big(?x) :- ?x > 5\n  rule good(?x) :- pos(?x), big(?x)\nend\n";
+const SRC: &str = "namespace t\n  import anthill.prelude.{Int64}\n  rule pos(?x: Int64) :- ?x > 0\n  \
+rule big(?x: Int64) :- ?x > 5\n  rule good(?x: Int64) :- pos(?x), big(?x)\nend\n";
 
 #[test]
 fn a_query_prints_why_a_goal_fails() {

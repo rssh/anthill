@@ -84,7 +84,7 @@ fn default_program(ns: &str, sibling_decl: &str, default_body: &str, binds: (&st
   operation byNameBar() -> Int64 = Tag.tag(bar)
   operation byNameFoo() -> Int64 = Tag.tag(foo)
   operation viaBar() -> Int64 = viaReq(bar)
-  rule byNameBarInRule(?v) :- Tag.tag(bar, ?v)
+  rule byNameBarInRule(?v: Int64) :- Tag.tag(bar, ?v)
 end
 "#
     )
@@ -155,7 +155,7 @@ fn a_default_called_by_name_in_a_rule_body_reads_the_instance_at_its_application
 fn clause_program(ns: &str, decl: &str, provs: &str, goals: &[&str]) -> String {
     let goals: String = goals
         .iter()
-        .map(|entity| format!("  rule answer_{entity}(?r) :- via({entity}(), ?r)\n"))
+        .map(|entity| format!("  rule answer_{entity}(?r: Int64) :- via({entity}(), ?r)\n"))
         .collect();
     format!(
         r#"namespace {ns}
@@ -173,7 +173,7 @@ fn clause_program(ns: &str, decl: &str, provs: &str, goals: &[&str]) -> String {
   sort W
 {provs}
   end
-  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)
+  rule via[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)
 {goals}end
 "#
     )

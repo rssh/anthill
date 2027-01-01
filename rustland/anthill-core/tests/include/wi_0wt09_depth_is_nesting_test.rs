@@ -68,7 +68,7 @@ namespace wi0wt09
   rule notTree(?n) :- not(tree(?n))
 
   operation guardExhaustible(n: Int64) -> Int64 = match n case k | k > 0 -> k
-  rule faulty(?r) :- guardExhaustible(0, ?r)
+  rule faulty(?r: Int64) :- guardExhaustible(0, ?r)
   rule faulty(?r) :- tree(s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: s(p: z))))))))))))))))), ?r <=> 1
   rule notFaulty :- not(faulty(1))
 end

@@ -1740,17 +1740,29 @@ fn pattern_first_variable(
     use anthill_core::kb::term::Var;
     use anthill_core::kb::term_view::TermView;
     let query = query_pattern_term(kb, pattern);
-    // The goal the pattern writes: a typed variable adds its check (`domain(?r, T)`), a goal a
-    // pass synthesized from the written one.
-    let goal = (0..query.len())
-        .filter_map(|i| query.occurrence(i))
-        .find(|g| g.synthesized_by().is_none())
-        .unwrap_or_else(|| panic!("`{pattern}` holds no written goal"))
-        .clone();
+    // The goal the pattern writes: a typed variable may put its test after it, in one goal that is
+    // synthesized from the written one.
+    let mut goal = query.occurrence(0).unwrap_or_else(|| panic!("`{pattern}` holds no goal")).clone();
+    while let Some(from) = goal.synthesized_from().cloned() {
+        goal = from;
+    }
     let written = load::query_goal_as_written(kb, &goal);
-    let mut first = TermView::pos_arg(&written, kb, 0)
-        .unwrap_or_else(|| panic!("`{pattern}` has no first argument"))
-        .to_value();
+    // A construction's arguments are kept by their names, whose order is not the written one: there,
+    // the argument that is a variable.
+    let mut first = match TermView::pos_arg(&written, kb, 0) {
+        Some(first) => first.to_value(),
+        None => {
+            let named: Vec<eval::Value> = TermView::named_keys(&written, kb)
+                .into_iter()
+                .filter_map(|k| TermView::named_arg(&written, kb, k).map(|v| v.to_value()))
+                .filter(|v| v.index_var(kb).is_some())
+                .collect();
+            let [only] = named.as_slice() else {
+                panic!("`{pattern}` has no first argument, and not one variable by name")
+            };
+            only.clone()
+        }
+    };
     // A typed variable rides its mark, the variable and its type: the answer is the variable's.
     if first.index_var(kb).is_none() {
         if let anthill_core::kb::term_view::ViewHead::Functor { functor, .. } = TermView::head(&first, kb) {

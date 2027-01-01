@@ -91,7 +91,7 @@ namespace test.cbrd2.sp
        Stream.splitFirst(?r3) <=> none()
   -- the steps written the other way round
   rule thirdRev(vs: List[T = Int64], ?x)
-    :- Stream.splitFirst(?r2) <=> some(pair(fst: ?x, snd: ?)),
+    :- anthill.reflect.SortDomainFill[Stream[T = Int64, E = {}]].fill(?r2), anthill.reflect.SortDomainFill[Stream[T = Int64, E = {}]].fill(?r1), Stream.splitFirst(?r2) <=> some(pair(fst: ?x, snd: ?)),
        Stream.splitFirst(?r1) <=> some(pair(fst: ?,  snd: ?r2)),
        Stream.splitFirst(vs)  <=> some(pair(fst: ?,  snd: ?r1))
   -- the result bound to a variable, then matched
@@ -107,10 +107,10 @@ namespace test.cbrd2.sp
   rule secondAny(?s: Stream[T = Int64, E = {}], ?x)
     :- Stream.splitFirst(?s) <=> some(pair(fst: ?, snd: ?r)),
        Stream.splitFirst(?r) <=> some(pair(fst: ?x, snd: ?))
-  rule tailAny(?s: Stream[T = Int64, E = {}], ?r)
+  rule tailAny(?s: Stream[T = Int64, E = {}], ?r: Stream[T = Int64, E = {}])
     :- Stream.splitFirst(?s) <=> some(pair(fst: ?, snd: ?r))
   rule secondOfAny(?x) :- secondAny([1, 2, 3], ?x)
-  rule tailOfAny(?r)   :- tailAny([1, 2, 3], ?r)
+  rule tailOfAny(?r: Stream[T = Int64, E = {}]) :- tailAny([1, 2, 3], ?r)
 end
 "#;
 
@@ -196,14 +196,14 @@ namespace test.cbrd2.spi
   import anthill.prelude.{Int64, Bool, String, List, FiniteCollection}
   import anthill.prelude.FiniteCollection.{size}
   import anthill.prelude.Iterable.{isEmpty, nonEmpty}
-  rule emp[C](?ls: C, ?b) :- FiniteCollection[C = C], isEmpty(?ls, ?b)
+  rule emp[C](?ls: C, ?b: Bool) :- FiniteCollection[C = C], isEmpty(?ls, ?b)
   sort Box
     entity Box(items: List[T = String])
   end
   fact Box(items: ["a", "b"])
   fact Box(items: [])
-  rule emptyLen(?n) :- Box(items: ?ls), emp(?ls, true), size(?ls, ?n)
-  rule fullLen(?n)  :- Box(items: ?ls), emp(?ls, false), size(?ls, ?n)
+  rule emptyLen(?n: Int64) :- Box(items: ?ls), emp(?ls, true), size(?ls, ?n)
+  rule fullLen(?n: Int64)  :- Box(items: ?ls), emp(?ls, false), size(?ls, ?n)
 end
 "#;
 

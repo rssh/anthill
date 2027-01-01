@@ -76,8 +76,8 @@ anyBool(?b), !` is translated to `rule firstBool(?b) :- anyBool(?b), SortDomain[
 
 **A side of `|`** (decision 47). If the body writes a typed variable only inside a `|`, step 2
 adds its `fill` goal at the end of each side that writes it, and not at the end of the body. `rule
-orTrue() :- (anyList(?m), isOne(?m) | true)` is translated to `rule orTrue() :- (anyList(?m),
-isOne(?m), SortDomain[List[Bool]].fill(?m) | true)`.
+orTrue() :- (anyList(?m) & isOne(?m) | true)` is translated to `rule orTrue() :- (anyList(?m) &
+isOne(?m) & SortDomain[List[Bool]].fill(?m) | true)`.
 
 A type parameter of the rule is passed on when a query is answered: §6.
 

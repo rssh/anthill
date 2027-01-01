@@ -50,6 +50,7 @@ const SRC: &str = r#"
       rule se[A](?x: A, ?y: A) :- PartialEq[T = A], eq(?x, ?y)
       rule sne[A](?x: A, ?y: A) :- PartialEq[T = A], neq(?x, ?y)
       rule sid(?x, ?y) :- ?x === ?y
+      rule anyInt(?x: Int64) :- true
       rule unbox0(box(v: ?v), ?v) :- true
       rule unbox1(box(v: ?v), ?v) :- eq(1, 1)
       sort Nest
@@ -59,8 +60,8 @@ const SRC: &str = r#"
       sort OBox
         entity obox(v: Option[T = Int64])
       end
-      rule unnest0(nest(v: ?v), ?v) :- true
-      rule unnest1(nest(v: ?v), ?v) :- eq(1, 1)
+      rule unnest0(nest(?v: Nest), ?v) :- true
+      rule unnest1(nest(?v: Nest), ?v) :- eq(1, 1)
       rule unobox0(obox(v: ?v), ?v) :- true
     end
 "#;
@@ -232,7 +233,8 @@ fn eq_with_unbound_var_still_residualizes() {
     let x = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(x_vid)));
     let one = int_term(&mut kb, 1);
     let goal = fn_term(&mut kb, "anthill.prelude.PartialEq.eq", &[x, one]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
+    let typed = fn_term(&mut kb, "test.wi616.anyInt", &[x]);
+    let sols = kb.resolve(&[typed, goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         !sols.is_empty(),
         "eq(?x, 1) must SUSPEND (residual solution), not fail outright"

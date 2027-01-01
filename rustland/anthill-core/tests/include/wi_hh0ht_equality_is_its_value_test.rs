@@ -37,8 +37,8 @@ namespace test.eqvalue
   rule tested(?r) :- PartialEq.eq(1, 1) = true, ?r <=> 1
   rule argument(?r) :- flag(PartialEq.eq(1, 1)), ?r <=> 1
   rule refuted(?r) :- not(flag(PartialEq.eq(1, 1))), ?r <=> 1
-  rule late(?b) :- ?b <=> (1, PartialEq.eq(?x, 2)), ?x <=> 2
-  rule unbound(?b) :- ?b <=> PartialEq.eq(?x, 1)
+  rule late(?b) :- anthill.reflect.SortDomainFill[Int64].fill(?x), ?b <=> (1, PartialEq.eq(?x, 2)), ?x <=> 2
+  rule unbound(?b) :- anthill.reflect.SortDomainFill[Int64].fill(?x), ?b <=> PartialEq.eq(?x, 1)
   rule dataGoal(?t) :- ?t <=> (1, anthill.reflect.nonvar(5))
 end
 "#;

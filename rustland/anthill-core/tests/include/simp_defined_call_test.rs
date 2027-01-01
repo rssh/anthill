@@ -260,7 +260,7 @@ fn a_rewrite_chain_that_does_not_end_is_refused_where_the_typer_fires() {
     for program in [
         spin("", "  operation sp() -> Int64 = spin(1)"),
         spin(" = x", "  operation sp() -> Int64 = spin(1)"),
-        spin(" = x", "  rule viaSpin(?v) :- ?v = spin(1)"),
+        spin(" = x", "  rule viaSpin(?v: Int64) :- ?v = spin(1)"),
     ] {
         let refusal = the_refusal(&program);
         assert!(refusal.starts_with("27:"), "located at the call written in line 27: {refusal}");
@@ -350,7 +350,7 @@ fn a_dot_rule_chain_that_does_not_end_is_refused() {
 fn a_rule_body_call_is_not_held_to_the_refusal() {
     let errors = crate::common::load_errors_of(&program(
         "  fact srcN(-1)
-  rule viaEq(?v) :- srcN(?x), ?v = neg(?x)",
+  rule number(?x: Int64) :- srcN(?x)\n  rule viaEq(?v: Int64) :- number(?x), ?v = neg(?x)",
     ));
     assert!(errors.is_empty(), "a rule body is not refused: {errors:#?}");
 }

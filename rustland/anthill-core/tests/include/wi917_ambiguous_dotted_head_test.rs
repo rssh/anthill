@@ -70,7 +70,7 @@ fn source_citing_dotted(namespaces: &[&str]) -> String {
     for ns in namespaces {
         src.push_str(&format!("  import {ns}.*\n"));
     }
-    src.push_str("  rule r917(?x) :- Widget917.w917a(v: ?x)\nend\n");
+    src.push_str("  rule r917(?x: anthill.prelude.Int64) :- Widget917.w917a(v: ?x)\nend\n");
     src
 }
 

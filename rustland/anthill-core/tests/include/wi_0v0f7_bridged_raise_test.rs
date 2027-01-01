@@ -8,8 +8,8 @@
 //!
 //! ```text
 //! operation guardExhaustible(n: Int64) -> Int64 = match n case k | k > 0 -> k
-//! rule answer(?r)  :- guardExhaustible(0, ?r)    ->  no solutions, stats.errors == []
-//! rule control(?r) :- guardExhaustible(5, ?r)    ->  ?r = 5
+//! rule answer(?r: Int64)  :- guardExhaustible(0, ?r)    ->  no solutions, stats.errors == []
+//! rule control(?r: Int64) :- guardExhaustible(5, ?r)    ->  ?r = 5
 //! ```
 //!
 //! THE ARGUMENT HAD TO BE A LITERAL, and three fixtures were written wrong before that
@@ -56,9 +56,9 @@ namespace bru.guard
 
   operation guardExhaustible(n: Int64) -> Int64 = match n case k | k > 0 -> k
 
-  rule answer(?r) :- guardExhaustible(0, ?r)
-  rule control(?r) :- guardExhaustible(5, ?r)
-  rule unreduced(?r) :- guardExhaustible(0 - 5, ?r)
+  rule answer(?r: Int64) :- guardExhaustible(0, ?r)
+  rule control(?r: Int64) :- guardExhaustible(5, ?r)
+  rule unreduced(?r: Int64) :- guardExhaustible(0 - 5, ?r)
 end
 "#;
 
@@ -234,7 +234,7 @@ namespace bru.cons
   import anthill.prelude.{Int64}
   operation guardExhaustible(n: Int64) -> Int64 = match n case k | k > 0 -> k
   fact seed(0)
-  constraint none_big: no ?x: seed(?x) -: guardExhaustible(?x, 1)
+  constraint none_big: no ?x: seed(?x: Int64) -: guardExhaustible(?x, 1)
 end
 "#;
     let err = match crate::common::try_load_kb_with(src) {
@@ -264,7 +264,7 @@ namespace bru.consok
   import anthill.prelude.{Int64}
   operation guardExhaustible(n: Int64) -> Int64 = match n case k | k > 0 -> k
   fact seed(5)
-  constraint none_big: no ?x: seed(?x) -: guardExhaustible(?x, 1)
+  constraint none_big: no ?x: seed(?x: Int64) -: guardExhaustible(?x, 1)
 end
 "#;
     crate::common::try_load_kb_with(src)

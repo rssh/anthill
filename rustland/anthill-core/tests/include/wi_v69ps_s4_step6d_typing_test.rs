@@ -94,7 +94,8 @@ namespace d6a
   rule colC(?r: Concat[A = (x: Int64), B = (y: Int64)]) :- true
 
   fact recs(1, (x: 1, y: 2))
-  rule viaC(?n) :- recs(?n, ?r), colC(?r)
+  rule atC(?n: Int64, ?r: Concat[A = (x: Int64), B = (y: Int64)]) :- recs(?n, ?r)
+  rule viaC(?n: Int64) :- atC(?n, ?r), colC(?r)
 end
 "#,
     );
@@ -118,8 +119,10 @@ namespace d6b
 
   fact recs(1, (x: 1, y: 2))
   fact recs(2, 7)
-  rule viaC(?n) :- recs(?n, ?r), colC(?r)
-  rule viaT(?n) :- recs(?n, ?r), colT(?r)
+  rule atC(?n: Int64, ?r: Concat[A = (x: Int64), B = (y: Int64)]) :- recs(?n, ?r)
+  rule viaC(?n: Int64) :- atC(?n, ?r), colC(?r)
+  rule atT(?n: Int64, ?r: (x: Int64, y: Int64)) :- recs(?n, ?r)
+  rule viaT(?n: Int64) :- atT(?n, ?r), colT(?r)
 end
 "#,
     );
@@ -144,8 +147,10 @@ namespace d6p
 
   fact recs(1, (a: 1))
   fact recs(2, 7)
-  rule via(?n) :- recs(?n, ?r), col(?r)
-  rule viaT(?n) :- recs(?n, ?r), colT(?r)
+  rule atW(?n: Int64, ?r: Without[T = Concat[A = Without[T = (a: Int64, b: Int64), Drop = (b: Int64)], B = (c: Int64)], Drop = (c: Int64)]) :- recs(?n, ?r)
+  rule via(?n: Int64) :- atW(?n, ?r), col(?r)
+  rule atT(?n: Int64, ?r: (a: Int64)) :- recs(?n, ?r)
+  rule viaT(?n: Int64) :- atT(?n, ?r), colT(?r)
 end
 "#,
     );
@@ -175,8 +180,10 @@ namespace d6c
 
   fact recs(1, (x: 1))
   fact recs(2, 7)
-  rule viaW(?n) :- recs(?n, ?r), colW(?r)
-  rule viaX(?n) :- recs(?n, ?r), colX(?r)
+  rule atW(?n: Int64, ?r: Without[T = (x: Int64, y: Int64), Drop = (y: Int64)]) :- recs(?n, ?r)
+  rule viaW(?n: Int64) :- atW(?n, ?r), colW(?r)
+  rule atX(?n: Int64, ?r: (x: Int64)) :- recs(?n, ?r)
+  rule viaX(?n: Int64) :- atX(?n, ?r), colX(?r)
 end
 "#,
     );
@@ -199,8 +206,10 @@ namespace d6d
 
   fact lists(1, [(x: 1, y: 2)])
   fact lists(2, [7])
-  rule viaL(?n) :- lists(?n, ?l), colL(?l)
-  rule viaM(?n) :- lists(?n, ?l), colM(?l)
+  rule atL(?n: Int64, ?l: List[Concat[A = (x: Int64), B = (y: Int64)]]) :- lists(?n, ?l)
+  rule viaL(?n: Int64) :- atL(?n, ?l), colL(?l)
+  rule atM(?n: Int64, ?l: List[(x: Int64, y: Int64)]) :- lists(?n, ?l)
+  rule viaM(?n: Int64) :- atM(?n, ?l), colM(?l)
 end
 "#,
     );
@@ -272,8 +281,10 @@ namespace d6g
 
   fact recs(1, (x: 1, y: 2))
   fact recs(2, 7)
-  rule viaAl(?n) :- recs(?n, ?r), colAl(?r)
-  rule viaXY(?n) :- recs(?n, ?r), colXY(?r)
+  rule atAl(?n: Int64, ?r: Concat[A = RowA, B = (y: Int64)]) :- recs(?n, ?r)
+  rule viaAl(?n: Int64) :- atAl(?n, ?r), colAl(?r)
+  rule atXY(?n: Int64, ?r: XY) :- recs(?n, ?r)
+  rule viaXY(?n: Int64) :- atXY(?n, ?r), colXY(?r)
 end
 "#,
     );
@@ -297,16 +308,18 @@ namespace d6r
 
   fact recs(1, (x: 1, y: 2))
   fact recs(2, 7)
-  rule viaC(?n) :- recs(?n, ?r), colC(?r)
+  rule atC(?n: Int64, ?r: Concat[A = (x: Int64), B = (y: Int64)]) :- recs(?n, ?r)
+  rule viaC(?n: Int64) :- atC(?n, ?r), colC(?r)
 end
 "#,
     );
     assert_eq!(all(&mut kb, "d6r.viaC(?n)"), ["1"], "before the later load");
     let later = r#"
 namespace d6s
-  import d6r.{colC, recs}
+  import d6r.{colC, atC}
+  import anthill.prelude.{Int64}
 
-  rule viaLater(?n) :- recs(?n, ?r), colC(?r)
+  rule viaLater(?n: Int64) :- atC(?n, ?r), colC(?r)
 end
 "#;
     let errors = load_in_a_later_call(&mut kb, later, LoadOptions::default())
@@ -327,7 +340,7 @@ end
 "#;
 
 /// A QUERY'S TYPED VARIABLE IS READ AS A RULE HEAD'S COLUMN IS: written with `Concat`, it takes
-/// the record and refuses the `7`. The answers are read at the typed variable. FAILS under [Q]:
+/// the record and refuses the `7`: the first fact's number is the answer. FAILS under [Q]:
 /// the query answers nothing. It passes under [S], which leaves the query's variable alone.
 #[test]
 fn a_querys_typed_variable_written_with_a_constructor_is_the_reduced_type() {
@@ -337,7 +350,7 @@ fn a_querys_typed_variable_written_with_a_constructor_is_the_reduced_type() {
             &mut kb,
             "d6q.recs(?n, ?r: anthill.prelude.Concat[A = (x: Int64), B = (y: Int64)])"
         ),
-        ["(x: 1, y: 2)"]
+        ["1"]
     );
 }
 
@@ -354,13 +367,14 @@ namespace d6t
   rule colT(?r: (x: Int64, y: Int64)) :- true
 
   fact recs(1, (x: 1, y: 2))
-  rule viaT(?n) :- recs(?n, ?r), colT(?r)
+  rule atT(?n: Int64, ?r: (x: Int64, y: Int64)) :- recs(?n, ?r)
+  rule viaT(?n: Int64) :- atT(?n, ?r), colT(?r)
 end
 "#,
     );
     assert_eq!(all(&mut kb, "d6t.viaT(?n)"), ["1"]);
     let mut kb = load_kb_with(QUERY_FACTS);
-    assert_eq!(all(&mut kb, "d6q.recs(?n, ?r: (x: Int64, y: Int64))"), ["(x: 1, y: 2)"]);
+    assert_eq!(all(&mut kb, "d6q.recs(?n, ?r: (x: Int64, y: Int64))"), ["1"]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -413,21 +427,21 @@ fn a_value_whose_sort_requires_another_constructor_is_refused_naming_the_type_wr
     );
 }
 
-/// A VALUE OF SOME TYPE IS REFUSED AT LOAD: `HK` is checked only at load, so no test reads a value
+/// A VALUE WITH NO TYPE IS REFUSED AT LOAD: `HK` provides no `SortDomain`, so no test reads a value
 /// there when the program runs. FAILS under [H], by its message: the refusal names `HK[F =
 /// Option[T = ?T]]`.
 #[test]
-fn a_value_of_some_type_at_a_higher_kinded_parameter_is_refused_at_load() {
+fn a_value_with_no_type_at_a_higher_kinded_parameter_is_refused_at_load() {
     let refusal = the_one_refusal(
         &with_hk_sorts(
             "d6j",
             "  fact hs(1, otag(n: 1))\n  fact hs(2, ltag2(n: 2))\n  \
              rule colO(?x: HK[F = Option]) :- true\n  rule viaH(?n) :- hs(?n, ?x), colO(?x)",
         ),
-        "type mismatch in colO._1 (rule-column): expected HK[F = Option], got a value of some type",
+        "type mismatch in colO._1 (rule-column): expected a value that the load has typechecked: `HK[F = Option]` provides no `SortDomain`",
     );
     assert!(
-        refusal.contains("`HK[F = Option]` is checked only at load"),
+        refusal.contains("it comes from `hs`, whose column has no written type"),
         "the refusal says why no test reads the value, got: {refusal}"
     );
 }
@@ -492,7 +506,7 @@ fn a_constructor_written_by_position_stays_bare_too() {
 }
 
 /// A QUERY'S TYPED VARIABLE GOES THROUGH THE SAME EXPANSION, so the constructor stays bare there
-/// too: the query takes the fact's `otag`, read at the typed variable. FAILS under [H]: the query
+/// too: the query takes the fact's `otag`. FAILS under [H]: the query
 /// is refused, "the query's typed variable `?x: HK[F = Option]` leaves a type parameter unwritten:
 /// … write the type in full" — of a type that is written in full.
 #[test]
@@ -500,7 +514,7 @@ fn a_querys_typed_variable_at_a_higher_kinded_parameter_keeps_its_constructor() 
     let mut kb = load_kb_with(&with_hk_sorts("d6p", "  fact ho(1, otag(n: 1))"));
     assert_eq!(
         all(&mut kb, "d6p.ho(?n, ?x: d6p.HK[F = anthill.prelude.Option])"),
-        ["otag(n: 1)"]
+        ["1"]
     );
 }
 

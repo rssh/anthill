@@ -181,7 +181,7 @@ namespace test.wi750shadow
   fact q(row: 1)
 
   -- a rule sharing the local binder's name.
-  rule p(?row) :- q(row: ?row)
+  rule p(?row: Int64) :- q(row: ?row)
 
   operation shadowed() -> Int64 effects Error =
     let p = box(inner: 0 - 3)
@@ -221,7 +221,7 @@ namespace test.wi750dotted1
   end
   fact q(row: 1)
 
-  rule a.b: r2(?x) :- q(row: ?x)
+  rule a.b: r2(?x: Int64) :- q(row: ?x)
 
   operation cite() -> List[(x: Int64)] effects Error =
     a.b.takeN(5)
@@ -236,8 +236,8 @@ namespace test.wi750dotted2
   end
   fact q(row: 1)
 
-  rule a: r1(?x) :- q(row: ?x)
-  rule a.b: r2(?x) :- q(row: ?x)
+  rule a: r1(?x: Int64) :- q(row: ?x)
+  rule a.b: r2(?x: Int64) :- q(row: ?x)
 
   operation cite() -> List[(x: Int64)] effects Error =
     a.b.takeN(5)
@@ -305,7 +305,7 @@ namespace test.wi750loud1
   import anthill.prelude.{Int64, List}
   sort Queen
     entity queen(row: Int64)
-    rule find(?row) :- queen(row: ?row)
+    rule find(?row: Int64) :- queen(row: ?row)
   end
   fact queen(row: 1)
   operation bad() -> List[Int64] effects Error =
@@ -386,7 +386,7 @@ namespace test.wi750rowschema
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   -- the outer lambda's receiver is the INNER CALL'S result.
   operation chained() -> Bool effects Error =
@@ -430,7 +430,7 @@ namespace test.wi750badcol1
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation bad() -> Bool effects Error =
     person_row.where(lambda c -> eq(c.name, "alice")).where(lambda d -> eq(d.nosuchcol, "bob")).isEmpty
 end
@@ -444,7 +444,7 @@ namespace test.wi750badcol2
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation bad() -> Bool effects Error =
     let w = person_row.where(lambda c -> eq(c.name, "alice"))
     w.where(lambda d -> eq(d.nosuchcol, "bob")).isEmpty
@@ -459,7 +459,7 @@ namespace test.wi750badcol3
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation bad() -> Bool effects Error =
     person_row.where(lambda c -> eq(c.nosuchcol, "alice")).isEmpty
 end
@@ -507,7 +507,7 @@ namespace test.wi750applied1
   end
   fact q(row: 1)
 
-  rule a.b.c: r3(?x) :- q(row: ?x)
+  rule a.b.c: r3(?x: Int64) :- q(row: ?x)
 
   operation cite() -> Bool effects Error =
     a.b.c(2).isEmpty
@@ -522,8 +522,8 @@ namespace test.wi750applied2
   end
   fact q(row: 1)
 
-  rule a: r1(?x) :- q(row: ?x)
-  rule a.b.c: r3(?x) :- q(row: ?x)
+  rule a: r1(?x: Int64) :- q(row: ?x)
+  rule a.b.c: r3(?x: Int64) :- q(row: ?x)
 
   operation cite() -> Bool effects Error =
     a.b.c(2).isEmpty
@@ -618,8 +618,8 @@ namespace test.wi750fr1
     entity q(row: Int64)
   end
   fact q(row: 1)
-  rule a: r1(?x) :- q(row: ?x)
-  rule a.b.c: r3(?x) :- q(row: ?x)
+  rule a: r1(?x: Int64) :- q(row: ?x)
+  rule a.b.c: r3(?x: Int64) :- q(row: ?x)
   operation cite() -> Bool effects Error =
     a.b.c(2).isEmpty
 end

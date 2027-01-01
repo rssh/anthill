@@ -28,12 +28,12 @@ namespace classic.ancestry
   fact parent(of: "abe", is: "orville")
 
   -- An ancestor is a parent...
-  rule ancestor(?child, ?elder)
+  rule ancestor(?child: String, ?elder: String)
     :- parent(of: ?child, is: ?elder)
 
   -- ...or a parent's ancestor. This clause is the recursion: `ancestor` calls
   -- itself, and the search follows the chain as far as the facts go.
-  rule ancestor(?child, ?elder)
+  rule ancestor(?child: String, ?elder: String)
     :- parent(of: ?child, is: ?parent), ancestor(?parent, ?elder)
 
   sort Program

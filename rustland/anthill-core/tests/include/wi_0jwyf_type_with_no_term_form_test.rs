@@ -5,24 +5,12 @@
 //! of a value reads through the view, and one whose destination holds a term `expect`s it,
 //! with what it read named (`value_to_term`'s doc has the argument and the measurement).
 //!
-//! The one place a program wrote a type with no term form was a `domain(?x, T)` goal's `T`
-//! in a clause — `lambda () -> 1`, an `if` — which the grammar admits because the goal's
-//! operands are terms. The clause typing narrowed nothing from it and the goal held of
-//! nothing, so `domain(?v, lambda () -> 1)` loaded and answered no rows, and
-//! `not(domain(?v, lambda () -> 1))` held. It was refused at the `T`, wherever the goal stood.
-//!
-//! 077 S3b step 2 (user, 2026-12-10) took the written `domain` goal out of the language: the
-//! kernel's own type test is refused wherever a program writes it, at the goal, and the refusal
-//! names its repair, `SortDomain[T = X].check(?x)`, where `X` is a type with no variable or the
-//! enclosing sort's parameter (`refuse_written_type_test`). A `T` with no term form is one it
-//! names no repair for, saying the `T` "is no type"; so is a `T` that holds a variable ("Refused,
-//! no repair"). Each row below keeps its program and asserts that refusal, at the goal's place.
+//! The one place a program wrote a type with no term form was a `domain(?x, T)` goal's `T`. The
+//! kernel has no such goal any more (077 S3b step 2, and 2027-01-01).
 //!
 //! ## Back-out
 //!
-//! The refusal is measured in `wi_v69ps_s3b2_written_type_test_test`'s table; with it backed out
-//! (`refuse_written_type_test` returns `false`), every `…_is_refused` row here fails: the goal
-//! loads. Measured 2026-10-30, before step 2, for the lowering below:
+//! Measured 2026-10-30:
 //!
 //! | put back | fails |
 //! |---|---|
@@ -33,35 +21,16 @@
 
 use std::rc::Rc;
 
-use crate::common::{load_errors_of, load_kb_with, query_unary};
+use crate::common::{load_kb_with, query_unary};
 use anthill_core::eval::Value;
 use anthill_core::kb::node_occurrence::{value_to_term, Expr, NodeOccurrence, TypeChild};
 use anthill_core::kb::term::{Literal, Term};
 use anthill_core::span::{SourceId, SourceSpan};
 
-/// The errors of `src`, asserted to hold one refusal of a written `domain` goal at `line:col`
-/// — the location an embedded source's error starts with — naming no repair, because its type
-/// `ty` `why` ("is no type", "holds a variable").
-fn assert_domain_goal_refused(src: &str, ty: &str, why: &str, at: &str) {
-    let errors = load_errors_of(src);
-    let expected = format!(
-        "type mismatch in domain.goal (type-test): expected the type test a program writes, \
-         `SortDomain[T = X].check(…)`, its `X` the enclosing sort's parameter or a type with no \
-         variable that a `SortDomain` provision answers, got `anthill.kernel.domain`, the kernel's \
-         own test, which a program does not write, at `{ty}`, which {why}"
-    );
-    let at = format!("{at} ");
-    assert!(
-        errors.iter().any(|e| e.starts_with(&at) && e.contains(&expected)),
-        "`{expected}` at {at}, got {errors:#?}"
-    );
-}
-
 const HEAD: &str = r#"
 namespace test.jwyf.domain
   import anthill.prelude.{Int64, String}
   import anthill.reflect.{SortDomain}
-  import anthill.kernel.{domain, or}
   fact one(1)
 "#;
 
@@ -69,86 +38,11 @@ fn program(body: &str) -> String {
     format!("{HEAD}{body}\nend\n")
 }
 
-#[test]
-fn a_domain_goal_whose_type_is_a_lambda_is_refused() {
-    assert_domain_goal_refused(
-        &program("  rule r(?v) :- ?v <=> 1, domain(?v, lambda () -> 1)"),
-        "lambda () -> 1",
-        "is no type",
-        "7:27:",
-    );
-}
-
-#[test]
-fn a_domain_goal_whose_type_is_an_if_is_refused() {
-    assert_domain_goal_refused(
-        &program("  rule r(?v) :- ?v <=> 1, domain(?v, if true then Int64 else String)"),
-        "if true then Int64 else String",
-        "is no type",
-        "7:27:",
-    );
-}
-
-#[test]
-fn a_domain_goal_under_a_negation_whose_type_is_a_lambda_is_refused() {
-    assert_domain_goal_refused(
-        &program("  rule r(?v) :- ?v <=> 1, not(domain(?v, lambda () -> 1))"),
-        "lambda () -> 1",
-        "is no type",
-        "7:31:",
-    );
-}
-
-#[test]
-fn a_domain_goal_in_a_disjunction_whose_type_is_a_lambda_is_refused() {
-    assert_domain_goal_refused(
-        &program("  rule r(?v) :- ?v <=> 1, or(domain(?v, lambda () -> 1), domain(?v, Int64))"),
-        "lambda () -> 1",
-        "is no type",
-        "7:30:",
-    );
-}
-
-#[test]
-fn a_domain_goal_under_a_discharge_whose_type_is_an_if_is_refused() {
-    assert_domain_goal_refused(
-        &program(
-            "  rule r(?v) :- ?v <=> 1, (forall(?w), one(?w) -: domain(?w, if true then Int64 else String))",
-        ),
-        "if true then Int64 else String",
-        "is no type",
-        "7:51:",
-    );
-}
-
-/// A constraint's body is a written goal as a rule's is.
-#[test]
-fn a_domain_goal_in_a_constraint_whose_type_is_a_lambda_is_refused() {
-    assert_domain_goal_refused(
-        &program("  constraint c: no ?x: one(?x) -: domain(?x, lambda () -> 1)"),
-        "lambda () -> 1",
-        "is no type",
-        "7:35:",
-    );
-}
-
-/// A `domain` goal over a variable, which loaded before step 2 and was the run's to decide
-/// (class (d) of the design doc's C6, "Refused, no repair").
-#[test]
-fn a_domain_goal_over_a_variable_is_refused() {
-    assert_domain_goal_refused(
-        &program("  rule r(?v, ?t) :- ?v <=> 1, ?t <=> Int64, domain(?v, ?t)"),
-        "?t",
-        "holds a variable",
-        "7:45:",
-    );
-}
-
 /// CONTROL — the test a program writes, `check` over a type, loads and holds where the value is
-/// one, as `domain(?v, Int64)` did before step 2.
+/// one.
 #[test]
 fn a_check_over_a_type_answers() {
-    let mut kb = load_kb_with(&program("  rule r(?v) :- ?v <=> 1, SortDomain[T = Int64].check(?v)"));
+    let mut kb = load_kb_with(&program("  rule r(?v) :- ?v <=> 1, SortDomain[T = Int64].check(?v, [], ?)"));
     let answers = query_unary(&mut kb, "test.jwyf.domain.r");
     assert!(
         matches!(answers.as_slice(), [(Value::Int(1), true)]),

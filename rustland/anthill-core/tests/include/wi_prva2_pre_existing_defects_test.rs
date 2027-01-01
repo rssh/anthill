@@ -77,17 +77,17 @@ namespace wiprva2.opening
   entity num(n: Int64)
   fact num(n: 1)
 
-  rule r(?x, ?c) :- anthill.reflect.ground(?x), Util.sign(?x, 5, ?c)
+  rule r(?x: Int64, ?c: Int64) :- anthill.reflect.ground(?x), Util.sign(?x, 5, ?c)
   -- the clause is OPENED before its caller variable is bound
-  rule q(?c) :- r(?x, ?c), num(n: ?x)
+  rule q(?c: Int64) :- r(?x, ?c), num(n: ?x)
   -- the same conjunction the other way round
-  rule q2(?c) :- num(n: ?x), r(?x, ?c)
+  rule q2(?c: Int64) :- num(n: ?x), r(?x, ?c)
   -- nothing ever binds `?x`
-  rule alone(?c) :- r(?x, ?c)
+  rule alone(?c: Int64) :- r(?x, ?c)
 
   -- a GROUND conjunct at opening: false (`sign(1, 5)` is -4) and true
-  rule falseAt(?x, ?y) :- anthill.reflect.ground(?x), Util.sign(?y, 5, 0)
-  rule trueAt(?x, ?y) :- anthill.reflect.ground(?x), Util.sign(?y, 5, -4)
+  rule falseAt(?x, ?y: Int64) :- anthill.reflect.ground(?x), Util.sign(?y, 5, 0)
+  rule trueAt(?x, ?y: Int64) :- anthill.reflect.ground(?x), Util.sign(?y, 5, -4)
   rule falseOne(?r) :- falseAt(?x, 1), ?r <=> 1
   rule trueOne(?r) :- trueAt(?x, 1), ?r <=> 1
   rule someFalse() :- falseAt(?z, 1)
@@ -169,8 +169,8 @@ namespace wiprva2.multi
 
   -- every carrier at a type parameter the clause declares: the call is woven through the
   -- guard's dictionary, which a goal at concrete types builds at load
-  rule toN[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)
-  rule go(?r) :- toN(m(v: 3), "km", ?r)
+  rule toN[X, U](?x: X, ?u: U, ?r: Int64) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)
+  rule go(?r: Int64) :- toN(m(v: 3), "km", ?r)
 end
 "#;
 
@@ -231,7 +231,7 @@ fn a_call_no_provision_binds_is_refused() {
 /// question restored: the load is refused.
 #[test]
 fn a_call_whose_carriers_are_known_at_load_is_not_refused() {
-    let src = extended(MULTI, "  rule both(?r) :- Conv.conv(m(v: 3), \"km\", ?r)\n");
+    let src = extended(MULTI, "  rule both(?r: Int64) :- Conv.conv(m(v: 3), \"km\", ?r)\n");
     let mut kb = crate::common::load_kb_with(&src);
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.multi.both"), Some(7), "`Meters.conv`");
 }
@@ -257,10 +257,10 @@ fn a_call_whose_carriers_are_known_at_load_is_not_refused() {
 fn a_goal_at_the_callers_two_parameter_guard_passes_its_dictionary() {
     let rules = "  sort Twin\n    entity tw(v: Int64)\n    provides Conv[A = Twin, B = Twin]\n    \
                  operation conv(a: Twin, b: Twin) -> Int64 = 9\n  end\n  \
-                 rule outer[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], toN(?x, ?u, ?r)\n  \
-                 rule viaOuter(?r) :- outer(m(v: 3), \"km\", ?r)\n  \
-                 rule same[X](?x: X, ?y: X, ?r) :- Conv[A = X, B = X], Conv.conv(?x, ?y, ?r)\n  \
-                 rule twins(?r) :- same(tw(v: 1), tw(v: 2), ?r)\n";
+                 rule outer[X, U](?x: X, ?u: U, ?r: Int64) :- Conv[A = X, B = U], toN(?x, ?u, ?r)\n  \
+                 rule viaOuter(?r: Int64) :- outer(m(v: 3), \"km\", ?r)\n  \
+                 rule same[X](?x: X, ?y: X, ?r: Int64) :- Conv[A = X, B = X], Conv.conv(?x, ?y, ?r)\n  \
+                 rule twins(?r: Int64) :- same(tw(v: 1), tw(v: 2), ?r)\n";
     let mut kb = crate::common::load_kb_with(&extended(MULTI, rules));
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.multi.viaOuter"), Some(7), "through `outer`");
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.multi.twins"), Some(9), "`Twin.conv`");
@@ -280,7 +280,7 @@ fn a_goal_at_the_callers_two_parameter_guard_passes_its_dictionary() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&extended(
             MULTI,
-            "  rule swapped[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], toN(?x, ?x, ?r)\n",
+            "  rule swapped[X, U](?x: X, ?u: U, ?r: Int64) :- Conv[A = X, B = U], toN(?x, ?x, ?r)\n",
         )),
         &["swapped.body", "a requirement of `Conv` the clause declares"],
         "the caller's `X` at `toN`'s `U`",
@@ -298,10 +298,10 @@ fn a_goal_at_the_callers_two_parameter_guard_passes_its_dictionary() {
 fn two_guards_of_one_spec_at_two_parameters_are_each_their_carriers() {
     let rules = "  sort Twin\n    entity tw(v: Int64)\n    provides Conv[A = Twin, B = Twin]\n    \
                  operation conv(a: Twin, b: Twin) -> Int64 = 9\n  end\n  \
-                 rule tagged[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv[A = U, B = U], Conv.conv(?x, ?u, ?r)\n  \
-                 rule tagged2[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv[A = U, B = U], Conv.conv(?u, ?u, ?r)\n  \
-                 rule first(?r) :- tagged(tw(v: 1), tw(v: 2), ?r)\n  \
-                 rule second(?r) :- tagged2(tw(v: 1), tw(v: 2), ?r)\n";
+                 rule tagged[X, U](?x: X, ?u: U, ?r: Int64) :- Conv[A = X, B = U], Conv[A = U, B = U], Conv.conv(?x, ?u, ?r)\n  \
+                 rule tagged2[X, U](?x: X, ?u: U, ?r: Int64) :- Conv[A = X, B = U], Conv[A = U, B = U], Conv.conv(?u, ?u, ?r)\n  \
+                 rule first(?r: Int64) :- tagged(tw(v: 1), tw(v: 2), ?r)\n  \
+                 rule second(?r: Int64) :- tagged2(tw(v: 1), tw(v: 2), ?r)\n";
     let mut kb = crate::common::load_kb_with(&extended(MULTI, rules));
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.multi.first"), Some(9), "through `Conv[A = X, B = U]`");
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.multi.second"), Some(9), "through `Conv[A = U, B = U]`");
@@ -317,10 +317,10 @@ fn two_guards_of_one_spec_at_two_parameters_are_each_their_carriers() {
 fn an_element_inside_a_column_type_selects_the_instance() {
     let rules = "  sort Feet\n    provides Conv[A = Meters, B = Int64]\n    \
                  operation conv(a: Meters, b: Int64) -> Int64 = 8\n  end\n  \
-                 rule toL[X, U](?m: X, ?us: List[T = U], ?r) :- Conv[A = X, B = U], ?us <=> cons(?u, ?t), \
+                 rule toL[X, U](?m: X, ?us: List[T = U], ?r: Int64) :- Conv[A = X, B = U], ?us <=> cons(?u, ?t), \
                  Conv.conv(?m, ?u, ?r)\n  \
-                 rule ints(?r) :- toL(m(v: 3), [5], ?r)\n  \
-                 rule strs(?r) :- toL(m(v: 3), [\"km\"], ?r)\n";
+                 rule ints(?r: Int64) :- toL(m(v: 3), [5], ?r)\n  \
+                 rule strs(?r: Int64) :- toL(m(v: 3), [\"km\"], ?r)\n";
     let src = extended(MULTI, rules)
         .replace("import anthill.prelude.{Int64, String}", "import anthill.prelude.{Int64, String, List}\n  import anthill.prelude.List.{cons}");
     let mut kb = crate::common::load_kb_with(&src);
@@ -338,7 +338,7 @@ fn known_carriers_no_provision_binds_are_refused_at_load() {
     crate::common::expect_load_errors(
         crate::common::try_load_kb_with(&extended(
             MULTI,
-            "  rule early(?x, ?r) :- ?u <=> \"km\", Conv.conv(?u, ?x, ?r)\n",
+            "  rule early[X](?x: X, ?r: Int64) :- ?u <=> \"km\", Conv.conv(?u, ?x, ?r)\n",
         )),
         &["no provision of `wiprva2.multi.Conv` binds `A = anthill.prelude.String`"],
     );
@@ -354,7 +354,7 @@ fn a_refusal_names_the_carriers_no_provision_binds() {
     crate::common::expect_load_errors(
         crate::common::try_load_kb_with(&extended(
             MULTI,
-            "  rule bad(?r) :- Conv.conv(5, \"km\", ?r)\n",
+            "  rule bad(?r: Int64) :- Conv.conv(5, \"km\", ?r)\n",
         )),
         &["no provision of `wiprva2.multi.Conv` binds `A = anthill.prelude.Int64, B = \
            anthill.prelude.String`"],
@@ -392,7 +392,7 @@ fn a_conversion_row_is_no_instance() {
     crate::common::expect_load_errors(
         crate::common::try_load_kb_with(&extended(
             MULTI,
-            &format!("{CONV2}  rule bad(?r) :- Conv.conv(5, 6, ?r)\n"),
+            &format!("{CONV2}  rule bad(?r: Int64) :- Conv.conv(5, 6, ?r)\n"),
         )),
         &["no provision of `wiprva2.multi.Conv` binds `A = anthill.prelude.Int64, B = \
            anthill.prelude.Int64`"],
@@ -405,7 +405,7 @@ fn conv_program(ns: &str, rows: &str, rules: &str) -> String {
     format!(
         "namespace {ns}\n  import anthill.prelude.{{Int64, String}}\n  \
          sort Conv\n    sort A = ?\n    sort B = ?\n    operation conv(a: A, b: B) -> Int64\n  end\n\
-         {rows}  rule toN[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n{rules}end\n"
+         {rows}  rule toN[X, U](?x: X, ?u: U, ?r: Int64) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n{rules}end\n"
     )
 }
 
@@ -426,7 +426,7 @@ fn a_structural_binding_admits_no_carrier() {
         "wiprva2.arrow",
         "  sort Meters\n    entity m(v: Int64)\n    provides Conv[A = Meters, B = (Int64) -> Int64]\n    \
          operation conv(a: Meters, b: (Int64) -> Int64) -> Int64 = 7\n  end\n",
-        "  rule go(?r) :- toN(m(v: 3), \"km\", ?r)\n",
+        "  rule go(?r: Int64) :- toN(m(v: 3), \"km\", ?r)\n",
     );
     let errs = crate::common::load_errors_of(&src);
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
@@ -446,13 +446,13 @@ fn a_variable_binds_its_parameters_alike() {
         "wiprva2.same",
         "  sort Same\n    sort X = ?\n    provides Conv[A = X, B = X]\n    \
          operation conv(a: X, b: X) -> Int64 = 1\n  end\n",
-        "  rule goSame(?r) :- toN(3, 4, ?r)\n",
+        "  rule goSame(?r: Int64) :- toN(3, 4, ?r)\n",
     );
     let mut kb = crate::common::load_kb_with(&src);
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.same.goSame"), Some(1));
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&format!(
-            "{}  rule goMixed(?r) :- toN(3, \"km\", ?r)\nend\n",
+            "{}  rule goMixed(?r: Int64) :- toN(3, \"km\", ?r)\nend\n",
             src.trim_end().trim_end_matches("end")
         )),
         &["goMixed.body", "`wiprva2.same.Conv[A = anthill.prelude.Int64, B = anthill.prelude.String]`"],
@@ -488,7 +488,7 @@ namespace wiprva2.tag
     operation tag(b: String) -> Int64 = 3
   end
 
-  rule t(?r) :- Conv[A = Meters, B = String].tag("km", ?r)
+  rule t(?r: Int64) :- Conv[A = Meters, B = String].tag("km", ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(TAG);
@@ -506,7 +506,7 @@ fn a_witness_carrier_is_known_at_load() {
         MULTI,
         "  sort Leaf\n    entity leaf\n  end\n  \
          sort W\n    provides Conv[A = Leaf, B = Int64]\n    operation conv(a: Leaf, b: Int64) -> Int64 = 9\n  end\n  \
-         rule bad(?r) :- ?u <=> \"s\", Conv.conv(leaf(), ?u, ?r)\n",
+         rule bad(?r: Int64) :- ?u <=> \"s\", Conv.conv(leaf(), ?u, ?r)\n",
     );
     crate::common::expect_load_errors(
         crate::common::try_load_kb_with(&src),
@@ -541,8 +541,8 @@ namespace wiprva2.order
     entity plain
   end
 
-  rule first(?x, ?r) :- Desc.same(plain(), ?x, ?r)
-  rule second(?x, ?r) :- Desc.same(?x, plain(), ?r)
+  rule first(?x: Plain, ?r: Int64) :- Desc.same(plain(), ?x, ?r)
+  rule second(?x: Plain, ?r: Int64) :- Desc.same(?x, plain(), ?r)
 end
 "#;
     crate::common::expect_load_errors(
@@ -565,7 +565,7 @@ fn a_stdlib_spec_with_carriers_at_two_parameters_answers() {
 namespace wiprva2.pc
   import anthill.prelude.{Int64, List, PersistentCollection}
 
-  rule r(?r) :- PersistentCollection.insert([1, 2], 3, ?r)
+  rule r(?r: List[Int64]) :- PersistentCollection.insert([1, 2], 3, ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(PC);
@@ -606,7 +606,7 @@ namespace wiprva2.route
     operation cmp2[A](x: A, y: A) -> Int64 requires Cmp[T = A] = Cmp.cmp(x, y)
   end
 
-  rule via[A](?a: A, ?b: A, ?c) :- Cmp[T = A], Util.cmp2(?a, ?b, ?c)
+  rule via[A](?a: A, ?b: A, ?c: Int64) :- Cmp[T = A], Util.cmp2(?a, ?b, ?c)
 
   sort Driver
     -- a citation at `(Shape, Circle)`, from a caller holding `Cmp[T = Shape]`
@@ -690,7 +690,7 @@ fn a_converted_argument_routes_as_the_typer_instantiates() {
         "  sort Util2\n    \
          operation f[A, B](x: Option[T = A], y: A, z: B) -> Int64 requires Cmp[T = A] = Cmp.cmp(y, y)\n  \
          end\n  \
-         rule viaOpt(?a: Shape, ?b: Shape, ?z, ?c) :- Util2.f(?a, ?b, ?z, ?c)\n  \
+         rule viaOpt(?a: Shape, ?b: Shape, ?z: Int64, ?c: Int64) :- Util2.f(?a, ?b, ?z, ?c)\n  \
          sort Driver3\n    \
          operation cite(s: Shape, t: Shape) -> Int64 effects {Error, Error[EmptyStream]}\n      \
          requires Cmp[T = Shape] = viaOpt(s, t, 0).head.c\n    \

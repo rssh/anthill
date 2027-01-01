@@ -176,7 +176,7 @@ namespace test.w9bkz4.small
     entity item(n: Int64)
   end
   fact item(n: 1)
-  rule small_rule(?x) :- item(n: ?x)
+  rule small_rule(?x: Int64) :- item(n: ?x)
 end
 "#;
 
@@ -1704,7 +1704,7 @@ namespace test.libr
     operation ilen(n: Int64) -> Int64 = n
   end
   fact isInt(1)
-  rule tagged(?x) :- isInt(?x)
+  rule tagged(?x: Int64) :- isInt(?x)
   rule doubled(?r) :- tagged(?v), ?r <=> U.ilen(?v)
 end
 "#;

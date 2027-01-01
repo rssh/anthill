@@ -316,8 +316,9 @@ fn a_programs_rules_cost_the_steps_that_the_compilers_rules_cost() {
     }
     // A `fill` of facts alone opens no round, the compiler's and the program's alike. The rows
     // above compare the two with each other, so they pass where BOTH open one: this is the
-    // absolute figure. FAILS under [A], with 15.
-    assert_eq!(steps(&mut kb, "s6e.anyColour(?c)", 0), 12, "a `fill` of two facts opens no round");
+    // absolute figure: 9 since a typed column has no goal in front of the body (proposal 060; 12
+    // before, and 15 under [A] then).
+    assert_eq!(steps(&mut kb, "s6e.anyColour(?c)", 0), 9, "a `fill` of two facts opens no round");
 }
 
 /// `KTree` writes its `fill` as the sort's own rule, through `sub`, a typed rule of the sort that
@@ -339,7 +340,7 @@ namespace s6k
   fact cand(1, knode(kleaf, kleaf))
   fact cand(2, 7)
   fact cand(3, knode(kleaf, knode(kleaf, kleaf)))
-  rule isK(?n) :- cand(?n, ?v), SortDomain[KTree].check(?v)
+  rule isK(?n) :- cand(?n, ?v), SortDomain[KTree].check(?v, [], ?)
 end
 "#;
 
@@ -351,10 +352,9 @@ end
 /// three nodes on the right).
 ///
 /// The copy keeps `sub`'s typed column, and that column is not filled a second time, the copy
-/// being a part of the domain: 84 steps for the three candidates (MEASURED 2026-12-25). FAILS
-/// under [T], with 122: the column is then filled as a typed column of any rule is. The number is
-/// measured again when proposal 060's rewrite is built (`WI-20261221-KRBX3`), which takes the fill
-/// of a rule head's typed column away for every rule.
+/// being a part of the domain: 56 steps for the three candidates (MEASURED 2027-01-01, with proposal
+/// 060's rewrite and no kernel test of `sub`'s column; 60 before the rewrite, and 84 before `check` had three parameters, where 122 was the
+/// number with the column filled, [T]).
 #[test]
 fn a_rule_that_fill_calls_and_that_calls_fill_back_is_copied_into_check() {
     let mut kb = load_kb_with(REACHED);
@@ -365,7 +365,7 @@ fn a_rule_that_fill_calls_and_that_calls_fill_back_is_copied_into_check() {
     );
     assert_eq!(
         steps(&mut kb, "s6k.isK(?n)", 0),
-        84,
+        56,
         "the copy of `sub` is the domain's own code: its typed column is not filled again",
     );
 }

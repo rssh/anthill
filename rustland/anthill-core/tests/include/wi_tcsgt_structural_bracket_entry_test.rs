@@ -590,7 +590,7 @@ fn a_match_arm_is_unfolded_past_the_entry() {
     for (tag, entry) in SHAPES {
         let ns = format!("tcsgtunfold{tag}");
         let body = format!(
-            "  sort Sel\n    entity one\n    entity two\n  end\n  operation pk(s: Sel) -> Type = match s\n    case one -> {}\n    case two -> Box[V = Bool]\n  rule r(?t: Type) :- pk(?s) = ?t",
+            "  sort Sel\n    entity one\n    entity two\n  end\n  operation pk(s: Sel) -> Type = match s\n    case one -> {}\n    case two -> Box[V = Bool]\n  rule r(?t) :- anthill.reflect.SortDomainFill[Sel].fill(?s), ?t <=> pk(?s)",
             boxed(entry)
         );
         let declared_params = format!("x: {}, y: Box[V = Bool]", boxed(entry));
@@ -874,7 +874,7 @@ end
     ] {
         let errs = load_errors_of(&program(
             ns,
-            &format!("  rule r(?r) :- seed(?x), {goal}, Desc.describe(?x, ?r)"),
+            &format!("  rule leafOf(?x: Leaf) :- seed(?x)\n  rule r(?r: Int64) :- leafOf(?x), {goal}, Desc.describe(?x, ?r)"),
         ));
         assert!(
             errs.len() == 1
@@ -885,8 +885,8 @@ end
     // The control: a spec at the introducer's parameter answers.
     let mut kb = load_kb_with(&program(
         "tcsgtreqok",
-        "  rule d[A](?x: A, ?r) :- require Desc[T = A], Desc.describe(?x, ?r)\n  \
-         rule r(?r) :- seed(?x), d(?x, ?r)",
+        "  rule d[A](?x: A, ?r: Int64) :- require Desc[T = A], Desc.describe(?x, ?r)\n  \
+         rule leafOf(?x: Leaf) :- seed(?x)\n  rule r(?r: Int64) :- leafOf(?x), d(?x, ?r)",
     ));
     assert!(matches!(answers(&mut kb, "tcsgtreqok")[..], [Value::Int(7)]));
 }

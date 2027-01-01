@@ -1323,6 +1323,21 @@ fn conj_of_guards(
     Some(acc)
 }
 
+impl KnowledgeBase {
+    /// The goal that a body goal calls: `goal`, or what it wraps where it is the marker of a goal
+    /// handed its caller's own providers ([`super::resolve::WITHIN_REQUIREMENTS`]).
+    fn goal_in_its_marker(&self, goal: &Rc<NodeOccurrence>) -> Rc<NodeOccurrence> {
+        match goal.as_expr() {
+            Some(Expr::Apply { functor, pos_args, .. })
+                if self.qualified_name_of(*functor) == super::resolve::WITHIN_REQUIREMENTS =>
+            {
+                Rc::clone(pos_args.first().expect("the marker wraps a goal"))
+            }
+            _ => Rc::clone(goal),
+        }
+    }
+}
+
 /// The head functor of a rule-body goal occurrence (a relational atom), or
 /// `None` for a non-`Apply` goal. Used by the WI-669 inc-1b seam to find bodied
 /// op-calls in a proof obligation's body.
@@ -1815,6 +1830,7 @@ impl KnowledgeBase {
             // needs each goal's actual argument occurrences.
             let goals: Vec<Rc<NodeOccurrence>> = self.rule_body_nodes(rid).to_vec();
             for goal in &goals {
+                let goal = &self.goal_in_its_marker(goal);
                 let Some(f) = goal_functor(goal) else {
                     continue;
                 };

@@ -288,7 +288,7 @@ namespace test.wi1130fix
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation bad() -> List[String] effects Error =
     let rel = person_row
     let f = rel.fix(30)

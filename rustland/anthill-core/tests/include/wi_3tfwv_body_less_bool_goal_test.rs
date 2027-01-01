@@ -67,12 +67,12 @@ fn count(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
 
 const GUARDED: &str = r#"
   rule chkG[A](?x: A) :- Pred[T = A], Pred.ok(?x)
-  rule viaG(?y) :- src(?y), chkG(?y)
-  rule notG(?y) :- src(?y), not(chkG(?y))
-  rule viaG1(?y) :- src1(?y), chkG(?y)
-  rule notG1(?y) :- src1(?y), not(chkG(?y))
-  rule chkGR[A](?x: A, ?r) :- Pred[T = A], Pred.ok(?x, ?r)
-  rule viaGR(?y, ?r) :- src(?y), chkGR(?y, ?r)
+  rule viaG(?y: Leaf) :- src(?y), chkG(?y)
+  rule notG(?y: Leaf) :- src(?y), not(chkG(?y))
+  rule viaG1(?y: Leaf) :- src1(?y), chkG(?y)
+  rule notG1(?y: Leaf) :- src1(?y), not(chkG(?y))
+  rule chkGR[A](?x: A, ?r: Bool) :- Pred[T = A], Pred.ok(?x, ?r)
+  rule viaGR(?y: Leaf, ?r: Bool) :- src(?y), chkGR(?y, ?r)
 "#;
 
 /// The ticket's guarded goal: it decides through the guard's dictionary, true for
@@ -136,12 +136,13 @@ fn a_cited_guarded_goal_answers_the_passed_dictionary() {
 /// Pred[T = A], Pred.ok(?x), src(?x)` answered the query `lateG(?y)` at the `Leaf` its `src(?x)`
 /// fixed, and the guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3), so
 /// that clause is refused, "expected A, got Leaf". FAILS with the guarded parameter flexible in the
-/// body (measured 2026-12-05): `lateG` loads.
+/// body (measured 2026-12-05): `lateG` loads. Where `src`'s column writes no type its value has none
+/// (proposal 060 §3), and the clause is refused for the requirement `SortDomain[A]` it does not write.
 #[test]
 fn a_guarded_goal_with_an_unbound_argument_is_refused() {
     let extra = r#"
   rule chkG[A](?x: A) :- Pred[T = A], Pred.ok(?x)
-  rule notChk1(?y) :- src1(?y), not(chkG(?y))
+  rule notChk1(?y: Leaf) :- src1(?y), not(chkG(?y))
 "#;
     crate::common::assert_refused_naming(
         &load_errors_of(&program(&format!("{extra}  rule nope() :- not(chkG(?z))\n"))),
@@ -149,9 +150,14 @@ fn a_guarded_goal_with_an_unbound_argument_is_refused() {
         "a goal under `not` at a variable no head column reaches",
     );
     crate::common::assert_refused_naming(
-        &load_errors_of(&program("  rule lateG[A](?x: A) :- Pred[T = A], Pred.ok(?x), src(?x)\n")),
+        &load_errors_of(&program("  rule srcT(?x: Leaf) :- true\n  rule lateG[A](?x: A) :- Pred[T = A], Pred.ok(?x), srcT(?x)\n")),
         &["type mismatch in lateG.A (rule-type-parameter): expected A, got Leaf"],
         "a body that finds the guarded value",
+    );
+    crate::common::assert_refused_naming(
+        &load_errors_of(&program("  rule lateG[A](?x: A) :- Pred[T = A], Pred.ok(?x), src(?x)\n")),
+        &["type mismatch in lateG.x (rule-bound): expected the requirement `SortDomain[A]`"],
+        "a body that finds a value with no type",
     );
     let mut interp = interp_for(&program(extra));
     let kb = interp.kb_mut();
@@ -174,7 +180,7 @@ fn an_open_type_goal_is_refused_as_its_twin_and_both_repairs_run() {
     let refusal = "a rule takes no dictionary it does not declare";
     for (form, rule) in [
         ("the goal", "  rule chk(?x) :- Pred.ok(?x)"),
-        ("CONTROL: the twin", "  rule chk(?x, ?r) :- Pred.ok(?x, ?r)"),
+        ("CONTROL: the twin", "  rule chk(?x, ?r: Bool) :- Pred.ok(?x, ?r)"),
     ] {
         let errs = load_errors_of(&program(rule));
         assert_eq!(errs.len(), 1, "{form}: one refusal, got {errs:#?}");
@@ -182,11 +188,11 @@ fn an_open_type_goal_is_refused_as_its_twin_and_both_repairs_run() {
     }
     let repairs = r#"
   rule chk[A](?x: A) :- Pred[T = A], Pred.ok(?x)
-  rule viaChk(?y) :- src(?y), chk(?y)
-  rule viaChk1(?y) :- src1(?y), chk(?y)
+  rule viaChk(?y: Leaf) :- src(?y), chk(?y)
+  rule viaChk1(?y: Leaf) :- src1(?y), chk(?y)
   rule typed(?x: Leaf) :- Pred.ok(?x)
-  rule viaTyped(?y) :- src(?y), typed(?y)
-  rule viaTyped1(?y) :- src1(?y), typed(?y)
+  rule viaTyped(?y: Leaf) :- src(?y), typed(?y)
+  rule viaTyped1(?y: Leaf) :- src1(?y), typed(?y)
 "#;
     let mut interp = interp_for(&program(repairs));
     let kb = interp.kb_mut();
@@ -205,19 +211,19 @@ fn the_goal_answers_as_its_twin_wherever_a_goal_is_proved() {
   fact bag([leaf(v: 3), leaf(v: 4)])
   fact bag1([leaf(v: 3), leaf(v: 1)])
   rule orG[A](?x: A) :- Pred[T = A], (Pred.ok(?x) | false)
-  rule viaOr(?y) :- src(?y), orG(?y)
+  rule viaOr(?y: Leaf) :- src(?y), orG(?y)
   rule allG[A](?xs: List[T = A]) :- Pred[T = A], (forall ?x in ?xs: Pred.ok(?x))
-  rule viaAll(?l) :- bag(?l), allG(?l)
-  rule viaAll1(?l) :- bag1(?l), allG(?l)
+  rule viaAll(?l: List[Leaf]) :- bag(?l), allG(?l)
+  rule viaAll1(?l: List[Leaf]) :- bag1(?l), allG(?l)
   rule allGR[A](?xs: List[T = A]) :- Pred[T = A], (forall ?x in ?xs: Pred.ok(?x, true))
-  rule viaAllR(?l) :- bag(?l), allGR(?l)
-  rule viaGood(?y) :- src(?y), Pred.good(?y)
-  rule viaGood1(?y) :- src1(?y), Pred.good(?y)
-  rule viaGoodR(?y, ?r) :- src(?y), Pred.goodR(?y, ?r)
+  rule viaAllR(?l: List[Leaf]) :- bag(?l), allGR(?l)
+  rule viaGood(?y: Leaf) :- src(?y), Pred.good(?y)
+  rule viaGood1(?y: Leaf) :- src1(?y), Pred.good(?y)
+  rule viaGoodR(?y: Leaf, ?r: Bool) :- src(?y), Pred.goodR(?y, ?r)
 "#;
     let src = program(extra).replace(
         "    operation ok(x: T) -> Bool\n",
-        "    operation ok(x: T) -> Bool\n    rule good(?x: T) :- ok(?x)\n    rule goodR(?x: T, ?r) :- ok(?x, ?r)\n",
+        "    operation ok(x: T) -> Bool\n    rule good(?x: T) :- ok(?x)\n    rule goodR(?x: T, ?r: Bool) :- ok(?x, ?r)\n",
     );
     assert!(src.contains("rule good(?x: T)"), "the spec's clauses are in the fixture");
     let mut interp = interp_for(&src);
@@ -244,7 +250,7 @@ fn the_goal_answers_as_its_twin_wherever_a_goal_is_proved() {
 fn a_constraint_guard_reads_the_goal_as_its_twin() {
     use anthill_core::kb::load::LoadError;
     for (form, guard) in [("the goal", "Pred.ok(?y)"), ("CONTROL: the twin", "Pred.ok(?y, true)")] {
-        let errs = unrendered_load_errors_of(&program(&format!("  constraint allOk: no ?y: src(?y) -: {guard}")));
+        let errs = unrendered_load_errors_of(&program(&format!("  constraint allOk: no ?y: src(?y: Leaf) -: {guard}")));
         assert!(
             matches!(
                 errs.iter().map(|e| e.peel()).collect::<Vec<_>>().as_slice(),
@@ -254,7 +260,7 @@ fn a_constraint_guard_reads_the_goal_as_its_twin() {
         );
     }
     for guard in ["Pred.ok(?y)", "Pred.ok(?y, true)"] {
-        let errs = load_errors_of(&program(&format!("  constraint allOk: no ?y: src1(?y) -: {guard}")));
+        let errs = load_errors_of(&program(&format!("  constraint allOk: no ?y: src1(?y: Leaf) -: {guard}")));
         assert!(errs.is_empty(), "CONTROL: `{guard}` holds over leaf(v: 1); got {errs:#?}");
     }
 }
@@ -266,8 +272,8 @@ fn the_bodied_and_pinned_bool_goals_are_unchanged() {
     let extra = r#"
   operation big(x: Leaf) -> Bool = match x
     case leaf(v) -> v > 2
-  rule viaBig(?y) :- src(?y), big(?y)
-  rule viaBig1(?y) :- src1(?y), big(?y)
+  rule viaBig(?y: Leaf) :- src(?y), big(?y)
+  rule viaBig1(?y: Leaf) :- src1(?y), big(?y)
   rule pinned() :- Pred.ok(leaf(v: 3))
   rule notPinned() :- not(Pred.ok(leaf(v: 3)))
 "#;

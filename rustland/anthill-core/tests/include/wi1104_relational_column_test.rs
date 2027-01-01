@@ -18,7 +18,7 @@
 //! position too, and this is a live program rather than a hypothetical:
 //!
 //! ```anthill
-//! rule r(?y) :- leaf().describe(?d), ?y = concat("a", "b", "c")   -- loaded clean
+//! rule r(?y: anthill.prelude.String) :- leaf().describe(?d), ?y = concat("a", "b", "c")   -- loaded clean
 //! ```
 //!
 //! `concat` is binary. The three-argument call sits in the right-hand side of an `=`
@@ -152,7 +152,7 @@ namespace test.wi1104.value
     provides Desc[T = Leaf]
   end
 
-  rule r(?y) :- leaf().describe(?d), ?y = concat("a", "b", "c")
+  rule r(?y: anthill.prelude.String) :- leaf().describe(?d), ?y = concat("a", "b", "c")
 end
 "#;
 
@@ -199,7 +199,7 @@ namespace test.wi1104.valuedot
     operation get(b: Box) -> Int64 = b.v
   end
 
-  rule r(?y) :- ?y = box(v: 1).get(2)
+  rule r(?y: anthill.prelude.String) :- ?y = box(v: 1).get(2)
 end
 "#,
     );
@@ -244,7 +244,7 @@ fn a_goal_position_relational_column_still_loads_and_answers() {
         ns,
         TWO_LEAF,
         "",
-        "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n",
+        "  rule answer(?r: Int64) :- Desc.describe(leaf(), ?r)\n",
     );
     assert_eq!(
         answer(ns, &src),

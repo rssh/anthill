@@ -246,12 +246,12 @@ fn cut_under_naf_is_scoped_to_the_sub_proof() {
 
 #[test]
 fn cut_with_a_ground_guard_succeeds_definitely() {
-    // `g(?x) :- gt(?x, 0), !`. A ground guard reduces, the cut fires, and the
+    // `g(?x: anthill.prelude.Int64) :- gt(?x, 0), !`. A ground guard reduces, the cut fires, and the
     // result is a definite (empty-residual) solution.
     let src = r#"
         namespace cuttest.delay
           import anthill.prelude.PartialOrd.{gt}
-          rule g(?x) :- gt(?x, 0), !
+          rule g(?x: anthill.prelude.Int64) :- gt(?x, 0), !
         end
     "#;
     let mut kb = load_with(src);
@@ -274,7 +274,7 @@ fn cut_coexists_with_delay_and_residualization() {
     let src = r#"
         namespace cuttest.delay2
           import anthill.prelude.PartialOrd.{gt}
-          rule g(?x) :- gt(?x, 0), !
+          rule g(?x: anthill.prelude.Int64) :- gt(?x, 0), !
         end
     "#;
     let mut kb = load_with(src);

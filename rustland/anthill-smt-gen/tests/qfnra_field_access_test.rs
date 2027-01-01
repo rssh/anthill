@@ -26,6 +26,7 @@ use anthill_smt_gen::{emit_satisfiability_check_with, ProofConfig};
 fn build_kb() -> anthill_core::kb::KnowledgeBase {
     let source = r#"
         namespace test.smt_gen.qfnra_field
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float, Int64, Bool}
           import anthill.prelude.Numeric.{add, sub, mul}
           import anthill.prelude.Ord.{lt, gte}
@@ -47,17 +48,20 @@ fn build_kb() -> anthill_core::kb::KnowledgeBase {
           fact real_pose_at(0, Follower,
             Pose(position: Vec3(x: -4.0, y: 0.0, z: 12.0)))
 
-          rule distance_sq(?d_sq: Float, ?p1, ?p2)
-            :- ?dx = ?p1.position.x - ?p2.position.x,
-               ?dy = ?p1.position.y - ?p2.position.y,
-               ?dz = ?p1.position.z - ?p2.position.z,
+          rule distance_sq(?d_sq: Float, ?p1: Pose, ?p2: Pose)
+            :- ?dx <=> ?p1.position.x - ?p2.position.x,
+               ?dy <=> ?p1.position.y - ?p2.position.y,
+               ?dz <=> ?p1.position.z - ?p2.position.z,
                ?d_sq = ?dx * ?dx + ?dy * ?dy + ?dz * ?dz
 
-          rule violation(?w)
+          rule poses(?lp: Pose, ?fp: Pose)
             :- real_pose_at(0, Leader, ?lp),
-               real_pose_at(0, Follower, ?fp),
+               real_pose_at(0, Follower, ?fp)
+
+          rule violation(?w: Float)
+            :- poses(?lp, ?fp),
                distance_sq(?d_sq, ?lp, ?fp),
-               ?d * ?d = ?d_sq,
+               SortDomainFill[Float].fill(?d), ?d * ?d = ?d_sq,
                gte(?d, 0.0),
                DistanceBounds(d_min: ?d_min),
                lt(?d, ?d_min),

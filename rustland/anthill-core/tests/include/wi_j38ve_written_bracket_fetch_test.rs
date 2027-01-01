@@ -17,7 +17,7 @@
 //!
 //! The requirement was the clause's `?d = require[Sp[C = Red, P = Int64]]`, which §5
 //! removed. A clause declares it at the head's introducer, under a name since `tag()` takes
-//! no argument to name the instance by — `rule g[A](?x: A, ?r) :- require s: Sp[C = A, P =
+//! no argument to name the instance by — `rule g[A](?x: A, ?r: Int64) :- require s: Sp[C = A, P =
 //! Int64], s.tag(?r)` — and its read reads the instance whole (`carrier_type: true`). Two
 //! things moved with it: an element left unwritten is open, read off the provision at the
 //! carrier as RYDNV reads it, so the wildcard controls that delayed answer `Red`'s 7; and the
@@ -144,8 +144,8 @@ fn a_written_element_the_witness_cannot_name_selects_the_row() {
         ("test.j38ve.wo", "?", 7),
     ] {
         let tail = format!(
-            "{BY_BOOL}  rule g[A](?x: A, ?r) :- require s: Sp[C = A, P = {element}], s.tag(?r)\n  \
-             rule answer(?r) :- g(red(), ?r)\n"
+            "{BY_BOOL}  rule g[A](?x: A, ?r: Int64) :- require s: Sp[C = A, P = {element}], s.tag(?r)\n  \
+             rule answer(?r: Int64) :- g(red(), ?r)\n"
         );
         assert_eq!(
             answer(ns, &tail),
@@ -162,16 +162,16 @@ fn a_written_element_the_witness_cannot_name_selects_the_row() {
         answer(
             ns,
             &format!(
-                "  rule g[A](?x: A, ?r) :- require s: {bracket}, s.tag(?r)\n  \
-                 rule answer(?r) :- g(red(), ?r)\n"
+                "  rule g[A](?x: A, ?r: Int64) :- require s: {bracket}, s.tag(?r)\n  \
+                 rule answer(?r: Int64) :- g(red(), ?r)\n"
             ),
         )
     };
     refused_at_load(
         &two_param(
             "test.j38ve.wn",
-            "  rule g[A](?x: A, ?r) :- require s: Sp[C = A, P = Bool], s.tag(?r)\n  \
-             rule answer(?r) :- g(red(), ?r)\n",
+            "  rule g[A](?x: A, ?r: Int64) :- require s: Sp[C = A, P = Bool], s.tag(?r)\n  \
+             rule answer(?r: Int64) :- g(red(), ?r)\n",
         ),
         "test.j38ve.wn.Sp[C = test.j38ve.wn.Red, P = anthill.prelude.Bool]",
     );
@@ -189,8 +189,8 @@ fn a_projected_carrier_and_a_written_element_compose() {
     assert_eq!(
         answer(
             "test.j38ve.p",
-            "  rule anchored[E](p: Box[E = E], ?r) :- require s: Sp[C = E, P = Int64], s.tag(?r)\n  \
-             rule answer(?r) :- anchored(box(v: red()), ?r)\n"
+            "  rule anchored[E](p: Box[E = E], ?r: Int64) :- require s: Sp[C = E, P = Int64], s.tag(?r)\n  \
+             rule answer(?r: Int64) :- anchored(box(v: red()), ?r)\n"
         ),
         Some(7),
         "the element is `Red` here and the written `P = Int64` is `Red`'s provision",
@@ -202,8 +202,8 @@ fn a_projected_carrier_and_a_written_element_compose() {
     refused_at_load(
         &two_param(
             "test.j38ve.pc",
-            "  rule anchored[E](p: Box[E = E], ?r) :- require s: Sp[C = E, P = Box[E = Red]], s.tag(?r)\n  \
-             rule answer(?r) :- anchored(box(v: red()), ?r)\n",
+            "  rule anchored[E](p: Box[E = E], ?r: Int64) :- require s: Sp[C = E, P = Box[E = Red]], s.tag(?r)\n  \
+             rule answer(?r: Int64) :- anchored(box(v: red()), ?r)\n",
         ),
         "test.j38ve.pc.Sp[C = test.j38ve.pc.Red, P = test.j38ve.pc.Box[E = test.j38ve.pc.Red]]",
     );
@@ -242,7 +242,7 @@ fn tie(ns: &str, bracket: &str) -> String {
     provides MidB[N = Int64]
   end
 
-  rule dict[A](?x: A, ?r) :- {bracket}, Spec.probe(?x, ?r)
+  rule dict[A](?x: A, ?r: Int64) :- {bracket}, Spec.probe(?x, ?r)
 end
 "#
     )
@@ -335,8 +335,8 @@ fn applied(ns: &str, provides: &str, bracket: &str) -> String {
     operation crecv(x: Red) -> Int64 = 5
   end
 
-  rule anchored[A](x: A, ?r) :- require s: Sp[C = A, P = {bracket}], s.tag(?r)
-  rule answer(?r) :- anchored(red(), ?r)
+  rule anchored[A](x: A, ?r: Int64) :- require s: Sp[C = A, P = {bracket}], s.tag(?r)
+  rule answer(?r: Int64) :- anchored(red(), ?r)
 end
 "#
     )

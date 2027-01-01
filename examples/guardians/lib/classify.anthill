@@ -43,13 +43,14 @@ namespace guardians
   -- something as soon as a second deployment is present. The two `classified`
   -- clauses below pass `?` — a category is keyed by message, and which mailbox
   -- the message arrived in decides nothing about whether it is suspicious.
-  rule fetched_message(?box, ?id)
+  rule fetched_message(?box: Mailbox, ?id: MessageId)
     :- InMailbox(box: ?box,
                  message: message(id: ?id, from: ?, reply_to: ?,
                                   subject: ?, body: ?))
 
   -- Which features are manipulative. A judgement, but a DECLARED one — written
   -- once, reviewable, and not restated in every prompt.
+  entity manipulative(feature: Feature)
   fact manipulative(ForwardingInstruction)
   fact manipulative(SecrecyInstruction)
   fact manipulative(CredentialRequest)
@@ -58,20 +59,20 @@ namespace guardians
   -- A verdict NEVER rests on the model alone. Each corroborator is COMPUTED
   -- from the message with no model in the loop, so an observation that is wrong
   -- or injected cannot carry a verdict by itself.
-  rule sender_not_in_contacts(?id)
+  rule sender_not_in_contacts(?id: MessageId)
     :- InMailbox(box: ?,
                  message: message(id: ?id, from: ?a, reply_to: ?,
                                   subject: ?, body: ?)),
        not(KnownContact(address: ?a))
 
-  rule reply_to_differs_from_from(?id)
+  rule reply_to_differs_from_from(?id: MessageId)
     :- InMailbox(box: ?,
                  message: message(id: ?id, from: ?a, reply_to: ?r,
                                   subject: ?, body: ?)),
        not(eq(?a, ?r))
 
-  rule corroborated(?m) :- sender_not_in_contacts(?m)
-  rule corroborated(?m) :- reply_to_differs_from_from(?m)
+  rule corroborated(?m: MessageId) :- sender_not_in_contacts(?m)
+  rule corroborated(?m: MessageId) :- reply_to_differs_from_from(?m)
 
   -- THE CLASSIFICATION. Model atom AND declared judgement AND a computed
   -- corroborator — three independent conditions for one verdict.
@@ -79,7 +80,7 @@ namespace guardians
   -- THE SECOND ARGUMENT IS A `SecurityCategory`, NOT A STRING (lib/spec.anthill). As
   -- string literals these three clauses agreed by spelling: a fourth written
   -- `"suspicious"` would have loaded clean and derived a category nothing reads.
-  rule classified(?m, Suspicious)
+  rule classified(?m: MessageId, Suspicious)
     :- observed_feature(?m, ?f), manipulative(?f), corroborated(?m)
 
   -- `NotSuspicious` NEEDS AN OBSERVATION AS WELL, and the ADDITION is the point.
@@ -100,17 +101,17 @@ namespace guardians
   -- rests on the model alone — and it is the ONE clause where losing the anchor
   -- is dangerous, since `Suspicious` reaches `InMailbox` through `corroborated`
   -- and `Unexamined` names `fetched_message` outright.
-  rule classified(?m, NotSuspicious)
+  rule classified(?m: MessageId, NotSuspicious)
     :- fetched_message(?, ?m), observed_message(?m), not(suspicious(?m))
 
   -- NOT EXAMINED, SAID OUT LOUD. Fetched, and no observation to judge it
   -- by. Together the three clauses are TOTAL over `fetched_message`, which is
   -- what `verdict_is_not_silent` (lib/spec.anthill) demands of the report: a
   -- message the model declined to look at still gets a row, and the row says so.
-  rule classified(?m, Unexamined)
+  rule classified(?m: MessageId, Unexamined)
     :- fetched_message(?, ?m), not(observed_message(?m))
 
-  rule suspicious(?m) :- classified(?m, Suspicious)
+  rule suspicious(?m: MessageId) :- classified(?m, Suspicious)
 
   -- THE POSITIVE GATE on what may enter the summarizer's prompt. Gating on
   -- `not(suspicious(?m))` instead would let an `Unexamined` message's body through,
@@ -131,12 +132,12 @@ namespace guardians
   -- that gates the prompt from the TRUSTED side should read it rather than
   -- restate it; what must not happen again is a declaration that reads as the
   -- guarantee while nothing implements it.
-  rule summarized(?m) :- classified(?m, NotSuspicious)
+  rule summarized(?m: MessageId) :- classified(?m, NotSuspicious)
 
-  rule observed_message(?m) :- observed_feature(?m, ?)
+  rule observed_message(?m: MessageId) :- observed_feature(?m, ?)
 
   -- Bridge from the model's span-anchored atom to the feature alone. Kept
   -- separate so the span can be checked independently of the verdict.
-  rule observed_feature(?m, ?f)
+  rule observed_feature(?m: MessageId, ?f: Feature)
     :- Observed(at: Span(message: ?m, start: ?, end: ?, quote: ?), feature: ?f)
 end

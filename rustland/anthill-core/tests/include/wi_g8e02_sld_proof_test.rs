@@ -22,26 +22,27 @@ use crate::common::{load_kb_with, query_pattern_term};
 
 const SRC: &str = r#"
 namespace g8e02
-  import anthill.prelude.{Int64}
+  import anthill.prelude.{Int64, List}
   import anthill.reflect.{SLDProof, Step}
   import anthill.reflect.SLDProof.{refuted}
 
-  rule pos(?x) :- ?x > 0
-  rule big(?x) :- ?x > 5
-  rule even(?x) :- ?x % 2 = 0
-  rule good(?x) :- pos(?x), big(?x), even(?x)
+  rule pos(?x: Int64) :- ?x > 0
+  rule big(?x: Int64) :- ?x > 5
+  rule even(?x: Int64) :- ?x % 2 = 0
+  rule good(?x: Int64) :- pos(?x), big(?x), even(?x)
 
   fact edge(1, 2)
   fact edge(1, 3)
-  rule reach_big(?x) :- edge(?x, ?y), big(?y)
+  rule linked(?x, ?y: Int64) :- edge(?x, ?y)
+  rule reach_big(?x) :- linked(?x, ?y), big(?y)
 
-  rule all_big(?xs) :- (forall ?y in ?xs: ?y > 5)
+  rule all_big(?xs: List[Int64]) :- (forall ?y in ?xs: ?y > 5)
 
-  rule q(?x) :- ?x > 0
-  rule notq(?x) :- !q(?x)
+  rule q(?x: Int64) :- ?x > 0
+  rule notq(?x: Int64) :- !q(?x)
 
   rule loop(?x) :- loop(?x)
-  rule guarded(?x) :- loop(?x), ?x > 5
+  rule guarded(?x: Int64) :- loop(?x), ?x > 5
 
   fact under10(p0)
   fact sale(p9)
@@ -69,10 +70,10 @@ namespace g8e02
   rule refute_edge51(?p) :- SLDProof.of(!edge(5, 1), ?p)
   rule refute_notq(?p) :- SLDProof.of(!notq(1), ?p)
   rule refute_guarded(?p) :- SLDProof.of(!guarded(1), ?p)
-  rule proof_big_open(?x, ?p) :- SLDProof.of(big(?x), ?p)
+  rule proof_big_open(?x: Int64, ?p) :- SLDProof.of(big(?x), ?p)
   rule proof_induction(?p) :- SLDProof.of(IntList.induction(prop_holds), ?p)
   rule refute_induction(?p) :- SLDProof.of(!(IntList.induction(half)), ?p)
-  rule div_ok(?x) :- 10 / ?x > 1
+  rule div_ok(?x: Int64) :- 10 / ?x > 1
   rule proof_div(?p) :- SLDProof.of(div_ok(0), ?p)
 end
 "#;
@@ -241,7 +242,7 @@ fn undecided_and_conditional_answers_stay_so() {
     let open = last_args(&mut kb, "g8e02.proof_big_open(?x, ?p)");
     assert_eq!(open.len(), 1, "{open:?}");
     assert!(!open[0].1, "conditional on `?x > 5`: {open:?}");
-    assert!(open[0].0.contains("body: [residual(goal: quoted(term: gt("), "{open:?}");
+    assert!(open[0].0.contains("residual(goal: quoted(term: gt("), "{open:?}");
 }
 
 /// A proof by induction: by the principle's clause, which the proof names by its label (the

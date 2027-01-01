@@ -27,6 +27,7 @@ fn fixture(extra_import: &str, policy_decl: &str) -> String {
     format!(
         r#"
 namespace test.wi781.dispatch
+  import anthill.reflect.{{SortDomainFill}}
   import anthill.prelude.PartialOrd.{{gte, lt}}
   {extra_import}
 
@@ -34,7 +35,7 @@ namespace test.wi781.dispatch
     :- gte(?x, 5.0)
 
   rule target_violation: ⊥
-    :- gte(?x, 5.0),
+    :- SortDomainFill[Float].fill(?x), gte(?x, 5.0),
        lt(?x, 3.0)
 
   {policy_decl}

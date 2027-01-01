@@ -97,12 +97,12 @@ fn each_measured_program_is_refused_naming_the_variable() {
         ("scrutinee", "operation f() -> Int64 = match ? case _ -> 1", "?"),
         (
             "relation",
-            "rule edge(?a, ?b) :- ?a = 1, ?b = 2\n  operation f() -> Int64 = let r = edge(1, ?) 0",
+            "rule edge(?a: Int64, ?b: Int64) :- ?a = 1, ?b = 2\n  operation f() -> Int64 = let r = edge(1, ?) 0",
             "?",
         ),
         (
             "relnamed",
-            "rule edge(?a, ?b) :- ?a = 1, ?b = 2\n  operation f() -> Int64 = let r = edge(1, ?y) 0",
+            "rule edge(?a: Int64, ?b: Int64) :- ?a = 1, ?b = 2\n  operation f() -> Int64 = let r = edge(1, ?y) 0",
             "?y",
         ),
         ("typevalue", "operation f() -> Type = Boom[Reason = ?t]", "?t"),
@@ -197,7 +197,7 @@ fn defvar() -> String {
          let n = Cell.get(c) + 1\n    let u = Cell.set(c, n)\n    n\n  \
          operation once() -> Int64 =\n    let c = Cell.new(0)\n    let r = range3(bump(c))\n    \
          r * 1000 + Cell.get(c)\n  \
-         fact num(3)\n  rule rangeValue(?r) :- num(?x), ?r <=> range3(?x)",
+         fact num(3)\n  rule number(?x: Int64) :- num(?x)\n  rule rangeValue(?r) :- number(?x), ?r <=> range3(?x)",
     )
 }
 

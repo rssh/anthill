@@ -59,7 +59,7 @@ namespace {namespace}
 
     entity Cfg(scale: Int64)
     fact Cfg(scale: 5)
-    rule r(?marker) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
+    rule r(?marker: Int64) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
     proof r by z3(logic: "LIA") end
   end
 end
@@ -329,7 +329,7 @@ namespace test.bvg8m.nest
     sort Inner
       entity Cfg(scale: Int64)
       fact Cfg(scale: 5)
-      rule r(?marker) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
+      rule r(?marker: Int64) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
       proof r by z3(logic: "LIA") end
     end
   end
@@ -442,7 +442,7 @@ namespace test.bvg8m.reals
     requires anthill.prelude.PartialOrd[T = T]
 
     rule refl_like: gte(?a, ?a)
-      :- gte(?a, ?b)
+      :- true
     proof refl_like by z3(logic: "LRA") end
   end
 end

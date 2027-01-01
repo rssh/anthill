@@ -50,44 +50,45 @@ use crate::common::shown_rows as rows;
 
 const READ: &str = r#"
 namespace t1zg.read
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64, String, Bool, Option}
   import anthill.prelude.Option.{some, none}
   import anthill.reflect.{term_as_int, term_as_string, term_functor_name, term_field, term_to_string, as_term}
 
   -- Answered off the part read: the head, or a head and one field.
-  rule ng(?n)  :- term_functor_name(as_term(some(?x))) <=> ?n
-  rule nge(1)  :- term_functor_name(as_term(some(?x))) = some("some")
-  rule ofi(?r) :- term_as_int(as_term(some(?x))) <=> ?r
-  rule ofs(?r) :- term_as_string(as_term(some(?x))) <=> ?r
-  rule fld(?r) :- term_field(as_term(some(?x)), "nope") <=> ?r
+  rule ng(?n)  :- term_functor_name(some(?x)) <=> ?n
+  rule nge(1)  :- term_functor_name(some(?x)) = some("some")
+  rule ofi(?r) :- term_as_int(some(?x)) <=> ?r
+  rule ofs(?r) :- term_as_string(some(?x)) <=> ?r
+  rule fld(?r) :- term_field(some(?x), "nope") <=> ?r
 
   -- A variable at the position read: each waits.
-  rule varA(1) :- term_as_int(as_term(?x)) = some(7)
-  rule varB(1) :- term_as_int(as_term(?x)) = none()
-  rule fv(?n)  :- term_functor_name(as_term(?x)) <=> ?n
-  rule sv(?n)  :- term_as_string(as_term(?x)) <=> ?n
-  rule tv(?r)  :- term_field(as_term(?x), "value") <=> ?r
-  rule nm(?r)  :- term_field(as_term(some(1)), ?nm) <=> ?r
-  rule fv2(?n) :- term_field(as_term(some(?x)), "value") <=> some(?v), term_functor_name(?v) <=> ?n
+  rule varA(1) :- term_as_int(?x) = some(7)
+  rule varB(1) :- term_as_int(?x) = none()
+  rule fv(?n)  :- term_functor_name(?x) <=> ?n
+  rule sv(?n)  :- term_as_string(?x) <=> ?n
+  rule tv(?r)  :- term_field(?x, "value") <=> ?r
+  rule nm(?r)  :- SortDomainFill[String].fill(?nm), term_field(as_term(some(1)), ?nm) <=> ?r
+  rule fv2(?n) :- term_field(some(?x), "value") <=> some(?v), term_functor_name(?v) <=> ?n
   -- A ground host function reads the whole argument, and still waits on any variable in it.
-  rule ts(?s)  :- term_to_string(as_term(some(?x))) <=> ?s
+  rule ts(?s)  :- term_to_string(some(?x)) <=> ?s
 
   -- The variable bound LATER: the waiting reader answers on the binding.
-  rule late1(?n) :- term_functor_name(as_term(?x)) <=> ?n, ?x <=> some(1)
-  rule late2(1)  :- term_as_int(as_term(?x)) = some(7), ?x <=> 7
-  rule late3(1)  :- term_as_int(as_term(?x)) = some(7), ?x <=> 8
-  rule late4(?r) :- term_field(as_term(some(1)), ?nm) <=> ?r, ?nm <=> "value"
-  rule fieldvar(?r) :- term_field(as_term(some(?x)), "value") <=> some(?v), ?v <=> as_term(5), ?r <=> ?x
-  rule fv3(?n) :- term_field(as_term(some(?x)), "value") <=> some(?v), term_functor_name(?v) <=> ?n, ?x <=> none()
+  rule late1(?n) :- term_functor_name(?x) <=> ?n, ?x <=> some(1)
+  rule late2(1)  :- term_as_int(?x) = some(7), ?x <=> 7
+  rule late3(1)  :- term_as_int(?x) = some(7), ?x <=> 8
+  rule late4(?r) :- SortDomainFill[String].fill(?nm), term_field(as_term(some(1)), ?nm) <=> ?r, ?nm <=> "value"
+  rule fieldvar(?r: Int64) :- term_field(some(?x), "value") <=> some(?v), ?v <=> as_term(5), ?r <=> ?x
+  rule fv3(?n) :- term_field(some(?x), "value") <=> some(?v), term_functor_name(?v) <=> ?n, ?x <=> none()
 
   -- WI-880's guards: a nested host call reduces, and the un-run call is not read.
   rule g880a(1) :- term_as_int(as_term(7)) = some(7)
   rule g880b(1) :- term_as_int(as_term(7)) = none()
 
   -- The 4XXSD trap: a stuck inner call held in a reader's argument.
-  rule trap1(?n) :- term_field(as_term(some(Int64.add(?x, 1))), "value") <=> some(?v), term_functor_name(?v) <=> ?n
-  rule trap2(?n) :- term_field(as_term(some(Int64.add(?x, 1))), "value") <=> some(?v), term_as_int(?v) <=> ?n, ?x <=> 2
-  rule trap3(?n) :- term_functor_name(as_term(some(Int64.add(?x, 1)))) <=> ?n
+  rule trap1(?n) :- SortDomainFill[Int64].fill(?x), term_field(as_term(some(Int64.add(?x, 1))), "value") <=> some(?v), term_functor_name(?v) <=> ?n
+  rule trap2(?n) :- SortDomainFill[Int64].fill(?x), term_field(as_term(some(Int64.add(?x, 1))), "value") <=> some(?v), term_as_int(?v) <=> ?n, ?x <=> 2
+  rule trap3(?n) :- SortDomainFill[Int64].fill(?x), term_functor_name(as_term(some(Int64.add(?x, 1)))) <=> ?n
 end
 "#;
 

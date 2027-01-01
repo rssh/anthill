@@ -16,6 +16,7 @@ use anthill_smt_gen::emit_satisfiability_check;
 fn inductive_kb() -> anthill_core::kb::KnowledgeBase {
     let source = r#"
         namespace test.smt_gen.invariant
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float, Int64}
           import anthill.prelude.Numeric.{add, sub, mul}
           import anthill.prelude.Float.{div, abs}
@@ -31,27 +32,27 @@ fn inductive_kb() -> anthill_core::kb::KnowledgeBase {
           entity GpsErrorBound(epsilon: Float)
           entity DistanceBounds(d_min: Float, d_max: Float)
 
-          rule comm_delay_max(?tau)
+          rule comm_delay_max(?tau: Float)
             :- LinkParameters(range_max: ?r, signal_speed: ?c,
                               baud_rate: ?br, byte_size: ?bs,
                               packet_size: ?ps),
                KinematicAssumptions(control_period: ?tc),
-               ?prop  = div(?r, ?c),
-               ?bits  = mul(?ps, ?bs),
-               ?trans = div(?bits, ?br),
-               ?sum1  = add(?prop, ?trans),
+               ?prop  <=> div(?r, ?c),
+               ?bits  <=> mul(?ps, ?bs),
+               ?trans <=> div(?bits, ?br),
+               ?sum1  <=> add(?prop, ?trans),
                ?tau   = add(?sum1, ?tc)
 
-          rule step_distance_bound(?delta)
+          rule step_distance_bound(?delta: Float)
             :- KinematicAssumptions(leader_speed_max: ?vL,
                                     follower_speed_max: ?vF,
                                     control_period: ?tc),
                GpsErrorBound(epsilon: ?eps),
                comm_delay_max(?tau),
-               ?phys     = mul(add(?vL, ?vF), ?tc),
-               ?gps_term = mul(4.0, ?eps),
-               ?stale    = mul(?tau, ?vL),
-               ?sum1     = add(?phys, ?gps_term),
+               ?phys     <=> mul(add(?vL, ?vF), ?tc),
+               ?gps_term <=> mul(4.0, ?eps),
+               ?stale    <=> mul(?tau, ?vL),
+               ?sum1     <=> add(?phys, ?gps_term),
                ?delta    = add(?sum1, ?stale)
 
           -- Lower-bound violation rule: a (d_prev, step) pair that
@@ -59,26 +60,26 @@ fn inductive_kb() -> anthill_core::kb::KnowledgeBase {
           -- d_next BELOW d_min. Body must be UNSAT for safety.
           -- The `?d_next` head arg is the witness; smt-gen needs a
           -- functor in the head to look the rule up by name.
-          rule lower_violation(?d_next)
+          rule lower_violation(?d_next: Float)
             :- DistanceBounds(d_min: ?d_min, d_max: ?d_max),
                step_distance_bound(?delta),
-               ?d_low_bound  = add(?d_min, ?delta),
-               ?d_high_bound = sub(?d_max, ?delta),
-               lte(?d_low_bound, ?d_prev),
+               ?d_low_bound  <=> add(?d_min, ?delta),
+               ?d_high_bound <=> sub(?d_max, ?delta),
+               SortDomainFill[Float].fill(?d_prev), lte(?d_low_bound, ?d_prev),
                lte(?d_prev, ?d_high_bound),
-               lte(abs(?step), ?delta),
+               SortDomainFill[Float].fill(?step), lte(abs(?step), ?delta),
                ?d_next = add(?d_prev, ?step),
                lt(?d_next, ?d_min)
 
           -- Symmetric upper-bound violation.
-          rule upper_violation(?d_next)
+          rule upper_violation(?d_next: Float)
             :- DistanceBounds(d_min: ?d_min, d_max: ?d_max),
                step_distance_bound(?delta),
-               ?d_low_bound  = add(?d_min, ?delta),
-               ?d_high_bound = sub(?d_max, ?delta),
-               lte(?d_low_bound, ?d_prev),
+               ?d_low_bound  <=> add(?d_min, ?delta),
+               ?d_high_bound <=> sub(?d_max, ?delta),
+               SortDomainFill[Float].fill(?d_prev), lte(?d_low_bound, ?d_prev),
                lte(?d_prev, ?d_high_bound),
-               lte(abs(?step), ?delta),
+               SortDomainFill[Float].fill(?step), lte(abs(?step), ?delta),
                ?d_next = add(?d_prev, ?step),
                gt(?d_next, ?d_max)
 

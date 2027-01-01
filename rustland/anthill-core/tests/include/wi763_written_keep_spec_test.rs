@@ -39,7 +39,7 @@ const REL: &str = r#"
   end
   fact person(name: "alice", age: 30)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 "#;
 
 fn load_errs(src: &str) -> Vec<String> {

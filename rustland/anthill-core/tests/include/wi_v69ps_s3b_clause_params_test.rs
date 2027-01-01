@@ -20,12 +20,12 @@
 //!    A].el(?x)` loaded, and `el`'s column tested each citation's `A` when the clause ran (6b++).
 //!    It is refused at load now: a goal's column at a type that names a type parameter of the
 //!    clause tests the value only when the clause runs. The clause writes the proof:
-//!    `SortDomain[T = A].check(?x)`, a bare `SortDomain.check(?x)` under its guard
+//!    `SortDomain[T = A].check(?x, [], ?)`, a bare `SortDomain.check(?x, [], ?)` under its guard
 //!    `SortDomain[T = B]`, or `?x: A` in its head.
 //! 4. Found on the way, each older: a written check reached through a citation at a larger type
 //!    (`goN(?t) :- Fwd[A = Option[T = A]].go(?t)`) was handed no domain and held of every value;
 //!    a written check beside a head column at the parameter (`goA(?a: A, ?t) :- …,
-//!    SortDomain[T = A].check(?x)`) was refused at load, "a sort's type bracket … is not read";
+//!    SortDomain[T = A].check(?x, [], ?)`) was refused at load, "a sort's type bracket … is not read";
 //!    and a check in a negation, or a bare one under a guard, was no test of the value.
 //!
 //! The programs are those of `docs/measurements/077-s3b/clause-params/`, whose `before.txt` and
@@ -146,8 +146,8 @@ fn the_own_parameter_reads_beside_a_sorts_and_built() {
     let src = program(
         "  sort Fwd[A]
     rule go[B](?a: A, ?x: B, ?t) :- SortDomain[B], vals(?t, ?x), Wrap[T = B].el(?x)
-    rule goA(?a: A, ?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
-    rule goNA(?a: A, ?t) :- SortDomain[A], vals(?t, ?x), not(SortDomain[T = A].check(?x), Wrap[T = A].el(?x))
+    rule goA(?a: A, ?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
+    rule goNA(?a: A, ?t) :- SortDomain[A], vals(?t, ?x), not(SortDomain[A].check(?x, [], ?))
   end
   rule goO[B](?v: B, ?t) :- SortDomain[B], vals(?t, ?v), ?x <=> some(value: ?v), Wrap[T = Option[T = B]].el(?x)
   rule viaSortRule(?t) :- Fwd[A = String].go[B = Int64](\"z\", ?, ?t)
@@ -161,7 +161,7 @@ fn the_own_parameter_reads_beside_a_sorts_and_built() {
     assert_eq!(definite(&src, "s3b.clause.params.viaNegated"), ["\"i\""]);
 }
 
-/// A GUARDED PARAMETER NO COLUMN CARRIES: the bare `SortDomain.check(?x)` reads the guard's
+/// A GUARDED PARAMETER NO COLUMN CARRIES: the bare `SortDomain.check(?x, [], ?)` reads the guard's
 /// dictionary (§5.3) and proves `?x` at `B`; the guard is read where the clause runs, as for an
 /// entity goal's receiver bracket (077 S3.4). Without the check, refused, naming it. FAILS under
 /// [G]: the program is refused, `?x` unproved. FAILS under [L], [F] and [P], and under [U] (the
@@ -169,7 +169,7 @@ fn the_own_parameter_reads_beside_a_sorts_and_built() {
 #[test]
 fn a_guarded_own_parameter_is_proved_by_its_bare_check() {
     let src = program(
-        "  rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?x), SortDomain.check(?x), Wrap[T = B].el(?x)
+        "  rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?x), SortDomain[B].narrowAndFill(?x, ?y), Wrap[T = B].el(?y)
   rule atInt(?t) :- goG[B = Int64](?t)
   rule atStr(?t) :- goG[B = String](?t)",
     );
@@ -177,7 +177,7 @@ fn a_guarded_own_parameter_is_proved_by_its_bare_check() {
     assert_eq!(definite(&src, "s3b.clause.params.atStr"), ["\"s\""]);
     one_refusal(
         "  rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?x), Wrap[T = B].el(?x)",
-        &["proves `?x` has type `B`", "check it first, `SortDomain.check(?x)`, or declare it in the head, `?x: B`"],
+        &["whose type is proven, a `B`", "narrow it: `SortDomain[B].narrowAndFill(?x, ?y)`, and pass `?y`"],
     );
 }
 
@@ -197,8 +197,9 @@ fn an_own_parameter_no_column_carries_is_refused() {
     }
 }
 
-/// A PARAMETER THE BODY FIXES, `spec/one`: one fact of `opts` makes `?x` an `Option[T = Int64]`,
+/// A PARAMETER THE BODY FIXES, `spec/one`: the head of `optsT` makes `?x` an `Option[T = Int64]`,
 /// which the goal meets with the sort's `A`; so does a construction; and so does a rule's own `B`.
+/// (A fact of `opts` writes no type, so its value has none, and is refused as unproved.)
 /// Each is refused at load, "expected A, got Option[T = Int64]", where it answered at the fixed
 /// type (the sort's `A`: `"o"` at every citation) or nothing at all (a rule's `B`). FAILS under
 /// [P]: the first program loads (the test stops there); under [L], the rule's `B` is refused as
@@ -206,16 +207,16 @@ fn an_own_parameter_no_column_carries_is_refused() {
 #[test]
 fn a_parameter_the_body_fixes_is_refused_without_a_column() {
     for (body, param) in [
-        ("  sort Fwd[A]\n    rule go(?t) :- opts(?t, ?x), Wrap[T = A].el(?x)\n  end", "A"),
+        ("  sort Fwd[A]\n    rule go(?t) :- optsT(?t, ?x), Wrap[T = A].el(?x)\n  end", "A"),
         (
             "  sort Fwd[A]\n    rule go(?t) :- ?x <=> some(value: 1), Wrap[T = A].el(?x), ?t <=> \"k\"\n  end",
             "A",
         ),
-        ("  rule go[B](?t) :- opts(?t, ?x), Wrap[T = B].el(?x)", "B"),
-        ("  rule go[B](?t) :- opts(?t, ?x), el2[T = B](?x)", "B"),
-        ("  sort Fwd[A]\n    rule go(?a: A, ?t) :- opts(?t, ?x), Wrap[T = A].el(?x)\n  end", "A"),
+        ("  rule go[B](?t) :- optsT(?t, ?x), Wrap[T = B].el(?x)", "B"),
+        ("  rule go[B](?t) :- optsT(?t, ?x), el2[T = B](?x)", "B"),
+        ("  sort Fwd[A]\n    rule go(?a: A, ?t) :- optsT(?t, ?x), Wrap[T = A].el(?x)\n  end", "A"),
     ] {
-        one_refusal(body, &[&format!("expected {param}, got Option[T = Int64]")]);
+        one_refusal(&format!("  rule optsT(?t, ?x: Option[Int64]) :- true\n{body}"), &[&format!("expected {param}, got Option[T = Int64]")]);
     }
 }
 
@@ -230,22 +231,22 @@ fn a_parameter_the_body_fixes_is_refused_without_a_column() {
 /// the second time as unproved. FAILS under [L] and [P] too.
 #[test]
 fn a_value_of_some_type_at_a_parameter_needs_a_proof() {
-    const SORT: &str = "proves `?x` has type `A`";
-    const CHECK: &str = "check it first, `SortDomain[T = A].check(?x)`, or declare it in the head, `?x: A`";
+    const SORT: &str = "whose type is proven, a `A`";
+    const CHECK: &str = "narrow it: `SortDomain[A].narrowAndFill(?x, ?y)`, and pass `?y`";
     for (body, words) in [
         ("  sort Fwd[A]\n    rule go2(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)\n  end", vec![SORT, CHECK]),
         (
             "  rule goB[B](?b: B, ?t) :- vals(?t, ?x), Wrap[T = B].el(?x)",
-            vec!["proves `?x` has type `B`", "To give it the type, declare it in the head, `?x: B`"],
+            vec!["whose type is proven, a `B`", "narrow it: `SortDomain[B].narrowAndFill(?x, ?y)`, and pass `?y`"],
         ),
         (
             "  sort Fwd[A]\n    rule go(?t) :- optsTwo(?t, ?x), Wrap[T = Option[T = A]].el(?x)\n  end",
-            vec!["To give it the type, declare it in the head, `?x: Option[T = A]`"],
+            vec!["whose type is proven, a `Option[T = A]`"],
         ),
-        ("  sort Fwd[A]\n    rule go(?t) :- vals(?t, ?x), not(Wrap[T = A].el(?x))\n  end", vec![SORT, CHECK]),
+        ("  sort Fwd[A]\n    rule go(?t) :- vals(?t, ?x), not(Wrap[T = A].el(?x))\n  end", vec!["whose type is proven", "comes from `vals`"]),
         (
             "  sort Fwd[A]\n    rule go(?t) :- vals(?t, ?x), ?y <=> ?x, Wrap[T = A].el(?y)\n  end",
-            vec![SORT, CHECK],
+            vec![SORT, "narrow it: `SortDomain[A].narrowAndFill(?y, ?z)`, and pass `?z`"],
         ),
     ] {
         one_refusal(body, &words);
@@ -264,11 +265,11 @@ fn a_value_of_some_type_at_a_parameter_needs_a_proof() {
 fn a_value_proved_at_the_parameter_answers_at_each_citation() {
     let src = program(
         "  sort Fwd[A]
-    rule go2(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule go2(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
     rule go3(?x: A, ?t) :- SortDomain[A], vals(?t, ?x), Wrap[T = A].el(?x)
-    rule goY(?t) :- SortDomain[A], vals(?t, ?x), ?y <=> ?x, SortDomain[T = A].check(?y), Wrap[T = A].el(?y)
+    rule goY(?t) :- SortDomain[A], vals(?t, ?x), ?y <=> ?x, SortDomain[A].narrowAndFill(?y, ?z), Wrap[T = A].el(?z)
   end
-  rule goI(?t) :- vals(?t, ?x), Wrap[T = Int64].el(?x)
+  rule goI(?t) :- vals(?t, ?x), SortDomain[Int64].narrowAndFill(?x, ?y), Wrap[T = Int64].el(?y)
   rule checkInt(?t) :- Fwd[A = Int64].go2(?t)
   rule checkStr(?t) :- Fwd[A = String].go2(?t)
   rule headInt(?t) :- Fwd[A = Int64].go3(?, ?t)
@@ -293,7 +294,7 @@ fn a_value_proved_at_the_parameter_answers_at_each_citation() {
 fn a_written_check_reached_at_a_larger_type_reads_that_types_domain() {
     let src = program(
         "  sort Fwd[A]
-    rule go(?t) :- SortDomain[A], optsTwo(?t, ?x), SortDomain[T = A].check(?x)
+    rule go(?t) :- SortDomain[A], optsTwo(?t, ?x), SortDomain[T = A].check(?x, [], ?)
     rule goN(?t) :- SortDomain[A], Fwd[A = Option[T = A]].go(?t)
   end
   rule atInt(?t) :- Fwd[A = Int64].goN(?t)",
@@ -312,9 +313,9 @@ fn a_written_check_reached_at_a_larger_type_reads_that_types_domain() {
 /// fourth at `go[B = Marker[T = Int64]]` answered `"i"` (found by the step's review).
 ///
 /// THE CONTROL, either way: at a closed type a check is a test of any value, which a value of
-/// another type fails (`SortDomain[T = Int64].check("a")` loads and answers nothing); in a
+/// another type fails (`SortDomain[T = Int64].check("a", [], ?)` loads and answers nothing); in a
 /// negation a value that does not fit fixes nothing, and the check is read when the clause runs
-/// (`not(SortDomain[T = A].check(?x))` answers `"tag"` at `Fwd[A = Int64]`, nothing at `Fwd[A =
+/// (`not(SortDomain[T = A].check(?x, [], ?))` answers `"tag"` at `Fwd[A = Int64]`, nothing at `Fwd[A =
 /// Tag]`).
 ///
 /// FAILS under [C], a check at a parameter typed in the walk at the parameter's own variable, as
@@ -325,42 +326,42 @@ fn a_written_check_reached_at_a_larger_type_reads_that_types_domain() {
 fn a_check_at_a_parameter_takes_a_value_of_it() {
     for (body, words) in [
         (
-            "  sort Fwd[A]\n    rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x), colT(?x)\n  end",
+            "  sort Fwd[A]\n    rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x, [], ?), colT(?x)\n  end",
             "expected A, got Tag",
         ),
         (
-            "  sort Fwd[A]\n    rule go(?x: Tag, ?t) :- SortDomain[T = A].check(?x), ?t <=> \"k\"\n  end",
+            "  sort Fwd[A]\n    rule go(?x: Tag, ?t) :- SortDomain[T = A].check(?x, [], ?), ?t <=> \"k\"\n  end",
             "check._1 (rule-column): expected A, got Tag",
         ),
         (
-            "  sort Fwd[A]\n    rule go(?t) :- SortDomain[T = A].check(1), ?t <=> \"k\"\n  end",
+            "  sort Fwd[A]\n    rule go(?t) :- SortDomain[T = A].check(1, [], ?), ?t <=> \"k\"\n  end",
             "check._1 (rule-column): expected A, got Int64",
         ),
         (
-            "  sort Fwd[A]\n    rule go[B](?b: B, ?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = B].el(?x)\n  end",
+            "  sort Fwd[A]\n    rule go[B](?b: B, ?t) :- vals(?t, ?x), SortDomain[T = A].check(?x, [], ?), Wrap[T = B].el(?x)\n  end",
             "expected A, got B",
         ),
         (
-            "  rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?y), SortDomain.check(?y), Wrap[T = B].el(?y), \
-             ?x <=> 1, SortDomain.check(?x)",
+            "  rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?y), SortDomain.check(?y, [], ?), Wrap[T = B].el(?y), \
+             ?x <=> 1, SortDomain.check(?x, [], ?)",
             "check._1 (rule-column): expected B, got Int64",
         ),
         // In a negation a check at `A` is no proof at `B` either (found by the review of "A"):
         // the value meets `el`'s column at `B` first, and the check at `A` then fits nothing.
         (
-            "  sort Fwd[A]\n    rule go[B](?b: B, ?t) :- vals(?t, ?x), not(SortDomain[T = A].check(?x), Wrap[T = B].el(?x))\n  end",
-            "nothing the clause writes proves `?x` has type `B`",
+            "  sort Fwd[A]\n    rule go[B](?b: B, ?t) :- vals(?t, ?x), not(SortDomain[T = A].check(?x, [], ?), Wrap[T = B].el(?x))\n  end",
+            "whose type is proven",
         ),
     ] {
         one_refusal(body, &[words]);
     }
     let src = program(
         "  sort Fwd[A]
-    rule go(?t) :- SortDomain[A], mixed(?t, ?x), not(SortDomain[T = A].check(?x)), colT(?x)
+    rule go(?t) :- SortDomain[A], mixed(?t, ?x), not(SortDomain[T = A].check(?x, [], ?)), SortDomain[Tag].narrowAndFill(?x, ?y), colT(?y)
   end
   rule atInt(?t) :- Fwd[A = Int64].go(?t)
   rule atTag(?t) :- Fwd[A = Tag].go(?t)
-  rule closed(?t) :- SortDomain[T = Int64].check(\"a\"), ?t <=> \"k\"",
+  rule closed(?t) :- SortDomain[T = Int64].check(\"a\", [], ?), ?t <=> \"k\"",
     );
     assert_eq!(definite(&src, "s3b.clause.params.atInt"), ["\"tag\""]);
     assert!(definite(&src, "s3b.clause.params.atTag").is_empty());
@@ -369,7 +370,7 @@ fn a_check_at_a_parameter_takes_a_value_of_it() {
 
 /// A RULE'S GOAL THAT FIXES NOTHING FOR THE PARAMETER A CHECK READS IS REFUSED, naming the bracket
 /// to write, as for the implicit read (kernel-language §5.3: "If a citation fixes nothing there,
-/// it is refused at load"). `go` proves its value with `SortDomain[T = A].check(?x)`; a goal with
+/// it is refused at load"). `go` proves its value with `SortDomain[T = A].check(?x, [], ?)`; a goal with
 /// no bracket outside `Fwd`, in a negation too, fixes nothing for `A`. MEASURED before
 /// (2026-12-19, and on e262e1a28): `rule bare(?t) :- Fwd.go(?t)` loaded, and answered `"i"` and
 /// `"s"` conditionally, "the type of a typed column is open where its value `1` is checked: no
@@ -379,7 +380,7 @@ fn a_check_at_a_parameter_takes_a_value_of_it() {
 /// THE CONTROL, either way: a goal that fixes `A` answers definitely, by its bracket (`Fwd[A =
 /// String].go`) or with no bracket in a rule of `Fwd`, at that rule's `A` (`sib`). And a column
 /// the typer gives the parameter is fixed by the goal's argument: `Wrap.isT(true)` over `rule
-/// isT(?x) :- SortDomain[T = T].check(?x)` answers (`wi_v69ps_s3b2_written_type_test_test::
+/// isT(?x) :- SortDomain[T = T].check(?x, [], ?)` answers (`wi_v69ps_s3b2_written_type_test_test::
 /// a_check_at_the_sorts_parameter_reads_the_citations_dictionary`), which a refusal reading the
 /// written bounds alone refused (MEASURED 2026-12-19, the first cut).
 ///
@@ -387,7 +388,7 @@ fn a_check_at_a_parameter_takes_a_value_of_it() {
 #[test]
 fn a_goal_that_fixes_nothing_for_a_checked_parameter_is_refused() {
     let go = "  sort Fwd[A]
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[T = A].el(?y)
     rule sib(?t) :- SortDomain[A], go(?t)
   end
 ";
@@ -420,9 +421,11 @@ fn a_goal_that_fixes_nothing_for_a_checked_parameter_is_refused() {
 /// viaHolds(?v) :- holds(?v), Chk.isT(?v)` loaded and answered `"a"` and `5`, the check reading
 /// each value's own type when it ran.
 ///
-/// THE CONTROL, either way: `Chk.isT(5)` and `Chk.isW(wrap(v: 5))` answer; `Chk[T =
-/// Int64].isT(?v)` answers `5` alone, and
-/// under a negation `"a"` alone.
+/// `Chk.isT(5)` and `Chk.isW(wrap(v: 5))` are refused so too: the head of `isT` writes no type, so
+/// the argument fixes nothing for `T` (proposal 060 §3). With the head written, `isH(?x: T)`,
+/// `Chk.isH(5)` holds.
+///
+/// THE CONTROL: `Chk[T = Int64].isT(?v)` answers `5` alone, and under a negation `"a"` alone.
 ///
 /// With the rules as they stood before the requirement was written, it failed under [H] (MEASURED
 /// 2026-12-19: `viaHolds` loads) and under [W] (`viaNeg` is refused without naming `?v`). NOT
@@ -431,8 +434,9 @@ fn a_goal_that_fixes_nothing_for_a_checked_parameter_is_refused() {
 fn a_column_a_check_narrows_is_read_as_a_written_bound() {
     let chk = "  sort Chk[T]
     entity wrap(v: T)
-    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)
-    rule isW(?w) :- SortDomain[T = T], ?w <=> wrap(v: ?x), SortDomain[T = T].check(?x)
+    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x, [], ?)
+    rule isW(?w) :- SortDomain[T = T], ?w <=> wrap(v: ?x), SortDomain[T = T].check(?x, [], ?)
+    rule isH(?x: T) :- SortDomain[T], true
   end
   fact holds(\"a\")
   fact holds(5)
@@ -447,6 +451,14 @@ fn a_column_a_check_narrows_is_read_as_a_written_bound() {
             "`isT` takes the `SortDomain` of a type that names `Chk`\'s `T`, and nothing at the goal fixes it",
         ),
         (
+            "  rule atFive(?r) :- Chk.isT(5), ?r <=> 1",
+            "`isT` takes the `SortDomain` at `Chk`'s `T`, and nothing at the goal fixes it",
+        ),
+        (
+            "  rule atWrap(?r) :- Chk.isW(wrap(v: 5)), ?r <=> 1",
+            "`isW` takes the `SortDomain` at `Chk`'s `T`, and nothing at the goal fixes it",
+        ),
+        (
             "  rule viaWrap(?v) :- holds(?v), Chk.isW(wrap(v: ?v))",
             "`isW` takes the `SortDomain` of a type that names `Chk`\'s `T`, and nothing at the goal fixes it",
         ),
@@ -458,13 +470,11 @@ fn a_column_a_check_narrows_is_read_as_a_written_bound() {
         one_refusal(&format!("{chk}{citing}"), &[words]);
     }
     let src = program(&format!(
-        "{chk}  rule atFive(?r) :- Chk.isT(5), ?r <=> 1
-  rule atWrap(?r) :- Chk.isW(wrap(v: 5)), ?r <=> 1
+        "{chk}  rule atFive(?r) :- Chk.isH(5), ?r <=> 1
   rule atInt(?v) :- holds(?v), Chk[T = Int64].isT(?v)
   rule negInt(?v) :- holds(?v), not(Chk[T = Int64].isT(?v))"
     ));
     assert_eq!(definite(&src, "s3b.clause.params.atFive"), ["1"]);
-    assert_eq!(definite(&src, "s3b.clause.params.atWrap"), ["1"]);
     assert_eq!(definite(&src, "s3b.clause.params.atInt"), ["5"]);
     assert_eq!(definite(&src, "s3b.clause.params.negInt"), ["\"a\""]);
 }

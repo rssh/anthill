@@ -169,7 +169,7 @@ fn marker(tail: &str) -> String {
   end
   fact src(1)
   fact src(true)
-  rule keep[A](?x: A, ?t) :- src(?x), Marker[A], Marker.tag(?x, ?t), anthill.reflect.SortDomain[A]
+  rule keep[A](?x: A, ?t: Int64) :- src(?x), Marker[A], Marker.tag(?x, ?t), anthill.reflect.SortDomain[A]
 {tail}end
 namespace anthill.prelude.Int64
   import p.q2.Marker
@@ -204,7 +204,7 @@ fn list_show(tail: &str) -> String {
     provides Show[T = List[T = E]]
     operation show(x: List[T = E]) -> Int64 = match x case nil -> 100 case cons(h, t) -> Show.show(h) + 10
   end
-  rule keep[A](?x: A, ?t) :- Show[A], Show.show(?x, ?t)
+  rule keep[A](?x: A, ?t: Int64) :- Show[A], Show.show(?x, ?t)
 {tail}end
 namespace anthill.prelude.Int64
   import c.Show
@@ -321,7 +321,7 @@ fn conjunction(kb: &mut KnowledgeBase, patterns: &[&str]) -> Result<Vec<i64>, Ve
 /// a `Bool`, `?x` has no one type, and the conjunction is refused naming `A`.
 #[test]
 fn a_query_types_a_variable_across_its_goals() {
-    let ints = marker("  fact num(1)\n  fact num(2)\n  rule keepAny[A](?x: A, ?t) :- Marker[A], Marker.tag(?x, ?t)\n");
+    let ints = marker("  rule num(?x: anthill.prelude.Int64) :- ?x <=> 1\n  rule num(?x: anthill.prelude.Int64) :- ?x <=> 2\n  rule keepAny[A](?x: A, ?t: anthill.prelude.Int64) :- Marker[A], Marker.tag(?x, ?t)\n");
     let mut kb = crate::common::load_kb_with(&ints);
     assert_eq!(conjunction(&mut kb, &["p.q2.num(?x)", "p.q2.keepAny(?x, ?t)"]), Ok(vec![1, 1]));
     let refused = conjunction(&mut kb, &["p.q2.src(?x)", "p.q2.keepAny(?x, ?t)"]).expect_err("`?x` has no one type");
@@ -343,7 +343,7 @@ fn a_querys_bracket_fixes_the_type_parameter() {
 /// alone. On the tree before (bf311200) it answered `1` and `2`.
 #[test]
 fn a_rule_bodys_bracket_fixes_the_type_parameter() {
-    let mut kb = crate::common::load_kb_with(&marker("  rule viaInt(?t) :- keep[A = Int64](?x, ?t)\n"));
+    let mut kb = crate::common::load_kb_with(&marker("  rule viaInt(?t: anthill.prelude.Int64) :- keep[A = Int64](?x, ?t)\n"));
     assert_eq!(ints(&mut kb, "p.q2.viaInt(?t)"), [1]);
 }
 
@@ -351,7 +351,7 @@ fn a_rule_bodys_bracket_fixes_the_type_parameter() {
 /// (060.1 §1), and answers. Passes with each part backed out, by design.
 #[test]
 fn a_concrete_goal_in_a_rule_body_passes_its_dictionary() {
-    let mut kb = crate::common::load_kb_with(&marker("  rule viaOne(?t) :- keep(1, ?t)\n"));
+    let mut kb = crate::common::load_kb_with(&marker("  rule viaOne(?t: anthill.prelude.Int64) :- keep(1, ?t)\n"));
     assert_eq!(ints(&mut kb, "p.q2.viaOne(?t)"), [1]);
 }
 
@@ -478,24 +478,32 @@ fn sp(tail: &str) -> String {
          operation size(c: Car) -> Int64 = 42\n    operation dflt(c: Car) -> Int64 = 43\n    \
          operation pick(k: Int64, c: Car) -> Int64 = 44\n  end\n  \
          sort Van\n    entity van(n: Int64)\n  end\n  \
-         rule dflted(?s: Sp, ?x) :- Sp.dflt(?s, ?x)\n{tail}end\n"
+         rule dflted(?s: Sp, ?x: Int64) :- Sp.dflt(?s, ?x)\n{tail}end\n"
     )
 }
 
 /// A call at a variable the clause's typing makes a `Car` is decided at load, as an operation
-/// body's call on a `Car` is: in `late(?r) :- Sp.dflt(?s, ?r), ?s <=> car(n: 1)`, `?s` is at
+/// body's call on a `Car` is: in `late(?r: Int64) :- Sp.dflt(?s, ?r), ?s <=> car(n: 1)`, `?s` is at
 /// `Sp` where the call takes it and a `Car` where `<=>` builds it, so it is a `Car`, and the call
 /// is `Car`'s, with no read before it. It was woven behind a read that took `Car`'s dictionary
 /// from the value once `?s` was bound.
 #[test]
 fn a_call_at_a_variable_the_clause_types_is_decided_at_load() {
-    let mut kb = crate::common::load_kb_with(&sp("  rule late(?r) :- Sp.dflt(?s, ?r), ?s <=> car(n: 1)\n"));
+    let mut kb = crate::common::load_kb_with(&sp("  rule late(?r: Int64) :- anthill.reflect.SortDomainFill[Sp].fill(?s), Sp.dflt(?s, ?r), ?s <=> car(n: 1)\n"));
+    // The read of `SortDomain` is that of the typed column `?r`, not of the call.
+    let printer = anthill_core::persistence::print::TermPrinter::new(&kb);
+    let goals: Vec<String> = kb
+        .rule_ids_by_qn("p.sp.late")
+        .into_iter()
+        .flat_map(|rid| kb.rule_body_nodes(rid).to_vec())
+        .map(|g| printer.print_occurrence(&g))
+        .collect();
+    assert!(goals.iter().any(|g| g.contains("dflt(")), "the call is there: {goals:?}");
     assert!(
-        crate::common::body_calls(&kb, "p.sp.late")
+        goals
             .iter()
-            .all(|(callee, _, _)| callee != "find_dictionary"),
-        "no read: {:?}",
-        crate::common::body_calls(&kb, "p.sp.late"),
+            .all(|g| !g.contains("find_dictionary(") || g.starts_with("find_dictionary(SortDomain,")),
+        "no read: {goals:?}"
     );
     assert_eq!(ints(&mut kb, "p.sp.late(?r)"), [43]);
 }
@@ -508,8 +516,8 @@ fn a_call_at_a_variable_the_clause_types_is_decided_at_load() {
 #[test]
 fn a_goal_pairs_a_value_at_a_column_that_holds_instances() {
     let mut kb = crate::common::load_kb_with(&sp(
-        "  rule viaCar(?r) :- dflted(car(n: 1), ?r)\n  \
-         rule viaVar(?r) :- dflted(?s, ?r), ?s <=> car(n: 1)\n",
+        "  rule viaCar(?r: Int64) :- dflted(car(n: 1), ?r)\n  \
+         rule viaVar(?r: Int64) :- dflted(?s, ?r), ?s <=> car(n: 1)\n",
     ));
     assert_eq!(ints(&mut kb, "p.sp.viaCar(?r)"), [43]);
     assert_eq!(ints(&mut kb, "p.sp.viaVar(?r)"), [43]);
@@ -564,7 +572,7 @@ fn a_query_variable_at_a_column_that_holds_instances_is_refused() {
         "as its clause twin is",
     );
     let mut concrete_first = crate::common::load_kb_with(&sp(
-        "  rule carSrc(?s: Car) :- ?s <=> car(n: 1)\n  rule concreteFirst(?r) :- carSrc(?s), dflted(?s, ?r)\n",
+        "  rule carSrc(?s: Car) :- ?s <=> car(n: 1)\n  rule concreteFirst(?r: Int64) :- carSrc(?s), dflted(?s, ?r)\n",
     ));
     assert_eq!(ints(&mut concrete_first, "p.sp.concreteFirst(?r)"), [43], "the clause twin of the other order");
 }
@@ -579,10 +587,10 @@ fn a_query_variable_at_a_column_that_holds_instances_is_refused() {
 fn values_from_calls_and_a_later_receiver_reach_the_instance() {
     let mut kb = crate::common::load_kb_with(&sp(
         "  sort Mk\n    operation mkCar() -> Car = car(n: 1)\n    operation mkSp() -> Sp = car(n: 2)\n  end\n  \
-         rule viaMkCar(?r) :- dflted(Mk.mkCar(), ?r)\n  \
-         rule viaMkSp(?r) :- dflted(Mk.mkSp(), ?r)\n  \
-         rule picked(?s: Sp, ?r) :- Sp.pick(1, ?s, ?r)\n  \
-         rule viaPick(?r) :- picked(car(n: 1), ?r)\n",
+         rule viaMkCar(?r: Int64) :- dflted(Mk.mkCar(), ?r)\n  \
+         rule viaMkSp(?r: Int64) :- dflted(Mk.mkSp(), ?r)\n  \
+         rule picked(?s: Sp, ?r: Int64) :- Sp.pick(1, ?s, ?r)\n  \
+         rule viaPick(?r: Int64) :- picked(car(n: 1), ?r)\n",
     ));
     assert_eq!(ints(&mut kb, "p.sp.viaMkCar(?r)"), [43]);
     assert_eq!(ints(&mut kb, "p.sp.viaMkSp(?r)"), [43]);
@@ -645,7 +653,7 @@ fn a_paired_body_is_not_typed_again_by_a_later_load() {
     let later = "namespace p.later\n  import anthill.prelude.{Int64}\n  rule one(1) :- true\nend\n";
     crate::common::expect_loaded(crate::common::load_in_a_later_call(&mut kb, later, Default::default()));
     assert_eq!(ints(&mut kb, "p.bag.viaTotal(?r)"), [40]);
-    let mut kb = crate::common::load_kb_with(&sp("  rule viaCar(?r) :- dflted(car(n: 1), ?r)\n"));
+    let mut kb = crate::common::load_kb_with(&sp("  rule viaCar(?r: Int64) :- dflted(car(n: 1), ?r)\n"));
     crate::common::expect_loaded(crate::common::load_in_a_later_call(&mut kb, later, Default::default()));
     assert_eq!(ints(&mut kb, "p.sp.viaCar(?r)"), [43]);
 }
@@ -783,7 +791,7 @@ use crate::common::pattern_answer_counts as answers;
 fn a_result_only_call_at_a_type_nothing_provides_is_refused() {
     for rule in [
         "rule r(?t) :- ?t <=> Z[T = Float].zz()",
-        "rule r(?t) :- Z[T = Float].zz(?t)",
+        "rule r(?t: anthill.prelude.Float) :- Z[T = Float].zz(?t)",
         "rule r(?t: Float) :- ?t <=> Z.zz()",
         "rule r() :- src(?x), not(?x <=> Z[T = Float].zz())",
     ] {
@@ -819,16 +827,16 @@ fn a_result_only_call_at_a_type_nothing_fixes_is_refused() {
 
 /// A `<=>` expects of the side opposite a rule variable the type the clause gives the variable,
 /// so the call there is decided at load, as `operation o() -> Int64 = Z.zz()` is: at a head
-/// column typed `Int64`, at `?t = 0` after it, beside a guard, at `src`'s `Int64` (whose `1` is
-/// no `0`), under `not(…)`. Each answered conditionally, `unify(?_, zz)` left over.
+/// column typed `Int64`, at `?t = 0` after it, beside a guard, over `src` (whose `1` is
+/// no `0`), under `not(…)`, where the value has no type and the call writes the instance. Each answered conditionally, `unify(?_, zz)` left over.
 #[test]
 fn a_result_only_call_at_the_type_the_clause_gives_is_decided_at_load() {
     let mut kb = crate::common::load_kb_with(&zz(
         "  rule head(?t: Int64) :- ?t <=> Z.zz()\n  \
-         rule later(?t) :- ?t <=> Z.zz(), ?t = 0\n  \
+         rule later(?t: anthill.prelude.Int64) :- ?t <=> Z.zz(), ?t = 0\n  \
          rule guarded(?t: Int64) :- Z[T = Int64], ?t <=> Z.zz()\n  \
-         rule fromSrc(?t) :- src(?t), ?t <=> Z.zz()\n  \
-         rule negated() :- src(?x), not(?x <=> Z.zz())\n",
+         rule fromSrc(?t: Int64) :- src(?t), ?t <=> Z.zz()\n  \
+         rule negated() :- src(?x), not(?x <=> Z[T = Int64].zz())\n",
     ));
     assert_eq!(ints(&mut kb, "p.zz.head(?t)"), [0]);
     assert_eq!(ints(&mut kb, "p.zz.later(?t)"), [0]);
@@ -845,7 +853,7 @@ fn a_guard_the_sorts_requires_or_the_bracket_supplies_a_result_only_call() {
     let mut kb = crate::common::load_kb_with(&zz(
         "  rule viaGuard[A](?t: A) :- Z[A], ?t <=> Z.zz()\n  \
          rule viaGuardGoal[A](?t: A) :- Z[A], Z.zz(?t)\n  \
-         rule viaHolder(?t) :- Holder[H = Int64].held(?t)\n  \
+         rule viaHolder(?t: anthill.prelude.Int64) :- Holder[H = Int64].held(?t)\n  \
          rule viaBracket(?t) :- ?t <=> Z[T = Int64].zz()\n",
     ));
     assert_eq!(ints(&mut kb, "p.zz.viaGuard[A = Int64](?t)"), [0]);
@@ -982,7 +990,7 @@ fn a_defaulted_member_at_an_open_carrier_is_refused() {
         )
     };
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&src("  rule answer(?r) :- pick(?x), Desc.describe(?x, ?r)\n")),
+        &crate::common::load_errors_of(&src("  rule answer(?r: Int64) :- pick(?x), Desc.describe(?x, ?r)\n")),
         &["answer.body", "`Desc`", "no head column of the clause reaches"],
         "a rule body's call at a type no head column reaches",
     );
@@ -991,7 +999,7 @@ fn a_defaulted_member_at_an_open_carrier_is_refused() {
     // runs at no instance: `2`, unbracketed or at `Leaf`, as a value and as the goal it is.
     let mut kb = crate::common::load_kb_with(&src(
         "  rule nullary(?v) :- ?v <=> Desc.dflt()\n  \
-         rule nullaryGoal(?v) :- Desc.dflt(?v)\n  \
+         rule nullaryGoal(?v: Int64) :- Desc.dflt(?v)\n  \
          rule bracketed(?v) :- ?v <=> Desc[T = Leaf].dflt()\n",
     ));
     refused(&mut kb, "p.dflt.Desc.describe(?x, ?r)", &["p.dflt.Desc.describe", "a query has no caller"]);
@@ -1062,7 +1070,8 @@ fn a_declared_or_typed_comparison_answers() {
 /// A query is typed where it is read, its comparisons too: one at a type nothing fixes is refused,
 /// a query having no caller to pass `PartialOrd` (`gte(?a, ?b)`, `?a < ?b`, under `not`), and a
 /// cross-sort literal pair is refused as a type mismatch, as in a clause. One the query's types fix
-/// is decided where it is read and waits on an unbound operand (`?a < 2`). Each was read at the
+/// is decided where it is read and waits on an unbound operand that a goal before it types
+/// (`SortDomainFill[Int64].fill(?a), ?a < 2`); `?a < 2` alone is refused (WI-20261221-KRBX3). Each was read at the
 /// type its values carried when it ran: the open ones answered conditionally, `1 < 1.5`
 /// undecided with a warning.
 #[test]
@@ -1073,8 +1082,9 @@ fn an_untyped_comparison_in_a_query_is_refused_where_it_is_read() {
     }
     refused(&mut kb, "1 < 1.5", &["expected Int64, got Float"]);
     assert_eq!(answers(&mut kb, "anthill.prelude.PartialOrd.gte(3, 1)"), (1, 1));
-    assert!(crate::common::query_pattern_refusals(&mut kb, "?a < 2").is_empty(), "`?a < 2` is at Int64");
-    assert_eq!(answers(&mut kb, "?a < 2"), (0, 1), "it waits on `?a`");
+    refused(&mut kb, "?a < 2", &["`?a`, which no goal before this one has"]);
+    let filled = "anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?a) & ?a < 2";
+    assert_eq!(answers(&mut kb, filled), (0, 1), "it waits on `?a`");
 }
 
 /// A query's goal of a relation that declares a requirement at its parameter is at the type any
@@ -1084,7 +1094,7 @@ fn an_untyped_comparison_in_a_query_is_refused_where_it_is_read() {
 /// citation in a rule body loads.
 #[test]
 fn a_querys_guard_is_at_the_type_any_column_fixes() {
-    let mut kb = crate::common::load_kb_with(&ordering("  rule viaRule(?x) :- typed(?x, 3)\n"));
+    let mut kb = crate::common::load_kb_with(&ordering("  rule viaRule(?x: Int64) :- typed(?x, 3)\n"));
     for at in ["p.ord.typed(?x, 3)", "p.ord.typed(3, ?x)", "p.ord.typed(?x, 3.5)"] {
         assert!(crate::common::query_pattern_refusals(&mut kb, at).is_empty(), "`{at}` is decided");
         assert_eq!(answers(&mut kb, at), (0, 1), "`{at}` waits on `?x`");

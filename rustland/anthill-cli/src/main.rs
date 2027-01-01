@@ -1982,11 +1982,11 @@ fn browsed_goals(patterns: Vec<QueryPattern>) -> Vec<QueryGoal> {
 }
 
 /// The goals of a typed query, each run alone, with the typing the query gave it.
-fn resolved_goals(query: &anthill_core::kb::TypedQuery) -> Vec<QueryGoal> {
+fn resolved_goals(kb: &KnowledgeBase, query: &anthill_core::kb::TypedQuery) -> Vec<QueryGoal> {
     (0..query.len())
         .map(|i| QueryGoal {
             pattern: query.occurrence(i).cloned().expect("a written query's typed goal is an occurrence"),
-            typed: query.goal_alone(i),
+            typed: query.goal_alone(kb, i),
         })
         .collect()
 }
@@ -2030,7 +2030,7 @@ fn collect_queries(
         let converted = if args.match_heads {
             load::convert_patterns_untyped(kb, &parsed, &ids, global_scope, &mut var_map).map(browsed_goals)
         } else {
-            load::convert_query_terms(kb, &parsed, &ids, global_scope, &mut var_map).map(|q| resolved_goals(&q))
+            load::convert_query_terms(kb, &parsed, &ids, global_scope, &mut var_map).map(|q| resolved_goals(kb, &q))
         };
         let terms = converted
             .map_err(|errors| report_refused_query(kb, &parsed, &ids, global_scope, &errors, Some("--pattern")))?;
@@ -2076,7 +2076,7 @@ fn collect_queries(
                         .map(browsed_goals)
                 } else {
                     load::convert_query_term(kb, &parsed, fact.term, global_scope, &mut var_map)
-                        .map(|q| resolved_goals(&q))
+                        .map(|q| resolved_goals(kb, &q))
                 };
                 let goals = converted
                     .map_err(|errors| report_refused_query(kb, &parsed, &[fact.term], global_scope, &errors, None))?;
@@ -2565,7 +2565,8 @@ fn print_solutions(
     }
 
     // Collect vars from query for display
-    let query_vars = kb.collect_vars(query_term);
+    let mut query_vars = kb.collect_vars(query_term);
+    query_vars.retain(|v| !anthill_core::kb::typing::is_added_to_a_query(kb, *v));
 
     for sol in &solutions[..limit] {
         // WI-20260827-2YHZ3 — read this solution's bindings, then print them.

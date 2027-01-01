@@ -73,8 +73,8 @@ namespace yr3n7
   entity Product(id: Int64, price: Int64)
   entity Order(id: Int64, status: OrderStatus, total: Int64)
   entity S(products: List[T = Product], orders: List[T = Order])
-  fact member(?x, cons(head: ?x, tail: ?))
-  rule member(?x, cons(head: ?, tail: ?t)) :- member(?x, ?t)
+  rule member(?x: Order, ?l: List[T = Order]) :- ?l <=> cons(head: ?x, tail: ?)
+  rule member(?x: Order, ?l: List[T = Order]) :- ?l <=> cons(head: ?, tail: ?t), member(?x, ?t)
   rule has_order(?s: S, ?o: Order) :- ?s <=> S(orders: ?os), member(?o, ?os)
   operation st() -> S = S(products: [Product(1, 10), Product(1, 20)],
                           orders: [Order(1, PAID, 5), Order(2, CREATED, 0)])
@@ -90,19 +90,19 @@ namespace yr3n7
              Order(17, PAID, 5), Order(18, PAID, 5), Order(19, PAID, 5), Order(20, CREATED, 0)])
   rule q_full :- ?s <=> st(), has_order(?s, Order(2, CREATED, 0))
   rule q_big :- ?s <=> big(), has_order(?s, Order(20, CREATED, 0))
-  rule q_part(?id) :- ?s <=> st(), has_order(?s, Order(id: ?id, status: CREATED))
+  rule q_part(?id: Int64) :- ?s <=> st(), has_order(?s, Order(id: ?id, status: CREATED))
 
   -- the same domain written by hand, ONE CLAUSE PER CONSTRUCTOR, the constructor in the head
   -- an `Int64` field is checked by `Int64`'s own `check`, the one its block writes over `is_int64`
   -- (077 S4), the test the typed column's `fill` runs too (077 S3b step 2: `intdom(?x) :- domain(?x, Int64)` before,
   -- which a program no longer writes; through a clause of its own the check costs a relation more)
-  rule pdom(Product(id: ?i, price: ?p)) :- SortDomain[T = Int64].check(?i), SortDomain[T = Int64].check(?p)
+  rule pdom(Product(id: ?i, price: ?p)) :- SortDomain[T = Int64].check(?i, [], ?), SortDomain[T = Int64].check(?p, [], ?)
   fact ldom(nil)
   rule ldom(cons(head: ?h, tail: ?t)) :- ldom(?t), pdom(?h)
   rule only_lp(?l: List[T = Product]) :- true
-  rule k1 :- SortDomain[T = List[T = Product]].check([Product(1, 2)])
-  rule k2 :- SortDomain[T = List[T = Product]].check([Product(1, 2), Product(3, 4)])
-  rule k4 :- SortDomain[T = List[T = Product]].check([Product(1, 2), Product(3, 4), Product(5, 6), Product(7, 8)])
+  rule k1 :- SortDomain[T = List[T = Product]].check([Product(1, 2)], [], ?)
+  rule k2 :- SortDomain[T = List[T = Product]].check([Product(1, 2), Product(3, 4)], [], ?)
+  rule k4 :- SortDomain[T = List[T = Product]].check([Product(1, 2), Product(3, 4), Product(5, 6), Product(7, 8)], [], ?)
   rule i1 :- ldom([Product(1, 2)])
   rule i2 :- ldom([Product(1, 2), Product(3, 4)])
   rule i4 :- ldom([Product(1, 2), Product(3, 4), Product(5, 6), Product(7, 8)])
@@ -136,7 +136,7 @@ namespace yr3n7m
   entity S(products: List[T = Product])
   fact h3(1)
   fact h3(Product(1, 2))
-  rule mk3(?s) :- h3(?e), ?s <=> S(products: [?e])
+  rule mk3(?s) :- h3(?e), anthill.reflect.SortDomain[Product].narrowAndFill(?e, ?p), ?s <=> S(products: [?p])
   rule typed(?s: S) :- mk3(?s)
 end
 "#;
@@ -213,9 +213,9 @@ fn a_small_state_is_checked_at_the_default_limits() {
 /// not read again. The constant differs (the column's guard and clause). FAILS under [W] (27 per
 /// element), [F] (14) and [R] (11).
 ///
-/// The typed column is asked by a QUERY's goal, which hands it the plain dictionary, so it checks
-/// the list. Since 077 S3b step 3 a rule's goal that passes the literal list (`t1 :- only_lp([…])`)
-/// is trusted, and the list is not walked: its cost does not grow with the list. That half FAILS
+/// The walk is asked by a written `check` goal. A goal that passes the literal list, of a rule
+/// (`t1 :- only_lp([…])`) or of a query, runs no test (proposal 060, "The rule"): its cost does not
+/// grow with the list. That half FAILS
 /// with step 3's trust of a construction with no variable backed out (S3b.3's CG), where it is
 /// the walk's 10 per element again, and under CO, NC and FT, which each leave a part of the list
 /// untrusted.
@@ -231,24 +231,25 @@ fn a_checked_list_costs_what_a_clause_per_constructor_costs() {
     let mut steps = |q: &str| search(&mut kb, &format!("yr3n7.{q}"), 1).1.steps;
     let (i1, i2, i4) = (steps("i1"), steps("i2"), steps("i4"));
     let (t1, t2, t4) = (steps("t1"), steps("t2"), steps("t4"));
-    let (c1, c2, c4) = (
+    let (c1, c2, c4) = (steps("k1"), steps("k2"), steps("k4"));
+    let (q1, q2) = (
         steps("only_lp([yr3n7.Product(1, 2)])"),
         steps("only_lp([yr3n7.Product(1, 2), yr3n7.Product(3, 4)])"),
-        steps("only_lp([yr3n7.Product(1, 2), yr3n7.Product(3, 4), yr3n7.Product(5, 6), yr3n7.Product(7, 8)])"),
     );
     let hand = (i4 - i2) / 2;
     assert_eq!(i2 - i1, hand, "the hand-written clauses cost the same per element: {i1} {i2} {i4}");
     assert_eq!(c2 - c1, hand, "typed {c1} {c2} {c4} against written {i1} {i2} {i4}");
     assert_eq!((c4 - c2) / 2, hand, "typed {c1} {c2} {c4} against written {i1} {i2} {i4}");
+    assert_eq!(q2, q1, "nor does a query's goal walk it: {q1} {q2}");
     assert_eq!((t2 - t1, t4 - t2), (0, 0), "a rule's goal passing the literal is trusted: {t1} {t2} {t4}");
 }
 
 /// A `check` WRITTEN AS A GOAL costs, per element, what the same domain written by hand a clause
-/// per constructor costs (077 S3b step 4): `k1 :- SortDomain[T = List[T = Product]].check([…])`,
+/// per constructor costs (077 S3b step 4): `k1 :- SortDomain[T = List[T = Product]].check([…], [], ?)`,
 /// asked of a bound list, goes to the `check`'s cases, not through its waiting clause, and each
 /// case's own dictionary read runs as no goal once the dispatch has bound it. Asked from a
 /// nullary relation, as `i1` asks the hand-written clauses: a relation with a column the check
-/// types, `only_lpc(?l) :- SortDomain[T = List[T = Product]].check(?l)` until 077 S3b step 5, has
+/// types, `only_lpc(?l) :- SortDomain[T = List[T = Product]].check(?l, [], ?)` until 077 S3b step 5, has
 /// a check-only column since, whose own check walks the list before the written one does.
 /// FAILS under S3b.4's A and R (the table in `docs/design/077-s3b-check-member.md`, "S3b.4 —
 /// back-outs").
@@ -291,7 +292,11 @@ fn a_ground_check_leaves_no_case_untried() {
 fn the_controls_refuse_and_bind_as_before() {
     let mut kb = load_kb_with(SHOP);
     assert!(holds(&mut kb, "yr3n7.tc(yr3n7.C(1, yr3n7.Sw.ON))"));
-    assert!(!holds(&mut kb, "yr3n7.tc(yr3n7.A(1))"), "a value of another sort");
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "yr3n7.tc(yr3n7.A(1))"),
+        &["tc._1 (rule-column): expected C, got A"],
+        "a value of another sort",
+    );
     let ids = definite_unary(&mut kb, "yr3n7.q_part");
     assert_eq!(ids.len(), 1, "{ids:?}");
     assert!(matches!(ids[0], Value::Int(2)), "{ids:?}");

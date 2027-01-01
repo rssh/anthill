@@ -77,8 +77,8 @@ namespace test.yqb1y
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)  -- (name, age)
-  rule adults(?who) :- person(name: ?who, age: 30)                -- (who: String)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)  -- (name, age)
+  rule adults(?who: String) :- person(name: ?who, age: 30)                -- (who: String)
   rule anyone() :- person(name: ?n, age: ?a)                      -- Unit (membership)
 "#;
 
@@ -277,13 +277,13 @@ namespace test.yqb1ynested
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   sort Holder
     entity pair_holder(p: (a: Int64, b: String))
   end
   fact pair_holder(p: (a: 1, b: "x"))
-  rule pairs(?p) :- pair_holder(p: ?p)   -- ONE column `p`, typed (a: Int64, b: String)
+  rule pairs(?p: (a: Int64, b: String)) :- pair_holder(p: ?p)   -- ONE column `p`, typed (a: Int64, b: String)
 "#;
     // The old lie: four columns claimed, three materialized. Now a load error.
     let wrong = load_errs(&format!(

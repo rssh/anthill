@@ -465,17 +465,18 @@ fn an_addition_at_a_tuple_is_refused() {
 /// (`check_one_spec_op_requirement`); `neg`'s row passes either way.
 #[test]
 fn a_builtin_operator_at_a_non_instance_in_a_rule_body_is_refused() {
-    for (body, carrier) in [
-        ("?x = Additive.add(true, false)", "`anthill.prelude.Bool` provides no `anthill.prelude.Additive`"),
-        ("?x = true + false", "`anthill.prelude.Bool` provides no `anthill.prelude.Additive`"),
-        ("?x <=> (1, 2) + (3, 4)", "Additive[T = (_1: Int64, _2: Int64)]"),
-        ("?x = Additive.neg(true)", "`anthill.prelude.Bool` provides no `anthill.prelude.Additive`"),
+    // An operand of `=` takes a value whose type is proven, so the head writes the type of `?x`.
+    for (x, body, carrier) in [
+        ("?x: Bool", "?x = Additive.add(true, false)", "`anthill.prelude.Bool` provides no `anthill.prelude.Additive`"),
+        ("?x: Bool", "?x = true + false", "`anthill.prelude.Bool` provides no `anthill.prelude.Additive`"),
+        ("?x", "?x <=> (1, 2) + (3, 4)", "Additive[T = (_1: Int64, _2: Int64)]"),
+        ("?x: Bool", "?x = Additive.neg(true)", "`anthill.prelude.Bool` provides no `anthill.prelude.Additive`"),
     ] {
         let program = format!(
             r#"
 namespace wi05zqe.rule
   import anthill.prelude.{{Int64, Bool, Additive}}
-  rule s(?x) :- {body}
+  rule s({x}) :- {body}
 end
 "#
         );
@@ -521,18 +522,18 @@ end
     );
 }
 
-/// CONTROL: arithmetic at a carrier a clause leaves open still computes — the builtin answers
-/// it from the values, and nothing is asked of it at load. Passes either way by design.
+/// CONTROL: arithmetic over the variables of a rule head computes, each with its type written
+/// (WI-20261221-KRBX3: with no type written the rule is refused). Passes either way by design.
 #[test]
 fn rule_body_arithmetic_over_variables_computes() {
     let mut kb = load_kb_with(
         r#"
 namespace wi05zqe.open_rule
   import anthill.prelude.{Int64}
-  rule sum(?a, ?b, ?c) :- ?c <=> ?a + ?b
-  rule prod(?a, ?b, ?c) :- ?c <=> ?a * ?b
-  rule five(?c) :- sum(2, 3, ?c)
-  rule twenty(?c) :- prod(4, 5, ?c)
+  rule sum(?a: Int64, ?b: Int64, ?c) :- ?c <=> ?a + ?b
+  rule prod(?a: Int64, ?b: Int64, ?c) :- ?c <=> ?a * ?b
+  rule five(?c: Int64) :- sum(2, 3, ?c)
+  rule twenty(?c: Int64) :- prod(4, 5, ?c)
 end
 "#,
     );
@@ -557,7 +558,7 @@ namespace wi05zqe.anyadd
     operation neg(a: E) -> E = a
     operation zero() -> E = zero()
   end
-  rule s(?x) :- ?x <=> true + false
+  rule s(?x: Bool) :- ?x <=> true + false
   operation go2() -> Bool = true + false
   operation go() -> Int64 = if go2() then 1 else 0
 end
@@ -583,7 +584,7 @@ namespace wi05zqe.condadd
     operation neg(a: E) -> E = a
     operation zero() -> E = zero()
   end
-  rule s(?x) :- ?x <=> true + false
+  rule s(?x: Bool) :- ?x <=> true + false
 end
 "#;
     assert_refused_naming(&load_errors_of(program), &["Numeric[T = anthill.prelude.Bool]"], "AnyAdd's requires");

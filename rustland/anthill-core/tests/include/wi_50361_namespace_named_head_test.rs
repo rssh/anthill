@@ -111,7 +111,7 @@ fn a_nullary_head_introduces_and_is_imported() {
 fn a_unary_head_answers_under_its_own_name_and_not_the_namespaces() {
     let mut kb = load_kb_with(
         "namespace test.n50361b.zed\n  entity Item(v: Int64)\n  fact Item(v: 3)\n  rule \
-         zed(?x) :- Item(v: ?x)\nend\n",
+         zed(?x: anthill.prelude.Int64) :- Item(v: ?x)\nend\n",
     );
     assert_eq!(ints(&mut kb, "test.n50361b.zed.zed"), [3]);
     assert_eq!(answers(&mut kb, "test.n50361b.zed(?x)"), 0);
@@ -160,7 +160,7 @@ fn a_namespace_reached_any_other_way_is_no_answer_either() {
     assert_eq!(ints(&mut kb, "test.n50361f.sib.zed"), [2], "through an import");
     let mut kb = load_kb_with(
         "namespace test.n50361g.zed\n  entity Item(v: Int64)\n  fact Item(v: 3)\n  rule both: \
-         zed(?x), other(?x) :- Item(v: ?x)\nend\n",
+         zed(?x: anthill.prelude.Int64), other(?x: anthill.prelude.Int64) :- Item(v: ?x)\nend\n",
     );
     assert_eq!(ints(&mut kb, "test.n50361g.zed.zed"), [3], "a multi-head rule's head");
     assert_eq!(ints(&mut kb, "test.n50361g.zed.other"), [3], "and its other head");

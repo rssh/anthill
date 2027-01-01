@@ -1,7 +1,7 @@
 //! WI-20260925-0RRQP — a rule's variable is typed through a constructor, so a condition of
 //! the clause witnessed by it is met from the citing operation's own `requires`.
 //!
-//! `rule order(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)`, written in
+//! `rule order(?p: Self, ?c: Int64) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)`, written in
 //! `sort Box` which `requires O: WeakOrd[T]`, calls `compare` at a carrier not known at load,
 //! so the call's requirement is a condition of the clause (WI-20260925-P7VP4). A citation
 //! fills a condition from the types it gives the clause's columns — and `?x` is no column.
@@ -185,8 +185,8 @@ const BOX: &str = r#"
     sort T = ?
     requires O: WeakOrd[T]
     entity box(a: T, b: T)
-    rule order(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-    rule orderPos(?p, ?c) :- ?p <=> box(?x, ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule order(?p: Self, ?c: anthill.prelude.Int64) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule orderPos(?p: Self, ?c: anthill.prelude.Int64) :- ?p <=> box(?x, ?y), WeakOrd.compare(?x, ?y, ?c)
     operation orderOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = order(p).head.c
     operation orderPosOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = orderPos(p).head.c
     operation directOf(p: Self) -> Int64 = match p case box(a, b) -> WeakOrd.compare(a, b)
@@ -243,38 +243,41 @@ fn a_member_operation_answers_as_before() {
 }
 
 /// 060.1 §8.2 — A RULE GOAL THAT WRITES NO `O` IS REFUSED, naming the slot (the user,
-/// 2026-11-19, extending 2026-11-04's rule to a goal with no bracket). `rule uncited(?c) :-
+/// 2026-11-19, extending 2026-11-04's rule to a goal with no bracket). `rule uncited(?c: anthill.prelude.Int64) :-
 /// Box.order(Box.box(a: 1, b: 5), ?c)` and `Ranked.ordered(Ranked.ranked(a: 1, b: 5), ?c)` match
 /// terms whose `O` nothing writes. Each loaded, and its read found `Int64`'s own `compare` from
 /// the value when it ran — `-1`, a ranking among `Int64`'s own, `Ascending` and `Descending`.
-/// Over `Ranked`, whose column is typed `Self`, the witness written is the repair and answers
-/// `Descending`'s `4`. Over `Box`, whose `order(?p, ?c)` types no column, the bracket does not
-/// reach `?p`'s type, and the bracketed goal is refused as before (WI-20261116-AVKW0's gap): a
-/// rule goal has no spelling that writes `Box`'s `O` there. FAILS with the goal's named-slot
+/// Over each, whose column is typed `Self`, the witness written is the repair and answers
+/// `Descending`'s `4` (over `Box`, whose `order(?p, ?c)` typed no column until
+/// WI-20261221-KRBX3, the bracketed goal was refused, WI-20261116-AVKW0's gap). FAILS with the goal's named-slot
 /// reads left unrouted (measured): both unbracketed goals load.
 #[test]
 fn a_goal_writing_no_named_slot_is_refused() {
     let ns = "wi0rrqp.unc";
     let unwritten = "a supplied `O: anthill.prelude.WeakOrd` slot (write it in the type, or declare it)";
     let boxed = |ranked: &str| {
-        program(ns, &format!("{BOX}{BOX_DRIVER}  rule uncited(?c) :- {ranked}.order(Box.box(a: 1, b: 5), ?c)\n"))
+        program(ns, &format!("{BOX}{BOX_DRIVER}  rule uncited(?c: anthill.prelude.Int64) :- {ranked}.order(Box.box(a: 1, b: 5), ?c)\n"))
     };
     let ranked = |ranked: &str| {
-        program(ns, &format!("{RANKED}  rule uncited(?c) :- {ranked}.ordered(Ranked.ranked(a: 1, b: 5), ?c)\n"))
+        program(ns, &format!("{RANKED}  rule uncited(?c: anthill.prelude.Int64) :- {ranked}.ordered(Ranked.ranked(a: 1, b: 5), ?c)\n"))
     };
     for (case, src) in [
         ("`Box`, no bracket", boxed("Box")),
         ("`Ranked`, no bracket", ranked("Ranked")),
-        ("`Box`, the witness written (AVKW0)", boxed("Box[T = Int64, O = Descending]")),
     ] {
         crate::common::assert_refused_naming(&crate::common::load_errors_of(&src), &[unwritten], case);
     }
-    let mut kb = crate::common::load_kb_with(&ranked("Ranked[T = Int64, O = Descending]"));
-    assert_eq!(
-        crate::common::one_definite_int(&mut kb, &format!("{ns}.uncited")),
-        Some(4),
-        "`Ranked`, the witness written",
-    );
+    for (case, src) in [
+        ("`Box`", boxed("Box[T = Int64, O = Descending]")),
+        ("`Ranked`", ranked("Ranked[T = Int64, O = Descending]")),
+    ] {
+        let mut kb = crate::common::load_kb_with(&src);
+        assert_eq!(
+            crate::common::one_definite_int(&mut kb, &format!("{ns}.uncited")),
+            Some(4),
+            "{case}, the witness written",
+        );
+    }
 }
 
 /// A sort with a named requirement whose rule types its column at the sort itself, and an
@@ -284,7 +287,7 @@ const RANKED: &str = r#"
     requires O: WeakOrd[T = T]
     entity ranked(a: T, b: T)
     operation order(r: Self) -> Int64 = WeakOrd.compare(r.a, r.b)
-    rule ordered(?r: Self, ?c) :- ?r <=> ranked(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule ordered(?r: Self, ?c: anthill.prelude.Int64) :- ?r <=> ranked(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
   end
 "#;
 
@@ -335,7 +338,7 @@ fn a_typed_clause_meets_one_bound_at_the_sorts_parameter() {
     sort T = ?
     requires O: WeakOrd[T]
     entity box(a: T, b: T)
-    rule bound(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule bound(?p: Self, ?c: anthill.prelude.Int64) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
     rule bound(?p: Self, ?c) :- ?c <=> 0
     operation boundOf(p: Self, c: Int64) -> Int64 effects {Error} requires anthill.reflect.SortDomain[T = T] = bound(p, c).takeN(5).length()
   end
@@ -365,10 +368,10 @@ const PR_DECLS: &str = r#"
   import NS.Pr.{pr}
   import NS.Outer.{outer}
 
-  rule ordPr[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-  rule ordLeft[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], pr(a: ?x, b: ?y) <=> ?p, WeakOrd.compare(?x, ?y, ?c)
-  rule ordNested[A](?o: Outer[U = A], ?c) :- WeakOrd[T = A], ?o <=> outer(inner: pr(a: ?x, b: ?y)), WeakOrd.compare(?x, ?y, ?c)
-  rule ordTwoStep[A](?o: Outer[U = A], ?c) :- WeakOrd[T = A], ?o <=> outer(inner: ?p), ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+  rule ordPr[A](?p: Pr[T = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+  rule ordLeft[A](?p: Pr[T = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], pr(a: ?x, b: ?y) <=> ?p, WeakOrd.compare(?x, ?y, ?c)
+  rule ordNested[A](?o: Outer[U = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?o <=> outer(inner: pr(a: ?x, b: ?y)), WeakOrd.compare(?x, ?y, ?c)
+  rule ordTwoStep[A](?o: Outer[U = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?o <=> outer(inner: ?p), ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
 "#;
 
 const PR_DRIVER: &str = r#"
@@ -441,8 +444,8 @@ fn each_clause_of_a_relation_is_met_on_its_own() {
     entity pr(a: T, b: T)
   end
   import NS.Pr.{pr}
-  rule ordBoth[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-  rule ordBoth[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?y, ?x, ?c)
+  rule ordBoth[A](?p: Pr[T = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+  rule ordBoth[A](?p: Pr[T = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?y, ?x, ?c)
   sort Driver
     operation viaBoth[A](p: Pr[T = A], c: Int64) -> Int64 effects {Error}
       requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = ordBoth(p, c).takeN(5).length()
@@ -517,7 +520,7 @@ fn a_column_the_citation_gives_no_type_pins_nothing() {
     operation mix[A](x: A, n: Int64) -> Int64 requires WeakOrd[T = A] = n
   end
   rule seven(?n) :- ?n <=> 7
-  rule mixed[A](?p: Pr[T = A], ?n, ?c) :- WeakOrd[T = A],
+  rule mixed[A](?p: Pr[T = A], ?n: Int64, ?c: Int64) :- WeakOrd[T = A],
     ?p <=> pr(a: ?x, b: ?y), seven(?n), Util.mix(?x, ?n, ?m), WeakOrd.compare(?x, ?y, ?c)
 "#,
     ));
@@ -740,14 +743,15 @@ fn a_variable_the_citation_leaves_unfixed_is_refused() {
 /// `Wrap[T = Int64]` it is refused. Read at no type, the element was an unknown both ways.
 /// FAILS with the rule goal read as no position (`LatePosition::RuleGoal`).
 ///
-/// A bound that leaves the slot unwritten, `?x: Wrap`, read the body's `Colour` there too, until
-/// 060.1 §9 item 3 quantified the slot: the body that fixes it is refused now, naming `x.T`.
+/// That is how an operation reads `tag`'s rows. A goal reads the types that heads write (proposal 060
+/// §3), so it has the `Colour` where `genC`'s head writes it: a bound that leaves the slot unwritten,
+/// `?x: Wrap`, is refused over it, naming `x.T` (060.1 §9 item 3).
 #[test]
 fn a_rule_goal_fixes_what_the_citation_leaves_unfixed() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&program(
             "wi0rrqp.g7",
-            &format!("{WRAP}  rule tag(?x: Wrap) :- gen(?y), ?x <=> wrap(?y)\n"),
+            &format!("{WRAP}  rule genC(?y: Colour) :- true\n  rule tag(?x: Wrap) :- genC(?y), ?x <=> wrap(?y)\n"),
         )),
         &["type mismatch in tag.x.T (rule-type-parameter): expected x.T, got Colour"],
         "the bound's open slot",
@@ -989,28 +993,33 @@ fn a_bound_at_the_callers_parameter_is_checked_through_its_domain_only() {
     assert_eq!(call_int(&mut interp, &format!("{ns}.held")), 1, "SortDomain held: the one at `Colour`");
 }
 
-/// A VALUE WITH A FREE PART, AT AN INSTANCE THE CITATION FIXES, STANDS FOR ITS INSTANCES
-/// (user, 2026-10-21: a typed expression is read at its type). `mk` builds `?x <=> wrap(v:
-/// ?y)` with `?y` free, and `mk(wrap(red))` fixes `?x`'s element at `Colour` through `same`:
-/// the column's check fills `?y` from `Colour`'s domain, `wrap(red)` and `wrap(green)`. With no
-/// check the citation read the one value `wrap(v: ?y)`.
+/// A VALUE WITH A FREE PART, AT A COLUMN THE HEAD TYPES, STANDS FOR ITS INSTANCES (user,
+/// 2026-10-21: a typed expression is read at its type). `mk` builds `?x <=> wrap(v: ?y)` with `?y`
+/// free, and `mk(wrap(red))` fixes `?x`'s element at `Colour`: with `?x: Wrap[E]` written, `?y` is
+/// a variable at `E` and gets `Colour`'s values, `wrap(red)` and `wrap(green)`. With no type in the
+/// head nothing gives `?y` a value (proposal 060: a column with no written type has none), and the
+/// one answer is `wrap(?y)`. FAILS at the written types without the `fill` goal of a rule's body.
 #[test]
 fn a_free_part_at_a_fixed_instance_is_filled_from_its_domain() {
     let ns = "wi0rrqp.e1";
-    let src = program(
+    let mk = |head: &str| program(
         ns,
         &format!(
             "{WRAP}{SAME}  import NS.Colour.{{green}}\n  \
-             rule mk(?w, ?x) :- ?x <=> wrap(v: ?y), ?z <=> same(a: ?w, b: ?x)\n  \
+             rule {head} :- ?x <=> wrap(v: ?y), ?z <=> same(a: ?w, b: ?x)\n  \
              operation n() -> Int64 effects {{Error}} = mk(wrap(red)).takeN(5).length()\n"
         ),
     );
-    assert_eq!(drive(&src, &format!("{ns}.n")), 2, "`wrap(red)` and `wrap(green)`");
+    let n = |head: &str| drive(&mk(head), &format!("{ns}.n"));
+    assert_eq!(n("mk[E](?w: Wrap[T = E], ?x: Wrap[T = E])"), 2, "`wrap(red)` and `wrap(green)`");
+    assert_eq!(n("mk(?w, ?x)"), 1, "`wrap(?y)`");
 }
 
 /// A VALUE WHOSE ELEMENT NOTHING FIXES IS REFUSED AT THE GOAL THAT LEAVES IT OPEN (060.1 §9,
-/// WI-20261127-DAPCN S2). `gen` builds `?w <=> wrap(inner: ?i)`, a `Wrap[E = e]`, and `elemOfSum`
-/// reaches `gen` as a rule goal and never reads `?w`: nothing fixes `e`. It loaded (user,
+/// WI-20261127-DAPCN S2), where the head of the relation writes the type: `genO` builds `?w <=>
+/// wrap(inner: ?i)`, a `Wrap[E = ?e]`, and `elemOfSum` has a goal on `genO` and never reads `?w`:
+/// nothing fixes `?e`. `gen` writes no type, so a goal on it leaves nothing open (proposal 060 §3),
+/// and the rule loads. It loaded (user,
 /// 2026-10-21), and its answer stood on the column's check, which could not fill `?i` — conditional;
 /// the clause would read `e` off a value when it ran, which §9 withdraws. The control, `elemT`, fixes
 /// the element at `genT`'s column and answers definitely.
@@ -1031,27 +1040,31 @@ namespace wi0rrqp.g1
   import wi0rrqp.g1.Sum.{{sum}}
   import wi0rrqp.g1.Wrap.{{wrap}}
   rule gen(?w) :- ?w <=> wrap(inner: ?i)
+  rule genO(?w: Wrap[E = ?e]) :- ?w <=> wrap(inner: ?i)
   rule genT(?w: Wrap[E = Sum]) :- ?w <=> wrap(inner: ?i)
+  rule viaGen(?s) :- gen(?w), ?s <=> sum()
   rule elemT(?s) :- genT(?w), ?s <=> sum()
 {extra}end
 "#
         )
     };
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&src("  rule elemOfSum(?s) :- gen(?w), ?s <=> sum()\n")),
-        &["`gen`'s column `_1`", "Wrap[E = ?", "its `E`"],
-        "`gen(?w)` with `?w` the clause's own",
+        &crate::common::load_errors_of(&src("  rule elemOfSum(?s) :- genO(?w), ?s <=> sum()\n")),
+        &["`genO`'s column `_1`", "Wrap[E = ?", "its `E`"],
+        "`genO(?w)` with `?w` the clause's own",
     );
     let mut kb = crate::common::load_kb_with(&src(""));
     let fixed = crate::common::query_unary(&mut kb, "wi0rrqp.g1.elemT");
     assert!(fixed.len() == 1 && fixed[0].1, "the element fixed at the column: definite, got {fixed:?}");
+    let untyped = crate::common::query_unary(&mut kb, "wi0rrqp.g1.viaGen");
+    assert_eq!(untyped.len(), 1, "a column with no written type: {untyped:?}");
 }
 
 /// A VARIABLE PASSED TO A SPEC'S OPERATION GETS NO BOUND. `Bag.first(?x, ?r)` reads `?x` as
 /// `Bag[E = e]`, which says `?x`'s sort provides `Bag`; as a bound it is a type the value
-/// has, and `domain(?x, Bag[E = ?e])` refuses an `intBag(n: 1)` — no nominal spec is read as
-/// its providers there, as the written head `?x: Bag[E = ?e]` shows. Installed, `viaDict` and
-/// `answer` answered nothing. (`answer` read the dictionary of `dict(?x, ?d) :- ?d =
+/// has, and a test of it refused an `intBag(n: 1)`. Installed, `viaDict` and `answer` answered
+/// nothing. The written head `?x: Bag[E = ?e]` takes an `intBag(n: 1)` too, for the load
+/// typechecks the value and the call runs no test (proposal 060, "The rule"). (`answer` read the dictionary of `dict(?x, ?d) :- ?d =
 /// require[Bag[?]], Bag.first(?x, ?r)`; proposal 060.1 §5 removed that form, and `Bag`
 /// receives on itself, so no guard of a head introducer states it — the pair is gone, and
 /// `viaDict` is the call it covered.)
@@ -1070,22 +1083,20 @@ namespace wi0rrqp.b1
     provides Bag[E = N]
     operation first(b: Self) -> Int64 = 7
   end
-  rule dict2(?x: Bag, ?r) :- Bag.first(?x, ?r)
-  rule viaDict(?r) :- dict2(intBag(n: 1), ?r)
-  rule written(?x: Bag[E = ?e], ?r) :- Bag.first(?x, ?r)
-  rule viaWritten(?r) :- written(intBag(n: 1), ?r)
+  rule dict2(?x: Bag, ?r: Int64) :- Bag.first(?x, ?r)
+  rule viaDict(?r: Int64) :- dict2(intBag(n: 1), ?r)
+  rule written(?x: Bag[E = ?e], ?r: Int64) :- Bag.first(?x, ?r)
+  rule viaWritten(?r: Int64) :- written(intBag(n: 1), ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
-    let via = crate::common::query_unary(&mut kb, "wi0rrqp.b1.viaDict");
-    assert!(
-        via.len() == 1 && via[0].1 && crate::common::scalar_int(&kb, &via[0].0) == Some(7),
-        "`IntBag`'s `first`, got {via:?}"
-    );
-    assert!(
-        crate::common::query_unary(&mut kb, "wi0rrqp.b1.viaWritten").is_empty(),
-        "the written twin, refused by its check"
-    );
+    for rule in ["viaDict", "viaWritten"] {
+        let via = crate::common::query_unary(&mut kb, &format!("wi0rrqp.b1.{rule}"));
+        assert!(
+            via.len() == 1 && via[0].1 && crate::common::scalar_int(&kb, &via[0].0) == Some(7),
+            "{rule}: `IntBag`'s `first`, got {via:?}"
+        );
+    }
 }
 
 /// A BODY THAT FIXES A SORT'S PARAMETER IS REFUSED (068-implementation §6.2, decision 3):
@@ -1155,10 +1166,10 @@ fn a_constructor_in_a_head_field_types_its_variables() {
              import NS.Same.{{same}}\n  \
              rule src(?v) :- ?v <=> -3\n  \
              rule pinned(h: wrap(?x), n: ?n) :- src(?x), ?n <=> ?x.abs()\n  \
-             rule q(?n) :- pinned(h: ?h, n: ?n)\n  \
+             rule q(?n: Int64) :- pinned(h: ?h, n: ?n)\n  \
              rule tone(?t) :- ?t <=> warm\n  \
              rule same(l: warm, r: ?r, n: ?n) :- tone(?r), ?n <=> ?r.code()\n  \
-             rule qSame(?n) :- same(l: ?l, r: ?r, n: ?n)\n"
+             rule qSame(?n: Int64) :- same(l: ?l, r: ?r, n: ?n)\n"
         ),
     ));
     assert_eq!(
@@ -1185,7 +1196,7 @@ fn an_operations_own_requires_reached_through_a_constructor_is_filled() {
             "{PR_DECLS}  sort Util\n    \
              operation sign[A](x: A, y: A) -> Int64 requires WeakOrd[T = A] = WeakOrd.compare(x, y)\n  \
              end\n  \
-             rule signPr[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), Util.sign(?x, ?y, ?c)\n  \
+             rule signPr[A](?p: Pr[T = A], ?c: Int64) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), Util.sign(?x, ?y, ?c)\n  \
              sort Driver\n    \
              operation viaSign[A](p: Pr[T = A]) -> Int64 effects {{Error, Error[EmptyStream]}}\n      \
              requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = signPr(p).head.c\n    \
@@ -1217,8 +1228,8 @@ fn a_head_bound_beside_the_constructor_reads_the_same() {
     sort T = ?
     requires O: WeakOrd[T]
     entity box(a: T, b: T)
-    rule orderSelf(?p: Self, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-    rule orderAtT(?p: Box[T = T], ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule orderSelf(?p: Self, ?c: Int64) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule orderAtT(?p: Box[T = T], ?c: Int64) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
     operation selfOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = orderSelf(p).head.c
     operation atTOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = orderAtT(p).head.c
   end
@@ -1302,8 +1313,8 @@ fn a_call_at_a_variable_the_clause_types_is_decided_at_load() {
     let src = program(
         ns,
         &format!(
-            "{DESC}  rule viaCtor(?p, ?s) :- ?p <=> pt(x: 1, y: 2), Desc.describe(?p, ?s)\n  \
-             rule viaVar[A](?p: A, ?s) :- Desc[T = A], Desc.describe(?p, ?s)\n  \
+            "{DESC}  rule viaCtor(?p: Pt, ?s: Int64) :- ?p <=> pt(x: 1, y: 2), Desc.describe(?p, ?s)\n  \
+             rule viaVar[A](?p: A, ?s: Int64) :- Desc[T = A], Desc.describe(?p, ?s)\n  \
              sort Driver\n    \
              operation cite(p: Pt) -> Int64 effects {{Error, Error[EmptyStream]}}\n      \
              requires Desc[T = Pt] = viaCtor(p).head.s\n    \
@@ -1321,7 +1332,7 @@ fn a_call_at_a_variable_the_clause_types_is_decided_at_load() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&program(
             "wi0rrqp.nofire",
-            &format!("{DESC}  rule noProvider(?p, ?s) :- ?p <=> q(z: 1), Desc.describe(?p, ?s)\n"),
+            &format!("{DESC}  rule noProvider(?p: Q, ?s: Int64) :- ?p <=> q(z: 1), Desc.describe(?p, ?s)\n"),
         )),
         &["Q` provides no `", "Desc"],
         "`Q` provides no `Desc`",
@@ -1410,12 +1421,12 @@ const CARRIED: &str = r#"
     sort T = ?
     requires O: WeakOrd[T]
     entity cbox(a: T, b: T)
-    rule order(?p, ?c) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-    rule atLiterals(?p, ?c) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(1, 5, ?c)
-    rule atColumn(?p, ?x, ?c) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-    rule boundSelf(?p: Self, ?c) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-    rule positional(?p, ?c) :- ?p <=> cbox(?x, ?y), WeakOrd.compare(?x, ?y, ?c)
-    rule written(?p: CBox[T = Int64, O = Descending], ?c) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule order(?p: Self, ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule atLiterals(?p: Self, ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(1, 5, ?c)
+    rule atColumn(?p: Self, ?x: T, ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule boundSelf(?p: Self, ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule positional(?p: Self, ?c: Int64) :- ?p <=> cbox(?x, ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule written(?p: CBox[T = Int64, O = Descending], ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
     operation direct(p: Self) -> Int64 = match p case cbox(a, b) -> WeakOrd.compare(a, b)
     operation directAtLiterals(p: Self) -> Int64 = match p case cbox(a, b) -> WeakOrd.compare(1, 5)
   end
@@ -1514,9 +1525,9 @@ fn each_of_two_slots_on_one_spec_is_read_off_the_argument() {
     requires OK: WeakOrd[T = K]
     requires OV: WeakOrd[T = V]
     entity entry(k1: K, k2: K, v1: V, v2: V)
-    rule keyOrder(?p, ?c) :- ?p <=> entry(k1: ?a, k2: ?b, v1: ?, v2: ?), WeakOrd.compare(?a, ?b, ?c)
-    rule valOrder(?p, ?c) :- ?p <=> entry(k1: ?, k2: ?, v1: ?a, v2: ?b), WeakOrd.compare(?a, ?b, ?c)
-    rule both(?p, ?c, ?d) :- ?p <=> entry(k1: ?a, k2: ?b, v1: ?u, v2: ?v), WeakOrd.compare(?a, ?b, ?c), WeakOrd.compare(?u, ?v, ?d)
+    rule keyOrder(?p: Self, ?c: Int64) :- ?p <=> entry(k1: ?a, k2: ?b, v1: ?, v2: ?), WeakOrd.compare(?a, ?b, ?c)
+    rule valOrder(?p: Self, ?c: Int64) :- ?p <=> entry(k1: ?, k2: ?, v1: ?a, v2: ?b), WeakOrd.compare(?a, ?b, ?c)
+    rule both(?p: Self, ?c: Int64, ?d: Int64) :- ?p <=> entry(k1: ?a, k2: ?b, v1: ?u, v2: ?v), WeakOrd.compare(?a, ?b, ?c), WeakOrd.compare(?u, ?v, ?d)
   end
   sort Driver
     import NS.Pair2.{entry}
@@ -1617,8 +1628,8 @@ fn each_clause_reaches_its_own_of_two_requirements_on_one_sort() {
     requires OK: WeakOrd[T = K]
     requires OV: WeakOrd[T = V]
     entity entry(k1: K, k2: K, v1: V, v2: V)
-    rule keyOrder(?p, ?c) :- ?p <=> entry(k1: ?a, k2: ?b, v1: ?, v2: ?), WeakOrd.compare(?a, ?b, ?c)
-    rule valOrder(?p, ?c) :- ?p <=> entry(k1: ?, k2: ?, v1: ?a, v2: ?b), WeakOrd.compare(?a, ?b, ?c)
+    rule keyOrder(?p: Self, ?c: Int64) :- ?p <=> entry(k1: ?a, k2: ?b, v1: ?, v2: ?), WeakOrd.compare(?a, ?b, ?c)
+    rule valOrder(?p: Self, ?c: Int64) :- ?p <=> entry(k1: ?, k2: ?, v1: ?a, v2: ?b), WeakOrd.compare(?a, ?b, ?c)
     operation keyOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = K], anthill.reflect.SortDomain[T = V] = keyOrder(p).head.c
     operation valOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = K], anthill.reflect.SortDomain[T = V] = valOrder(p).head.c
   end
@@ -1674,7 +1685,7 @@ fn a_slot_whose_spec_has_an_element_the_read_leaves_open_is_read() {
     sort T = ?
     requires C: Conv[A = T, B = Int64]
     entity box(a: T)
-    rule r(?p, ?c) :- ?p <=> box(a: ?x), Conv.conv(?x, ?c)
+    rule r(?p: Self, ?c: Int64) :- ?p <=> box(a: ?x), Conv.conv(?x, ?c)
     operation direct(p: Self) -> Int64 = match p case box(a) -> Conv.conv(a)
   end
   sort Out
@@ -1706,8 +1717,8 @@ fn a_dot_through_another_variables_slot_is_the_call() {
         ns,
         &format!(
             "{BOX}  sort Dots\n    import NS.Box.{{box}}\n    \
-             rule orderDot(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), ?c <=> ?x.compare(?y)\n    \
-             rule orderVal(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), ?c <=> WeakOrd.compare(?x, ?y)\n    \
+             rule orderDot(?p: Box, ?c: Int64) :- ?p <=> box(a: ?x, b: ?y), ?c <=> ?x.compare(?y)\n    \
+             rule orderVal(?p: Box, ?c: Int64) :- ?p <=> box(a: ?x, b: ?y), ?c <=> WeakOrd.compare(?x, ?y)\n    \
              operation mk() -> Box[T = Int64, O = Ascending] = box(a: 1, b: 5)\n    \
              operation dotOutside() -> Int64 effects {{Error, Error[EmptyStream]}} = orderDot(mk()).head.c\n    \
              operation valOutside() -> Int64 effects {{Error, Error[EmptyStream]}} = orderVal(mk()).head.c\n    \
@@ -1741,8 +1752,8 @@ const TWO_BOXES: &str = r#"
     sort T = ?
     requires O: WeakOrd[T]
     entity cbox(a: T, b: T)
-    rule two(?p, ?q, ?c) :- ?p <=> cbox(a: ?x, b: ?y), ?q <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-    rule order(?p, ?c) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule two[A](?p: CBox[T = A], ?q: CBox[T = A], ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), ?q <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule order(?p: Self, ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
     operation direct(p: Self) -> Int64 = match p case cbox(a, b) -> WeakOrd.compare(a, b)
   end
   sort Util
@@ -1811,8 +1822,8 @@ fn two_slots_that_may_name_two_providers_are_refused() {
     // WI-20261013-RYDNV, routed as the goal's is. It answered `Int64`'s own, by the values.
     let dotted = TWO_BOXES
         .replace(
-            "rule two(?p, ?q, ?c) :- ?p <=> cbox(a: ?x, b: ?y), ?q <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)",
-            "rule two(?p, ?q, ?c) :- ?p <=> cbox(a: ?x, b: ?y), ?q <=> cbox(a: ?x, b: ?y), ?c <=> ?x.compare(?y)",
+            "rule two[A](?p: CBox[T = A], ?q: CBox[T = A], ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), ?q <=> cbox(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)",
+            "rule two[A](?p: CBox[T = A], ?q: CBox[T = A], ?c: Int64) :- ?p <=> cbox(a: ?x, b: ?y), ?q <=> cbox(a: ?x, b: ?y), ?c <=> ?x.compare(?y)",
         )
         .replace(
             "OPS",
@@ -1958,7 +1969,7 @@ fn a_named_slot_carries_a_call_at_its_own_carrier_only() {
     };
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&src(
-            "  rule cmpU(?p: Pair2[T = Int64, U = ?v], ?c) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?y, ?y, ?c)\n",
+            "  rule cmpU(?p: Pair2[T = Int64, U = ?v], ?c: Int64) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?y, ?y, ?c)\n",
         )),
         &["cmpU.body", "a requirement of `WeakOrd` the clause declares"],
         "a call at `U`'s type",
@@ -1967,7 +1978,7 @@ fn a_named_slot_carries_a_call_at_its_own_carrier_only() {
     // user, 2026-11-19). It answered `Int64`'s own `compare(4, 4)`, read from the value.
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&src(
-            "  rule cmpT(?p: Pair2[T = ?v, U = String], ?c) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?x, ?c)\n  \
+            "  rule cmpT(?p: Pair2[T = ?v, U = String], ?c: Int64) :- ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?x, ?c)\n  \
              rule viaT(?c) :- cmpT(pr(a: 4, b: \"s\"), ?c)\n",
         )),
         &["a supplied `O: anthill.prelude.WeakOrd` slot (write it in the type, or declare it)", "cmpT"],
@@ -2034,7 +2045,7 @@ fn a_named_slot_is_filled_only_by_what_the_citation_writes() {
         program(
             ns,
             &format!(
-                "{RANKED}  rule viaGoal(?c) :- {ranked}.ordered(Ranked.ranked(a: 5, b: 3), ?c)\n  \
+                "{RANKED}  rule viaGoal(?c: Int64) :- {ranked}.ordered(Ranked.ranked(a: 5, b: 3), ?c)\n  \
                  sort Cite\n    operation t() -> Int64 {e} = viaGoal.head.c\n  end\n"
             ),
         )

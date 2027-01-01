@@ -53,7 +53,7 @@ use anthill_core::kb::load::{enclosing_scope_names, RequirementInstance};
 use anthill_core::kb::node_occurrence::{materialize_from_handle, Expr, NodeOccurrence};
 use anthill_core::kb::op_info::lookup_operation_info;
 use anthill_core::kb::term::{Literal, Term, TermId, Var};
-use anthill_core::kb::typing::{sort_functor_of_view, spec_op_parent_sort, type_param_global_var};
+use anthill_core::kb::typing::{fill_goal_type, FillGoalType, sort_functor_of_view, spec_op_parent_sort, type_param_global_var};
 use anthill_core::kb::{ClauseKind, KnowledgeBase, ProgramClause, SpecLaw};
 
 use crate::{occ_as_fn, synthetic_var_name, Emitter, SmtGenError};
@@ -526,6 +526,27 @@ impl<'kb> Emitter<'kb> {
         }
     }
 
+    /// WI-20261221-KRBX3 — a `fill` goal at a type with an SMT sort (proposal 060 §1), or at a type
+    /// parameter of the enclosing sort, which is a sort of its own: the sort, and
+    /// what stands at its value. It says that the value is of the type and nothing more, as a bound
+    /// does: every number is a value of `Float`'s `fill`.
+    pub(crate) fn scalar_fill<'g>(
+        &self,
+        goal: &'g Rc<NodeOccurrence>,
+    ) -> Option<(SmtSort, &'g Rc<NodeOccurrence>)> {
+        let (of, value) = fill_goal_type(self.kb, goal)?;
+        let sort = match of {
+            FillGoalType::Sort(sort) => self.scalar_sort(sort)?,
+            FillGoalType::Parameter(param) => self.parameter_sort(param).ok()?,
+            // The bounds of the clause gave it ([`Self::seed_bounds`]), or nothing did.
+            FillGoalType::FrameSlot(_) => match value.as_expr()? {
+                Expr::Var(var) => self.var_sorts.get(&self.var_name(var)?).cloned()?,
+                _ => return None,
+            },
+        };
+        Some((sort, value))
+    }
+
     fn sig_type(&self, ty: &Value, type_params: &[(Symbol, Var)]) -> SigType {
         if let Value::Term { id, .. } = ty {
             if let Term::Var(var) = self.kb.get_term(*id) {
@@ -575,7 +596,20 @@ impl<'kb> Emitter<'kb> {
     /// One with no SMT sort — an entity, a `String`, a type with a variable of its own —
     /// is refused: the generated goals that test it are not read ([`Self::is_generated`]),
     /// so leaving the bound out would drop what the head says.
-    pub(crate) fn seed_bounds(&mut self, clause: &ProgramClause) -> Result<(), SmtGenError> {
+    ///
+    /// WI-20261105-MP9C8 — but where the variable IS a construction of that sort: the call
+    /// passed one (`position_distance_sq(?d_sq, ?p1: Pose, ?p2: Pose)`), so the bound holds of
+    /// it and says nothing more, and its fields are read off the construction. Only at a sort
+    /// that admits every construction of it ([`Self::is_built_at`]): the test of any other is
+    /// something the clause says.
+    ///
+    /// WI-20261221-KRBX3 — and the clause's own body may be what builds it (`rule
+    /// reachable_real_formation(?l: Pose, ?f: Pose) :- initial_pose(Leader, ?l), …`, called with
+    /// new variables). So a bound with no SMT sort at a variable not built yet is handed back,
+    /// for [`Self::check_built_bounds`] to ask again once the body is read.
+    #[must_use = "a bound handed back is not checked yet"]
+    pub(crate) fn seed_bounds(&mut self, clause: &ProgramClause) -> Result<Vec<(String, Value)>, SmtGenError> {
+        let mut unbuilt = Vec::new();
         for (index, bound) in &clause.type_bounds {
             let name = synthetic_var_name(*index);
             let frame_param = match bound {
@@ -596,16 +630,78 @@ impl<'kb> Emitter<'kb> {
             let sort = match named {
                 SigType::Param(param) => self.parameter_sort(param)?,
                 SigType::Fixed(sort) => sort,
+                SigType::Other if self.is_built_at(&name, bound) => continue,
                 SigType::Other => {
-                    return Err(SmtGenError::new(format!(
-                        "the bound of `?{name}` has no SMT sort: a bound is lowered when it is \
-                         `Int64`, `Float`, `Bool` or an abstract parameter of an enclosing sort"
-                    )))
+                    unbuilt.push((name, bound.clone()));
+                    continue;
                 }
             };
             self.set_var_sort(&name, &sort)?;
         }
-        Ok(())
+        // `SortDomainFill[T].fill(?b)`, `T` the parameter that a typed variable of the head has.
+        for goal in &clause.body_nodes {
+            let Some((FillGoalType::FrameSlot(slot), value)) = fill_goal_type(self.kb, goal) else { continue };
+            let param = clause.frame_type_params.iter().find(|(at, _)| *at == slot).map(|(_, param)| *param);
+            if let (Some(param), Some(Expr::Var(var))) = (param, value.as_expr()) {
+                let sort = self.parameter_sort(param)?;
+                if let Some(name) = self.var_name(var) {
+                    self.set_var_sort(&name, &sort)?;
+                }
+            }
+        }
+        Ok(unbuilt)
+    }
+
+    /// The bounds [`Self::seed_bounds`] handed back, asked where the clause's body is read and the
+    /// clause's entity bindings still stand: each variable is a construction now, or the bound is
+    /// refused.
+    pub(crate) fn check_built_bounds(&self, unbuilt: &[(String, Value)]) -> Result<(), SmtGenError> {
+        match unbuilt.iter().find(|(name, bound)| !self.is_built_at(name, bound)) {
+            None => Ok(()),
+            Some((name, _)) => Err(SmtGenError::new(format!(
+                "the bound of `?{name}` has no SMT sort: a bound is lowered when it is \
+                 `Int64`, `Float`, `Bool` or an abstract parameter of an enclosing sort, or \
+                 where the call passes, or the rule's body builds, a construction of a sort that \
+                 admits each one"
+            ))),
+        }
+    }
+
+    /// Is the variable `name` bound to a construction of the sort `bound` is, one whose every
+    /// construction the bound admits ([`Self::admits_each_construction`])?
+    fn is_built_at(&self, name: &str, bound: &Value) -> bool {
+        let Some(sort) = sort_functor_of_view(self.kb, bound) else {
+            return false;
+        };
+        let Some((constructor, _, _)) = self.entity_bindings.get(name).and_then(|built| occ_as_fn(built))
+        else {
+            return false;
+        };
+        self.kb.constructors_of_sort(sort).contains(&constructor)
+            && self.admits_each_construction(sort, &mut Vec::new())
+    }
+
+    /// Does a bound at `sort` hold of every construction of it, at any depth? So where the sort
+    /// writes no `SortDomain` of its own (one that does may admit fewer values: `Pos` with
+    /// `rule check(pos(1.0)) :- true`), has no type parameter, and each field is a scalar or of
+    /// such a sort. `asked` holds the sorts under question: a recursive one asks nothing new.
+    fn admits_each_construction(&self, sort: Symbol, asked: &mut Vec<Symbol>) -> bool {
+        if asked.contains(&sort) {
+            return true;
+        }
+        asked.push(sort);
+        self.kb.type_param_syms_of(sort).is_empty()
+            && self.kb.admits_each_construction(sort)
+            && self.kb.constructors_of_sort(sort).into_iter().all(|constructor| {
+                self.kb.entity_field_types(constructor).is_none_or(|fields| {
+                    fields.iter().all(|(_, ty)| match self.sig_type(ty, &[]) {
+                        SigType::Fixed(_) => true,
+                        SigType::Param(_) => false,
+                        SigType::Other => sort_functor_of_view(self.kb, ty)
+                            .is_some_and(|of| self.admits_each_construction(of, asked)),
+                    })
+                })
+            })
     }
 
     /// A STEP OF A STRUCTURED PROOF borrows its parent rule's frame — its leading
@@ -621,7 +717,10 @@ impl<'kb> Emitter<'kb> {
         // The step is synthesized in the frame of the parent's FIRST clause
         // (`rule_id_by_qn`), which is the one whose bounds its slots are.
         match self.kb.program_clauses_by_qn(parent_qn).first() {
-            Some(parent) => self.seed_bounds(parent),
+            Some(parent) => {
+                let unbuilt = self.seed_bounds(parent)?;
+                self.check_built_bounds(&unbuilt)
+            }
             None => Ok(()),
         }
     }
@@ -826,6 +925,10 @@ impl<'kb> Emitter<'kb> {
                 *changed |= self.set_var_sort(&name, sort)?;
             }
             return Ok(());
+        }
+        // `SortDomainFill[Float].fill(?w)`: the type the goal names is the variable's.
+        if let Some((sort, value)) = self.scalar_fill(occ) {
+            return self.infer_in(value, Some(&sort), with_defaults, changed);
         }
         if let Some(Expr::If {
             condition,

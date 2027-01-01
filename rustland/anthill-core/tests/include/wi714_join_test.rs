@@ -32,8 +32,8 @@ namespace test.wi714join
   fact member(who: "carol", dept: "sales")
 
   -- two 2-column relations with DISJOINT column names.
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)   -- (name, age)
-  rule member_row(?who, ?dept) :- member(who: ?who, dept: ?dept)    -- (who, dept)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)   -- (name, age)
+  rule member_row(?who: String, ?dept: String) :- member(who: ?who, dept: ?dept)    -- (who, dept)
 
   -- join on name = who: only "alice" is in BOTH person and member → one joined row.
   operation aliceJoin() -> Bool effects Error =
@@ -163,8 +163,8 @@ namespace test.wi714joincollide
   end
   fact person(name: "a", age: 1)
   -- both rows expose a `name` column → the merged schema would collide.
-  rule left_row(?name, ?age) :- person(name: ?name, age: ?age)
-  rule right_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule left_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
+  rule right_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation p() -> Bool effects Error =
     let r = left_row.join(right_row, lambda (c, q) -> eq(c.age, q.age))
     r.isEmpty

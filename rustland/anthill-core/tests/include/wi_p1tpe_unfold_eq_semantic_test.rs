@@ -112,6 +112,12 @@
 //! `a_case_split_over_a_custom_eq_carrier_no_longer_decides_false` and
 //! `naf_over_the_refutation_no_longer_proves_a_falsehood` fail again.
 
+//!
+//! SINCE WI-20261221-KRBX3 STAGE S4 A VARIABLE OF A TYPE GETS THE VALUES OF ITS TYPE at the end of a
+//! query and of a rule body (proposal 060, "The rule", item 2). So an equation that waits for `?c`
+//! is asked at `red` and at `green`, and the member decides: where the rows below were suspensions,
+//! they are the answers that the ground twins name, and a refutation is still never one of them.
+
 use anthill_core::kb::resolve::ResolveConfig;
 use anthill_core::kb::KnowledgeBase;
 
@@ -214,32 +220,33 @@ namespace p1tpe
         case red() -> x
         case green() -> y
   end
-  rule wd(?c)       :- C.pick(?c) = ae(k: 1, tag: 9)
+  rule wd(?c: C)       :- C.pick(?c) = ae(k: 1, tag: 9)
   rule g(1)         :- C.pick(red()) = ae(k: 1, tag: 9)
-  rule wdNaf(1)     :- not(C.pick(?c) = ae(k: 1, tag: 9))
-  rule wd0()        :- C.pick(?c) = ae(k: 1, tag: 9)
+  rule isC(?c: C)   :- true
+  rule wdNaf(1)     :- isC(?c), not(C.pick(?c) = ae(k: 1, tag: 9))
+  rule wd0()        :- isC(?c), C.pick(?c) = ae(k: 1, tag: 9)
   rule wd0Naf(1)    :- not(wd0())
-  rule bur(?c)      :- C.opick(?c) = some(ae(k: 1, tag: 9))
+  rule bur(?c: C)      :- C.opick(?c) = some(ae(k: 1, tag: 9))
   rule burg(1)      :- C.opick(red()) = some(ae(k: 1, tag: 9))
-  rule fld(?c)      :- C.fpick(?c) = wrap(v: ae(k: 1, tag: 9))
+  rule fld(?c: C)      :- C.fpick(?c) = wrap(v: ae(k: 1, tag: 9))
   rule fldg(1)      :- C.fpick(red()) = wrap(v: ae(k: 1, tag: 9))
-  rule w(?c)        :- C.pick(?c) = C.mk(red())
+  rule w(?c: C)        :- C.pick(?c) = C.mk(red())
   rule wg(1)        :- C.pick(red()) = C.mk(red())
-  rule plain(?c)    :- C.bpick(?c) === box(v: 1)
-  rule tagr(?c)     :- C.tag(?c) = 1
-  rule bodyNest(?c) :- C.bpick(?c) === box(v: C.tag(red()))
-  rule gen(?c, ?v)  :- C.pick(?c) === ?v
-  rule genw(?c, ?v) :- C.fpick(?c) === wrap(v: ?v)
-  rule genp(?c, ?k) :- C.pick(?c) = ae(k: ?k, tag: 8)
-  rule genb(?c, ?v) :- C.bpick(?c) === ?v
+  rule plain(?c: C)    :- C.bpick(?c) === box(v: 1)
+  rule tagr(?c: C)     :- C.tag(?c) = 1
+  rule bodyNest(?c: C) :- C.bpick(?c) === box(v: C.tag(red()))
+  rule gen(?c: C, ?v: AE)  :- C.pick(?c) === ?v
+  rule genw(?c: C, ?v: AE) :- C.fpick(?c) === wrap(v: ?v)
+  rule genp(?c: C, ?k: Int64) :- C.pick(?c) = ae(k: ?k, tag: 8)
+  rule genb(?c: C, ?v: Box) :- C.bpick(?c) === ?v
   rule genpRed()    :- C.pick(red()) = ae(k: 1, tag: 8)
   rule genpGreen()  :- C.pick(green()) = ae(k: 2, tag: 8)
-  rule nanr(?c)     :- C.fnan(?c) = p(f: nan)
+  rule nanr(?c: C)     :- C.fnan(?c) = p(f: nan)
   rule nanrg(1)     :- C.fnan(red()) = p(f: nan)
-  rule fok(?c)      :- C.fplain(?c) = p(f: 2.5)
+  rule fok(?c: C)      :- C.fplain(?c) = p(f: 2.5)
   rule fokg(1)      :- C.fplain(red()) = p(f: 2.5)
-  rule fgen(?c, ?v) :- C.fplain(?c) === ?v
-  rule cost(?c)     :- C.cpick(?c, ae(k: 1, tag: 8), ae(k: 2, tag: 0)) = ae(k: 1, tag: 9)
+  rule fgen(?c: C, ?v: P) :- C.fplain(?c) === ?v
+  rule cost(?c: C)     :- C.cpick(?c, ae(k: 1, tag: 8), ae(k: 2, tag: 0)) = ae(k: 1, tag: 9)
   rule costg(1)     :- C.cpick(red(), ae(k: 1, tag: 8), ae(k: 2, tag: 0)) = ae(k: 1, tag: 9)
 end
 "#;
@@ -254,8 +261,7 @@ end
 /// GROUND takes the declared-`Eq` path and answers 1 DEFINITE. So `?c = red` IS a
 /// solution and `wd` at 0 total was dropping it.
 ///
-/// BACK OUT the residual decline and this test goes RED at `wd`: (1, 0) → (0, 0). `g`
-/// passes either way, by design — it never reaches the unfold.
+/// `wd` was (1, 0), a suspension, until `?c` got the values of its type. `g` passes either way, by design — it never reaches the unfold.
 #[test]
 fn a_case_split_over_a_custom_eq_carrier_no_longer_decides_false() {
     let mut kb = crate::common::load_kb_with(SRC);
@@ -268,14 +274,11 @@ fn a_case_split_over_a_custom_eq_carrier_no_longer_decides_false() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.wd(?c)"),
-        (1, 0),
-        "the unground twin must NOT decide. Back the decline out and this is (0, 0) — a \
-         definite refutation of an equation the row above proves has a witness"
+        (1, 1),
+        "the unground twin answers the witness: `?c` waits, and gets the values of `C`. \
+         Decided by the arms' structure it was (0, 0), a refutation of an equation that holds"
     );
-    assert!(
-        definite_names(&mut kb, "p1tpe.wd").is_empty(),
-        "a suspension asserts nothing about `?c`; the guard against an arm committing"
-    );
+    assert_eq!(definite_names(&mut kb, "p1tpe.wd"), vec!["red".to_string()]);
 }
 
 /// THE POLARITY THAT MAKES IT UNSOUND RATHER THAN MERELY INCOMPLETE — and the spelling
@@ -296,20 +299,21 @@ fn naf_over_the_refutation_no_longer_proves_a_falsehood() {
     let mut kb = crate::common::load_kb_with(SRC);
     assert_eq!(
         counts(&mut kb, "p1tpe.wd0()"),
-        (1, 0),
-        "the nullary wrapper suspends. (0, 0) with the decline backed out"
+        (1, 1),
+        "the nullary wrapper holds: `isC(?c)` types `?c`, which gets `red`. (0, 0) where the \
+         arms' structure decides"
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.wd0Naf(1)"),
-        (1, 0),
-        "so NAF over it suspends too. (1, 1) with the decline backed out — a DEFINITE \
-         `not`, which is the unsoundness rather than an incompleteness"
+        (0, 0),
+        "so its negation fails. (1, 1) where the arms' structure decides — a DEFINITE \
+         `not` of a goal that holds"
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.wdNaf(1)"),
-        (1, 0),
-        "and the DIRECT NAF spelling measures nothing: free `?c` in the inner goal makes \
-         NAF flounder, so this row is (1, 0) in all four states"
+        (1, 1),
+        "and the DIRECT spelling asks another question: for which `?c` the equation does not \
+         hold. `?c` waits, and `green` is one"
     );
 }
 
@@ -343,8 +347,9 @@ fn an_override_buried_under_structure_declines_both_ways_down() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.bur(?c)"),
-        (1, 0),
-        "override one TYPE BINDING down. Back the decline out and this is (0, 0)"
+        (1, 1),
+        "override one TYPE BINDING down: `?c = red`, as the ground twin says. (0, 0) where the \
+         arms' structure decides"
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.fldg(1)"),
@@ -353,8 +358,8 @@ fn an_override_buried_under_structure_declines_both_ways_down() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.fld(?c)"),
-        (1, 0),
-        "override one NOMINAL FIELD down. Back the decline out and this is (0, 0) — and \
+        (1, 1),
+        "override one NOMINAL FIELD down. (0, 0) where the arms' structure decides — and \
          this is the row a return-type key could not see, since `Wrap` has no children"
     );
 }
@@ -461,8 +466,9 @@ fn the_one_answer_the_decline_costs_was_half_an_answer_set() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.genp(?c, ?k)"),
-        (1, 0),
-        "so the unground row suspends rather than reporting 1 of its 2 solutions as if          that were all of them. (1, 1) with the decline backed out"
+        (2, 0),
+        "so the unground row has an answer for each `?c`, conditional on the equation: `?k` is an \
+         `Int64`, whose values are not listed. Never 1 of its 2 solutions as if that were all"
     );
 }
 
@@ -490,8 +496,9 @@ fn a_residual_that_hoists_its_call_still_decides() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.cost(?c)"),
-        (1, 0),
-        "a `=` at `AE` starts no split (WI-20261105-CBRD2): the unground row waits for `?c`"
+        (1, 1),
+        "a `=` at `AE` starts no split (WI-20261105-CBRD2): the unground row waits for `?c`, and \
+         holds at `red`"
     );
 }
 
@@ -518,8 +525,8 @@ fn an_override_behind_a_call_is_read_through_its_value() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.w(?c)"),
-        (1, 0),
-        "a suspension: OTHER read as `ae(k: 1, tag: 9)` reaches `AE`"
+        (1, 1),
+        "`?c = red`, by `aeq`: no arm is compared by its structure"
     );
     assert_eq!(
         (counts(&mut kb, "p1tpe.bodyNest(?c)"), definite_names(&mut kb, "p1tpe.bodyNest")),
@@ -557,10 +564,10 @@ fn a_float_leaf_no_longer_proves_an_equation_that_is_false() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.nanr(?c)"),
-        (1, 0),
-        "so the unground twin must not PROVE it. Back the decline out and this is \
-         (1, 1) `?c = red` — a definite proof of a false equation, worse than the \
-         dropped solutions the override legs fix"
+        (0, 0),
+        "so the unground twin is refuted too, at each value of `?c`. Where the arms' structure \
+         decides this is (1, 1) `?c = red` — a definite proof of a false equation, worse \
+         than the dropped solutions the override legs fix"
     );
 }
 
@@ -588,9 +595,8 @@ fn the_float_leg_over_approximates_and_the_generator_survives_it() {
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.fok(?c)"),
-        (1, 0),
-        "…and it is now a suspension. (1, 1) `?c = red` with the decline backed out — \
-         the cost of asking the carrier rather than the value"
+        (1, 1),
+        "…and it has it: `?c` waits, and the member holds at `red`"
     );
     assert_eq!(
         counts(&mut kb, "p1tpe.fgen(?c, ?v)"),

@@ -36,6 +36,7 @@ pub mod subst;
 ///
 /// See: docs/stage0/rust-term-store-design.md §7, §9 (Layer 0)
 pub mod term;
+pub(crate) mod typed_head;
 pub mod term_view;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -630,7 +631,11 @@ struct RuleEntry {
     /// `TermId` via `rule_head` (which panics on a value head — carrier-agnostic
     /// readers use `rule_head_value` / `TermView`; term-only readers migrate
     /// reactively when that panic actually fires, as `is_equation` did).
-    head: crate::eval::value::Value,
+    ///
+    /// Proposal 060 §6 — kept as one term with its column types, `TypedHead(relation, HeadTypes(…),
+    /// HeadArgs(…))` ([`typed_head::StoredHead`]), which the discrimination tree files; the head as
+    /// written, which the accessors answer, is its application.
+    head: typed_head::StoredHead,
     /// WI-246: the rule body — body atoms as `NodeOccurrence` (De Bruijn-encoded
     /// `Expr::Var` leaves), the SOLE body representation now that the term
     /// `body: Vec<TermId>` field is dropped. What the resolver opens as goals
@@ -689,18 +694,6 @@ struct RuleEntry {
     /// bound. Set by the rule typer (`typing::record_fixed_bound_types`); empty where the
     /// typing fixed none, and for a clause it did not type.
     fixed_bound_types: Vec<(u32, TermId)>,
-    /// 077 S3b step 5 — the CHECK-ONLY columns among `type_bounds`, by De Bruijn index: an
-    /// unwritten head column the clause's typing typed at a sort with constructors and no
-    /// variable (`typing::install_inferred_column_bounds`). The typed-head pass gives such a
-    /// column its type's `check` in front of the body and no `fill`; a written bound, and one
-    /// the typing gave with a variable in it, gets both. Every slot here has a bound there, and
-    /// keeps it: a writer of the bounds copies them and only prepends frame variables, which
-    /// moves no De Bruijn index.
-    check_only_bounds: Vec<u32>,
-    /// Proposal 077.1 §6 — the columns among `type_bounds`, by De Bruijn index, whose type the
-    /// clause's typing gave (`typing::install_inferred_column_bounds`): no type that the rule
-    /// writes. The check-only ones are among them.
-    inferred_bounds: Vec<u32>,
     /// Provider obligations on carrier-type frame slots, closed against the same
     /// frame as type_bounds. These are spec instances, never value types.
     provider_requirements: Vec<RuleProviderRequirement>,
@@ -732,13 +725,6 @@ struct RuleEntry {
     /// its head vars per match instead of raw-binding their persistent VarIds
     /// into aliasing goals (the arity-0 remnant of the WI-624 leak).
     head_vars: Vec<VarId>,
-    /// Proposal 077 S3.4 (060.1 §9 item 4) — the TYPE KEY this clause's head is filed under in
-    /// the discrimination tree, `__fact_type(s₁, …, sₖ)`: a fact of a parametrized relation,
-    /// at its type there, an open slot a De Bruijn variable (§8.17). `None` for every other
-    /// clause, filed as before. Written by [`KnowledgeBase::file_fact_key`] once the typer has
-    /// read the fact's type, and read back by `retract` to take the head out of the tree on
-    /// the path it was filed on.
-    fact_key: Option<TermId>,
     /// WI-458 — this head's own source span, or `None` when the loader recorded
     /// none (a synthesized head has no source text). Keyed HERE, on the rule
     /// itself, rather than read back from the `term_spans` side-table: that table
@@ -1896,6 +1882,10 @@ pub struct KnowledgeBase {
 
     // Discrimination tree index for structural term matching
     discrim: SubstTree<RuleId>,
+    /// The functors of a stored head's term ([`typed_head`]).
+    pub(crate) head_symbols: typed_head::HeadSymbols,
+    /// The `?` of each place of a stored head's types ([`Self::untyped_column`]).
+    untyped_columns: Vec<TermId>,
 
     // WI-233: dedup index for ground facts (body-empty rules) with a
     // `Value::Term` head. Keyed by (head, clause_kind, domain) so `assert_fact`
@@ -2065,6 +2055,13 @@ pub struct KnowledgeBase {
     /// earlier load's declaration, which a phase-cleared log would have forgotten. A load
     /// presented again records the same row again, so a row is kept once.
     pub(crate) predicate_declarations: HashMap<Symbol, Vec<PredicateDeclaration>>,
+
+    /// The types a declaration writes for its columns — `rule check(?x, ?rest: List[…], …)` in
+    /// `sort SortDomain` — by position, for a rule that a sort declares and its providers answer.
+    /// It has no clause to read a column's type from, so a goal on it is typed by these
+    /// (`typing::relation::relation_goal_columns`). A column with no type written has no row. A
+    /// type is a term over the sort's parameters, each by its canonical variable.
+    pub(crate) declared_columns: HashMap<Symbol, Vec<(usize, TermId)>>,
 
     /// WI-999 (proposal 059 R4 clause 3) — EVERY NAMED DECLARATION THIS SCAN WROTE,
     /// as written: the scope it declares into, its local name, the symbol it landed
@@ -2279,7 +2276,7 @@ pub struct KnowledgeBase {
     ///
     /// WHY: `is_canonical_type_param_var` sits under `bindable_type_var`, which
     /// `type_mentions_flex_var` calls at EVERY node of a bound, which
-    /// `pin_bound_from_value` calls on every conformance and typed-head `apply_domain` goal. MEASURED
+    /// `pin_bound_from_value` calls on every conformance. MEASURED
     /// with the scan instrumented: the map holds 202 entries with the stdlib loaded, so
     /// each call walked 202 entries and did a `terms.get` on each. The corpus does not
     /// pay much for that today (fewer than 5000 calls per test thread across the whole
@@ -2922,10 +2919,6 @@ pub struct KnowledgeBase {
     /// changes once minted, so the cache cannot go stale.
     pub(crate) unrouted_read_sym: std::cell::Cell<Option<Symbol>>,
 
-    /// WI-20261124-YFD7F — the interned `resolve::TRUSTED_READ` symbol, the functor of a
-    /// marker slot that hands a typed column the dictionary AND the caller's evidence that its
-    /// argument conforms. Cached as [`Self::unrouted_read_sym`] is, for the same reason.
-    pub(crate) trusted_read_sym: std::cell::Cell<Option<Symbol>>,
 
     /// The rigid a provider's type parameter is read as when two provisions are ranked
     /// (`typing::head_answers`), one per parameter, minted at the first comparison that
@@ -3230,9 +3223,16 @@ pub struct KnowledgeBase {
     // rules it cites, routed once it has: one in a body typed on demand from the rule sweep.
     // See `typing::route_citation`.
     pub(crate) pending_citation_routes: Vec<typing::PendingCitationRoutes>,
+    /// Proposal 060 §8 — the values that the program writes at a typed position of a sort that
+    /// writes its own `fill` rules, noted by the typing of a clause, a query or a body until the
+    /// load runs their `check` ([`typing::WrittenValue`]).
+    pub(crate) written_values: Vec<typing::WrittenValue>,
     /// WI-20261117-8J8NG — has the typer run elaborated its rules ([`typing::route_citation`])?
     /// `true` outside a run: what the KB holds was elaborated by the run that loaded it.
     pub(crate) rules_elaborated: bool,
+    /// Is each result of a host function tested at the type that its operation declares
+    /// ([`Self::set_check_host_results`])?
+    pub(crate) check_host_results: bool,
     /// WI-20261117-8J8NG — the bodies the typer run in progress types, while it types them
     /// ([`typing::body_readiness`]). `None` outside a run.
     pub(crate) bodies_in_run: Option<typing::BodiesInRun>,
@@ -3487,7 +3487,7 @@ pub struct KnowledgeBase {
     // the resolve cache at the start of a typer run and wherever a clause is stored or taken
     // out (`invalidate_rule_goal_columns`).
     pub(crate) rule_goal_columns_memo: RefCell<
-        HashMap<Symbol, Option<Rc<Vec<(crate::kb::typing::SlotKey, crate::kb::typing::ColumnType)>>>>,
+        HashMap<(Symbol, crate::kb::typing::ColumnsOf), Option<Rc<Vec<(crate::kb::typing::SlotKey, crate::kb::typing::ColumnType)>>>>,
     >,
     pub(crate) rule_goal_cycle_memo: RefCell<HashMap<Symbol, u32>>,
     // 077 S3.5c, question 5 (a) — the typing of each raw query asked
@@ -3849,9 +3849,13 @@ impl KnowledgeBase {
     pub(crate) const DEFAULT_SEM_EQ_SUB_DEPTH: usize = 100_000;
 
     pub fn new() -> Self {
+        let mut symbols = SymbolTable::new();
+        let head_symbols = typed_head::HeadSymbols::interned(&mut symbols);
         Self {
             terms: TermStore::new(),
-            symbols: SymbolTable::new(),
+            symbols,
+            head_symbols,
+            untyped_columns: Vec::new(),
             #[cfg(test)]
             sem_eq_sub_depth: Self::DEFAULT_SEM_EQ_SUB_DEPTH,
             rules: Vec::new(),
@@ -3889,6 +3893,7 @@ impl KnowledgeBase {
             op_bodies_refused: HashSet::new(),
             simp_limit: load::DEFAULT_SIMP_LIMIT,
             predicate_declarations: HashMap::new(),
+            declared_columns: HashMap::new(),
             decl_sites: Vec::new(),
             scan_type_decls: Vec::new(),
             last_load: load::LastLoad::default(),
@@ -3965,7 +3970,6 @@ impl KnowledgeBase {
             sort_domain_syms: std::cell::Cell::new(None),
             sort_domain_cases_sym: std::cell::Cell::new(None),
             unrouted_read_sym: std::cell::Cell::new(None),
-            trusted_read_sym: std::cell::Cell::new(None),
             ranking_rigids: HashMap::new(),
             rigid_projection_formations: Vec::new(),
             existential_return_ops: std::collections::HashSet::new(),
@@ -3991,7 +3995,9 @@ impl KnowledgeBase {
             unsuppliable_requirements: Vec::new(),
             citation_refusals: Vec::new(),
             pending_citation_routes: Vec::new(),
+            written_values: Vec::new(),
             rules_elaborated: true,
+            check_host_results: std::env::var_os("ANTHILL_CHECK_HOST_RESULTS").is_some(),
             bodies_in_run: None,
             dispatch_rewrites: HashMap::new(),
             requires_chain_cache: RefCell::new(HashMap::new()),
@@ -4932,6 +4938,13 @@ impl KnowledgeBase {
         self.made_domains.get(&Decl::of(self.canonical_sort_sym(sort))).copied()
     }
 
+    /// Does `sort` admit every value its constructors build, as far as its own rules say? So of
+    /// a sort whose `SortDomain` the load makes from the constructors, and not of one that writes
+    /// its `fill` or its `check`. The types of the fields are the caller's to ask about.
+    pub fn admits_each_construction(&self, sort: Symbol) -> bool {
+        self.made_domain(sort).is_some_and(|made| made.search.is_none())
+    }
+
     /// Proposal 077.1 — the type at which THE LOAD MAKES `sort`'s provision of `member`'s spec
     /// (`SortDomainFill` for `fill`, `SortDomain` for `check`), or `None` where it makes none.
     /// It makes both for a sort that writes no domain ([`Self::made_domains`]), and
@@ -5122,6 +5135,17 @@ impl KnowledgeBase {
             .filter_map(|key| self.rule_members.get(key).map(|filed| (*key, *filed)))
     }
 
+    /// WI-20261221-KRBX3 — is `relation` a relation of a sort's `check`: the waiting clause, or
+    /// the cases that it stands in front of ([`CheckRules`])? Both are filed under `SortDomain`,
+    /// which has no other rule.
+    pub(crate) fn is_check_relation(&self, relation: Symbol) -> bool {
+        let Some(syms) = self.sort_domain_member_syms() else {
+            return false;
+        };
+        let spec = self.canonical_sort_sym(syms.check_spec);
+        self.rule_members_of_relation(relation).any(|((_, s, _), _)| s == spec)
+    }
+
     /// 077 S4 step 6 — where the code of `sort`'s domain that `relation` holds is written, or
     /// `None` where `relation` holds none: its `fill`, the waiting clause of its `check`, the
     /// cases that clause stands in front of, and the copy of a rule its `fill` reaches. The
@@ -5137,6 +5161,15 @@ impl KnowledgeBase {
             .find(|(_, s, _)| *s == fill_spec || *s == check_spec)?;
         let filed = self.rule_member(provider.sym(), fill_spec, fill)?;
         Some((provider.sym(), filed.written_in))
+    }
+
+    /// Does the program write the `fill` rules of a sort, one of `anthill.prelude` aside?
+    pub(crate) fn a_sort_writes_its_fill(&self) -> bool {
+        self.rule_member_code.keys().any(|relation| {
+            self.domain_code_written_in(*relation).is_some_and(|(sort, written)| {
+                written != WrittenIn::Made && !load::is_prelude_sort_qn(self.qualified_name_of(self.canonical_sort_sym(sort)))
+            })
+        })
     }
 
     /// Proposal 077 S2c — the relation that answers `spec`'s rule `member` at `provider`, and
@@ -5749,8 +5782,8 @@ impl KnowledgeBase {
             .skip(mark)
             .filter(|e| !e.retracted && e.origin == ClauseOrigin::Source)
             .map(|e| {
-                let functor = term_view::TermView::head(&e.head, self).functor_sym();
-                (functor, e.head.clone(), !e.body_nodes.is_empty())
+                let functor = term_view::TermView::head(e.head.application(), self).functor_sym();
+                (functor, e.head.application().clone(), !e.body_nodes.is_empty())
             })
             .collect()
     }
@@ -6795,7 +6828,7 @@ impl KnowledgeBase {
             "WI-20261121-G8E02: a content label is for a bodyless clause; a bodied one the \
              loader derives is named by its derivation (`ClauseLabel::Derived`)",
         );
-        let (head, kind, domain) = (entry.head.clone(), entry.clause_kind, entry.domain);
+        let (head, kind, domain) = (entry.head.application().clone(), entry.clause_kind, entry.domain);
         let named = match term_view::TermView::head(&head, self) {
             term_view::ViewHead::Functor { functor, .. } => Some(functor),
             _ => None,
@@ -6888,7 +6921,11 @@ impl KnowledgeBase {
         let mut head_seen = std::collections::HashSet::new();
         self.collect_head_global_vars(&head, &mut head_vars, &mut head_seen);
 
+        let types = self.untyped_head_types(&head);
+        let stored = typed_head::StoredHead::new(self, head.clone(), types);
+        let filed = stored.term().clone();
         self.incref_value_ground(&head);
+        self.incref_value_ground(&filed);
         if let Some(m) = meta {
             self.terms.incref(m);
         }
@@ -6972,7 +7009,7 @@ impl KnowledgeBase {
             .and_then(|f| typing::ProvisionRelation::of_functor(self, f));
 
         self.rules.push(RuleEntry {
-            head: head.clone(),
+            head: stored,
             body_nodes,
             clause_kind,
             domain,
@@ -6984,15 +7021,10 @@ impl KnowledgeBase {
             label: None,
             type_bounds: Vec::new(),
             fixed_bound_types: Vec::new(),
-            check_only_bounds: Vec::new(),
-            inferred_bounds: Vec::new(),
             provider_requirements: Vec::new(),
             type_params: Vec::new(),
             head_projections: Vec::new(),
             head_vars,
-            // 077 S3.4: filed with no type key; the typer files a fact of a parametrized
-            // relation again under its key (`file_fact_key`).
-            fact_key: None,
             // WI-458: filled by the loader via `set_rule_head_span` once it has
             // this rule's RuleId; a synthesized head keeps `None`.
             head_span: None,
@@ -7028,7 +7060,7 @@ impl KnowledgeBase {
         // view-driven walk needs `&self` (Node-carrying value heads read the
         // whole KB — WI-348), so run it with the index detached.
         self.with_discrim_detached(move |kb, discrim| {
-            discrim.insert_pattern(kb, &head, rule_id);
+            discrim.insert_pattern(kb, &filed, rule_id);
         });
 
         if let Some(relation) = provision_relation {
@@ -7690,20 +7722,27 @@ impl KnowledgeBase {
         // `tagV` fact holds is asked whether it is an `isInt`, and a fact at another type is no
         // binding of the constraint.
         let (typed, n_cond) = self.quantifier_goals(guard, syms, typed)?;
-        let (cond, body) = typed.goals().split_at(n_cond);
+        let (cond, rest) = typed.goals().split_at(n_cond);
+        let (body, fills) = rest.split_at(typed.len() - n_cond);
         if body.is_empty() {
             return Ok(GuardStatus::Holds);
         }
+        // The condition is a body of its own, and so is the constraint's: each ends with the
+        // `fill` goals of the variables it writes, a shared one's at the condition's end.
+        let of_cond: HashSet<u32> = cond.iter().flat_map(|g| typing::variables_of_goal(self, g)).collect();
+        let (of_cond, of_body): (Vec<_>, Vec<_>) =
+            fills.iter().cloned().partition(|f| typing::variables_of_goal(self, f).iter().any(|v| of_cond.contains(v)));
+        let (cond, body) = ([cond, &of_cond[..]].concat(), [body, &of_body[..]].concat());
         // The condition's goals, as the whole's typing gave them.
-        let cond_query = TypedQuery::from_typing(cond.to_vec());
+        let cond_query = TypedQuery::from_typing(cond.clone());
 
         let empty = subst::Substitution::new();
         let mut cond_vars: Vec<VarId> = Vec::new();
-        for g in cond {
+        for g in &cond {
             self.collect_unbound_vars_value(g, &empty, &mut cond_vars);
         }
         let mut body_vars: Vec<VarId> = Vec::new();
-        for g in body {
+        for g in &body {
             self.collect_unbound_vars_value(g, &empty, &mut body_vars);
         }
         // No condition: every variable of the body ranges (the doc's bare binder).
@@ -9608,11 +9647,11 @@ impl KnowledgeBase {
         }
         entry.retracted = true;
 
-        let head_val = entry.head.clone();
+        let head_val = entry.head.application().clone();
+        let filed = entry.head.term().clone();
         let clause_kind = entry.clause_kind;
         let domain = entry.domain;
         let meta = entry.meta;
-        let fact_key = entry.fact_key;
         // WI-246: body atoms are occurrences with no separate refcount to
         // release; emptiness (fact-ness) reads the occurrence body.
         let is_fact = entry.body_nodes.is_empty();
@@ -9691,7 +9730,7 @@ impl KnowledgeBase {
             // drifted key removes nothing and the worst case is an orphan entry
             // pointing at a retracted rule — which `live_dedup_hit` already treats
             // as a miss and `insert` overwrites. Bounded, and the same exposure
-            // `remove_keyed` ten lines below has had all along (it re-derives the
+            // the tree removal ten lines below has had all along (it re-derives the
             // discrim path from this same head), so it is pre-existing rather than
             // introduced here — but it is a leak, not an impossibility. Measured cold: 5 value-fact retracts across
             // the entire 4139-test suite, against ~103k asserts — so a stash would
@@ -9715,7 +9754,7 @@ impl KnowledgeBase {
         // Remove from discrimination tree (before releasing terms). The
         // view-driven walk needs `&self`, so detach the index first (WI-348).
         self.with_discrim_detached(|kb, discrim| {
-            discrim.remove_keyed(kb, &head_val, fact_key, &id);
+            discrim.remove(kb, &filed, &id);
         });
 
         // Release refcounts (head/sort/domain/meta; the body atoms are
@@ -9730,40 +9769,47 @@ impl KnowledgeBase {
         // is again true with no exception, and there is nothing for a deferred
         // release queue to reclaim.
         self.release_value_ground(&head_val);
+        self.release_value_ground(&filed);
         if let Some(m) = meta {
             self.terms.release(m);
         }
-        if let Some(k) = fact_key {
-            self.terms.release(k);
-        }
     }
 
-    /// Proposal 077 S3.4 (060.1 §9 item 4) — file clause `id`'s head under the type key `key`
-    /// ([`discrim::SubstTree::insert_pattern_keyed`]), or under none: taken out of the tree on
-    /// the path it was filed on, and put back on the new one. Nothing where the key is the one
-    /// it is filed under, and nothing for a retracted clause, which is in no index. Whether the
-    /// clause was filed again.
-    pub(crate) fn file_fact_key(&mut self, id: RuleId, key: Option<TermId>) -> bool {
+    /// Clause `id`'s head as it is stored, `TypedHead(relation, HeadTypes(…), HeadArgs(…))`
+    /// (proposal 060 §6, [`typed_head`]).
+    pub fn typed_head(&self, id: RuleId) -> &crate::eval::value::Value {
+        self.rules[id.index()].head.term()
+    }
+
+    /// The types of clause `id`'s columns, `HeadTypes(…)`, a `?` where its head writes none.
+    pub(crate) fn head_types(&self, id: RuleId) -> TermId {
+        self.rules[id.index()].head.types(self)
+    }
+
+    /// Write clause `id`'s column types in its head: `types`, a `HeadTypes(…)`, or a `?` at each
+    /// column. The head is taken out of the tree and put back as it is then. Nothing where it has
+    /// these types, and nothing for a retracted clause, which is in no index. Whether it moved.
+    pub(crate) fn file_head_types(&mut self, id: RuleId, types: Option<TermId>) -> bool {
         let entry = &self.rules[id.index()];
-        if entry.retracted || entry.fact_key == key {
+        if entry.retracted {
             return false;
         }
-        let head = entry.head.clone();
-        let old = entry.fact_key;
+        let (application, old) = (entry.head.application().clone(), entry.head.term().clone());
+        let types = types.unwrap_or_else(|| self.untyped_head_types(&application));
+        if self.head_types(id) == types {
+            return false;
+        }
+        let stored = typed_head::StoredHead::new(self, application, types);
+        let new = stored.term().clone();
         self.with_discrim_detached(|kb, discrim| {
-            discrim.remove_keyed(kb, &head, old, &id);
-            discrim.insert_pattern_keyed(kb, &head, key, id);
+            discrim.remove(kb, &old, &id);
+            discrim.insert_pattern(kb, &new, id);
         });
-        if let Some(k) = key {
-            self.terms.incref(k);
-        }
-        if let Some(k) = old {
-            self.terms.release(k);
-        }
-        self.rules[id.index()].fact_key = key;
+        self.incref_value_ground(&new);
+        self.release_value_ground(&old);
+        self.rules[id.index()].head = stored;
         true
     }
-
 
     // ── Sort management ─────────────────────────────────────────
 
@@ -10287,24 +10333,18 @@ impl KnowledgeBase {
     fn program_clause(&self, id: RuleId) -> ProgramClause {
         let rule = &self.rules[id.index()];
         ProgramClause {
-            head: rule.head.clone(),
+            head: rule.head.application().clone(),
             // A goal is read as written: the citation marker it rides in to pass its callee
             // dictionaries (WI-20261102-ATVC1) is the resolver's, as the dictionaries are.
-            body_nodes: typing::body_without_goal_markers(self, &rule.body_nodes),
+            // Nor does it hold the goals the load adds for proposal 060: they say what the types of
+            // the clause's variables say.
+            body_nodes: typing::body_without_added_goals(self, typing::body_without_goal_markers(self, &rule.body_nodes)),
             clause_kind: rule.clause_kind,
             domain: rule.domain,
             meta: rule.meta,
             shared_arity: rule.shared_arity,
-            // A check-only column's bound (077 S3b step 5) is the typing's, not a typed head
-            // variable the clause writes: the emitter declares a variable's sort from what is
-            // written, and has none for many a sort a body types a column at.
-            type_bounds: rule
-                .type_bounds
-                .iter()
-                .filter(|(d, _)| !rule.check_only_bounds.contains(d))
-                .cloned()
-                .collect(),
-            frame_type_params: if rule.type_bounds.iter().all(|(d, _)| rule.check_only_bounds.contains(d)) {
+            type_bounds: rule.type_bounds.clone(),
+            frame_type_params: if rule.type_bounds.is_empty() {
                 Vec::new()
             } else {
                 // The same reversal `install_rule_type_bounds` keys a bound by: the
@@ -10346,7 +10386,7 @@ impl KnowledgeBase {
     /// reaching one of those is a genuine kernel-invariant violation the panic
     /// should surface loudly.
     pub fn rule_head(&self, id: RuleId) -> TermId {
-        match &self.rules[id.index()].head {
+        match self.rules[id.index()].head.application() {
             crate::eval::value::Value::Term { id: t, .. } => *t,
             other => panic!(
                 "rule_head: head is not a Term carrier — a value fact reached a \
@@ -10363,7 +10403,7 @@ impl KnowledgeBase {
     /// Readers that must tolerate both carriers walk this via `TermView` rather
     /// than calling the panicking `rule_head` term-only reader.
     pub fn rule_head_value(&self, id: RuleId) -> &crate::eval::value::Value {
-        &self.rules[id.index()].head
+        self.rules[id.index()].head.application()
     }
 
     /// The head of a fact as a ground hash-consed `TermId`, or `None` if it is a
@@ -10375,7 +10415,7 @@ impl KnowledgeBase {
     /// work (the producer surfaces a diagnostic). Avoids the `rule_head` panic
     /// on a value head.
     pub fn fact_head_term(&self, id: RuleId) -> Option<TermId> {
-        match &self.rules[id.index()].head {
+        match self.rules[id.index()].head.application() {
             crate::eval::value::Value::Term { id: t, .. } => Some(*t),
             _ => None,
         }
@@ -10460,8 +10500,8 @@ impl KnowledgeBase {
     /// WI-714 — whether `tid` contains ANY `Var::DeBruijn` (recursively). A rule
     /// head slot that is a bare `DeBruijn` is a free column; a slot that is a
     /// COMPOUND term MENTIONING a DeBruijn (`some(?x)`) cannot be spliced verbatim
-    /// into a runnable query goal — its raw DeBruijn would unify reflexively-only
-    /// (`kb/resolve.rs` `unify_match_values`) and silently yield zero solutions — so
+    /// into a runnable query goal — its raw DeBruijn is no variable of the goal, and
+    /// the match would read it as one of the head's (`unify_head_match`) — so
     /// `build_relation_value` / `relation_clause_columns` reject it loudly. A fully
     /// GROUND compound (`pair(1, 2)`, no DeBruijn) is a legitimate filter and passes.
     pub(crate) fn term_mentions_debruijn(&self, tid: TermId) -> bool {
@@ -10569,6 +10609,20 @@ impl KnowledgeBase {
         }
     }
 
+    /// Put the requirement reads `goals` after the body of a rule: each binds what a caller passes, and
+    /// runs as no goal. The fact-ness bookkeeping is the one of
+    /// [`Self::prepend_generated_body_goals`].
+    pub(crate) fn append_generated_body_goals(&mut self, id: RuleId, goals: Vec<Rc<NodeOccurrence>>) {
+        if goals.is_empty() {
+            return;
+        }
+        let was_fact = self.rules[id.index()].body_nodes.is_empty();
+        self.rules[id.index()].body_nodes.extend(goals);
+        if was_fact {
+            self.clause_became_bodied(id);
+        }
+    }
+
     /// A body-less clause has just gained its first goal: what was keyed on its
     /// fact-ness when it was stored is put right, exactly where the assert would have
     /// put it had the clause arrived bodied. Two indexes are keyed that way —
@@ -10578,41 +10632,12 @@ impl KnowledgeBase {
     /// functor is no row. The two generated-goal doors — the prepend above, the append
     /// below — are the only places a clause's fact-ness changes.
     fn clause_became_bodied(&mut self, id: RuleId) {
-        let head = self.rules[id.index()].head.clone();
+        let head = self.rules[id.index()].head.application().clone();
         if let Some(f) = term_view::TermView::head(&head, self).functor_sym() {
             self.inc_bodied_rule_count(f);
             if let Some(relation) = typing::ProvisionRelation::of_functor(self, f) {
                 typing::unfile_provision_fact(self, relation, id);
             }
-        }
-    }
-
-    /// WI-743 — the APPEND peer of [`Self::prepend_generated_body_goals`], for the
-    /// generated goal whose placement is the OTHER end of the body.
-    ///
-    /// The two placements are not a style choice and the split is measured (settled
-    /// design §3): the WI-742 conformance guard is PREPENDED, because in mode (in) it
-    /// prunes at the earliest point the binding exists and in mode (out) it only
-    /// suspends; the WI-743 member goal is APPENDED, because it GENERATES, and a
-    /// generator ahead of the body enumerates a recursive type forever before the body
-    /// can prune it — `word(?w) :- domain(?w, List[T = Letter]), ?w <=> [?, ?, ?]` did
-    /// not terminate where its twin with the goal last answers 27 and stops.
-    ///
-    /// Same fact-ness bookkeeping as the prepend, for the same reason: a body-less
-    /// clause that gains its first goal here has become bodied, and the WI-812 gate
-    /// counts indexed bodied rules per head functor.
-    pub(crate) fn append_generated_body_goals(
-        &mut self,
-        id: RuleId,
-        goals: Vec<Rc<NodeOccurrence>>,
-    ) {
-        if goals.is_empty() {
-            return;
-        }
-        let was_fact = self.rules[id.index()].body_nodes.is_empty();
-        self.rules[id.index()].body_nodes.extend(goals);
-        if was_fact {
-            self.clause_became_bodied(id);
         }
     }
 
@@ -11358,12 +11383,13 @@ impl KnowledgeBase {
     ) -> Vec<(RuleId, subst::Substitution)> {
         let rules = &self.rules;
         let key = key.map(|k| {
-            discrim::GoalTypeKey::new(self, k, self.lookup_symbol(typing::FACT_KEY_ANY))
+            let keys = typing::goal_type_keys(self, k);
+            discrim::GoalTypeKey::any_of(self, &keys, self.lookup_symbol(typing::FACT_KEY_ANY))
         });
         let candidates = self
             .discrim
-            .query_resolved_value_keyed(self, pattern, key.as_ref(), true, |rid: &RuleId| {
-                rules[rid.index()].head.clone()
+            .query_heads_resolved(self, pattern, key.as_ref(), |rid: &RuleId| {
+                rules[rid.index()].head.application().clone()
             });
 
         let mut results = Vec::new();
@@ -11457,7 +11483,7 @@ impl KnowledgeBase {
     ) -> Vec<crate::eval::value::Value> {
         let mut rows: Vec<RuleId> = self
             .discrim
-            .query_raw(self, pattern)
+            .query_heads(self, pattern, None)
             .into_iter()
             .map(|(rid, _)| rid)
             .filter(|rid| {
@@ -11466,7 +11492,7 @@ impl KnowledgeBase {
             .collect();
         rows.sort_by_key(|rid| rid.index());
         rows.into_iter()
-            .map(|rid| self.rules[rid.index()].head.clone())
+            .map(|rid| self.rules[rid.index()].head.application().clone())
             .collect()
     }
 
@@ -12695,6 +12721,13 @@ impl KnowledgeBase {
         self.rules[id.index()].provider_requirements = requirements;
     }
 
+    /// WI-20261221-KRBX3 — `id`'s head variable at `index` has the type `bound`, which its rule does
+    /// not write and the declaration that it answers does (`typing::write_declared_column_types`).
+    pub(crate) fn add_rule_type_bound(&mut self, id: RuleId, index: u32, bound: crate::eval::value::Value) {
+        self.sort_class_cache.borrow_mut().1.clear();
+        self.rules[id.index()].type_bounds.push((index, bound));
+    }
+
     /// WI-582 — the typed rule-pattern bounds for `id`: `(debruijn_index,
     /// bound_type)` pairs the firing check reads. Empty for untyped rules.
     pub fn rule_type_bounds(&self, id: RuleId) -> &[(u32, crate::eval::value::Value)] {
@@ -12710,42 +12743,6 @@ impl KnowledgeBase {
     /// Record what `id`'s typing fixed ([`Self::rule_fixed_bound_types`]); the rule typer's.
     pub(crate) fn set_rule_fixed_bound_types(&mut self, id: RuleId, fixed: Vec<(u32, TermId)>) {
         self.rules[id.index()].fixed_bound_types = fixed;
-    }
-
-    /// 077 S3b step 5 — whether `id`'s bound at De Bruijn index `d` is a check-only column's
-    /// ([`RuleEntry::check_only_bounds`]): its type's `check` in front, and no `fill`.
-    pub(crate) fn is_check_only_bound(&self, id: RuleId, d: u32) -> bool {
-        self.rules[id.index()].check_only_bounds.contains(&d)
-    }
-
-    /// 077 S3b step 5 — mark `id`'s bounds at `slots` check-only ([`Self::is_check_only_bound`]);
-    /// the rule typer's, right after it installed them.
-    pub(crate) fn mark_check_only_bounds(&mut self, id: RuleId, slots: &[u32]) {
-        let entry = &mut self.rules[id.index()];
-        for d in slots {
-            assert!(
-                entry.type_bounds.iter().any(|(b, _)| b == d),
-                "a check-only column is a column with a bound"
-            );
-            if !entry.check_only_bounds.contains(d) {
-                entry.check_only_bounds.push(*d);
-            }
-        }
-    }
-
-    /// Is `id`'s bound at slot `d` one that its typing gave ([`RuleEntry::inferred_bounds`])?
-    pub(crate) fn is_inferred_bound(&self, id: RuleId, d: u32) -> bool {
-        self.rules[id.index()].inferred_bounds.contains(&d)
-    }
-
-    /// Mark `id`'s bounds at `slots` as its typing's ([`Self::is_inferred_bound`]).
-    pub(crate) fn mark_inferred_bounds(&mut self, id: RuleId, slots: &[u32]) {
-        let entry = &mut self.rules[id.index()];
-        for d in slots {
-            if !entry.inferred_bounds.contains(d) {
-                entry.inferred_bounds.push(*d);
-            }
-        }
     }
 
     /// Register one explicit provider obligation on a carrier type variable.
@@ -13029,10 +13026,6 @@ impl KnowledgeBase {
         entry.globals = globals;
         entry.arity = entry.globals.len() as u32;
         entry.type_bounds = bounds;
-        debug_assert!(
-            entry.check_only_bounds.iter().all(|d| entry.type_bounds.iter().any(|(b, _)| b == d)),
-            "a writer of a clause's bounds keeps its check-only columns' bounds",
-        );
     }
 
     /// Prepend `var` to `id`'s frame, its bounds kept ([`Self::extend_rule_frame_with_bounds`]):
@@ -13736,7 +13729,7 @@ impl KnowledgeBase {
         !entry.retracted
             && !entry.body_nodes.is_empty()
             && matches!(
-                term_view::TermView::head(&entry.head, self),
+                term_view::TermView::head(entry.head.application(), self),
                 term_view::ViewHead::Functor { functor, pos_arity: 2, .. }
                     if self.eq_connective_sym == Some(functor)
             )
@@ -13767,7 +13760,7 @@ impl KnowledgeBase {
         // `TermView`: behaviour-identical for the universal `Value::Term(Fn)` head
         // (same functor symbol, `pos_arity == pos_args.len()`), and a value fact —
         // never `eq`-headed — falls through to `false` as it always should.
-        match term_view::TermView::head(&entry.head, self) {
+        match term_view::TermView::head(entry.head.application(), self) {
             term_view::ViewHead::Functor {
                 functor,
                 pos_arity,
@@ -13882,9 +13875,27 @@ impl KnowledgeBase {
                 // head vars via `match_view` instead).
                 if let Some(db_index) = Var::synthetic_debruijn_index(*ts_vid, arity) {
                     if let Some(&fresh_vid) = fresh_vars.get(db_index) {
-                        body_rename.bind_value(self, fresh_vid, bound.clone());
+                        // A slot the match bound to a part of the head opens as the head does.
+                        let bound = if tree_subst.head_parts_joined {
+                            self.substitute_vars_transient_value(
+                                bound,
+                                &mut |_, v| {
+                                    let slot = *fresh_vars.get(v.debruijn_index()? as usize)?;
+                                    Some(crate::eval::value::Value::Var(Var::Global(slot)))
+                                },
+                                &mut |kb, occ| node_occurrence::open_debruijn_node(kb, occ, &fresh_vars),
+                            )
+                        } else {
+                            bound.clone()
+                        };
+                        body_rename.bind_value(self, fresh_vid, bound);
                     }
                 }
+            }
+            if tree_subst.head_parts_joined && !self.complete_head_rename(&mut body_rename) {
+                let mut dropped = subst::Substitution::new();
+                dropped.contradiction = true;
+                return (Vec::new(), dropped);
             }
             // The link is built OFF the store (N20EZ, see the method doc). The
             // head-match rename is folded into the leaf: a slot the match bound
@@ -14007,10 +14018,12 @@ impl KnowledgeBase {
 
             let mut rename = subst::Substitution::new();
             for vid in &all_vars {
-                // A head var the match bound to a value — on any carrier — takes it; one
-                // bound to a variable is freshened below.
+                // A head var the match bound to a value — on any carrier — takes it, and one
+                // it joined to another part of the head takes that part; one bound to a
+                // variable otherwise, or to itself, is freshened below.
                 if let Some(bound) = tree_subst.resolve_as_value(*vid) {
-                    if term_view::TermView::index_var(bound, self).is_none() {
+                    let var = term_view::TermView::index_var(bound, self);
+                    if var.is_none() || tree_subst.head_parts_joined && var != Some(Var::Global(*vid)) {
                         rename.bind_value(self, *vid, bound.clone());
                         continue;
                     }
@@ -14025,6 +14038,12 @@ impl KnowledgeBase {
                     *vid,
                     crate::eval::value::Value::Var(Var::Global(fresh)),
                 );
+            }
+
+            if tree_subst.head_parts_joined && !self.complete_head_rename(&mut rename) {
+                let mut dropped = subst::Substitution::new();
+                dropped.contradiction = true;
+                return (Vec::new(), dropped);
             }
 
             // Occurrence body: legacy bodies already use Global vars, so just
@@ -14069,6 +14088,41 @@ impl KnowledgeBase {
 
             (final_nodes, answer_links)
         }
+    }
+
+    /// Make each value of `rename`, a head's variables with what a match bound them to, name no
+    /// variable that `rename` itself binds: its readers substitute once. `p(?x, ?x, 5)` against
+    /// the head `p(?u, ?v, ?v)` binds `?u` to `?v` and `?v` to 5, and `?u` is 5.
+    ///
+    /// `false` where a variable's value holds the variable: no finite term is that, and the
+    /// candidate is dropped.
+    fn complete_head_rename(&mut self, rename: &mut subst::Substitution) -> bool {
+        use crate::eval::value::Value;
+        let mut pending: Vec<(VarId, Value)> =
+            rename.bindings.iter().map(|(vid, bound)| (*vid, bound.clone())).collect();
+        let mut done = subst::Substitution::new();
+        while !pending.is_empty() {
+            let open: SmallVec<[VarId; 8]> = pending.iter().map(|(vid, _)| *vid).collect();
+            let waits = |kb: &Self, bound: &Value| {
+                kb.mentions_var(bound, &|v| matches!(v, Var::Global(g) if open.contains(&g)))
+            };
+            let (later, now): (Vec<_>, Vec<_>) =
+                pending.into_iter().partition(|(_, bound)| waits(self, bound));
+            if now.is_empty() {
+                return false;
+            }
+            for (vid, bound) in now {
+                let bound = self.substitute_vars_transient_value(
+                    &bound,
+                    &mut |_, v| done.resolve_as_value(v.as_global()?).cloned(),
+                    &mut |kb, occ| node_occurrence::substitute_occurrence(kb, occ, &done),
+                );
+                done.bind_value(self, vid, bound);
+            }
+            pending = later;
+        }
+        *rename = done;
+        true
     }
 
     // ── Helpers ─────────────────────────────────────────────────
@@ -16165,21 +16219,12 @@ impl KnowledgeBase {
             crate::parse::desugar_target::qualified(crate::parse::desugar_target::FIND_DICTIONARY),
             BuiltinTag::FindDictionary,
         );
-        // WI-742 (proposal 060 §2) — the generated typed-head guard. NOT a
-        // `desugar_target`: the converter never mints it, so it is not part of the
-        // set `desugar_target::ALL` obliges a reader to cover. The TYPER mints it
-        // (`typing::install_typed_head_domain_goals`) from the type bound the loader
-        // already installed, which is why the name is looked up rather than written.
-        self.register_builtin_tag(crate::kb::typing::TYPE_DOMAIN_GOAL, BuiltinTag::TypeDomain);
-        // WI-20260925-SHED7 — the type test in front of a typed head's body, beside its fill.
-        // Minted by the typer only. See [`BuiltinTag::TypeDomainGuard`].
-        self.register_builtin_tag(
-            crate::kb::typing::TYPE_DOMAIN_GUARD,
-            BuiltinTag::TypeDomainGuard,
-        );
+        // The mark of a query's typed variable. NOT a `desugar_target`: the converter never mints
+        // it, so it is not part of the set `desugar_target::ALL` obliges a reader to cover.
+        self.register_builtin_tag(crate::kb::typing::TYPED_QUERY_VARIABLE, BuiltinTag::TypedQueryVariable);
         // WI-20260911-5G28A S3 — the typed-head sweep's metacall: run the domain a
         // `SortDomain` dictionary names. Minted by the typer, never by the converter, like
-        // `TYPE_DOMAIN_GOAL` above. See [`BuiltinTag::ApplyDomain`].
+        // `TYPED_QUERY_VARIABLE` above. See [`BuiltinTag::ApplyDomain`].
         self.register_builtin_tag(
             crate::kb::typing::APPLY_DOMAIN_GOAL,
             BuiltinTag::ApplyDomain,
@@ -16190,6 +16235,16 @@ impl KnowledgeBase {
             crate::kb::typing::APPLY_CHECK_GOAL,
             BuiltinTag::ApplyCheck,
         );
+        // Proposal 077.1 — the `check` that a program writes, with its two lists. Minted by the
+        // typer and the domain derivation. See [`BuiltinTag::ApplyCheckOpen`].
+        self.register_builtin_tag(
+            crate::kb::typing::APPLY_CHECK_OPEN_GOAL,
+            BuiltinTag::ApplyCheckOpen,
+        );
+        // Proposal 060 §3 — the rule `fillEach` of `SortDomain`. See [`BuiltinTag::FillEach`].
+        self.register_builtin_tag(crate::kb::typing::FILL_EACH_GOAL, BuiltinTag::FillEach);
+        // Proposal 060 §3 — minted by the typer alone. See [`BuiltinTag::CopyOpen`].
+        self.register_builtin_tag(crate::kb::typing::COPY_OPEN_GOAL, BuiltinTag::CopyOpen);
         // Proposal 077 S3b.6b++ — does a dictionary name a domain. Minted by the typer, never by
         // the converter. See [`BuiltinTag::HasDomain`].
         self.register_builtin_tag(crate::kb::typing::HAS_DOMAIN_GOAL, BuiltinTag::HasDomain);
@@ -16452,6 +16507,15 @@ impl KnowledgeBase {
             .into_iter()
             .zip(self.runtime_account_syms)
             .find_map(|(account, sym)| (sym == Some(f)).then_some(account))
+    }
+
+    /// Proposal 060 §3 — for finding a fault in a host function: each result is tested by the `check`
+    /// of the type that its operation declares, and the program stops, by a panic, at a result that
+    /// is not of it. Off by default; the environment variable `ANTHILL_CHECK_HOST_RESULTS` turns it on.
+    /// Not tested: a result whose type names a type parameter, which the call does not say, and one
+    /// whose type provides no `SortDomain`.
+    pub fn set_check_host_results(&mut self, on: bool) {
+        self.check_host_results = on;
     }
 
     /// WI-1122 — register a host function this EMBEDDER supplies, under the `key` its

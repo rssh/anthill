@@ -57,7 +57,8 @@ namespace mapeq
   operation differBody(a: Map[K = Int64, V = Int64], b: Map[K = Int64, V = Int64]) -> Bool = neq(a, b)
 
   -- Compound operands, and `put` / `empty` written in the goal.
-  rule compound(?x) :- num(?x), eq(build_map(?x), build_map(?x))
+  rule number(?x: Int64) :- num(?x)
+  rule compound(?x: Int64) :- number(?x), eq(build_map(?x), build_map(?x))
   rule putEmpty() :- eq(Map.put(Map.empty(), 1, 2), Map.put(Map.empty(), 1, 2))
   rule putEmptyNot() :- eq(Map.put(Map.empty(), 1, 2), Map.empty())
 
@@ -71,7 +72,7 @@ namespace mapeq
   fact num(1)
   fact num(2)
   fact num(3)
-  constraint c: no ?x: num(?x) -: neq(build_map(?x), build_map(?x))
+  constraint c: no ?x: num(?x: Int64) -: neq(build_map(?x), build_map(?x))
 end
 "#;
 
@@ -145,7 +146,7 @@ namespace mapeq.violated
   operation build_map(x: Int64) -> Map[K = Int64, V = Int64] = Map.put(Map.empty(), x, x)
   fact num(1)
   fact num(2)
-  constraint d: no ?x: num(?x) -: eq(build_map(?x), build_map(?x))
+  constraint d: no ?x: num(?x: Int64) -: eq(build_map(?x), build_map(?x))
 end
 "#;
     let errs = load_errors_of(src);

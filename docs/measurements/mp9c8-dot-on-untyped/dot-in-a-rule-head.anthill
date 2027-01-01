@@ -1,0 +1,11 @@
+namespace qe
+  import anthill.prelude.{Int64}
+
+  sort Product
+    entity product(id: Int64, price: Int64)
+  end
+
+  rule headDot(?p, ?p.id) :- true
+  rule headTyped(?p: Product, ?p.id) :- true
+  rule bodyTyped(?p: Product, ?r) :- ?r <=> ?p.id
+end

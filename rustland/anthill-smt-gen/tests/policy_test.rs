@@ -21,7 +21,7 @@ fn no_explicit_policy_no_cites_inlines() {
         r#"
         namespace test.policy.inline
           import anthill.prelude.PartialOrd.{gte}
-          rule foo(?x) :- gte(?x, 0)
+          rule foo(?x: anthill.prelude.Int64) :- gte(?x, 0)
         end
     "#,
     );
@@ -39,7 +39,7 @@ fn no_explicit_policy_with_cite_lifts_axiom() {
         r#"
         namespace test.policy.lifted
           import anthill.prelude.PartialOrd.{gte}
-          rule foo(?x) :- gte(?x, 0)
+          rule foo(?x: anthill.prelude.Int64) :- gte(?x, 0)
         end
     "#,
     );
@@ -61,7 +61,7 @@ fn explicit_policy_overrides_default() {
           import anthill.realization.policy.{TranslationPolicy, DeclareFun}
           import anthill.prelude.PartialOrd.{gte}
 
-          rule bar(?x) :- gte(?x, 0)
+          rule bar(?x: anthill.prelude.Int64) :- gte(?x, 0)
 
           fact TranslationPolicy(
             predicate: "test.policy.explicit.bar",
@@ -99,7 +99,7 @@ fn bodied_translation_policy_rule_is_refused() {
           import anthill.realization.policy.{TranslationPolicy, DeclareFun}
           import anthill.prelude.PartialOrd.{gte}
 
-          rule bar(?x) :- gte(?x, 0)
+          rule bar(?x: anthill.prelude.Int64) :- gte(?x, 0)
 
           rule TranslationPolicy(
             predicate: "test.policy.bodied.bar",
@@ -140,7 +140,7 @@ fn bodied_policy_rule_is_refused_despite_matching_fact() {
           import anthill.realization.policy.{TranslationPolicy, DeclareFun, Inline}
           import anthill.prelude.PartialOrd.{gte}
 
-          rule bar(?x) :- gte(?x, 0)
+          rule bar(?x: anthill.prelude.Int64) :- gte(?x, 0)
 
           fact TranslationPolicy(
             predicate: "test.policy.bodiedcoex.bar",

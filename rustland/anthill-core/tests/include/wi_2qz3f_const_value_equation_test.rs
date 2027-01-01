@@ -439,7 +439,7 @@ fn a_standing_dot_no_typer_run_refused_is_refused_by_the_gate() {
 /// and a value is pure: a const may hold the relation.
 #[test]
 fn a_value_a_macro_spliced_is_admitted() {
-    let source = "namespace test.q2rel\n  import anthill.prelude.{Int64, String, List, Error, Relation}\n  import anthill.prelude.List.{length}\n  import anthill.prelude.PartialEq.{eq}\n  sort People\n    entity person(name: String, age: Int64)\n  end\n  fact person(name: \"alice\", age: 30)\n  fact person(name: \"bob\", age: 25)\n  fact person(name: \"carol\", age: 30)\n  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)\n  const thirty: Relation[T = (name: String, age: Int64)] = person_row.where(lambda c -> eq(c.age, 30))\n  operation rd() -> Int64 effects Error =\n    let r = thirty\n    length(r.takeN(100))\nend\n";
+    let source = "namespace test.q2rel\n  import anthill.prelude.{Int64, String, List, Error, Relation}\n  import anthill.prelude.List.{length}\n  import anthill.prelude.PartialEq.{eq}\n  sort People\n    entity person(name: String, age: Int64)\n  end\n  fact person(name: \"alice\", age: 30)\n  fact person(name: \"bob\", age: 25)\n  fact person(name: \"carol\", age: 30)\n  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)\n  const thirty: Relation[T = (name: String, age: Int64)] = person_row.where(lambda c -> eq(c.age, 30))\n  operation rd() -> Int64 effects Error =\n    let r = thirty\n    length(r.takeN(100))\nend\n";
     assert_eq!(run_int64(source, "test.q2rel.rd"), Ok(2), "{source}");
 }
 

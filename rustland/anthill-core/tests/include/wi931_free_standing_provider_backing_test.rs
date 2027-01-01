@@ -113,7 +113,7 @@ fn vec3_provides_vector_space_and_backs_its_members() {
     let kb = try_load_kb_with(
         "
 namespace wi931.rel
-  rule marker(?x) :- ?x = 1
+  rule marker(?x: anthill.prelude.Int64) :- ?x = 1
 end
 ",
     )

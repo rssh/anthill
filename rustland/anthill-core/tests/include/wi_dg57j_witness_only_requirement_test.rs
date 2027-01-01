@@ -130,8 +130,8 @@ const RULE_TERM: &str = "inside a `let` or in an operation's body that the rule 
 #[test]
 fn a_declared_guard_finds_a_witness_provision() {
     let src = one(
-        "  rule guarded[A](?x: A, ?r) :- Score[T = A], Score.score(?x, ?r)\n  \
-         rule viaGuarded(?r) :- guarded(red(), ?r)",
+        "  rule guarded[A](?x: A, ?r: Int64) :- Score[T = A], Score.score(?x, ?r)\n  \
+         rule viaGuarded(?r: Int64) :- guarded(red(), ?r)",
     );
     assert_eq!(answer(&src, "dg57j.one.viaGuarded"), Some(3), "`ByHeat`'s `score`");
 }
@@ -140,8 +140,8 @@ fn a_declared_guard_finds_a_witness_provision() {
 #[test]
 fn a_named_requirement_finds_a_witness_provision() {
     let src = one(
-        "  rule named[A](?x: A, ?r) :- require s: Score[T = A], s.score(?x, ?r)\n  \
-         rule viaNamed(?r) :- named(red(), ?r)",
+        "  rule named[A](?x: A, ?r: Int64) :- require s: Score[T = A], s.score(?x, ?r)\n  \
+         rule viaNamed(?r: Int64) :- named(red(), ?r)",
     );
     assert_eq!(answer(&src, "dg57j.one.viaNamed"), Some(3), "`ByHeat`'s `score`");
 }
@@ -150,7 +150,7 @@ fn a_named_requirement_finds_a_witness_provision() {
 /// out, the typer's requirement check refuses this call at load.
 #[test]
 fn the_call_alone_answers() {
-    let src = one("  rule plain(?r) :- Score.score(red(), ?r)");
+    let src = one("  rule plain(?r: Int64) :- Score.score(red(), ?r)");
     assert_eq!(answer(&src, "dg57j.one.plain"), Some(3), "`ByHeat`'s `score`");
 }
 
@@ -158,8 +158,8 @@ fn the_call_alone_answers() {
 #[test]
 fn a_carrier_providing_its_own_spec_answers() {
     let src = one(
-        "  rule guarded[A](?x: A, ?r) :- Score[T = A], Score.score(?x, ?r)\n  \
-         rule hue(?r) :- guarded(teal(), ?r)",
+        "  rule guarded[A](?x: A, ?r: Int64) :- Score[T = A], Score.score(?x, ?r)\n  \
+         rule hue(?r: Int64) :- guarded(teal(), ?r)",
     );
     assert_eq!(answer(&src, "dg57j.one.hue"), Some(7), "`Hue`'s own `score`");
 }
@@ -170,7 +170,7 @@ fn a_carrier_providing_its_own_spec_answers() {
 /// removed both, and a call at `red()` needs no requirement.)
 #[test]
 fn two_witnesses_refuse_a_goal_and_send_the_bracket_elsewhere() {
-    let err = the_tie_refusal(&two("  rule plain(?r) :- Score.score(red(), ?r)"));
+    let err = the_tie_refusal(&two("  rule plain(?r: Int64) :- Score.score(red(), ?r)"));
     assert_advises(&err, "a call written as a rule's own term", "write `[Score = ", RULE_TERM);
 }
 

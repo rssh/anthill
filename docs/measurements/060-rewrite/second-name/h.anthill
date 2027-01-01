@@ -1,0 +1,40 @@
+namespace m
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.prelude.List.{nil, cons}
+  import anthill.reflect.{SortDomain, SortDomainFill, nonvar}
+  import anthill.prelude.PartialOrd.{gt}
+  rule vals(?v) :- ?v <=> 5
+  rule vals(?v) :- ?v <=> false
+  rule turn(true) :- true
+  rule turn(false) :- true
+  rule turn(5) :- turn(5)
+  rule waits(?b) :- nonvar(?b), turn(?b)
+  -- the rule waits first, the check after it
+  rule w1(?b) :- waits(?b), SortDomain[Bool].check(?b), vals(?b)
+  rule w2(?b) :- SortDomain[Bool].check(?b), waits(?b), vals(?b)
+  rule w3(?b) :- waits(?b), SortDomain[List[Bool]].check([true, ?b]), vals(?b)
+  rule w4(?b) :- waits(?b), vals(?b)
+
+  -- a check that a program writes: a number under 10
+  sort Digit
+    entity digit(n: Int64)
+    provides SortDomainFill[Digit] where
+      rule fill(digit(?n)) :- ?n <=> 1
+    end
+    provides SortDomain[Digit] where
+      rule check(digit(?n)) :- SortDomain[Int64].check(?n), under(?n)
+    end
+  end
+  rule under(?n: Int64) :- gt(10, ?n)
+  operation half(d: Digit) -> Int64 = match d
+    case digit(5) -> 0
+    case digit(1) -> 1
+  rule digits(?d) :- ?d <=> digit(50)
+  rule digits(?d) :- ?d <=> digit(1)
+  rule turnD(digit(1)) :- true
+  rule turnD(digit(50)) :- turnD(digit(50))
+  rule waitsD(?d) :- nonvar(?d), turnD(?d)
+  rule d1(?d) :- waitsD(?d), SortDomain[Digit].check(?d), digits(?d)
+  rule d2(?d) :- SortDomain[Digit].check(?d), waitsD(?d), digits(?d)
+  rule d3(?z) :- SortDomain[Digit].check(?d), ?z <=> half(?d), digits(?d)
+end

@@ -691,7 +691,7 @@ namespace {ns}
   sort Tag
     entity red
     entity green
-    rule item(?x) :- ?x = red()
+    rule item(?x: Tag) :- ?x = red()
     rule liked(?x: {bound}) :- item(?x)
     rule pick(c: {bound}) :- item(c)
   end

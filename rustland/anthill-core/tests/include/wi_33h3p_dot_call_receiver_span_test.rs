@@ -98,8 +98,8 @@ namespace test.wi33h3p
   fact person(id: 1, name: "alice", age: 30)
   fact pet(owner: 1, name: "cat")
 
-  rule person_row(?id, ?name, ?age) :- person(id: ?id, name: ?name, age: ?age)
-  rule pet_row(?owner, ?name) :- pet(owner: ?owner, name: ?name)
+  rule person_row(?id: Int64, ?name: String, ?age: Int64) :- person(id: ?id, name: ?name, age: ?age)
+  rule pet_row(?owner: Int64, ?name: String) :- pet(owner: ?owner, name: ?name)
 "#;
 
 /// The domain plus one operation whose `let` lines are `body`, so every arm shares one
@@ -218,8 +218,8 @@ const CROSS_A: &str = r#"namespace test.wi33h3p.a
   end
   fact person(id: 1, name: "alice", age: 30)
   fact pet(owner: 1, name: "cat")
-  rule person_row(?id, ?name, ?age) :- person(id: ?id, name: ?name, age: ?age)
-  rule pet_row(?owner, ?name) :- pet(owner: ?owner, name: ?name)
+  rule person_row(?id: Int64, ?name: String, ?age: Int64) :- person(id: ?id, name: ?name, age: ?age)
+  rule pet_row(?owner: Int64, ?name: String) :- pet(owner: ?owner, name: ?name)
   operation mentionA() -> Bool effects Error =
     let z = person_row
     true

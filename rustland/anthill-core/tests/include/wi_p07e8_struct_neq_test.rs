@@ -22,7 +22,7 @@ namespace p07e8
   sort Tag
     entity tag(n: Int64)
   end
-  rule apart(?x, ?y) :- ?x !== ?y
+  rule apart[A](?x: A, ?y: A) :- ?x !== ?y
   rule nanApart() :- Float.nan !== Float.nan
   rule nanUnequal() :- Float.nan != Float.nan
   operation opApart(a: Int64, b: Int64) -> Bool = a !== b
@@ -31,12 +31,12 @@ namespace p07e8
   operation opNanUnequal() -> Bool = Float.nan != Float.nan
   rule asValue(?b) :- ?b <=> (1 !== 2)
   rule asValueSame(?b) :- ?b <=> (1 !== 1)
-  rule unbound() :- ?x !== 1
-  rule boundLater() :- ?x !== 1, ?x <=> 2
-  rule boundLaterSame() :- ?x !== 1, ?x <=> 1
-  rule neqColumn(?r) :- anthill.kernel.struct_neq(1, 2, ?r)
-  rule neqColumnSame(?r) :- anthill.kernel.struct_neq(1, 1, ?r)
-  rule eqColumn(?r) :- anthill.kernel.struct_eq(1, 2, ?r)
+  rule unbound() :- anthill.reflect.SortDomainFill[Int64].fill(?x), ?x !== 1
+  rule boundLater() :- anthill.reflect.SortDomainFill[Int64].fill(?x), ?x !== 1, ?x <=> 2
+  rule boundLaterSame() :- anthill.reflect.SortDomainFill[Int64].fill(?x), ?x !== 1, ?x <=> 1
+  rule neqColumn(?r: Bool) :- anthill.kernel.struct_neq(1, 2, ?r)
+  rule neqColumnSame(?r: Bool) :- anthill.kernel.struct_neq(1, 1, ?r)
+  rule eqColumn(?r: Bool) :- anthill.kernel.struct_eq(1, 2, ?r)
 end
 "#;
 

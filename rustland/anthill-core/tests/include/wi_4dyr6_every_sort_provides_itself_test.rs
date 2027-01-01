@@ -362,7 +362,7 @@ fn a_rule_body_goal_is_answered_by_the_provider() {
     let mut kb = load_kb_with(&program(
         "dyr6rule",
         SIZE,
-        &format!("{}  rule r(?x) :- Sp.size(car(n: 1), ?x)", carrier("Car", "car", 42)),
+        &format!("{}  rule r(?x: Int64) :- Sp.size(car(n: 1), ?x)", carrier("Car", "car", 42)),
     ));
     let answers = query_unary(&mut kb, "test.dyr6rule.r");
     assert!(

@@ -63,7 +63,7 @@ namespace qa700
 
   rule bottomHi(1) :- Lattice.less(BoundedLattice[T = Lv].bottom(), hi())
   rule hiTop(1) :- Lattice.less(hi(), BoundedLattice[T = Lv].top())
-  rule overLo(?x) :- Lattice.less(lo(), ?x)
+  rule overLo(?x: Lv) :- Lattice.less(lo(), ?x)
 
   -- CONTROL
   rule own(1) :- Lv.less(lo(), hi())

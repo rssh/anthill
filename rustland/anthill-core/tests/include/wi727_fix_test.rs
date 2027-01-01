@@ -41,12 +41,15 @@ namespace test.wi727fix
   fact person(name: "bob", age: 25)
   fact person(name: "carol", age: 30)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)   -- (name, age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)   -- (name, age)
 
   -- A NAMED-ARG head: columns keyed by the head field key (`name`/`age`), not a
   -- positional var name — exercises that the captured field symbol (the use-site label)
   -- matches the column by the same canonical interned symbol.
-  rule person_named(name: ?name, age: ?age) :- person(name: ?name, age: ?age)
+  fact person_data("alice", 30)
+  fact person_data("bob", 25)
+  fact person_data("carol", 30)
+  rule person_named(name: ?name, age: ?age) :- person_data(?name, ?age)
 
   -- fix over a NAMED-ARG-head relation: `age` (the drop) must match the named-head column.
   operation named_head_at_30() -> List[(name: String)] effects Error =
@@ -115,7 +118,7 @@ namespace test.wi727fix
   fact triple(a: 1, b: 20, c: 30)
   fact triple(a: 9, b: 2, c: 3)
 
-  rule triple_row(?a, ?b, ?c) :- triple(a: ?a, b: ?b, c: ?c)   -- (a, b, c)
+  rule triple_row(?a: Int64, ?b: Int64, ?c: Int64) :- triple(a: ?a, b: ?b, c: ?c)   -- (a, b, c)
 
   -- fix a = 1, DROP a → Relation[(b, c)] (TWO remaining columns). Keeps the two a=1 rows.
   -- The declared `List[(b, c)]` return IS the schema test: it type-checks only if
@@ -204,16 +207,21 @@ fn wi727_fix_restrict_other_column() {
     assert_eq!(drain_ints(interp.kb(), r), vec![30]);
 }
 
-/// fix over a NAMED-ARG-head relation drops the head-keyed column by name.
+/// fix over a NAMED-ARG-head relation finds the head-keyed column by name, and is refused: such a
+/// head writes no type of a column, so nothing proves the values that `fix` compares with `30`
+/// (WI-20261221-KRBX3). Before, it gave `alice` and `carol`.
 #[test]
 fn wi727_fix_named_arg_head() {
     let mut interp = interp_for(SRC);
-    let r = interp
-        .call("test.wi727fix.named_head_at_30", &anthill_core::eval::HostValue::all(&[])).map(|h| h.value)
-        .expect("named_head_at_30 runs");
-    let mut got = drain_strings(interp.kb(), r);
-    got.sort();
-    assert_eq!(got, vec!["alice".to_string(), "carol".to_string()]);
+    let refused = interp
+        .call("test.wi727fix.named_head_at_30", &anthill_core::eval::HostValue::all(&[]))
+        .err()
+        .expect("the column `age` has no type");
+    let said = format!("{refused:?}");
+    assert!(
+        said.contains("got the value of `?age`, which comes from `person_named`, whose column has no written type"),
+        "{said}"
+    );
 }
 
 /// MIXED capture: the prefix `fix(p: rel, age: 30)` binds `p` (a declared parameter) AND
@@ -361,7 +369,7 @@ namespace test.wi727fixpt
   fact marker(name: "o", at: point(x: 1, y: 2))
   fact marker(name: "p", at: point(x: 3, y: 4))
   fact marker(name: "q", at: point(x: 1, y: 2))
-  rule marker_row(?name, ?at) :- marker(name: ?name, at: ?at)
+  rule marker_row(?name: String, ?at: Point) :- marker(name: ?name, at: ?at)
   operation origin() -> Point = point(x: 1, y: 2)
   operation atOrigin() -> List[(name: String)] effects Error =
     let rel = marker_row
@@ -403,7 +411,7 @@ namespace test.wi727fixctor
   fact item(name: "a", color: red)
   fact item(name: "b", color: blue)
   fact item(name: "c", color: red)
-  rule item_row(?name, ?color) :- item(name: ?name, color: ?color)
+  rule item_row(?name: String, ?color: Color) :- item(name: ?name, color: ?color)
   operation redColor() -> Color = red
   operation reds() -> List[(name: String)] effects Error =
     let rel = item_row
@@ -430,7 +438,7 @@ namespace test.wi727fixbad
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation bad() -> List[String] effects Error =
     let rel = person_row
     let f = rel.fix(nosuch: 1)
@@ -462,7 +470,7 @@ namespace test.wi727fixty
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation bad() -> List[String] effects Error =
     let rel = person_row
     let f = rel.fix(age: "notanint")
@@ -499,7 +507,7 @@ namespace test.wi727fixtyc
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation notanint() -> String = "x"
   operation bad() -> List[String] effects Error =
     let rel = person_row

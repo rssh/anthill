@@ -22,6 +22,7 @@ use anthill_core::eval::Value;
 fn execute_streams_undecided_solution_carrying_residual() {
     let src = r#"
 namespace test.wi531_residual
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Stream, Option, Pair, String, Error, List, Int64}
   -- WI-20260829-1SSXM: `Stream.splitFirst`, not `LogicalStream`'s — `execute` returns a
   -- BARE `Stream[T = Solution, E = Error]` and `LogicalStream provides Stream` runs the
@@ -45,7 +46,7 @@ namespace test.wi531_residual
   -- `eq(?n, ?b)` over two unbound vars is undecidable, so resolving this rule
   -- yields an UNDECIDED solution carrying the residual `eq` goal — not a
   -- definite answer (WI-519), and now with the residual as data (WI-531).
-  rule Person(name: ?n, role: "ghost") :- eq(?n, ?b)
+  rule Person(name: ?n, role: "ghost") :- SortDomainFill[String].fill(?b), eq(?n, ?b)
 
   -- Length of the streamed Solution's residual goal list. A value >= 1 proves
   -- `execute` delivered an `undecided` Solution whose pending goals survived as

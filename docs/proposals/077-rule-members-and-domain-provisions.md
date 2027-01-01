@@ -393,8 +393,8 @@ end
 *SUPERSEDED IN PART (proposal 077.1; user, 2026-12-29): `check` has three parameters,
 `check(?x, ?rest, ?open)`. `?open` is the list `?rest`, with the parts of `?x` that have no value
 put in front of it. If `?x` has a value, a goal `SortDomain[T].check(?x, ?rest, ?open)` runs the
-`check` rules of `T`. If `?x` has no value, the goal puts one pair in front of `?rest`, `?x` and
-the `SortDomain` of `T`, and the test waits until `?x` has a value. So a `check` rule writes no
+`check` rules of `T`. If `?x` has no value, the goal puts one `SortDomainTask` in front of
+`?rest`, with `?x` and the `SortDomain` of `T`, and the test waits until `?x` has a value. So a `check` rule writes no
 goal `nonvar(?x)`, and `checkCase` is not needed. The block of `List` becomes:*
 
 ```anthill
@@ -433,11 +433,11 @@ proposal that write `check` with one argument stand as they were written.*
   this section stated the waiting at §3's dispatch instead, which would have given `check` a
   semantics no rule in a sort has.
 - **`narrow` runs this `check`** (060 §3; user, 2026-12-22). A value that nothing proves is tested
-  by the goal `narrow[T](?v, ?x, ?open)`, which runs the `check` of `T` on the value of `?v`. `?x`
-  gets the value only if the check holds. Where the check waits on a part that has no value,
-  `narrow` also puts that part into the list `?open`, with the `SortDomain` whose `check` waits on
-  it. `fillEach(?open)` runs the `fill` of that `SortDomain` on each such part. `narrow` has no
-  clause written in Anthill: it is given for every type, as `check` and `fill` are.
+  by the goal `SortDomain[T].narrow(?v, ?x, ?open)`, which runs the `check` of `T` on the value of
+  `?v`. `?x` gets the value only if the check holds. Where the check waits on a part that has no
+  value, `narrow` also puts that part into the list `?open`, with the `SortDomain` whose `check`
+  waits on it. `SortDomain.fillEach(?open)` runs the `fill` of that `SortDomain` on each such part.
+  `narrow` has no clause written in Anthill: it is given for every type, as `check` and `fill` are.
 - **A primitive's `check` is a rule that its declaration writes** (§1): `Int64`'s block reads
   `rule check(?x) :- is_int64(?x)`, as its `fill` does. `Bool`'s is `List`'s shape, with
   `checkCase(true) :- true` and `checkCase(false) :- true`.
@@ -611,7 +611,7 @@ load.*
    deep `check` in front of its body and the `fill` after it.**
    **SUPERSEDED IN PART (user, 2026-12-20; 060, "The caller proves what it passes").** No check is
    run on a value in front of a body. A call that passes a value which nothing proves is refused at
-   load, and the program narrows the value, `narrowAndFill[X](?x, ?y)`. A call that passes a proven
+   load, and the program narrows the value, `SortDomain[X].narrowAndFill(?x, ?y)`. A call that passes a proven
    value runs nothing, as a trusted call does. A call that passes a new variable runs no `check` and
    no `fill` in the rule that it calls. The translation adds the `fill` goal at the end of the body,
    or the query, that writes the variable (060, "The rule", item 2; user, 2026-12-22). A `fill` goal

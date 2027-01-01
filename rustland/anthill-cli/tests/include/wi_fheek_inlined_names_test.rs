@@ -109,24 +109,25 @@ fn documents_ignoring_errors(out: &Output, namespace: &str, expected: &[(&str, &
 /// FHEEK's own program, and what an inlined rule hands back.
 const BACK: &str = r#"
 namespace test.fheek.back
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
 
   fact start(5.0)
-  rule p(?x) :- start(?x)
-  rule p2(?x, ?y) :- start(?x), ?y = 0.0
-  rule mid(?y, ?z) :- p2(?y, ?z)
+  rule p(?x: Float) :- start(?x)
+  rule p2(?x: Float, ?y: Float) :- start(?x), ?y = 0.0
+  rule mid(?y: Float, ?z: Float) :- p2(?y, ?z)
   rule dbl(?a: Float, ?r: Float) :- ?r = ?a + ?a
 
-  rule ticket: gte(?e, 0.0) :- ?e = ?d + 1.0, p(?d)
+  rule ticket: gte(?e, 0.0) :- SortDomainFill[Float].fill(?d), ?e = ?d + 1.0, p(?d)
   proof ticket by z3 end
-  rule two_args: gte(?e, 0.0) :- ?e = ?d + 1.0, p2(?d, ?z)
+  rule two_args: gte(?e, 0.0) :- SortDomainFill[Float].fill(?d), ?e = ?d + 1.0, p2(?d, ?z)
   proof two_args by z3 end
-  rule nested: gte(?e, 0.0) :- ?e = ?d + 1.0, mid(?d, ?z)
+  rule nested: gte(?e, 0.0) :- SortDomainFill[Float].fill(?d), ?e = ?d + 1.0, mid(?d, ?z)
   proof nested by z3 end
-  rule by_equation: lte(?r, 10.0) :- lte(?r, 100.0), ?d = 3.0, dbl(?d, ?r)
+  rule by_equation: lte(?r, 10.0) :- lte(?r, 100.0), ?d <=> 3.0, dbl(?d, ?r)
   proof by_equation by z3 end
-  rule defined_by_it: lte(?s, 10.0) :- ?s = ?r + 1.0, ?d = 3.0, dbl(?d, ?r)
+  rule defined_by_it: lte(?s, 10.0) :- SortDomainFill[Float].fill(?r), ?s = ?r + 1.0, ?d <=> 3.0, dbl(?d, ?r)
   proof defined_by_it by z3 end
 end
 "#;
@@ -183,28 +184,29 @@ fn the_value_an_inlined_rule_gives_a_variable_its_caller_wrote_is_equated_with_i
 
 const SITES: &str = r#"
 namespace test.fheek.sites
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule bound(?r) :- ?r = 3.0
+  rule bound(?r: Float) :- ?r = 3.0
   entity Lim(cap: Float)
   fact Lim(cap: 5.0)
-  rule inc(?a, ?b) :- ?b = ?a + 1.0
-  rule set4(?a, ?z) :- ?a = 4.0, ?z = 0.0
+  rule inc(?a: Float, ?b: Float) :- ?b = ?a + 1.0
+  rule set4(?a: Float, ?z: Float) :- ?a = 4.0, ?z = 0.0
 
   rule eq_named: gte(?d, 0.0) :- lte(?d, 10.0), ?d = 3.0
   proof eq_named by z3 end
-  rule eq_defined_by: gte(?e, 0.0) :- ?e = ?d + 1.0, ?d = 3.0
+  rule eq_defined_by: gte(?e, 0.0) :- SortDomainFill[Float].fill(?d), ?e = ?d + 1.0, ?d = 3.0
   proof eq_defined_by by z3 end
   rule eq_twice: gte(?d, 5.0) :- ?d = 3.0, ?d = 4.0
   proof eq_twice by z3 end
   rule one_named: gte(?r, 0.0) :- lte(?r, 10.0), bound(?r)
   proof one_named by z3 end
-  rule one_defined_by: gte(?e, 0.0) :- ?e = ?r + 1.0, bound(?r)
+  rule one_defined_by: gte(?e, 0.0) :- SortDomainFill[Float].fill(?r), ?e = ?r + 1.0, bound(?r)
   proof one_defined_by by z3 end
   rule ent_named: gte(?c, 0.0) :- lte(?c, 10.0), Lim(cap: ?c)
   proof ent_named by z3 end
-  rule ent_defined_by: gte(?e, 0.0) :- ?e = ?c + 1.0, Lim(cap: ?c)
+  rule ent_defined_by: gte(?e, 0.0) :- SortDomainFill[Float].fill(?c), ?e = ?c + 1.0, Lim(cap: ?c)
   proof ent_defined_by by z3 end
   rule itself: gte(?d, 100.0) :- inc(?d, ?d)
   proof itself by z3 end
@@ -279,29 +281,30 @@ fn every_place_a_variable_is_given_a_value_asks_what_was_written() {
 
 const OWN: &str = r#"
 namespace test.fheek.own
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte, lt}
 
-  rule helper(?x: Float, ?w: Float) :- lt(?x, ?y), lt(?y, ?w)
+  rule helper(?x: Float, ?w: Float) :- SortDomainFill[Float].fill(?y), lt(?x, ?y), lt(?y, ?w)
   rule apart :- helper(?a, ?b), gte(?a, 5.0)
   proof apart by z3 end
-  rule shifted(?r) :- ?r = ?y + 1.0, gte(?y, 0.0)
-  rule one_arg :- shifted(?v), lt(?z, 0.0), gte(?v, 0.0)
+  rule shifted(?r: Float) :- SortDomainFill[Float].fill(?y), ?r = ?y + 1.0, gte(?y, 0.0)
+  rule one_arg :- shifted(?v), SortDomainFill[Float].fill(?z), lt(?z, 0.0), gte(?v, 0.0)
   proof one_arg by z3 end
 
   fact start(5.0)
   rule q2(?x: Float, ?w: Float) :- start(?y), ?x = ?w
-  rule by_fact: gte(?a, 100.0) :- lte(?c, 3.0), q2(?a, ?a)
+  rule by_fact: gte(?a, 100.0) :- SortDomainFill[Float].fill(?c), lte(?c, 3.0), q2(?a, ?a)
   proof by_fact by z3 end
-  rule mode(0, ?r) :- ?r = 1.0
-  rule via_mode(?x, ?w) :- mode(?y, ?w), ?x = ?w
-  rule by_number: gte(?a, 100.0) :- lte(?c, -3.0), via_mode(?a, ?a)
+  rule mode(0, ?r: Float) :- ?r = 1.0
+  rule via_mode(?x: Float, ?w: Float) :- mode(?y, ?w), ?x = ?w
+  rule by_number: gte(?a, 100.0) :- SortDomainFill[Float].fill(?c), lte(?c, -3.0), via_mode(?a, ?a)
   proof by_number by z3 end
   entity Lim(cap: Float)
   fact Lim(cap: 5.0)
   fact Lim(cap: 6.0)
   rule via_lim(?x: Float, ?w: Float) :- Lim(cap: ?y), ?x = ?w
-  rule by_row: gte(?a, 100.0) :- lte(?c, 3.0), via_lim(?a, ?a)
+  rule by_row: gte(?a, 100.0) :- SortDomainFill[Float].fill(?c), lte(?c, 3.0), via_lim(?a, ?a)
   proof by_row by z3 end
 end
 "#;
@@ -380,26 +383,28 @@ fn an_inlined_rules_own_variable_is_named_apart_from_the_clauses() {
 }
 
 /// AN OWN VARIABLE OF A DECLARED SORT IS DECLARED AT IT (BR7P3's control). `between`'s
-/// `?b` is of `T` by what it is compared with, and is named past `p`'s frame — `var_7`, the
+/// `?b` is of `T` by its `fill` goal, and is named past `p`'s frame — `var_8`: the read of `T`'s
+/// `SortDomainFill` that the goal takes is one name more (WI-20261221-KRBX3; `var_7` before), the
 /// frame holding the parameter's slots, the clause's read of `PartialOrd` (its `lt`
 /// dispatches through the dictionary `Scope`'s `requires` holds, WI-20260909-SM910; `var_5`
 /// before), and the read of `T`'s `SortDomain` its typed columns fill through (077 S3.3;
 /// `var_6` before). By its index it was `p`'s `?y`: the document said `(lt@T var_1 var_1)`.
 /// FAILS under 077 S3b.4's N, where the emitter names the variables of the goals it passes over
-/// too: `?b` is not `var_7`.
+/// too: `?b` is not `var_8`.
 #[test]
 fn an_own_variable_of_a_declared_sort_is_declared_at_it() {
     let out = dry_run(
         "sorted",
         r#"
 namespace test.fheek.sorted
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.PartialOrd.{lt}
 
   sort Scope
     sort T = ?
     requires anthill.prelude.PartialOrd[T = T]
 
-    rule between(?a: T, ?c: T) :- lt(?a, ?b), lt(?b, ?c)
+    rule between(?a: T, ?c: T) :- SortDomainFill[T].fill(?b), lt(?a, ?b), lt(?b, ?c)
     rule p(?x: T, ?y: T) :- between(?x, ?y), lt(?y, ?x)
     proof p by z3 end
   end
@@ -411,9 +416,9 @@ end
     let lt = format!("anthill.prelude.PartialOrd.lt@{t}");
     let document = stated(&out, "test.fheek.sorted.Scope.p");
     for line in [
-        format!("(declare-const var_7 {t})"),
-        format!("(assert ({lt} var_2 var_7))"),
-        format!("(assert ({lt} var_7 var_1))"),
+        format!("(declare-const var_6 {t})"),
+        format!("(assert ({lt} var_2 var_6))"),
+        format!("(assert ({lt} var_6 var_1))"),
         format!("(assert ({lt} var_1 var_2))"),
     ] {
         assert!(document.contains(&line.as_str()), "`{line}`:\n{}", document.join("\n"));
@@ -459,29 +464,31 @@ end
 
 const CTOR: &str = r#"
 namespace test.fheek.ctor
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.Option.{some, none}
 
   entity P(x: Float, y: Float)
-  rule fx(?p, ?r) :- lte(?w, 0.0), ?r = ?p.x
-  rule passed: lte(?r, 0.0) :- gte(?a, 1.0), fx(P(x: ?a, y: 0.0), ?r)
+  rule fx(?p: P, ?r: Float) :- SortDomainFill[Float].fill(?w), lte(?w, 0.0), ?r = ?p.x
+  rule passed: lte(?r, 0.0) :- SortDomainFill[Float].fill(?a), gte(?a, 1.0), fx(P(x: ?a, y: 0.0), ?r)
   proof passed by z3 end
-  rule held: gte(?r, 1.0) :- gte(?a, 1.0), ?q = P(x: ?a, y: 0.0), fx(?q, ?r)
+  rule held: gte(?r, 1.0) :- SortDomainFill[Float].fill(?a), gte(?a, 1.0), ?q <=> P(x: ?a, y: 0.0), fx(?q, ?r)
   proof held by z3 end
 
   fact start(5.0)
-  rule mk(?d, ?p) :- ?p = P(x: ?d, y: 0.0)
-  rule built: gte(?e, 0.0) :- mk(?d, ?p), start(?d), ?e = ?p.x
+  rule started(?x: Float) :- start(?x)
+  rule mk(?d: Float, ?p: P) :- ?p = P(x: ?d, y: 0.0)
+  rule built: gte(?e, 0.0) :- mk(?d, ?p), started(?d), ?e = ?p.x
   proof built by z3 end
 
-  rule get(some(?x), ?r: Float) :- ?r = ?x
-  rule get(none, ?r) :- ?r = 0.0
-  rule fwd(some(?x), ?r) :- get(some(?x), ?r)
-  rule leaf: gte(?r, 1.0) :- lte(1.0, ?a), fwd(some(?a), ?r)
+  rule get(some(?x: Float), ?r: Float) :- ?r = ?x
+  rule get(none, ?r: Float) :- ?r = 0.0
+  rule fwd(some(?x: Float), ?r: Float) :- get(some(?x), ?r)
+  rule leaf: gte(?r, 1.0) :- SortDomainFill[Float].fill(?a), lte(1.0, ?a), fwd(some(?a), ?r)
   proof leaf by z3 end
-  rule fwdVar(?o, ?r) :- get(?o, ?r)
-  rule leafVar: gte(?r, 1.0) :- lte(1.0, ?a), fwdVar(some(?a), ?r)
+  rule fwdVar(?o: anthill.prelude.Option[Float], ?r: Float) :- get(?o, ?r)
+  rule leafVar: gte(?r, 1.0) :- SortDomainFill[Float].fill(?a), lte(1.0, ?a), fwdVar(some(?a), ?r)
   proof leafVar by z3 end
 
   sort OF
@@ -489,10 +496,10 @@ namespace test.fheek.ctor
     entity sf(v: Float)
   end
   import test.fheek.ctor.OF.{nf, sf}
-  rule getN(sf(?x), ?r) :- ?r = ?x
-  rule getN(nf, ?r) :- ?r = 0.0
-  rule fwdN(?o, ?r) :- getN(?o, ?r)
-  rule leafN: gte(?r, 1.0) :- lte(1.0, ?a), fwdN(sf(?a), ?r)
+  rule getN(sf(?x), ?r: Float) :- ?r = ?x
+  rule getN(nf, ?r: Float) :- ?r = 0.0
+  rule fwdN(?o, ?r: Float) :- getN(?o, ?r)
+  rule leafN: gte(?r, 1.0) :- SortDomainFill[Float].fill(?a), lte(1.0, ?a), fwdN(sf(?a), ?r)
   proof leafN by z3 end
 end
 "#;
@@ -601,12 +608,16 @@ fn a_construction_crosses_into_an_inlined_rule_closed_over_its_callers_frame() {
 /// the clause's end hold. Now it names the first two. FAILS under 077 S3b.4's N, that filter
 /// backed out: the `check` in front names the column's dictionary first, and `?b` is `var_7`,
 /// `?c` `var_12`.
+///
+/// `?b` is `var_7` and `?c` `var_9` since WI-20261221-KRBX3: `?b`'s `fill` goal at `T` reads `T`'s
+/// `SortDomainFill`, one more name of clause 1's.
 #[test]
 fn own_names_run_on_across_the_worlds_of_a_document() {
     let out = dry_run(
         "worlds",
         r#"
 namespace test.fheek.many
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte, lt}
 
@@ -614,8 +625,8 @@ namespace test.fheek.many
     sort T = ?
     requires anthill.prelude.PartialOrd[T = T]
 
-    rule two(?a: T, ?k) :- lt(?a, ?b), ?k = 0.0
-    rule two(?a: T, ?k) :- lte(?c, 1.0), ?k = 1.0
+    rule two(?a: T, ?k: Float) :- SortDomainFill[T].fill(?b), lt(?a, ?b), ?k = 0.0
+    rule two(?a: T, ?k: Float) :- SortDomainFill[Float].fill(?c), lte(?c, 1.0), ?k = 1.0
     rule worlds(?x: T) :- two(?x, ?k), gte(?k, 5.0)
     proof worlds by z3 end
   end
@@ -636,13 +647,111 @@ end
     }
 }
 
+/// WI-20261105-MP9C8 (its /code-review) — a head variable typed at an entity takes the
+/// construction its caller passes. A sort that writes its `SortDomain` may admit fewer: `Pos` admits
+/// `pos(n: 1.0)` alone, so `val(?r, pos(n: 2.0))` is refused at load (proposal 060 §8), at such a sort
+/// and at one with a field of it, and no claim is read. `plain`, the control, has its document.
+#[test]
+fn a_bound_that_admits_fewer_values_is_not_left_out() {
+    const FEWER: &str = "  rule atSort: ?r < 0.0 :- val(?r, pos(n: 2.0))
+  proof atSort by z3 end
+  rule atField: ?r < 0.0 :- held(?r, Holder(at: pos(n: 2.0), x: 3.0))
+  proof atField by z3 end
+";
+    let program = r#"
+namespace test.fheek.fewer
+  import anthill.prelude.Float
+
+  sort Pos
+    import anthill.reflect.{SortDomain, SortDomainFill}
+    entity pos(n: Float)
+    provides SortDomainFill[Pos] where
+      rule fill(pos(1.0)) :- true
+    end
+    provides SortDomain[Pos] where
+      rule check(pos(1.0), ?rest, ?rest) :- true
+    end
+  end
+  entity Holder(at: Pos, x: Float)
+  entity Inner(n: Float)
+  entity Outer(at: Inner, x: Float)
+
+  rule val(?r: Float, ?p: Pos) :- ?r = ?p.n
+  rule held(?r: Float, ?h: Holder) :- ?r = ?h.x
+  rule outer(?r: Float, ?o: Outer) :- ?r = ?o.at.n
+FEWER  rule plain: ?r < 0.0 :- ?a <=> 2.0, outer(?r, Outer(at: Inner(n: ?a), x: 3.0))
+  proof plain by z3 end
+end
+"#
+    .replace("FEWER", FEWER);
+    let out = dry_run("fewer", &program);
+    let refused = errors(&out);
+    assert!(
+        refused.len() == 2
+            && ["val._2", "held._2"].iter().all(|column| {
+                refused.iter().any(|e| {
+                    e.contains(&format!("type mismatch in {column} (rule-column)"))
+                        && e.contains("got `pos(n: 2.0)`, which the `check` of `Pos` refuses")
+                })
+            }),
+        "stderr:\n{}",
+        out.stderr
+    );
+    let out = dry_run("plain", &program.replace(FEWER, ""));
+    assert!(
+        stated(&out, "test.fheek.fewer.plain").iter().any(|line| line.contains("2.0")),
+        "stdout:\n{}",
+        out.stdout
+    );
+}
+
+/// WI-20261221-KRBX3 — A BOUND AT A SORT HOLDS WHERE THE RULE'S OWN BODY BUILDS THE VALUE, as it
+/// does where the call passes one: `first(?p: P, …)`, called with a new `?p`, takes it from a fact.
+/// The bound is asked once the body is read. `loose`, whose `?p` nothing builds, is refused.
+///
+/// `built` FAILS, refused, where `seed_bounds` asks each bound before the body is read; `loose` has a
+/// document where `check_built_bounds` asks nothing.
+#[test]
+fn a_bound_at_a_sort_holds_of_what_the_rules_body_builds() {
+    let out = dry_run(
+        "body_builds",
+        r#"
+namespace test.fheek.body_builds
+  import anthill.prelude.Float
+
+  entity P(x: Float)
+  fact start(1.0, P(x: 3.0))
+  rule first(?r: Float, ?p: P) :- start(?r, ?p)
+  rule free(?r: Float, ?p: P) :- ?r = 2.0
+
+  rule built: ?r < 0.0 :- first(?k, ?p), ?r = ?p.x
+  proof built by z3 end
+  rule loose: ?r < 0.0 :- free(?r, ?p)
+  proof loose by z3 end
+end
+"#,
+    );
+    let refused = errors(&out);
+    assert!(
+        refused.len() == 1
+            && refused[0].contains("test.fheek.body_builds.loose: the bound of")
+            && refused[0].contains("has no SMT sort"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        stated(&out, "test.fheek.body_builds.built").iter().any(|line| line.contains("3.0")),
+        "stdout:\n{}",
+        out.stdout
+    );
+}
+
 /// A CONSTRUCTION WRITTEN AS A TERM IS REFUSED, in the clause's own frame and in an
-/// inlined rule's. `related(?a, ?b) :- gte(?a, ?b)` read of a variable bound to `P(x:
-/// 1.0)` wrote it as a variable nothing ties to the construction — `(>= var_0 var_1)` in
-/// `top`, a COUNTEREXAMPLE on d7a8ffcb. Inside `wrap` it was CDHSQ's refusal of `?p` as the
-/// rule's own variable, which BR7P3's naming retired; it is this refusal now (/code-review).
-/// The claims compare `?y` with itself: `related` ties its two columns to one type, so `?y`
-/// is a `P`, and a `Float` beside it is refused at load (068-implementation §6.2, decision 3).
+/// inlined rule's. An operand bound to `P(x: 1.0)` was written as a variable nothing ties to the
+/// construction — `(>= var_0 var_1)` in `top` over `related(?a, ?b) :- gte(?a, ?b)`, a
+/// COUNTEREXAMPLE on d7a8ffcb. Inside `wrap` it was CDHSQ's refusal of `?p` as the rule's own
+/// variable, which BR7P3's naming retired; it is this refusal now (/code-review). `related` writes
+/// its columns' types since WI-20261221-KRBX3, so its operand is a `P` compared by `=`.
 /// FAILS under 077 S3b.5's [S], where the emitter reads a check-only column's bound: `inl` and
 /// `top` are refused, "the bound of … has no SMT sort".
 #[test]
@@ -655,15 +764,15 @@ namespace test.fheek.built_term
   import anthill.prelude.PartialOrd.{gte, lte}
 
   entity P(x: Float)
-  rule related(?a, ?b) :- gte(?a, ?b)
-  rule lemma: gte(?a, ?b + 1.0) :- related(?a, ?b)
+  rule related(?a: P, ?b: Float) :- ?a = P(x: ?b), gte(?b, 0.0)
+  rule lemma: gte(?b + 1.0, 0.0) :- related(?a, ?b)
   proof lemma by trust(reason: "a control") end
 
-  rule wrap(?p, ?q) :- related(?p, ?q)
+  rule wrap(?p: P, ?q: Float) :- related(?p, ?q)
   rule inl: gte(?y, ?y) :- wrap(P(x: 1.0), ?y)
   proof inl using lemma by z3 end
 
-  rule top: gte(?y, ?y) :- ?p = P(x: 1.0), related(?p, ?y)
+  rule top: gte(?y, ?y) :- ?p <=> P(x: 1.0), related(?p, ?y)
   proof top using lemma by z3 end
 end
 "#,
@@ -687,11 +796,11 @@ namespace test.fheek.alias
 
   fact start(5.0)
   rule p(?a) :- start(?a)
-  rule by_fact: gte(?y, 0.0) :- ?x = ?y, start(?x)
+  rule by_fact: gte(?y, 0.0) :- ?x <=> ?y, start(?x)
   proof by_fact by z3 end
-  rule by_equation: gte(?y, 0.0) :- ?x = ?y, ?x = 5.0
+  rule by_equation: gte(?y, 0.0) :- ?x <=> ?y, ?x = 5.0
   proof by_equation by z3 end
-  rule by_rule: gte(?y, 0.0) :- ?x = ?y, p(?x)
+  rule by_rule: gte(?y, 0.0) :- ?x <=> ?y, p(?x)
   proof by_rule by z3 end
 end
 "#;
@@ -726,19 +835,21 @@ fn a_caller_that_writes_nothing_it_hands_on_has_the_document_it_had() {
         "control",
         r#"
 namespace test.fheek.control
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
 
   fact start(5.0)
-  rule p(?x) :- start(?x)
-  rule p2(?x, ?y) :- start(?x), ?y = 0.0
+  rule started(?x: Float) :- start(?x)
+  rule p(?x: Float) :- start(?x)
+  rule p2(?x: Float, ?y: Float) :- start(?x), ?y = 0.0
   rule passes: gte(?e, 0.0) :- p2(?d, ?z), ?e = ?d + 1.0
   proof passes by z3 end
   rule one: gte(?e, 0.0) :- p(?d), ?e = ?d + 1.0
   proof one by z3 end
-  rule direct: gte(?e, 0.0) :- start(?d), ?e = ?d + 1.0
+  rule direct: gte(?e, 0.0) :- started(?d), ?e = ?d + 1.0
   proof direct by z3 end
-  rule free: gte(?e, 0.0) :- lte(?d, 1.0), ?e = ?d + 1.0
+  rule free: gte(?e, 0.0) :- SortDomainFill[Float].fill(?d), lte(?d, 1.0), ?e = ?d + 1.0
   proof free by z3 end
 end
 "#,
@@ -840,8 +951,8 @@ fn the_verdicts() {
 namespace test.fheek.stated
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
-  rule wrap2(?p, ?q) :- related(?p, ?r), gte(?q, 0.0)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
+  rule wrap2(?p: anthill.prelude.Float, ?q: anthill.prelude.Float) :- related(?p, ?r), gte(?q, 0.0)
 
   rule lemma: gte(?a, ?b + 1.0) :- related(?a, ?b)
   proof lemma by trust(reason: "a control") end

@@ -336,7 +336,7 @@ fn an_equations_guard_reads_a_set_literal() {
     for (lit, answers) in [("{?n, 2}", 1), ("{3, 2}", 0)] {
         let mut kb = load_kb_with(&program(&format!(
             "  operation tw(n: Int64) -> Int64\n  rule twOne: tw(?n) = 5 :- hasOne({lit}) @[simp]\n  \
-             rule r(?x) :- ?x <=> tw(1), ?x = 5"
+             rule r(?x: Int64) :- ?x <=> tw(1), ?x = 5"
         )));
         let (definite, _) = pattern_answer_counts(&mut kb, "test.setlit.r(?x)");
         assert_eq!(
@@ -401,14 +401,14 @@ fn a_querys_set_literal_holds_a_variable_as_a_rules_does() {
     let any = "  operation any[A](s: Set[T = A]) -> Bool = true\n";
     let mut kb = load_kb_with(&program(&format!(
         "{any}  import anthill.reflect.{{Term, quoted}}\n  entity note(t: Term)\n  \
-         fact note(t: quoted(term: any({{1, 2}})))\n  rule waits(?y) :- any({{?y, 2}})\n  rule told(?y) :- ?y <=> 1, any({{?y, 2}})"
+         fact note(t: quoted(term: any({{1, 2}})))\n  rule waits(?y: Int64) :- any({{?y, 2}})\n  rule told(?y: Int64) :- ?y <=> 1, any({{?y, 2}})"
     )));
     for (query, answers) in [
-        ("test.setlit.hasOne({?y, 2})", (0, 1)),
-        ("test.setlit.any({?y, 2})", (0, 1)),
-        ("test.setlit.any({2, ?y})", (0, 1)),
+        ("anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?y) & test.setlit.hasOne({?y, 2})", (0, 1)),
+        ("anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?y) & test.setlit.any({?y, 2})", (0, 1)),
+        ("anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?y) & test.setlit.any({2, ?y})", (0, 1)),
         ("test.setlit.any({1, 2})", (1, 1)),
-        ("test.setlit.any({[?y], [2]})", (0, 1)),
+        ("anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?y) & test.setlit.any({[?y], [2]})", (0, 1)),
         ("test.setlit.waits(?y)", (0, 1)),
         ("test.setlit.told(?y)", (1, 1)),
         (
@@ -893,7 +893,7 @@ fn an_empty_set_literal_is_the_empty_set_of_its_place() {
 
     let mut kb = load_kb_with(&program(
         "  operation tw(n: Int64) -> Int64\n  rule twNone: tw(?n) = 5 :- not(hasOne({})) @[simp]\n  \
-         rule written(?x) :- ?x <=> tw(1), ?x = 5\n  rule isEmpty(1) :- not(hasOne({}))\n  \
+         rule written(?x: Int64) :- ?x <=> tw(1), ?x = 5\n  rule isEmpty(1) :- not(hasOne({}))\n  \
          rule hasElement(1) :- hasOne({})\n  entity kept(n: Int64)\n  fact kept(n: 1)\n  \
          constraint holdsNone: forall ?n: kept(n: ?n) -: not(hasOne({}))",
     ));
@@ -1260,11 +1260,11 @@ fn a_quote_is_met_by_the_fact_with_the_same_words() {
          import anthill.prelude.List.{{cons, nil}}\n  \
          fact note(id: 3, t: quoted(term: twice(4)))\n  \
          fact note(id: 4, t: quoted(term: List.length(cons(1, nil))))\n  \
-         rule set(?n) :- note(id: ?n, t: quoted(term: hasOne({{1, 2}})))\n  \
-         rule stream(?n) :- note(id: ?n, t: quoted(term: some1([1, 2])))\n  \
-         rule equation(?n) :- note(id: ?n, t: quoted(term: twice(4)))\n  \
-         rule method(?n) :- note(id: ?n, t: quoted(term: cons(1, nil).length()))\n  \
-         rule otherSet(?n) :- note(id: ?n, t: quoted(term: hasOne({{1, 5}})))"
+         rule set(?n: Int64) :- note(id: ?n, t: quoted(term: hasOne({{1, 2}})))\n  \
+         rule stream(?n: Int64) :- note(id: ?n, t: quoted(term: some1([1, 2])))\n  \
+         rule equation(?n: Int64) :- note(id: ?n, t: quoted(term: twice(4)))\n  \
+         rule method(?n: Int64) :- note(id: ?n, t: quoted(term: cons(1, nil).length()))\n  \
+         rule otherSet(?n: Int64) :- note(id: ?n, t: quoted(term: hasOne({{1, 5}})))"
     )));
     for (query, answers) in [
         ("test.setlit.set(?n)", 1),

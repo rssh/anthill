@@ -299,7 +299,7 @@ namespace {ns}
   import anthill.prelude.{{Int64, Bool, PartialEq}}
   import anthill.prelude.PartialEq.{{eq}}
 
-  rule two_goals(?x, ?y) :- eq(?x, 1), eq(?y, 2)
+  rule two_goals(?x: Int64, ?y: Int64) :- eq(?x, 1), eq(?y, 2)
 
   operation caller(n: Int64, m: Int64) -> Int64 =
     proof h by derivation conclude two_goals(n, m) end

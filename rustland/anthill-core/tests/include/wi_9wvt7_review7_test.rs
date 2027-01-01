@@ -130,7 +130,7 @@ namespace test.r7.data
     entity HeldMine(e: Mine)
   end
   operation reraise(e: LoadFailed) -> Int64 effects Error[LoadFailed] = Error.raise(e)
-  rule via(?e, ?n) :- Held(e: ?e), ?n <=> reraise(?e)
+  rule via(?e: LoadFailed, ?n) :- Held(e: ?e), ?n <=> reraise(?e)
 end
 "#;
 
@@ -462,7 +462,7 @@ namespace test.r7.rank
     operation d(x: Box[B = Int64]) -> Int64 = 1
   end
   operation useD[X](x: X) -> Int64 requires Desc[T = X] = Desc.d(x)
-  rule r(?x, ?n) :- item(?x), ?n <=> useD(?x)
+  rule r(?x: Box[Int64], ?n) :- item(?x), ?n <=> useD(?x)
   fact item(box(inner: 0))
   fact item(box(inner: 1))
   operation go() -> Int64 = useD(box(inner: 5))

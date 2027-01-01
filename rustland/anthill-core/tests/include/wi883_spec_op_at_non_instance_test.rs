@@ -187,7 +187,7 @@ namespace test.wi883.rule
   import anthill.prelude.{{Int64, Eq, PartialOrd}}
   import anthill.prelude.Ord.{{max}}
 {P_NOT_WEAKORD}
-  rule biggest(?m) :- ?m = max(p(n: 1), p(n: 2))
+  rule biggest(?m: P) :- ?m = max(p(n: 1), p(n: 2))
 end
 "#
     );
@@ -210,7 +210,7 @@ fn a_body_less_spec_op_in_a_rule_body_is_diagnosed_once() {
 namespace test.wi883.ruleonce
   import anthill.prelude.{{Int64}}
 {DESC}
-  rule described(?d) :- ?d = Desc.describe(pebble(n: 1))
+  rule described(?d: Int64) :- ?d = Desc.describe(pebble(n: 1))
 end
 "#
     );
@@ -317,7 +317,7 @@ namespace test.wi883.refl
     rule get(?b) <=> 0 @[simp]
     operation twice(b: Self) -> Int64 = get(b) + get(b)
   end
-  rule twiced(?x) :- ?x = Box.twice(Box.box(1))
+  rule twiced(?x: Int64) :- ?x = Box.twice(Box.box(1))
 end
 "#;
     crate::common::load_kb_with(src);

@@ -1,0 +1,50 @@
+namespace k
+  import anthill.prelude.{List, Bool, Int64, String}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Figure
+  end
+  enum Square requires Figure
+    entity square(s: Int64)
+  end
+  enum Disc requires Figure
+    entity disc(r: Int64)
+  end
+  entity person(name: String, age: Int64)
+  fact palette(red)
+  fact seed(5)
+  fact seed("a")
+  rule colour(?c: Colour) :- true
+  rule viaColour(?x) :- colour(?x)
+  rule viaColourT(?x: Colour) :- colour(?x)
+  rule len(?l, ?n) :- List.length(?l, ?n)
+  rule lenT(l: List, n: Int64) :- List.length(l, n)
+  rule isInts(?l: List[Int64]) :- true
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+  rule src1(?l) :- ?l <=> [1, 2]
+  rule viaSrc() :- src1(?l), isInts(?l)
+  rule viaSrcLate() :- isInts(?l), src1(?l)
+  rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src1(?l)
+  rule own(?l: List[Int64]) :- src(?l), isInts(?l)
+  operation inc5(n: Int64) -> Int64 = n
+  rule ownI(?n: Int64) :- src1([?n])
+  rule opFirst(?x) :- ?x <=> inc5(?n), ownI(?n)
+  rule opLast(?x) :- ownI(?n), ?x <=> inc5(?n)
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+  rule q(?y: String) :- p(5, ?y)
+  rule pBoth(?y: String) :- p(?x, ?y)
+  rule kind(?f: Figure, ?k) :- ?k <=> "figure"
+  rule kind(?q: Square, ?k) :- ?k <=> "square"
+  rule viaFig(?f: Figure, ?k) :- kind(?f, ?k)
+  rule viaSq(?f: Square, ?k) :- kind(?f, ?k)
+  rule viaDisc(?f: Disc, ?k) :- kind(?f, ?k)
+  rule viaT[T](?x: T, ?y: String) :- p(?x, ?y)
+  rule none(?y: String) :- p(true, ?y)
+  rule adult(?n) :- person(name: ?n, age: ?a), ?a > 17
+  rule adultT(?n: String) :- person(name: ?n, age: ?a), ?a > 17
+  rule firstC(?c: Colour) :- colour(?c), !
+end

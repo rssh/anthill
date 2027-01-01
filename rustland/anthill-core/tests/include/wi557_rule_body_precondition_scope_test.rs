@@ -136,7 +136,7 @@ fn rule_body_value_precondition_dot_dispatches() {
 namespace anthill.test.wi557rule
   import anthill.prelude.PartialEq.{{eq}}
 {PRELUDE}
-  rule uses(?b, ?k, ?r)
+  rule uses(?b: Box, ?k: anthill.prelude.Int64, ?r: anthill.prelude.Int64)
     :- holder(b: ?b, k: ?k), eq(?r, ?b.guarded(?k))
 end
 "#
@@ -215,7 +215,7 @@ fn rule_body_definite_precondition_violation_is_rejected() {
 namespace anthill.test.wi600
   import anthill.prelude.PartialEq.{{eq}}
 {PRELUDE}
-  rule uses(?b, ?r)
+  rule uses(?b: Box, ?r)
     :- holder(b: ?b, k: ?), eq(?r, ?b.guarded(0))
 end
 "#

@@ -332,15 +332,17 @@ fn a_quoted_name_meets_what_reflection_stores() {
         r#"
 namespace xfd17.reflected
   import anthill.prelude.{Int64}
-  import anthill.reflect.{Term, quoted, DeclarationMeta}
-  entity Subject(key: Int64, name: Term)
+  import anthill.reflect.{Symbol, Term, quoted, DeclarationMeta}
+  entity Subject(key: Int64, name: Symbol)
+  entity AsTerm(name: Term)
   sort Tagged
     entity tagged
   end
   fact Subject(key: 0, name: quoted(term: Tagged.tagged))
   fact Subject(key: 1, name: quoted(term: Tagged))
-  rule meta_of(?k) :- Subject(key: ?k, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?)
-  rule goal_dotted(1) :- Subject(key: 0, name: quoted(term: Tagged.tagged))
+  fact AsTerm(name: quoted(term: Tagged.tagged))
+  rule meta_of(?k: Int64) :- Subject(key: ?k, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?)
+  rule goal_dotted(1) :- AsTerm(name: quoted(term: Tagged.tagged))
 end
 "#,
     );

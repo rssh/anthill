@@ -17,7 +17,7 @@
 //!   rule fill(?x) :- is_int64(?x)
 //! end
 //! provides SortDomain[T = Int64] where
-//!   rule check(?x) :- is_int64(?x)
+//!   rule check(?x, ?rest, ?rest) :- is_int64(?x)
 //! end
 //! ```
 //!
@@ -59,7 +59,7 @@
 //!
 //! BACK-OUTS, measured 2026-12-24, each a temporary mutation of one file in one build, over this
 //! file, `wi_5tk6b_bool_domain_test`, `wi743_finite_domain_test`,
-//! `wi_v69ps_s3b3_trust_widened_test`, `wi_dapcn_s35d_sort_with_no_constructors_test`,
+//! `wi_v69ps_s3b3_typechecked_arguments_test`, `wi_dapcn_s35d_sort_with_no_constructors_test`,
 //! `wi_dapcn_s35d_refused_at_load_test`, `wi_dapcn_s35e_no_type_off_a_value_test` and
 //! `wi_v69ps_s3b6a_function_values_test`: 85 rows, which all pass with no mutation. Each row
 //! here names the axes that fail it, and what it answered under each.
@@ -85,7 +85,7 @@
 //! [H], [P] and [J]: `a_law_a_proof_uses_is_at_the_typers_types`,
 //! `a_laws_guard_passes_its_typed_relation_the_laws_type` and
 //! `a_generic_callees_law_is_at_the_callers_types`.
-//! `wi_v69ps_s3b3_trust_widened_test::a_bound_the_goal_fixes_is_read_there` fails under [T] and
+//! `wi_v69ps_s3b3_typechecked_arguments_test::a_value_that_the_load_proves_holds_at_its_column` fails under [T] and
 //! [J]. Eleven more fail under [J]:
 //! `wi743_finite_domain_test::bool_has_a_derived_domain_and_enumerates`;
 //! `wi_5tk6b_bool_domain_test`'s `a_bool_inside_a_value_enumerates`,
@@ -124,7 +124,6 @@ use crate::common::{
 };
 use anthill_core::kb::load::{self, NullResolver};
 use anthill_core::kb::proof_verify::{verify_proofs, ProofVerdict};
-use anthill_core::kb::resolve::trusted_columns_by_this_thread;
 use anthill_core::kb::KnowledgeBase;
 use anthill_core::parse;
 
@@ -140,8 +139,8 @@ namespace s4p
   rule ints(?x: Int64) :- true
 
   rule fillB(?x) :- SortDomainFill[T = Bool].fill(?x)
-  rule chkB(?x) :- SortDomain[T = Bool].check(?x)
-  rule chkI(?x) :- SortDomain[T = Int64].check(?x)
+  rule chkB(?x) :- SortDomain[T = Bool].check(?x, [], ?)
+  rule chkI(?x) :- SortDomain[T = Int64].check(?x, [], ?)
   rule fillI(?x) :- SortDomainFill[T = Int64].fill(?x)
 
   -- A typechecked `Bool` passed at a typed column: a literal, a typed variable of the rule
@@ -193,10 +192,10 @@ namespace s4q
   rule fillBig(?x) :- SortDomainFill[T = BigInt].fill(?x)
   rule fillFloat(?x) :- SortDomainFill[T = Float].fill(?x)
   rule fillStr(?x) :- SortDomainFill[T = String].fill(?x)
-  rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
-  rule chkBig(?x) :- SortDomain[T = BigInt].check(?x)
-  rule chkFloat(?x) :- SortDomain[T = Float].check(?x)
-  rule chkStr(?x) :- SortDomain[T = String].check(?x)
+  rule chkInt(?x) :- SortDomain[T = Int64].check(?x, [], ?)
+  rule chkBig(?x) :- SortDomain[T = BigInt].check(?x, [], ?)
+  rule chkFloat(?x) :- SortDomain[T = Float].check(?x, [], ?)
+  rule chkStr(?x) :- SortDomain[T = String].check(?x, [], ?)
 
   fact src(3)
   fact src(3n)
@@ -205,10 +204,10 @@ namespace s4q
   fact src(true)
   fact src(k)
   fact src(kf(v: 3))
-  rule colInt(?x) :- src(?x), anyInt(?x)
-  rule colBig(?x) :- src(?x), anyBig(?x)
-  rule colFloat(?x) :- src(?x), anyFloat(?x)
-  rule colStr(?x) :- src(?x), anyStr(?x)
+  rule colInt(?x: Int64) :- src(?x), anyInt(?x)
+  rule colBig(?x: BigInt) :- src(?x), anyBig(?x)
+  rule colFloat(?x: Float) :- src(?x), anyFloat(?x)
+  rule colStr(?x: String) :- src(?x), anyStr(?x)
   rule byFillInt(?x) :- src(?x), fillInt(?x)
   rule byFillBig(?x) :- src(?x), fillBig(?x)
   rule byFillFloat(?x) :- src(?x), fillFloat(?x)
@@ -218,18 +217,27 @@ namespace s4q
   rule byChkFloat(?x) :- src(?x), chkFloat(?x)
   rule byChkStr(?x) :- src(?x), chkStr(?x)
 
+  -- Values that are no literal, each with a part that has no value but two.
+  fact odd(kf(v: ?))
+  fact odd(some(?))
+  fact odd([?])
+  fact odd(kf(v: 3))
+  fact odd(k)
+  rule oddInt(?x) :- odd(?x), chkInt(?x)
+  rule oddBig(?x) :- odd(?x), chkBig(?x)
+  rule oddFloat(?x) :- odd(?x), chkFloat(?x)
+  rule oddStr(?x) :- odd(?x), chkStr(?x)
+
   -- A value that comes after the test.
   rule lateInt(?x) :- fillInt(?x), ?x <=> 3
-  rule lateIntBad(?x) :- fillInt(?x), ?x <=> "a"
   rule lateStr(?x) :- fillStr(?x), ?x <=> "a"
-  rule lateStrBad(?x) :- fillStr(?x), ?x <=> 3
 
   -- Inside another type.
   rule intList(?l: List[T = Int64]) :- true
   fact lists([1, 2])
   fact lists(["a"])
   fact lists(7)
-  rule listsOfInt(?l) :- lists(?l), intList(?l)
+  rule listsOfInt(?l: List[Int64]) :- lists(?l), intList(?l)
 
   -- The test written by its name: over a value, before its value comes, over a call, and in
   -- an operation body.
@@ -238,9 +246,9 @@ namespace s4q
   fact five(5)
   rule direct(?x) :- src(?x), is_int64(?x)
   rule directLate(?x) :- is_int64(?x), src(?x)
-  rule overCall(?n) :- five(?n), is_int64(inc(?n))
-  rule overCallStr(?n) :- five(?n), is_string(inc(?n))
-  rule atColumn(?n) :- five(?n), anyInt(inc(?n))
+  rule overCall(?n: Int64) :- five(?n), is_int64(inc(?n))
+  rule overCallStr(?n: Int64) :- five(?n), is_string(inc(?n))
+  rule atColumn(?n: Int64) :- five(?n), anyInt(inc(?n))
   rule inBody(?x) :- src(?x), intIn(?x) = true
 
   -- A typechecked `Int64` passed at a typed column: a literal, a typed variable of the rule
@@ -263,7 +271,7 @@ namespace s4r
   rule anyBig(?x: BigInt) :- true
   rule anyFloat(?x: Float) :- true
   rule anyStr(?x: String) :- true
-  rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
+  rule chkInt(?x) :- SortDomain[T = Int64].check(?x, [], ?)
   rule rawInt(?x) :- is_int64(?x)
   rule rawTwo(?x) :- is_int64(?x, false)
   rule pos(?x: Int64) :- ?x > 0
@@ -303,11 +311,11 @@ namespace s4e
   import anthill.reflect.{SortDomain, SortDomainFill, is_int64}
 
   rule anyInt(?x: Int64) :- true
-  rule chkInt(?x) :- SortDomain[T = Int64].check(?x)
+  rule chkInt(?x) :- SortDomain[T = Int64].check(?x, [], ?)
   rule rawInt(?x) :- is_int64(?x)
   rule notInt(?x) :- not rawInt(?x)
   rule notChk(?x) :- not chkInt(?x)
-  rule notAny(?x) :- not anyInt(?x)
+  rule notAny(?x: Int64) :- not anyInt(?x)
 
   sort Box
     entity box(value: Int64)
@@ -352,7 +360,7 @@ end
 
 /// The two blocks `int64.anthill` writes, as [`library_with`]'s edits find it.
 const INT64_BLOCK: &str =
-    "  provides SortDomainFill[T = Int64] where\n    rule fill(?x) :- is_int64(?x)\n  end\n  provides SortDomain[T = Int64] where\n    rule check(?x) :- is_int64(?x)\n  end\n";
+    "  provides SortDomainFill[T = Int64] where\n    rule fill(?x) :- is_int64(?x)\n  end\n  provides SortDomain[T = Int64] where\n    rule check(?x, ?rest, ?rest) :- is_int64(?x)\n  end\n";
 
 /// The `fill` line of that block, and the line step 3 was first built with (question 6).
 const INT64_FILL: &str = "    rule fill(?x) :- is_int64(?x)\n";
@@ -373,10 +381,10 @@ end
 "#;
 
 /// The two blocks `bool.anthill` writes, as [`library_with`]'s edits find it.
-const BOOL_BLOCK: &str = "  provides SortDomainFill[T = Bool] where\n    rule fill(true) :- true\n    rule fill(false) :- true\n  end\n  provides SortDomain[T = Bool] where\n    rule check(true) :- true\n    rule check(false) :- true\n  end\n";
+const BOOL_BLOCK: &str = "  provides SortDomainFill[T = Bool] where\n    rule fill(true) :- true\n    rule fill(false) :- true\n  end\n  provides SortDomain[T = Bool] where\n    rule check(true, ?rest, ?rest) :- true\n    rule check(false, ?rest, ?rest) :- true\n  end\n";
 
 /// The two blocks with `false` left out of each.
-const BOOL_OF_TRUE_ALONE: &str = "  provides SortDomainFill[T = Bool] where\n    rule fill(true) :- true\n  end\n  provides SortDomain[T = Bool] where\n    rule check(true) :- true\n  end\n";
+const BOOL_OF_TRUE_ALONE: &str = "  provides SortDomainFill[T = Bool] where\n    rule fill(true) :- true\n  end\n  provides SortDomain[T = Bool] where\n    rule check(true, ?rest, ?rest) :- true\n  end\n";
 
 /// NOT THE RECIPE, BY NAME: the library with ONE FILE'S TEXT CHANGED, and `program`, in one
 /// `load_all` into a fresh KB — the load of the library's own files, which is the one load that
@@ -428,10 +436,8 @@ fn definite(values: &[&str]) -> Vec<(String, bool)> {
 
 /// The answers of `pattern` — definite, and in all — and how many typed columns the search
 /// opened trusted on the way.
-fn run(kb: &mut KnowledgeBase, pattern: &str) -> ((usize, usize), usize) {
-    let before = trusted_columns_by_this_thread();
-    let answers = pattern_answer_counts(kb, pattern);
-    (answers, trusted_columns_by_this_thread() - before)
+fn run(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
+    pattern_answer_counts(kb, pattern)
 }
 
 /// THE LIBRARY AS IT IS: `Bool` has a domain, of `true` then `false`, and `check` holds of both.
@@ -476,13 +482,10 @@ fn a_block_that_leaves_false_out_answers_true_alone() {
     // KNOWN, AND WHAT THE TYPER'S RULE DOES NOT SEE (`typing::domain_holds_every_value`; found by
     // `/code-review`, 2026-12-23). The typer takes a primitive type's written domain to hold
     // every value of the type: by the library's text, with no check of the block. Under THIS
-    // library, whose block does not, the typechecked `false` of `viaFalse(1) :- b(false)` is
-    // trusted at the typed column and passes with no test, while `b(false)` asked as a query,
-    // which is tested, has no answer. The first row FLIPS when the rewrite of proposal 060 is
-    // built (WI-20261221-KRBX3; 060 §8): its load runs the written `check` on `false`. It
-    // FAILS under [T], where the call is tested and has no answer.
-    assert_eq!(run(&mut kb, "s4p.viaFalse(?n)"), ((1, 1), 1), "trusted: not in the domain, and it passes");
-    assert_eq!(pattern_answer_counts(&mut kb, "s4p.b(false)"), (0, 0), "the same value, tested");
+    // library, whose block does not, the written `false` is taken at the typed column, in a rule and
+    // in a query.
+    assert_eq!(run(&mut kb, "s4p.viaFalse(?n)"), (1, 1), "not in the domain, and it passes");
+    assert_eq!(pattern_answer_counts(&mut kb, "s4p.b(false)"), (1, 1), "the same value in a query");
 }
 
 /// THE ORDER IS THE BLOCK'S: with `false` written first, a typed variable with no value gets
@@ -529,8 +532,9 @@ fn a_bool_that_writes_no_domain_has_none() {
 /// STEP 3, THE LIBRARY AS IT IS: EACH LITERAL IS A VALUE OF ONE OF THE FOUR TYPES, by how it is
 /// written — `3` of `Int64`, `3n` of `BigInt`, `3.5` of `Float`, `"a"` of `String` — and a `Bool`
 /// and a constructed value of none. At a typed column, at `fill` by name and at `check` by name
-/// alike, of the seven values of `src` each type passes its own one. A value bound after the
-/// test is tested when it comes, and a list of `Int64` is tested element by element.
+/// alike, of the seven values of `src` each type passes its own one; `fill` by name passes them all,
+/// for it does nothing for a value (proposal 060 §1). One that a later goal binds meets the test that
+/// the block's `fill` waits on. A list of `Int64` is tested element by element.
 /// Passes with and without the step BY DESIGN: the kernel's test gave these answers. FAILS under
 /// [J], where the four types have no domain: `fill` by name holds every value of `src`, and none
 /// of the seven answers is definite. FAILS under [U], where a variable with no value fails the
@@ -539,14 +543,14 @@ fn a_bool_that_writes_no_domain_has_none() {
 fn each_literal_is_a_value_of_one_of_the_four_types() {
     let mut kb = crate::common::load_kb_with(PRIMS);
     for (ty, own) in [("Int", "3"), ("Big", "3n"), ("Float", "3.5"), ("Str", "\"a\"")] {
-        for member in ["col", "byFill", "byChk"] {
+        for member in ["col", "byChk"] {
             assert_eq!(rows(&mut kb, &format!("s4q.{member}{ty}(?x)")), definite(&[own]), "`{member}{ty}`");
         }
+        let all = definite(&["3", "3n", "3.5", "\"a\"", "true", "k", "kf(v: 3)"]);
+        assert_eq!(rows(&mut kb, &format!("s4q.byFill{ty}(?x)")), all, "`byFill{ty}`");
     }
     assert_eq!(rows(&mut kb, "s4q.lateInt(?x)"), definite(&["3"]));
-    assert_eq!(rows(&mut kb, "s4q.lateIntBad(?x)"), definite(&[]));
     assert_eq!(rows(&mut kb, "s4q.lateStr(?x)"), definite(&["\"a\""]));
-    assert_eq!(rows(&mut kb, "s4q.lateStrBad(?x)"), definite(&[]));
     assert_eq!(rows(&mut kb, "s4q.listsOfInt(?l)"), definite(&["[1, 2]"]));
     // A variable with no value WAITS: one answer, not definite.
     for goal in ["anyInt(?x)", "fillInt(?x)", "chkInt(?x)", "fillStr(?x)"] {
@@ -566,9 +570,8 @@ fn each_literal_is_a_value_of_one_of_the_four_types() {
 
 /// STEP 3, THE CONTROL: THE BLOCK IS THE DOMAIN THAT ANSWERS, EACH MEMBER BY ITS OWN LINE. A
 /// library whose `Int64` block writes `check` over `?x <=> 7` has a `check` that holds of `7`
-/// alone. Its `fill`, written over the type's test and not over `check` (question 6), takes `3`
-/// as before, gives no value and waits. A library whose block writes `fill` over `is_string`
-/// takes a string at `fill` and refuses a number, and its `check` takes the number as before.
+/// alone. Its `fill`, written over the type's test and not over `check` (question 6), gives no value and
+/// waits. A library whose block writes `fill(7)` gives `7`, and its `check` takes `3` as before.
 /// FAILS without the step, where `int64.anthill` writes no block for the edit to find, and under
 /// [J], where the block is read by nothing: in the library as it is, `check` of `7` is one
 /// answer that is not definite. FAILS under [F], where `fill` is written over `check`: with
@@ -582,8 +585,8 @@ fn int64s_block_is_the_test_that_answers() {
     assert_eq!(pattern_answer_counts(&mut plain, "s4p.chkI(3)"), (1, 1));
 
     let mut kb = expect_loaded(int64_library(
-        "    rule check(?x) :- is_int64(?x)\n",
-        "    rule check(?x) :- ?x <=> 7\n",
+        "    rule check(?x, ?rest, ?rest) :- is_int64(?x)\n",
+        "    rule check(?x, ?rest, ?rest) :- ?x <=> 7\n",
         PROGRAM,
     ));
     assert_eq!(pattern_answer_counts(&mut kb, "s4p.chkI(7)"), (1, 1));
@@ -592,15 +595,14 @@ fn int64s_block_is_the_test_that_answers() {
     assert_eq!(pattern_answer_counts(&mut kb, "s4p.fillI(7)"), (1, 1));
     assert_eq!(pattern_answer_counts(&mut kb, "s4p.fillI(3)"), (1, 1), "`fill` is its own line, not `check`'s");
 
-    // Another type's test in the `fill` line: a string is taken there, a number refused.
+    // A `fill` line that gives one value.
     let mut kb = expect_loaded(int64_library(
         INT64_FILL,
-        "    rule fill(?x) :- anthill.reflect.is_string(?x)\n",
+        "    rule fill(7) :- true\n",
         PROGRAM,
     ));
-    assert_eq!(pattern_answer_counts(&mut kb, "s4p.fillI(\"a\")"), (1, 1));
-    assert_eq!(pattern_answer_counts(&mut kb, "s4p.fillI(3)"), (0, 0));
-    assert_eq!(pattern_answer_counts(&mut kb, "s4p.fillI(?x)"), (0, 1), "and it waits for a value, as before");
+    assert_eq!(rows(&mut kb, "s4p.fillI(?x)"), definite(&["7"]));
+    assert_eq!(rows(&mut kb, "s4p.ints(?x)"), definite(&["7"]), "a typed column");
     assert_eq!(pattern_answer_counts(&mut kb, "s4p.chkI(3)"), (1, 1), "`check` is its own line too");
 }
 
@@ -641,10 +643,8 @@ fn an_int64_that_writes_no_domain_has_none() {
 #[test]
 fn a_value_that_is_no_literal_is_refused_at_once() {
     let mut kb = crate::common::load_kb_with(PRIMS);
-    for value in ["s4q.K.kf(v: ?y)", "anthill.prelude.Option.some(?y)", "[?y]", "s4q.K.kf(v: 3)", "s4q.K.k"] {
-        for member in ["fillInt", "fillBig", "fillFloat", "fillStr"] {
-            assert_eq!(pattern_answer_counts(&mut kb, &format!("s4q.{member}({value})")), (0, 0), "`{member}({value})`");
-        }
+    for member in ["oddInt", "oddBig", "oddFloat", "oddStr"] {
+        assert_eq!(pattern_answer_counts(&mut kb, &format!("s4q.{member}(?x)")), (0, 0), "`{member}`");
     }
 }
 
@@ -668,20 +668,10 @@ fn the_test_written_by_its_name() {
     assert_eq!(rows(&mut kb, "s4q.inBody(?x)"), definite(&["3"]));
 }
 
-/// STEP 3, QUESTION 6: `fill` IS WRITTEN OVER THE TYPE'S TEST, SO A PRECONDITION WRITTEN OVER
-/// `fill` BY NAME IS PROVED OF A TYPED PARAMETER. `requires fillInt(n)` is proved at the call
-/// `needs(m)`, which passes a parameter typed `Int64`: the goal the proof reaches is
-/// `is_int64(m)`, which the rule of
-/// [`a_proof_takes_a_typed_parameter_to_pass_its_types_test`] answers. The program loaded
-/// before the stage, when `fill` was the kernel's test.
-/// THE CONTROL: a library whose block writes `nonvar` in front of the test in its `fill`, as the
-/// line that step 3 was first built with ran it (`fill` over the block's `check`, in front of
-/// which the load puts one). A proof cannot decide `nonvar` of a parameter: the call is
-/// refused. The same one load with the library's text unchanged loads.
-/// FAILS under [F], where the library writes that line, under [P], where the proof has no rule,
-/// under [H], where the test is a host operation the rule does not name, and under [J], where
-/// `Int64` has no domain: each time the library as it is refuses the call, "expected
-/// precondition `fillInt(m)` provable at the call site, got unsatisfied precondition".
+/// A PRECONDITION WRITTEN OVER `fill` BY NAME IS PROVED OF A TYPED PARAMETER: a `fill` does nothing for
+/// a value (proposal 060 §1), and a parameter stands for one. So it is proved whatever the block's
+/// `fill` is written over: the second library writes `nonvar` in front of the test, which a proof
+/// cannot decide of a parameter, and its call was refused before the rewrite.
 #[test]
 fn a_precondition_over_fill_by_name_is_proved_of_a_typed_parameter() {
     assert_eq!(load_errors_of(FILL_PROOF), Vec::<String>::new(), "the library as it is");
@@ -689,17 +679,7 @@ fn a_precondition_over_fill_by_name_is_proved_of_a_typed_parameter() {
     // control below, with no edit.
     expect_loaded(int64_library(INT64_FILL, INT64_FILL, FILL_PROOF));
 
-    let errs = int64_library(INT64_FILL, INT64_FILL_OVER_CHECK, FILL_PROOF)
-        .err()
-        .expect("a `fill` written over `check` is not proved of a parameter");
-    assert_eq!(errs.len(), 1, "one call is refused: {errs:#?}");
-    assert!(
-        errs[0].contains("s4f.needs.requires")
-            && errs[0].contains("precondition `fillInt(m)`")
-            && errs[0].contains("unsatisfied precondition"),
-        "{}",
-        errs[0],
-    );
+    expect_loaded(int64_library(INT64_FILL, INT64_FILL_OVER_CHECK, FILL_PROOF));
 }
 
 /// STEP 3: A PROOF MADE AT LOAD TAKES A PARAMETER OF THE TYPE TO PASS THE TYPE'S TEST. A
@@ -799,7 +779,8 @@ fn a_contract_proof_does_not_decide_the_test_of_a_parameter() {
         ("param", "undecided"),
         ("paramNot", "undecided"),
         ("chkNot", "undecided"),
-        ("colNot", "undecided"),
+        // The typed call is typechecked (WI-20261221-KRBX3): `anyInt` holds of every result.
+        ("colNot", "not derivable"),
     ];
     assert_eq!(verdicts, expected.map(|(op, word)| (op, word.to_string())));
 }
@@ -845,10 +826,10 @@ fn a_goal_that_gives_the_test_another_count_of_arguments_is_said() {
 #[test]
 fn a_typechecked_bool_is_trusted_at_a_typed_column() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    assert_eq!(run(&mut kb, "s4p.viaLit(?n)"), ((1, 1), 1), "`b(true)`");
-    assert_eq!(run(&mut kb, "s4p.viaVar(true)"), ((1, 1), 1), "`b(?y)`, `?y` a typed variable of the rule head");
-    assert_eq!(run(&mut kb, "s4p.viaOpt(?n)"), ((1, 1), 1), "`opts(some(true))`");
-    assert_eq!(run(&mut kb, "s4p.viaList(?n)"), ((1, 1), 1), "`bs([true, false])`");
+    assert_eq!(run(&mut kb, "s4p.viaLit(?n)"), (1, 1), "`b(true)`");
+    assert_eq!(run(&mut kb, "s4p.viaVar(true)"), (1, 1), "`b(?y)`, `?y` a typed variable of the rule head");
+    assert_eq!(run(&mut kb, "s4p.viaOpt(?n)"), (1, 1), "`opts(some(true))`");
+    assert_eq!(run(&mut kb, "s4p.viaList(?n)"), (1, 1), "`bs([true, false])`");
 }
 
 /// STEP 3: THE SAME OF AN `Int64`, whose domain is a written one since this step: a typechecked
@@ -859,7 +840,31 @@ fn a_typechecked_bool_is_trusted_at_a_typed_column() {
 #[test]
 fn a_typechecked_int64_is_trusted_at_a_typed_column() {
     let mut kb = crate::common::load_kb_with(PRIMS);
-    assert_eq!(run(&mut kb, "s4q.viaIntLit(?n)"), ((1, 1), 1), "`anyInt(3)`");
-    assert_eq!(run(&mut kb, "s4q.viaIntVar(3)"), ((1, 1), 1), "`anyInt(?y)`, `?y` a typed variable of the rule head");
-    assert_eq!(run(&mut kb, "s4q.viaIntList(?n)"), ((1, 1), 1), "`intList([1, 2])`");
+    assert_eq!(run(&mut kb, "s4q.viaIntLit(?n)"), (1, 1), "`anyInt(3)`");
+    assert_eq!(run(&mut kb, "s4q.viaIntVar(3)"), (1, 1), "`anyInt(?y)`, `?y` a typed variable of the rule head");
+    assert_eq!(run(&mut kb, "s4q.viaIntList(?n)"), (1, 1), "`intList([1, 2])`");
+}
+
+/// A `fill` goal at a primitive type gives its argument that type (WI-20261221-KRBX3), so a value of
+/// another type after it is refused at load, and so is one that the goal of a rule gives, if the rule's
+/// head writes the type. Where it writes none, `filled(?x)`, the variable has no type (proposal 060
+/// §3): the rule loads and has no answer. The rules with a value of the type, `lateInt` and `lateStr`,
+/// load and answer above.
+///
+/// The row with no type FAILS where a goal reads the types that the rule's body gives: it is refused.
+#[test]
+fn a_late_value_of_another_type_is_refused() {
+    for (ty, value, says) in [("Int64", "\"a\"", "expected Int64, got String"), ("String", "3", "expected String, got Int64")] {
+        let text = |head: &str, goal: &str, call: &str| format!(
+            "namespace s4late\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomainFill}}\n  \
+             rule filled(?x{head}) :- {goal}\n  rule late(?x) :- {call}, ?x <=> {value}\nend\n"
+        );
+        let fill = format!("SortDomainFill[{ty}].fill(?x)");
+        for refused in [text("", &fill, &fill), text(&format!(": {ty}"), "true", "filled(?x)")] {
+            let errors = crate::common::load_errors_of(&refused);
+            assert!(errors.len() == 1 && errors[0].contains(says), "{ty}: {errors:#?}");
+        }
+        let mut kb = crate::common::load_kb_with(&text("", &fill, "filled(?x)"));
+        assert_eq!(crate::common::pattern_answer_counts(&mut kb, "s4late.late(?x)"), (0, 0), "{ty}");
+    }
 }

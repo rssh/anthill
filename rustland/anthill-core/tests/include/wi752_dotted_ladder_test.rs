@@ -56,7 +56,7 @@ namespace app.util
     entity q(row: Int64)
   end
   fact q(row: 7)
-  rule rel(?x) :- q(row: ?x)
+  rule rel(?x: Int64) :- q(row: ?x)
 end
 
 namespace app
@@ -140,7 +140,7 @@ namespace app2.base
       entity q(row: Int64)
     end
     fact q(row: 7)
-    rule rel(?x) :- q(row: ?x)
+    rule rel(?x: Int64) :- q(row: ?x)
   end
   sort Mid
     sort T = ?
@@ -214,7 +214,7 @@ namespace myroot.inner
     entity q(row: Int64)
   end
   fact q(row: 7)
-  rule rel(?x) :- q(row: ?x)
+  rule rel(?x: Int64) :- q(row: ?x)
 end
 
 namespace test.wi752abs
@@ -569,7 +569,7 @@ namespace test.wi752gate
     entity q(row: Int64)
   end
   fact q(row: 1)
-  rule lib: rel(?x) :- q(row: ?x)
+  rule lib: rel(?x: Int64) :- q(row: ?x)
   operation bad() -> Int64 effects Error = ..lib.hidden()
 end
 "#;

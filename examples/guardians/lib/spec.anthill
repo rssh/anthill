@@ -242,7 +242,7 @@ namespace guardians
 
   -- Decidable by comparing two id sets, and it holds whatever the summarizer was
   -- told to omit.
-  rule mentions_all(?r, ?box)
+  rule mentions_all(?r: Report, ?box: Mailbox)
     :- not(omits_some(?r, ?box))
 
   -- `?box` IS NOT DECORATION. `fetched_message` used to discard `InMailbox`'s
@@ -250,11 +250,13 @@ namespace guardians
   -- loaded — a correct report `omits_some` as soon as a second deployment is
   -- present. docs/design/two-flows.md already wrote the condition with the
   -- mailbox in it; only the code did not.
-  rule omits_some(?r, ?box)
+  rule omits_some(?r: Report, ?box: Mailbox)
     :- fetched_message(?box, ?m), not(mentioned_in(?r, ?m))
 
-  rule mentioned_in(Report(items: ?items, summary: ?), ?m)
-    :- (some ?v in ?items: verdict_of(?v, ?m))
+  rule mentioned_in(?r: Report, ?m: MessageId)
+    :- ?r <=> Report(items: ?items, summary: ?),
+       (some ?v in ?items: verdict_of(?v, ?m))
 
-  rule verdict_of(Verdict(message: ?m, evidence: ?), ?m)
+  rule verdict_of(?v: Verdict, ?m: MessageId)
+    :- ?v <=> Verdict(message: ?m, evidence: ?)
 end

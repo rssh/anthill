@@ -40,10 +40,10 @@ final case class VarId(id: Int, name: TermSymbol):
   *   - `Global`  — flex ("λProlog" sense): freely unifiable, used during
   *     resolution after a rule's binders are opened, and for query/goal vars.
   *   - `DeBruijn` — the canonical form of a STORED rule's head/body vars
-  *     (positional, index 0 = innermost binder). Reflexive-only at match time
-  *     (a rule-head var imposes equality on the subterms it matched only by
-  *     being opened to a fresh `Global`, not by unifying its two occurrences'
-  *     targets); opened to a fresh `Global` by `withFreshVars`.
+  *     (positional, index 0 = innermost binder). In a head match it is bound
+  *     under its synthetic id (`varId`): to what it matched, and to another part
+  *     of the head where the goal repeats a variable. Opened to a fresh `Global`
+  *     by `withFreshVars`.
   *   - `Rigid`   — a skolem witness (eigenvariable) — unifies only with the
   *     same-`VarId` `Rigid`. Scaland has no proof-discharge/typer to mint these
   *     yet, so it is ADT scaffolding for parity; the reflexive-only unifier

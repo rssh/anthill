@@ -60,13 +60,13 @@ namespace test.wi714drain
 
   -- One free head var → Relation[(name: String)], the `dep_satisfied(?id)` shape
   -- exactly: a 1-arg predicate cited BY NAME.
-  rule person_name(?name) :- person(name: ?name, age: ?)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
 
   -- A repeated-id relation: clause 1 yields the two age-30 people (alice, carol),
   -- clause 2 yields all three — so every name recurs and the SET collapses them
   -- (put dedups) while the LIST keeps the bag multiplicity (OQ6).
-  rule dup_name(?name) :- person(name: ?name, age: 30)
-  rule dup_name(?name) :- person(name: ?name, age: ?)
+  rule dup_name(?name: String) :- person(name: ?name, age: 30)
+  rule dup_name(?name: String) :- person(name: ?name, age: ?)
 
   -- The accumulator step — `put(acc, id, true)`, exactly collect_id_set's body
   -- minus the Substitution/string-key read (the row IS already a typed one-column row,
@@ -105,7 +105,7 @@ namespace test.wi714drain
     let names = r.(name)
     size(foldLeft(names.takeN(100000), empty(), add_name))
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 end
 "#;
 

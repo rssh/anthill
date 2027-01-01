@@ -152,7 +152,7 @@ fn a_guard_comparison_is_refuted_at_its_carriers_eq() {
 fn a_rule_body_precondition_is_refuted_at_its_carriers_eq() {
     let ops = "  operation needy(c: Color) -> Int64 requires neq(c, Red) = 0\n  \
                entity Holder(c: Color)\n  \
-               rule uses(?r) :- Holder(c: ?), eq(?r, needy(Green))";
+               rule uses(?r: Int64) :- Holder(c: ?), eq(?r, needy(Green))";
     for (ns, color, refused) in [
         ("test.cbrd2.egc.rbc", CUSTOM_EQ, true),
         ("test.cbrd2.egc.rbs", STRUCTURAL_EQ, false),

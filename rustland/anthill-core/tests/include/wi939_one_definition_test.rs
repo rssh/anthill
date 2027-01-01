@@ -549,7 +549,7 @@ end
 namespace wi939d.hostown2
   import anthill.prelude.{String}
   rule String.length("abc") :- true
-  rule asked(?n) :- String.length("abc", ?n)
+  rule asked(?n: anthill.prelude.Int64) :- String.length("abc", ?n)
 end
 "#,
     );

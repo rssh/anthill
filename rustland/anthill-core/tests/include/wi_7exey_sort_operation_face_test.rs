@@ -214,13 +214,12 @@ fn a_bare_name_in_a_data_context_is_the_operation_in_both_orders() {
 /// not by the bare name, which is the operation, and it PRINTS with the bracket — the
 /// printed fact, loaded in its place, is that fact again.
 ///
-/// The bare name is the operation's function value, `Int64 -> Bool`, at `held`'s column of `Type`:
-/// refused at load (077 S3b.6b++, decided with the user 2026-12-15, "Check at load": a rule clause
-/// meets an operation's reference with its position, as an operation body does). Until then it
-/// loaded and found nothing.
+/// The bare name is the operation's function value, `Int64 -> Bool`: `held` writes no type, so the
+/// goal `held(Positive)` finds nothing (proposal 060 §3), and at a column that writes `Type` it is
+/// refused at load (077 S3b.6b++).
 ///
 /// BACKED OUT: NO FACE, FACE FOR CONSTRUCTORS — one term, printed `Positive`; BARE IS THE
-/// TYPE — `held(Positive)` finds the fact, and is not refused.
+/// TYPE — `held(Positive)` finds the fact.
 #[test]
 fn the_type_as_data_is_the_face_and_prints_with_the_bracket() {
     use anthill_core::persistence::print;
@@ -232,9 +231,11 @@ fn the_type_as_data_is_the_face_and_prints_with_the_bracket() {
     ] {
         let mut kb = load_kb_with(&program(&decls, uses));
         assert_eq!(query_unary(&mut kb, "test.x7exey.byBracket").len(), 1, "{order}: the bracket");
-        let errs = load_errors_of(&program(&decls, &format!("{uses}{bare}")));
+        let mut kb = load_kb_with(&program(&decls, &format!("{uses}{bare}")));
+        assert_eq!(query_unary(&mut kb, "test.x7exey.byBare").len(), 0, "{order}: the bare name");
+        let errs = load_errors_of(&program(&decls, &format!("{uses}  rule heldT(?t: anthill.prelude.Type) :- true\n  rule byBareT(1) :- heldT(Positive)\n")));
         assert!(
-            errs.len() == 1 && errs[0].contains("held._1 (rule-column): expected Type, got Int64 -> Bool"),
+            errs.len() == 1 && errs[0].contains("heldT._1 (rule-column): expected Type, got Int64 -> Bool"),
             "{order}: the bare name is the operation's function value: {errs:#?}",
         );
         let held = kb.try_resolve_symbol("test.x7exey.held").expect("held resolves");
@@ -244,11 +245,8 @@ fn the_type_as_data_is_the_face_and_prints_with_the_bracket() {
         let reloaded = format!("  {}\n  rule byBracket(1) :- held(Positive[])\n", printed.trim());
         let mut again = load_kb_with(&program(&decls, &reloaded));
         assert_eq!(query_unary(&mut again, "test.x7exey.byBracket").len(), 1, "{order}: `{printed}` reloads");
-        let errs = load_errors_of(&program(&decls, &format!("{reloaded}{bare}")));
-        assert!(
-            errs.len() == 1 && errs[0].contains("expected Type, got Int64 -> Bool"),
-            "{order}: `{printed}` reloads as the type: {errs:#?}",
-        );
+        let mut again = load_kb_with(&program(&decls, &format!("{reloaded}{bare}")));
+        assert_eq!(query_unary(&mut again, "test.x7exey.byBare").len(), 0, "{order}: `{printed}` reloads as the type");
     }
 }
 

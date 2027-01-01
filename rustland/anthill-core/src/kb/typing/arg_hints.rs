@@ -2436,7 +2436,7 @@ pub(super) fn function_value_field_hints(
     let Some(fields) = kb.entity_field_types(ctor).map(|f| f.to_vec()) else {
         return (pos_at, named_at);
     };
-    let mut typed = |kb: &mut KnowledgeBase,
+    let typed = |kb: &mut KnowledgeBase,
                      (field, declared): &(Symbol, Value),
                      a: &Rc<NodeOccurrence>,
                      hint: &mut Option<Value>| {

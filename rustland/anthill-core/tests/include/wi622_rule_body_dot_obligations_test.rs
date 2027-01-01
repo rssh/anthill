@@ -102,7 +102,7 @@ fn rule_body_return_only_type_param_dot_dispatches() {
         r#"
 namespace anthill.test.wi622utp
 {GADGET}
-  rule uses(?g, ?r)
+  rule uses(?g: Gadget, ?r)
     :- gholder(g: ?g), ?r === ?g.make()
 end
 "#
@@ -177,7 +177,7 @@ namespace anthill.test.wi622specdot
   sort WPair
     entity wpair(a: Widget, b: Widget)
   end
-  rule choose(?a, ?b, ?r)
+  rule choose(?a: Widget, ?b: Widget, ?r: Widget)
     :- wpair(a: ?a, b: ?b), eq(?r, ?a.pick(?b))
 end
 "#;

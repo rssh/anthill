@@ -37,12 +37,14 @@ namespace test.wi714project
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)   -- (name, age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)   -- (name, age)
 
   -- A NAMED-ARG head: its columns are keyed by the head field key (`name`/`age`), not a
   -- positional var name — exercises that `project_run` matches those columns by the same
   -- canonical interned symbol (not only positional-var-named columns).
-  rule person_named(name: ?name, age: ?age) :- person(name: ?name, age: ?age)
+  fact person_data("alice", 30)
+  fact person_data("bob", 25)
+  rule person_named(name: ?name, age: ?age) :- person_data(?name, ?age)
 
   -- SINGLE-column projection: rel.name : Relation[(name: String)].
   operation names() -> List[(name: String)] effects Error =
@@ -111,7 +113,7 @@ namespace test.wi714project
   fact owns(who: "alice", item: "dog")
   fact owns(who: "bob", item: "fish")
 
-  rule owns_row(?who, ?item) :- owns(who: ?who, item: ?item)   -- (who, item)
+  rule owns_row(?who: String, ?item: String) :- owns(who: ?who, item: ?item)   -- (who, item)
 
   -- project `who`, dropping `item`: alice appears TWICE (cat, dog), bob once.
   operation owners() -> List[(who: String)] effects Error =
@@ -393,7 +395,7 @@ namespace test.wi714projinline
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation inline() -> (name: Relation[T = String], age: Relation[T = Int64]) effects Error =
     person_row.where(lambda c -> eq(c.age, 30)).(name, age)
 end
@@ -436,7 +438,7 @@ namespace test.wi714projtwo
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation two() -> List[(name: String, age: Int64)] effects Error =
     let cols = (name: person_row.where(lambda c -> eq(c.age, 30)).name,
                 age: person_row.where(lambda c -> eq(c.age, 30)).age)
@@ -470,7 +472,7 @@ namespace test.wi714projbad
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation bad() -> List[String] effects Error =
     let rel = person_row
     let col = rel.nosuchcolumn

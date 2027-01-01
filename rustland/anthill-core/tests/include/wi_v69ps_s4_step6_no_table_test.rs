@@ -91,7 +91,7 @@ namespace s6n
   rule keyedGoal(?k) :- SortDomainFill[Keyed[O = ByName]].fill(?k)
   fact cand(1, keyed(red))
   fact cand(2, 7)
-  rule isKeyed(?n) :- cand(?n, ?v), SortDomain[Keyed[O = ByName]].check(?v)
+  rule isKeyed(?n) :- cand(?n, ?v), SortDomain[Keyed[O = ByName]].check(?v, [], ?)
 end
 "#;
 
@@ -518,8 +518,8 @@ namespace s6c
   fact cand(1, mbox(red))
   fact cand(2, wbox(green))
   fact cand(3, 7)
-  rule isM(?n) :- cand(?n, ?v), SortDomain[MBox].check(?v)
-  rule isW(?n) :- cand(?n, ?v), SortDomain[WBox].check(?v)
+  rule isM(?n) :- cand(?n, ?v), SortDomain[MBox].check(?v, [], ?)
+  rule isW(?n) :- cand(?n, ?v), SortDomain[WBox].check(?v, [], ?)
 end
 "#;
 

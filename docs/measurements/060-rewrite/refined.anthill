@@ -1,5 +1,5 @@
 -- 060 rewrite, design file §2.18: a written domain at a sort with NO constructors of its own, which
--- other sorts refine. (The program of wi_v69ps_s3b3_trust_widened_test, cut down.)
+-- other sorts refine. (The program of wi_v69ps_s3b3_typechecked_arguments_test, cut down.)
 namespace m
   import anthill.prelude.{Int64}
   import anthill.reflect.{SortDomain}

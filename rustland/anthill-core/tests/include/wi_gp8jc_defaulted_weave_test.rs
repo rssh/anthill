@@ -56,19 +56,19 @@ fn desc_program(ns: &str, defaulted: bool) -> String {
     operation describe(x: Gadget) -> Int64 = 9
   end
 
-  rule two[A, B](?x: A, ?y: B, ?r1, ?r2) :- Desc[T = A], Desc[T = B], Desc.describe(?x, ?r1), Desc.describe(?y, ?r2)
-  rule twoTyped(a: Thing, b: Gadget, ?r1, ?r2) :- Desc.describe(a, ?r1), Desc.describe(b, ?r2)
-  rule nested[A, B](?x: A, ?y: B, ?r1, ?r2) :-
+  rule two[A, B](?x: A, ?y: B, ?r1: Int64, ?r2: Int64) :- Desc[T = A], Desc[T = B], Desc.describe(?x, ?r1), Desc.describe(?y, ?r2)
+  rule twoTyped(a: Thing, b: Gadget, ?r1: Int64, ?r2: Int64) :- Desc.describe(a, ?r1), Desc.describe(b, ?r2)
+  rule nested[A, B](?x: A, ?y: B, ?r1, ?r2: Int64) :-
     Desc[T = A], Desc[T = B], ?r1 <=> Int64.add(Desc.describe(?x), 0), Desc.describe(?y, ?r2)
 
-  rule tgFirst(?r) :- two(thing(), gadget(), ?r, ?)
-  rule tgSecond(?r) :- two(thing(), gadget(), ?, ?r)
-  rule gtFirst(?r) :- two(gadget(), thing(), ?r, ?)
-  rule gtSecond(?r) :- two(gadget(), thing(), ?, ?r)
-  rule typedFirst(?r) :- twoTyped(thing(), gadget(), ?r, ?)
-  rule typedSecond(?r) :- twoTyped(thing(), gadget(), ?, ?r)
+  rule tgFirst(?r: Int64) :- two(thing(), gadget(), ?r, ?)
+  rule tgSecond(?r: Int64) :- two(thing(), gadget(), ?, ?r)
+  rule gtFirst(?r: Int64) :- two(gadget(), thing(), ?r, ?)
+  rule gtSecond(?r: Int64) :- two(gadget(), thing(), ?, ?r)
+  rule typedFirst(?r: Int64) :- twoTyped(thing(), gadget(), ?r, ?)
+  rule typedSecond(?r: Int64) :- twoTyped(thing(), gadget(), ?, ?r)
   rule nestedFirst(?r) :- nested(thing(), gadget(), ?r, ?)
-  rule nestedSecond(?r) :- nested(thing(), gadget(), ?, ?r)
+  rule nestedSecond(?r: Int64) :- nested(thing(), gadget(), ?, ?r)
 end
 "#
     )
@@ -163,14 +163,14 @@ fn two_bracket_chosen_requires_read_each_its_own_carrier() {
     provides Desc[T = Other]
     operation describe(x: Other) -> Int64 = 9
   end
-  rule both[A, B](?x: A, ?y: B, ?a, ?b) :- Desc[T = A], Desc[T = B],
+  rule both[A, B](?x: A, ?y: B, ?a: Int64, ?b: Int64) :- Desc[T = A], Desc[T = B],
     Desc.describe(?x, ?a), Desc.describe(?y, ?b)
-  rule rev[A, B](?x: A, ?y: B, ?a, ?b) :- Desc[T = B], Desc[T = A],
+  rule rev[A, B](?x: A, ?y: B, ?a: Int64, ?b: Int64) :- Desc[T = B], Desc[T = A],
     Desc.describe(?x, ?a), Desc.describe(?y, ?b)
-  rule bothA(?r) :- both(leaf(), other(), ?r, ?)
-  rule bothB(?r) :- both(leaf(), other(), ?, ?r)
-  rule revA(?r) :- rev(leaf(), other(), ?r, ?)
-  rule revB(?r) :- rev(leaf(), other(), ?, ?r)
+  rule bothA(?r: Int64) :- both(leaf(), other(), ?r, ?)
+  rule bothB(?r: Int64) :- both(leaf(), other(), ?, ?r)
+  rule revA(?r: Int64) :- rev(leaf(), other(), ?r, ?)
+  rule revB(?r: Int64) :- rev(leaf(), other(), ?, ?r)
 end
 "#
     );
@@ -208,9 +208,9 @@ fn a_defaulted_call_no_goal_runs_is_still_a_witness() {
     operation describe(x: Gadget) -> Int64 = 9
   end
   rule notOne[A](?x: A) :- Desc[T = A], not(Desc.describe(?x, 1))
-  rule disj[A, B](?x: A, ?y: B, ?r) :- Desc[T = A], Desc[T = B], (Desc.describe(?x, ?r) | Desc.describe(?y, ?r))
+  rule disj[A, B](?x: A, ?y: B, ?r: Int64) :- Desc[T = A], Desc[T = B], (Desc.describe(?x, ?r) | Desc.describe(?y, ?r))
   rule thingIsNotOne(?r) :- notOne(thing()), ?r <=> 1
-  rule both(?r) :- disj(thing(), gadget(), ?r)
+  rule both(?r: Int64) :- disj(thing(), gadget(), ?r)
 end
 "#
     );
@@ -272,8 +272,8 @@ namespace gp8jc.rank
     operation twice(x: T) -> Int64 requires Rank[T] = Int64.add(Rank.rank(x), Rank.rank(x))
   end
 
-  rule rankBoth[A, B](?a: A, ?b: B, ?r1, ?r2) :- Rank[T = A], Rank[T = B], Rank.rank(?a, ?r1), Rank.rank(?b, ?r2)
-  rule mixed[A](?a: A, ?r1, ?r2) :- Rank[T = A], Util.twice(?a, ?r1), Rank.rank(?a, ?r2)
+  rule rankBoth[A, B](?a: A, ?b: B, ?r1: Int64, ?r2: Int64) :- Rank[T = A], Rank[T = B], Rank.rank(?a, ?r1), Rank.rank(?b, ?r2)
+  rule mixed[A](?a: A, ?r1: Int64, ?r2: Int64) :- Rank[T = A], Util.twice(?a, ?r1), Rank.rank(?a, ?r2)
 
   sort Driver
     operation bothAt[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}

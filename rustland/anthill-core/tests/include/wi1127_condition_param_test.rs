@@ -50,8 +50,8 @@ namespace test.wi1127lit
   fact member(who: "bob", dept: "eng")
   fact member(who: "carol", dept: "sales")
 
-  rule person_row(?name, ?age, ?rank) :- person(name: ?name, age: ?age, rank: ?rank)
-  rule member_row(?who, ?dept) :- member(who: ?who, dept: ?dept)
+  rule person_row(?name: String, ?age: Int64, ?rank: Int64) :- person(name: ?name, age: ?age, rank: ?rank)
+  rule member_row(?who: String, ?dept: String) :- member(who: ?who, dept: ?dept)
 
   -- the age-30 rows (alice, carol)
   operation whereLiteral() -> List[(name: String, age: Int64, rank: Int64)] effects Error =
@@ -89,8 +89,8 @@ namespace test.wi1127
   fact member(who: "bob", dept: "eng")
   fact member(who: "carol", dept: "sales")
 
-  rule person_row(?name, ?age, ?rank) :- person(name: ?name, age: ?age, rank: ?rank)
-  rule member_row(?who, ?dept) :- member(who: ?who, dept: ?dept)
+  rule person_row(?name: String, ?age: Int64, ?rank: Int64) :- person(name: ?name, age: ?age, rank: ?rank)
+  rule member_row(?who: String, ?dept: String) :- member(who: ?who, dept: ?dept)
 
   operation thirty() -> Int64 = 30
   operation eng() -> String = "eng"
@@ -318,7 +318,7 @@ namespace test.wi1127dep
     entity person(name: String, age: Int64, rank: Int64)
   end
   fact person(name: "alice", age: 30, rank: 30)
-  rule person_row(?name, ?age, ?rank) :- person(name: ?name, age: ?age, rank: ?rank)
+  rule person_row(?name: String, ?age: Int64, ?rank: Int64) :- person(name: ?name, age: ?age, rank: ?rank)
   operation bump(n: Int64) -> Int64 = n
   operation bad() -> List[(name: String, age: Int64, rank: Int64)] effects Error =
     person_row.where(lambda c -> eq(c.rank, bump(c.age))).takeN(9)
@@ -333,7 +333,7 @@ namespace test.wi1127ok
     entity person(name: String, age: Int64, rank: Int64)
   end
   fact person(name: "alice", age: 30, rank: 30)
-  rule person_row(?name, ?age, ?rank) :- person(name: ?name, age: ?age, rank: ?rank)
+  rule person_row(?name: String, ?age: Int64, ?rank: Int64) :- person(name: ?name, age: ?age, rank: ?rank)
   operation bump(n: Int64) -> Int64 = n
   operation good() -> List[(name: String, age: Int64, rank: Int64)] effects Error =
     person_row.where(lambda c -> eq(c.rank, bump(30))).takeN(9)
@@ -378,8 +378,8 @@ namespace test.wi1127joindep
   end
   fact person(name: "alice", age: 30)
   fact member(who: "alice", rank: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
-  rule member_row(?who, ?rank) :- member(who: ?who, rank: ?rank)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
+  rule member_row(?who: String, ?rank: Int64) :- member(who: ?who, rank: ?rank)
   operation bump(n: Int64) -> Int64 = n
   operation bad() -> List[(name: String, age: Int64, who: String, rank: Int64)] effects Error =
     person_row.join(member_row, lambda (c, q) -> eq(c.age, bump(q.rank))).takeN(9)
@@ -417,7 +417,7 @@ namespace test.wi1127big
   end
   fact acct(name: "alice", balance: 99999999999999999999n, rank: 1)
   fact acct(name: "bob", balance: 88888888888888888888n, rank: 2)
-  rule acct_row(?name, ?balance, ?rank) :- acct(name: ?name, balance: ?balance, rank: ?rank)
+  rule acct_row(?name: String, ?balance: BigInt, ?rank: Int64) :- acct(name: ?name, balance: ?balance, rank: ?rank)
   operation big() -> List[(name: String, balance: BigInt, rank: Int64)] effects Error =
     acct_row.where(lambda c -> eq(c.balance, 99999999999999999999n)).takeN(9)
   operation control() -> List[(name: String, balance: BigInt, rank: Int64)] effects Error =
@@ -457,7 +457,7 @@ namespace test.wi1127shadow
   end
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation apply1(f: (x: Int64) -> Int64, v: Int64) -> Int64 = f(v)
   operation shadowed() -> List[(name: String, age: Int64)] effects Error =
     person_row.where(lambda c -> eq(c.age, apply1(lambda c -> c, 30))).takeN(9)
@@ -472,7 +472,7 @@ namespace test.wi1127nested
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation apply1(f: (x: Int64) -> Int64, v: Int64) -> Int64 = f(v)
   operation bad() -> List[(name: String, age: Int64)] effects Error =
     person_row.where(lambda c -> eq(c.age, apply1(lambda z -> c.age, 1))).takeN(9)

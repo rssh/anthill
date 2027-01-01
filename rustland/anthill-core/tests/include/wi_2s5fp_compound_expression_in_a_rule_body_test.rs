@@ -246,7 +246,7 @@ fn a_clause_variable_under_a_lambda_binder_of_its_name_is_the_clauses() {
 fn a_head_variable_under_a_let_binder_of_its_name_is_the_clauses() {
     assert_answers(
         "xhead",
-        "  rule plus(?x, ?r) :- ?r <=> (let x = 3  x + ?x)\n  \
+        "  rule plus(?x: Int64, ?r) :- ?r <=> (let x = 3  x + ?x)\n  \
            rule value(?r) :- plus(10, ?r)",
         13,
     );
@@ -321,7 +321,7 @@ fn an_if_in_a_constructions_field_is_its_value() {
     assert_answers(
         "ctor",
         "  entity box(v: Int64)\n  \
-           rule value(?r) :- ?b <=> box(v: (if true then 1 else 2)), box(v: ?r) <=> ?b",
+           rule value(?r: Int64) :- ?b <=> box(v: (if true then 1 else 2)), box(v: ?r) <=> ?b",
         1,
     );
 }

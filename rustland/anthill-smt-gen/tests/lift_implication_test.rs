@@ -91,12 +91,13 @@ fn lift_refuses_rule_without_conclusion_clause() {
     // (head is a real claim) lift to forall implications.
     let source = r#"
         namespace test.lift.no_conclusion
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float}
           import anthill.prelude.Ord.{gte, lt}
 
 
           rule violation_only: ⊥
-            :- gte(?x, 5.0),
+            :- SortDomainFill[Float].fill(?x), gte(?x, 5.0),
                lt(?x, 3.0)
         end
     "#;
@@ -174,12 +175,13 @@ fn lift_fans_out_one_clause_per_labeled_head() {
 fn a_premise_written_with_a_bind_lifts_as_equality() {
     let source = r#"
         namespace test.lift.bind
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float}
           import anthill.prelude.Ord.{gte}
           import anthill.prelude.Float.{abs}
 
-          rule by_bind: gte(?y, 0.0) :- abs(?x) <=> ?y
-          rule by_test: gte(?y, 0.0) :- abs(?x) = ?y
+          rule by_bind: gte(?y, 0.0) :- SortDomainFill[Float].fill(?x), abs(?x) <=> ?y
+          rule by_test: gte(?y, 0.0) :- SortDomainFill[Float].fill(?x), abs(?x) = ?y
         end
     "#;
     let kb = load_kb_with(source);

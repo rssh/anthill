@@ -19,8 +19,8 @@ sort anthill.prelude.Bool
     rule fill(false) :- true
   end
   provides SortDomain[T = Bool] where
-    rule check(true) :- true
-    rule check(false) :- true
+    rule check(true, ?rest, ?rest) :- true
+    rule check(false, ?rest, ?rest) :- true
   end
 
   -- Every operation declared here is backed by a host builtin. `ite` is NOT declared

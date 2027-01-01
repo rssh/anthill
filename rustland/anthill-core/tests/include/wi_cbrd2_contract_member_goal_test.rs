@@ -127,7 +127,7 @@ fn a_precondition_naming_a_member_is_proved_at_it() {
         );
     }
     let decls = "  operation f(x: Leaf) -> Int64 requires Pred.ok(x) = 1\n  \
-                 fact src(leaf(v: 3))\n  rule r(?t) :- src(?y), ?t <=> f(?y)";
+                 fact src(leaf(v: 3))\n  rule given(?y: Leaf) :- src(?y)\n  rule r(?t) :- given(?y), ?t <=> f(?y)";
     let (errs, reads) = errors_and_reads(&src("test.cbrd2.cm.rule", decls));
     assert_eq!(reads, 0, "the rule body's call: read from the value");
     assert!(errs.is_empty(), "{errs:?}");

@@ -375,7 +375,7 @@ fn a_rule_passes_on_no_sortdomain_it_does_not_declare() {
     );
     let fixed = CARRIED.replace(
         "  rule open(?x, ?n) :- ?n <=> D.tag(?x)\n",
-        "  fact item(red)\n  rule fixedAt(?n) :- item(?x), ?n <=> D.tag(?x)\n",
+        "  fact item(red)\n  rule colourItem(?x: Colour) :- item(?x)\n  rule fixedAt(?n) :- colourItem(?x), ?n <=> D.tag(?x)\n",
     );
     let mut kb = load_kb_with(&fixed);
     assert_eq!(definite_unary(&mut kb, "test.odps.carried.fixedAt").len(), 1, "the control");
@@ -403,8 +403,8 @@ namespace test.odps.req
       Wrap[T = X].el.takeN(9).length()
     operation hues() -> Int64 effects {{Error}} = countAt[X = Hue]()
   end
-  rule chkH(?x) :- SortDomain[T = Hue].check(?x)
-  rule hrIsHue(1) :- SortDomain[T = Hue].check(hr())
+  rule chkH(?x) :- SortDomain[T = Hue].check(?x, [], ?)
+  rule hrIsHue(1) :- SortDomain[T = Hue].check(hr(), [], ?)
 end
 "#
     )

@@ -1694,11 +1694,11 @@ namespace wi50zmn.cite
     operation sign[A](x: A, y: A) -> Int64 requires WeakOrd[T = A] = WeakOrd.compare(x, y)
   end
 
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
-  rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c)
-  rule viaSign[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)
-  rule either[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
-  rule either[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?b, ?a, ?c)
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule outer[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], cmp(?a, ?b, ?c)
+  rule viaSign[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)
+  rule either[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule either[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?b, ?a, ?c)
 
   sort Cite
     import anthill.prelude.Numeric.{add, mul}

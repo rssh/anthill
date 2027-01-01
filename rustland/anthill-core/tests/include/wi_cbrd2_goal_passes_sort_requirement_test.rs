@@ -4,7 +4,7 @@
 //! good(?x: T) :- ok(?x) }`. An operation's citation passed it (`sort_requirement_route`); a rule
 //! body's goal, and a query, routed the callee's guards and passed this read nothing, so it
 //! found the provider from the value of `?x` when the call ran
-//! (`resolve::value_reads_by_this_thread`): `viaGood(?y) :- src(?y), Pred.good(?y)` with `?y` a
+//! (`resolve::value_reads_by_this_thread`): `viaGood(?y: Leaf) :- src(?y), Pred.good(?y)` with `?y` a
 //! `Leaf`.
 //!
 //! The goal now builds the requirement at the type it puts the call's receiver at, where that
@@ -41,7 +41,7 @@ namespace test.cbrd2.ownrule
     sort T = ?
     operation ok(x: T) -> Bool
     rule good(?x: T) :- ok(?x)
-    rule goodR(?x: T, ?r) :- ok(?x, ?r)
+    rule goodR(?x: T, ?r: Bool) :- ok(?x, ?r)
   end
   sort Leaf
     entity leaf(v: Int64)
@@ -51,9 +51,9 @@ namespace test.cbrd2.ownrule
   end
   fact src(leaf(v: 3))
   fact src1(leaf(v: 1))
-  rule viaGood(?y) :- src(?y), Pred.good(?y)
-  rule viaGood1(?y) :- src1(?y), Pred.good(?y)
-  rule viaGoodR(?y, ?r) :- src(?y), Pred.goodR(?y, ?r)
+  rule viaGood(?y: Leaf) :- src(?y), Pred.good(?y)
+  rule viaGood1(?y: Leaf) :- src1(?y), Pred.good(?y)
+  rule viaGoodR(?y: Leaf, ?r: Bool) :- src(?y), Pred.goodR(?y, ?r)
   operation viaOp() -> Int64 effects {Error, Error[EmptyStream]} =
     if Pred.good(Leaf.leaf(v: 3)).isEmpty() then 0 else 1
 end
@@ -95,7 +95,7 @@ fn an_operations_citation_is_the_control() {
 /// refused at load naming it, as a goal whose guard is built at a type nothing provides is.
 #[test]
 fn a_requirement_nothing_provides_at_the_goal_is_refused() {
-    let src = PRED.replace("  rule viaGood(?y)", "  rule viaInt(1) :- Pred.good(5)\n  rule viaGood(?y)");
+    let src = PRED.replace("  rule viaGood(?y: Leaf)", "  rule viaInt(1) :- Pred.good(5)\n  rule viaGood(?y: Leaf)");
     let errors = crate::common::load_errors_of(&src);
     assert!(errors.iter().any(|e| e.contains("viaInt") && e.contains("Pred")), "refused, naming `Pred`: {errors:?}");
 }
@@ -112,8 +112,8 @@ fn a_goal_at_the_callers_parameter_passes_its_guard() {
             "  sort Other\n    provides Pred[T = Leaf]\n    operation ok(x: Leaf) -> Bool = false\n  end\n  fact src(leaf(v: 3))",
         )
         .replace(
-            "  rule viaGood(?y)",
-            "  rule viaParam[A](?y: A) :- Pred[T = A], Pred.good(?y)\n  rule viaP(?y) :- src(?y), viaParam(?y)\n  rule viaGood(?y)",
+            "  rule viaGood(?y: Leaf)",
+            "  rule viaParam[A](?y: A) :- Pred[T = A], Pred.good(?y)\n  rule viaP(?y: Leaf) :- src(?y), viaParam(?y)\n  rule viaGood(?y: Leaf)",
         );
     let mut kb = load_kb_with(&src);
     let ns = "test.cbrd2.ownrule";

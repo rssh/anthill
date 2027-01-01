@@ -33,10 +33,10 @@ namespace test.wi714ref
   fact person(name: "bob", age: 25)
 
   -- one free head variable → Relation[(name: String)] — the schema names the column
-  rule person_name(?name) :- person(name: ?name, age: ?)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
 
   -- two free head variables → Relation[(name: String, age: Int64)] (named tuple)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   -- zero free head variables → Relation[Unit] (membership; provable ⇔ non-empty)
   rule has_alice() :- person(name: "alice", age: ?)
@@ -99,8 +99,8 @@ namespace test.wi714ref
     r.isEmpty
 
   -- WI-714 union increment: two disjoint 1-column relations (each yields one name).
-  rule alice_name(?name) :- person(name: ?name, age: 30)
-  rule bob_name(?name) :- person(name: ?name, age: 25)
+  rule alice_name(?name: String) :- person(name: ?name, age: 30)
+  rule bob_name(?name: String) :- person(name: ?name, age: 25)
 
   -- union = disjunction: the solutions of EITHER operand (a bag). alice_name ∪
   -- bob_name yields both names — proof the two operands' independent column vars are
@@ -317,7 +317,7 @@ namespace test.wi714negcol
   fact person(name: "alice", age: 30)
 
   -- person_name : Relation[String] — a relation WITH a free column
-  rule person_name(?name) :- person(name: ?name, age: ?)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
 
   -- negate over a multi-column relation must be rejected (NAF would flounder)
   operation bad() -> Bool effects Error =
@@ -440,8 +440,8 @@ namespace test.wi714unioncol
   end
   fact person(name: "alice", age: 30)
 
-  rule person_name(?name) :- person(name: ?name, age: ?)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   -- 1-column ∪ 2-column: mismatched schema → loud LOAD error
   operation bad() -> Bool effects Error =
@@ -474,8 +474,8 @@ namespace test.wi714unionty
   end
   fact person(name: "alice", age: 30)
 
-  rule person_name(?name) :- person(name: ?name, age: ?)     -- Relation[String]
-  rule person_age(?age)   :- person(name: ?, age: ?age)      -- Relation[Int64]
+  rule person_name(?name: String) :- person(name: ?name, age: ?)     -- Relation[String]
+  rule person_age(?age: Int64)   :- person(name: ?, age: ?age)      -- Relation[Int64]
 
   -- Relation[String] ∪ Relation[Int64]: same arity, different element type → reject
   operation bad() -> Bool effects Error =
@@ -510,12 +510,12 @@ namespace test.wi714edge
   fact pet(petName: "rex")
 
   -- nonlinear head var: ?n fills BOTH slots but is ONE column → Relation[(n: String)].
-  rule twin(?n, ?n) :- person(name: ?n, age: ?)
+  rule twin(?n: String, ?n) :- person(name: ?n, age: ?)
 
   -- uniform two-clause relation: both clauses free the same slot (Pos 0), both
   -- String → Relation[(nm: String)]; the union of solutions (person names + pet names).
-  rule any_name(?nm) :- person(name: ?nm, age: ?)
-  rule any_name(?nm) :- pet(petName: ?nm)
+  rule any_name(?nm: String) :- person(name: ?nm, age: ?)
+  rule any_name(?nm: String) :- pet(petName: ?nm)
 
   operation twins() -> List[(n: String)] effects Error =
     let r = twin
@@ -609,7 +609,7 @@ namespace test.wi714hetero
   -- clause 1 frees BOTH slots; clause 2 pins slot 0 to a constant (differing
   -- free-slot interface) — not yet supported.
   rule mixed(?a, ?b) :- person(name: ?a, age: ?), tag(label: ?b)
-  rule mixed("x", ?b) :- tag(label: ?b)
+  rule mixed("x", ?b: String) :- tag(label: ?b)
 
   operation rows() -> List[(a: String, b: String)] effects Error =
     let r = mixed
@@ -637,8 +637,8 @@ namespace test.wi714applied
   fact person(name: "bob", age: 25)
   fact person(name: "carol", age: 30)
 
-  rule person_name(?name) :- person(name: ?name, age: ?)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   -- applied, BOTH free vars bound → Relation[Unit] (membership). (alice, 30) is a
   -- fact, so the relation is non-empty.
@@ -757,7 +757,7 @@ namespace test.wi714badtype
     entity person(name: String, age: Int64)
   end
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation bad() -> List[String] effects Error =
     let r = person_row(age: "notanumber")
@@ -783,7 +783,7 @@ namespace test.wi714arity
     entity person(name: String, age: Int64)
   end
 
-  rule person_name(?name) :- person(name: ?name, age: ?)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
 
   operation bad() -> List[String] effects Error =
     let r = person_name("alice", "extra")
@@ -808,7 +808,7 @@ namespace test.wi714unknown
     entity person(name: String, age: Int64)
   end
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation bad() -> List[String] effects Error =
     let r = person_row(nope: 3)
@@ -839,7 +839,7 @@ namespace test.wi714q.data
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 end
 "#;
     const USE: &str = r#"
@@ -885,7 +885,7 @@ namespace test.wi714cols
   fact score(rank: 2, who: "bob")
 
   -- NONLINEAR head: ?n fills BOTH slots but is ONE column → bare Relation[String].
-  rule twin(?n, ?n) :- person(name: ?n, age: ?)
+  rule twin(?n: String, ?n) :- person(name: ?n, age: ?)
 
   -- applied binds the SINGLE column n (all its slots) → Relation[Unit] membership,
   -- NOT a residual echo column. alice is a person, ghost is not.
@@ -899,7 +899,7 @@ namespace test.wi714cols
   -- head with a GROUND slot (rank 1) BEFORE the free var `who` → bare Relation[String]
   -- of rank-1 names. Positional application binds the free COLUMN (who), not the
   -- ground slot — the ground slot must not block left-to-right column binding.
-  rule rankOne(1, ?who) :- score(rank: 1, who: ?who)
+  rule rankOne(1, ?who: String) :- score(rank: 1, who: ?who)
 
   operation aliceIsRankOne() -> Bool effects Error =
     let r = rankOne("alice")
@@ -1060,7 +1060,7 @@ namespace test.wi714bq.data
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 end
 "#;
     const USE: &str = r#"
@@ -1101,7 +1101,7 @@ namespace test.wi714bqsort
 
   sort Queen
     entity queen(row: Int64, col: Int64)
-    rule find(?row) :- queen(row: ?row, col: ?)
+    rule find(?row: Int64) :- queen(row: ?row, col: ?)
   end
   fact queen(row: 1, col: 1)
   fact queen(row: 2, col: 3)
@@ -1154,7 +1154,7 @@ namespace test.wi714bqguard
 
   sort Queen
     entity queen(row: Int64)
-    rule find(?row) :- queen(row: ?row)
+    rule find(?row: Int64) :- queen(row: ?row)
   end
   fact queen(row: 1)
 
@@ -1192,7 +1192,7 @@ namespace test.wi714label
   fact person(name: "bob", age: 25)
 
   -- a namespace-level LABELED rule: label `adult`, head functor `isAdult`.
-  rule adult: isAdult(?name) :- person(name: ?name, age: ?)
+  rule adult: isAdult(?name: String) :- person(name: ?name, age: ?)
 
   operation viaBareLabel() -> List[(name: String)] effects Error =
     let r = adult
@@ -1238,8 +1238,8 @@ namespace test.wi714lm
   fact pet(petName: "rex")
 
   -- two clauses, same label `grouped` AND same head functor `named` → well-formed.
-  rule grouped: named(?n) :- person(name: ?n, age: ?)
-  rule grouped: named(?n) :- pet(petName: ?n)
+  rule grouped: named(?n: String) :- person(name: ?n, age: ?)
+  rule grouped: named(?n: String) :- pet(petName: ?n)
 
   operation everyName() -> List[(n: String)] effects Error =
     let r = grouped
@@ -1280,8 +1280,8 @@ namespace test.wi714dhf
   end
   fact pet(petName: "rex")
 
-  rule things: fromPerson(?n) :- person(name: ?n, age: ?)
-  rule things: fromPet(?n) :- pet(petName: ?n)
+  rule things: fromPerson(?n: String) :- person(name: ?n, age: ?)
+  rule things: fromPet(?n: String) :- pet(petName: ?n)
 
   operation allThings() -> List[(n: String)] effects Error =
     let r = things
@@ -1313,7 +1313,7 @@ namespace test.wi714xsort
 
   sort S
     entity se(v: Int64)
-    rule q(?x) :- se(v: ?x)
+    rule q(?x: Int64) :- se(v: ?x)
   end
   fact se(v: 1)
   fact se(v: 2)
@@ -1327,10 +1327,10 @@ namespace test.wi714xsort
 
   sort S2
     entity s2e(w: Int64)
-    rule other(?x) :- s2e(w: ?x)
+    rule other(?x: Int64) :- s2e(w: ?x)
     -- `S.q(?x)` is a cross-sort SUBGOAL (S is in file 1); `other(?x)` resolves in
     -- S2's own scope. q2 = S.q ∩ other.
-    rule q2(?x) :- S.q(?x), other(?x)
+    rule q2(?x: Int64) :- S.q(?x), other(?x)
   end
   fact s2e(w: 2)
   fact s2e(w: 3)

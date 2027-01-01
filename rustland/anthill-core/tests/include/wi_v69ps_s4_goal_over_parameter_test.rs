@@ -28,13 +28,15 @@
 //! WHAT STAYS REFUSED, each naming what is missing: a `check` goal where the provision states no
 //! condition at a parameter the type holds (a `fill` goal's condition is added, proposal 077.1 §7:
 //! `wi_c0gk0_every_type_has_a_fill_test`); a type that holds a variable that is no type
-//! parameter (`List[?t]`; the user's answer of 2026-12-10 stands); and — NOT BUILT, and no rule of
-//! the language — the same goal in a rule outside a `where` block
-//! ([`outside_a_where_block_the_goal_is_refused_by_name`]).
+//! parameter (`List[?t]`; the user's answer of 2026-12-10 stands); and, in a rule outside a `where`
+//! block, a `check` goal with no line for the parameter
+//! ([`outside_a_where_block_the_check_goal_asks_for_the_requirement`]).
 //!
-//! FOUND ON THE WAY, and repaired here: a `fill` rule of a block whose head writes a type with the
+//! FOUND ON THE WAY, and repaired here: a `fill` rule of a block whose head wrote a type with the
 //! parameter (`rule fill(?x: Typed[E]) :- …`) lost its derived `check`, with the goal at the bare
-//! parameter too ([`a_fill_rule_with_a_typed_head_keeps_its_derived_check`]).
+//! parameter too. Such a head is refused since WI-20261221-KRBX3, for `SortDomainFill` declares
+//! `rule fill(?x)` with no type; the rules are written without it
+//! ([`a_fill_rule_that_builds_its_value_keeps_its_derived_check`]).
 //!
 //! BACK-OUTS, measured 2026-12-24, each a temporary mutation of one file in one build, over this
 //! file's twelve rows, which all pass with no mutation. Each row names the axes that fail it; a
@@ -134,21 +136,21 @@ namespace s5g
       rule fill(narrow(?i)) :- SortDomainFill[MPair[E]].fill(?i)
       end
     provides SortDomain[Narrow[E]] :- SortDomain[E] where
-      rule check(narrow(?i)) :- SortDomain[MPair[E]].check(?i), ?i <=> mpair(?f, red)
+      rule check(narrow(?i), ?rest, ?rest) :- SortDomain[MPair[E]].check(?i, [], ?), ?i <=> mpair(?f, red)
     end
   end
 
   sort Typed[E]
     entity typed(inner: MPair[E])
     provides SortDomainFill[Typed[E]] :- SortDomainFill[E] where
-      rule fill(?x: Typed[E]) :- ?x <=> typed(?i), SortDomainFill[MPair[E]].fill(?i)
+      rule fill(?x) :- ?x <=> typed(?i), SortDomainFill[MPair[E]].fill(?i)
     end
   end
 
   sort TypedBare[E]
     entity typedBare(inner: E)
     provides SortDomainFill[TypedBare[E]] :- SortDomainFill[E] where
-      rule fill(?x: TypedBare[E]) :- ?x <=> typedBare(?i), SortDomainFill[E].fill(?i)
+      rule fill(?x) :- ?x <=> typedBare(?i), SortDomainFill[E].fill(?i)
     end
   end
 
@@ -180,11 +182,11 @@ namespace s5g
   fact cand(14, deep([], none, wpair(green, green)))
   fact cand(15, deep([], some(true), wpair(true, red)))
 
-  rule isWO(?n) :- cand(?n, ?v), SortDomain[WOuter[Bool]].check(?v)
-  rule isNarrow(?n) :- cand(?n, ?v), SortDomain[Narrow[Bool]].check(?v)
-  rule isTyped(?n) :- cand(?n, ?v), SortDomain[Typed[Bool]].check(?v)
-  rule isTypedBare(?n) :- cand(?n, ?v), SortDomain[TypedBare[Bool]].check(?v)
-  rule isDeep(?n) :- cand(?n, ?v), SortDomain[Deep[Bool]].check(?v)
+  rule isWO(?n) :- cand(?n, ?v), SortDomain[WOuter[Bool]].check(?v, [], ?)
+  rule isNarrow(?n) :- cand(?n, ?v), SortDomain[Narrow[Bool]].check(?v, [], ?)
+  rule isTyped(?n) :- cand(?n, ?v), SortDomain[Typed[Bool]].check(?v, [], ?)
+  rule isTypedBare(?n) :- cand(?n, ?v), SortDomain[TypedBare[Bool]].check(?v, [], ?)
+  rule isDeep(?n) :- cand(?n, ?v), SortDomain[Deep[Bool]].check(?v, [], ?)
 end
 "#;
 
@@ -338,14 +340,11 @@ fn a_written_check_at_such_a_type_is_read() {
     assert_eq!(all(&mut kb, "s5g.anyNarrow(?p)").len(), 4);
 }
 
-/// A `fill` RULE WITH A TYPED HEAD KEEPS ITS DERIVED `check`. The head `?x: Typed[E]` puts the
-/// parameter in the clause's frame, and a bracket in the body names that slot. The copy that
-/// makes the `check` gave the slot a fresh variable, so the copy's goal named no parameter and
-/// was refused at load — MEASURED 2026-12-24 on the build of that day, for `TypedBare`, whose goal
-/// is at the bare parameter: "a sort's type bracket on `…SortDomain.check` in a rule body is not
-/// read". FAILS under [C] (the load is refused), and under [O] and [G].
+/// A `fill` RULE THAT BUILDS ITS VALUE IN THE BODY KEEPS ITS DERIVED `check`, with a goal at the
+/// sort's parameter and at a type built of it. Until WI-20261221-KRBX3 the heads wrote the type,
+/// `?x: Typed[E]`, which is refused now; the measures of 2026-12-24 in the table are of that text.
 #[test]
-fn a_fill_rule_with_a_typed_head_keeps_its_derived_check() {
+fn a_fill_rule_that_builds_its_value_keeps_its_derived_check() {
     let mut kb = load_kb_with(PROGRAM);
     assert_eq!(all(&mut kb, "s5g.anyTypedBare(?p)"), ["typedBare(inner: true)", "typedBare(inner: false)"]);
     assert_eq!(all(&mut kb, "s5g.isTypedBare(?n)"), ["9"]);
@@ -385,7 +384,7 @@ fn without_the_condition_the_goal_is_refused_naming_it() {
       rule fill(wouter(?i)) :- SortDomainFill[MPair[E]].fill(?i)
     end
     provides SortDomain[WOuter[E]] where
-      rule check(wouter(?i)) :- SortDomain[MPair[E]].check(?i)
+      rule check(wouter(?i), ?rest, ?rest) :- SortDomain[MPair[E]].check(?i, [], ?)
     end
   end
 end
@@ -415,7 +414,7 @@ fn a_parameter_with_no_condition_among_two_is_refused() {
       rule fill(w2(?i)) :- SortDomainFill[Two[E, F]].fill(?i)
     end
     provides SortDomain[W2[E, F]] :- SortDomain[E] where
-      rule check(w2(?i)) :- SortDomain[Two[E, F]].check(?i)
+      rule check(w2(?i), ?rest, ?rest) :- SortDomain[Two[E, F]].check(?i, [], ?)
     end
   end
 end
@@ -455,7 +454,7 @@ end
     );
     let in_a_namespace = load_errors_of(&format!(
         "namespace s5r4\n{SORTS}
-  rule sameElems(?a, ?b) :- SortDomain[List[?t]].check(?a), SortDomain[List[?t]].check(?b)
+  rule sameElems(?a, ?b) :- SortDomain[List[?t]].check(?a, [], ?), SortDomain[List[?t]].check(?b, [], ?)
 end
 "
     ));
@@ -466,39 +465,28 @@ end
     );
 }
 
-/// NOT BUILT — OUTSIDE A `where` BLOCK THE GOAL IS REFUSED, BY NAME. The rule agreed on
-/// 2026-12-24 is of every clause that has the `SortDomain` of the variables its bracket holds, and
-/// this step builds it for the `where` block of a provision, which is what the part that the
-/// compiler makes for a sort needs. In a rule of the sort itself the goal is refused as before
-/// the step, and the refusal now says where such a goal is read. No rule of the language asks for
-/// this refusal; the row holds the build to saying it, and fails when the case is built. FAILS
-/// under [H].
+/// OUTSIDE A `where` BLOCK a rule of the sort writes a `fill` goal at `MPair[E]` with no line for
+/// `E`, and it lists the values of the type that the caller passes; a `check` goal there tests a
+/// value at `E`, so the rule writes `SortDomain[E]` (proposal 077.1 item 4), and without the line it
+/// is refused by name. FAILS with the reading of a goal at a type built of a parameter switched off
+/// (`typing::block_members::lower_parameter_domain_goal`), as
+/// `wi_krbx3_fill_at_a_parameter_test` does, which asks the values.
 #[test]
-fn outside_a_where_block_the_goal_is_refused_by_name() {
+fn outside_a_where_block_the_check_goal_asks_for_the_requirement() {
     let errs = load_errors_of(&format!(
         "namespace s5r5\n{SORTS}
   sort W4[E]
     entity w4(inner: MPair[E])
-    rule chk(?x) :- SortDomain[MPair[E]].check(?x)
+    rule chk(?x) :- SortDomain[MPair[E]].check(?x, [], ?)
     rule fil(?x) :- SortDomainFill[MPair[E]].fill(?x)
   end
 end
 "
     ));
-    assert_eq!(errs.len(), 2, "the `check` goal and the `fill` goal: {errs:?}");
-    for (goal, write) in [
-        (".check` in a rule body", "`provides SortDomain[T = …] :- SortDomain[T = E] where …`"),
-        (".fill` in a rule body", "`provides SortDomainFill[T = …] :- SortDomainFill[T = E] where …`"),
-    ] {
-        let err = errs.iter().find(|e| e.contains(goal)).unwrap_or_else(|| panic!("no refusal of `{goal}`: {errs:#?}"));
-        assert_refused_naming(
-            std::slice::from_ref(err),
-            &[
-                "the bracket's type holds the type parameter `E`",
-                "such a goal is read in a provision's `where` block",
-                write,
-            ],
-            "a goal at `MPair[E]` in a rule of the sort",
-        );
-    }
+    assert_eq!(errs.len(), 1, "the `check` goal alone: {errs:?}");
+    assert_refused_naming(
+        &errs,
+        &["expected the requirement `SortDomain[E]`", "a `check` goal at a type built of `E`"],
+        "a `check` goal at `MPair[E]` in a rule of the sort",
+    );
 }

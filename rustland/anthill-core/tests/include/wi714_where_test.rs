@@ -23,7 +23,7 @@ namespace test.wi714where
   fact person(name: "bob", age: 25)
 
   -- two free head vars → Relation[(name: String, age: Int64)]
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   -- where FILTERS on the `name` column (dot-call resolves the row schema): keep
   -- rows whose name = "alice" → only alice.
@@ -91,7 +91,7 @@ namespace test.wi714where1
   fact person(name: "alice", age: 30)
 
   -- ONE free head var → Relation[(age: Int64)]; the row is `(age: 30)`.
-  rule ages(?age) :- person(age: ?age)
+  rule ages(?age: Int64) :- person(age: ?age)
 
   operation hasThirty() -> Bool effects Error =
     let r = ages.where(lambda c -> eq(c.age, 30))
@@ -160,7 +160,7 @@ namespace test.wi714whereb1
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule ages(?age) :- person(age: ?age)
+  rule ages(?age: Int64) :- person(age: ?age)
   operation p() -> Bool effects Error =
     let r = ages.where(lambda c -> eq(c, 30))
     r.isEmpty
@@ -175,7 +175,7 @@ namespace test.wi714whereb2
     entity person(name: String, age: Int64)
   end
   fact person(name: "a", age: 1)
-  rule prow(?name, ?age) :- person(name: ?name, age: ?age)
+  rule prow(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation p() -> Bool effects Error =
     let r = prow.where(lambda c -> eq(c, c))
     r.isEmpty

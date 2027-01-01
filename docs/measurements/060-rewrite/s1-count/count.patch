@@ -1,0 +1,790 @@
+diff --git a/rustland/anthill-core/src/kb/typing/count_060.rs b/rustland/anthill-core/src/kb/typing/count_060.rs
+new file mode 100644
+index 0000000..89305b0
+--- /dev/null
++++ b/rustland/anthill-core/src/kb/typing/count_060.rs
+@@ -0,0 +1,736 @@
++//! TEMPORARY, WI-20261221-KRBX3 stage S1 — THE COUNT: what the rules of proposal 060 would refuse,
++//! and the goals they would add. It changes nothing. Not committed: kept as `count.patch` beside
++//! its result. One line for each finding is appended to the file `ANTHILL_COUNT_060` names.
++use super::*;
++use crate::kb::node_occurrence::{collect_value_type, open_value_type};
++use crate::kb::resolve::BuiltinTag;
++
++pub(super) fn counting() -> bool {
++    std::env::var_os("ANTHILL_COUNT_060").is_some()
++}
++
++/// Why a variable has no proof.
++#[derive(Clone, Debug)]
++enum Source {
++    /// A column of the clause's own head with no written type.
++    Own,
++    /// A variable inside a pattern of the clause's own head.
++    OwnPattern,
++    /// A goal has it at a column with no written type: the relation, the column, whether today's
++    /// load finds a type for that column, and whether the relation is one of facts.
++    Column { relation: String, slot: String, found: &'static str, facts: bool },
++}
++
++impl Source {
++    fn text(&self) -> String {
++        match self {
++            Source::Own => "own".into(),
++            Source::OwnPattern => "own-pattern".into(),
++            Source::Column { relation, slot, found, facts } => {
++                format!("{}:{relation}.{slot}:{found}", if *facts { "fact" } else { "rule" })
++            }
++        }
++    }
++}
++
++/// What one clause of a relation says of one column.
++enum Said {
++    Type(Value),
++    Bare,
++    Pattern,
++}
++
++struct Counter<'a> {
++    kb: &'a mut KnowledgeBase,
++    rid: RuleId,
++    out: Vec<String>,
++    var_types: &'a HashMap<u32, Value>,
++    typed_head: HashSet<u32>,
++    head: HashSet<u32>,
++    unproven: HashMap<u32, Source>,
++    checked: HashSet<u32>,
++    /// The variables that a goal before the present one has.
++    seen: HashSet<u32>,
++    rigid: Vec<(VarId, TermId)>,
++    tail: String,
++}
++
++fn one_line(s: &str) -> String {
++    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
++    s.chars().take(160).collect()
++}
++
++fn slot_name(kb: &KnowledgeBase, s: &SlotKey) -> String {
++    match s {
++        SlotKey::Pos(i) => format!("{}", i + 1),
++        SlotKey::Named(k) => kb.local_name_of(*k).to_owned(),
++    }
++}
++
++/// The class of a written type: a type, a type parameter alone, or `Term`-like, which every value has.
++fn class(kb: &KnowledgeBase, ty: &Value) -> &'static str {
++    if resolved_var(kb, ty).is_some() || matches!(ty.head(kb), ViewHead::Var(_)) {
++        return "param";
++    }
++    if says_nothing_of_a_value_060(kb, ty) {
++        return "term";
++    }
++    match sort_functor_of_view(kb, ty) {
++        Some(s) if type_param_global_var(kb, s).is_some() => "param",
++        _ => "type",
++    }
++}
++
++fn says_nothing_of_a_value_060(kb: &KnowledgeBase, ty: &Value) -> bool {
++    sort_functor_of_view(kb, ty).is_some_and(|s| kb.local_name_of(s) == "Term")
++}
++
++fn vars_of(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, out: &mut Vec<u32>) {
++    if let Some(d) = occ.var_key(kb) {
++        if !out.contains(&d) {
++            out.push(d);
++        }
++    }
++    if let Some(e) = occ.as_expr() {
++        for_each_child(e, |c| vars_of(kb, c, out));
++    }
++}
++
++impl Counter<'_> {
++    fn put(&mut self, kind: &str, what: &str, cols: &[&str], at: Option<crate::span::SourceSpan>) {
++        let (file, pos, text) = match at {
++            Some(s) => (
++                self.kb.source_name(s.source).to_owned(),
++                s.span.start.to_string(),
++                one_line(self.kb.source_text(s).unwrap_or("?")),
++            ),
++            None => ("?".into(), "?".into(), "?".into()),
++        };
++        let line = format!("{kind}\t{what}\t{}\t{file}\t{pos}\t{text}\t{}\n", cols.join("\t"), self.tail);
++        self.out.push(line);
++    }
++
++    fn show(&self, ty: &Value) -> String {
++        one_line(&type_display_name_value(self.kb, ty))
++    }
++
++    /// The variables of a value: through constructions, not into a call.
++    fn value_vars(&self, occ: &Rc<NodeOccurrence>, out: &mut Vec<u32>) {
++        if let Some(d) = occ.var_key(self.kb) {
++            if !out.contains(&d) {
++                out.push(d);
++            }
++            return;
++        }
++        let Some(e) = occ.as_expr() else { return };
++        if self.is_call(e) || matches!(e, Expr::Lambda { .. } | Expr::DotApply { .. }) {
++            return;
++        }
++        for_each_child(e, |c| self.value_vars(c, out));
++    }
++
++    fn is_call(&self, e: &Expr) -> bool {
++        clause_call_parts(e).is_some_and(|(f, ..)| {
++            !self.kb.is_entity_constructor(f) && lookup_operation_info_full(self.kb, f).is_some()
++        })
++    }
++
++    fn mark(&mut self, d: u32, src: &Source) -> bool {
++        if self.typed_head.contains(&d) || self.unproven.contains_key(&d) {
++            return false;
++        }
++        self.unproven.insert(d, src.clone());
++        true
++    }
++
++    /// What each clause of `f` says of the column `slot`.
++    fn said(&self, f: Symbol, slot: &SlotKey) -> Vec<(RuleId, Said)> {
++        let rids: Vec<RuleId> = self.kb.rules_by_functor_iter(f).collect();
++        let mut out = Vec::new();
++        for rid in rids {
++            let Value::Term { id, .. } = self.kb.rule_head_value(rid) else { continue };
++            let Term::Fn { pos_args, named_args, .. } = self.kb.get_term(*id) else { continue };
++            let arg = match slot {
++                SlotKey::Pos(i) => pos_args.get(*i).copied(),
++                SlotKey::Named(k) => named_args.iter().find(|(n, _)| n == k).map(|(_, a)| *a),
++            };
++            let Some(arg) = arg else { continue };
++            let said = match self.kb.get_term(arg) {
++                Term::Var(Var::DeBruijn(d)) => {
++                    let d = *d;
++                    if self.kb.is_inferred_bound(rid, d) {
++                        Said::Bare
++                    } else {
++                        match self.kb.rule_type_bounds(rid).iter().find(|(b, _)| *b == d) {
++                            Some((_, ty)) => Said::Type(ty.clone()),
++                            None => Said::Bare,
++                        }
++                    }
++                }
++                Term::Var(_) => Said::Bare,
++                _ => Said::Pattern,
++            };
++            out.push((rid, said));
++        }
++        out
++    }
++
++    fn found_today(&mut self, f: Symbol, slot: &SlotKey) -> (&'static str, String) {
++        let columns = rule_goal_columns(self.kb, f);
++        match columns.and_then(|c| c.into_iter().find(|(s, _)| s == slot)) {
++            Some((_, ColumnType::Of(ty))) => match class(self.kb, &ty) {
++                "param" => ("none", "-".into()),
++                "term" => ("term", self.show(&ty)),
++                _ => ("type", self.show(&ty)),
++            },
++            Some((_, ColumnType::Some)) => ("some-type", "-".into()),
++            None => ("none", "-".into()),
++        }
++    }
++
++    fn args_of(e: &Expr) -> Vec<(SlotKey, Rc<NodeOccurrence>)> {
++        let Some((_, pos, named)) = clause_call_parts(e) else { return Vec::new() };
++        pos.iter()
++            .enumerate()
++            .map(|(i, a)| (SlotKey::Pos(i), Rc::clone(a)))
++            .chain(named.iter().map(|(k, a)| (SlotKey::Named(*k), Rc::clone(a))))
++            .collect()
++    }
++
++    /// Each goal under `occ`, with whether it stands in a `|`, a quantifier or a negation.
++    fn goals(&self, occ: &Rc<NodeOccurrence>, pos: BodyPos, inside: &'static str, out: &mut Vec<(Rc<NodeOccurrence>, BodyPos, &'static str)>) {
++        let Some(e) = occ.as_expr() else { return };
++        let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
++        for_each_child(e, |c| children.push(Rc::clone(c)));
++        let ps = child_body_positions(self.kb, e, pos, children.len());
++        let has_goal = ps.iter().any(|p| matches!(p, BodyPos::Goal(_) | BodyPos::GoalTuple(_)));
++        if !has_goal || self.binder_goal(e) {
++            out.push((Rc::clone(occ), pos, inside));
++        }
++        let inner = match clause_call_parts(e) {
++            Some((f, p, _)) if has_goal => match self.kb.builtin_of(f) {
++                Some(BuiltinTag::Not) => "not",
++                Some(BuiltinTag::ForallIn | BuiltinTag::SomeIn | BuiltinTag::ForallImpl) => "quantifier",
++                Some(BuiltinTag::PushChoice) => "or",
++                _ if self.kb.is_goal_connective(f, p.len()) && !self.kb.is_goal_conjunction(f, p.len()) => "or",
++                _ => inside,
++            },
++            _ => inside,
++        };
++        for (c, p) in children.iter().zip(ps) {
++            if matches!(p, BodyPos::Goal(_) | BodyPos::GoalTuple(_)) {
++                self.goals(c, p, inner, out);
++            }
++        }
++    }
++
++    fn binder_goal(&self, e: &Expr) -> bool {
++        clause_call_parts(e)
++            .is_some_and(|(f, ..)| matches!(self.kb.builtin_of(f), Some(BuiltinTag::ForallIn | BuiltinTag::SomeIn)))
++    }
++
++    /// `<=>` and `===` join their sides.
++    fn join(&mut self, a: &Rc<NodeOccurrence>, b: &Rc<NodeOccurrence>) -> bool {
++        let mut changed = false;
++        for (x, y) in [(a, b), (b, a)] {
++            if let Some(d) = x.var_key(self.kb) {
++                let mut inner = Vec::new();
++                self.value_vars(y, &mut inner);
++                if let Some(src) = self.unproven.get(&d).cloned() {
++                    for v in &inner {
++                        changed |= self.mark(*v, &src);
++                    }
++                }
++                if let Some(src) = inner.iter().find_map(|v| self.unproven.get(v)).cloned() {
++                    changed |= self.mark(d, &src);
++                }
++            }
++        }
++        if let (Some(ea), Some(eb)) = (a.as_expr().cloned(), b.as_expr().cloned()) {
++            if a.var_key(self.kb).is_none() && b.var_key(self.kb).is_none() && !self.is_call(&ea) && !self.is_call(&eb) {
++                let (xs, ys) = (Self::args_of(&ea), Self::args_of(&eb));
++                for (s, x) in &xs {
++                    if let Some((_, y)) = ys.iter().find(|(t, _)| t == s) {
++                        changed |= self.join(x, y);
++                    }
++                }
++            }
++        }
++        changed
++    }
++
++    fn qualified(&self, f: Symbol) -> String {
++        self.kb.qualified_name_of(f).to_owned()
++    }
++
++    fn is_check(&self, f: Symbol) -> bool {
++        self.qualified(f).ends_with("SortDomain.check")
++    }
++
++    fn is_fill(&self, f: Symbol) -> bool {
++        self.qualified(f).ends_with("SortDomainFill.fill")
++    }
++
++    /// Pass 1: the variables that have no proof.
++    fn prove(&mut self, goals: &[(Rc<NodeOccurrence>, BodyPos, &'static str)]) {
++        for (g, pos, _) in goals {
++            let Some(e) = g.as_expr() else { continue };
++            let Some((f, ..)) = clause_call_parts(e) else { continue };
++            if self.is_check(f) {
++                let mut vs = Vec::new();
++                vars_of(self.kb, g, &mut vs);
++                self.checked.extend(vs);
++                continue;
++            }
++            if self.is_fill(f) {
++                continue;
++            }
++            let Some(relation) = rule_goal_functor(self.kb, e, *pos) else { continue };
++            let facts = relation_of_facts(self.kb, relation);
++            for (slot, arg) in Self::args_of(e) {
++                let said = self.said(relation, &slot);
++                let typed = said.iter().filter(|(_, s)| matches!(s, Said::Type(_))).count();
++                if typed == said.len() && typed > 0 {
++                    continue;
++                }
++                let (found, ty) = self.found_today(relation, &slot);
++                let name = slot_name(self.kb, &slot);
++                let rel = self.qualified(relation);
++                let kind = if typed > 0 { "mixed" } else if facts { "fact" } else { "rule" };
++                self.put("f", found, &[kind, &format!("{rel}.{name}"), &ty], Some(arg.span));
++                let src = Source::Column { relation: rel, slot: name, found, facts };
++                let mut vs = Vec::new();
++                self.value_vars(&arg, &mut vs);
++                for v in vs {
++                    if self.typed_head.contains(&v) {
++                        let t = self.var_types.get(&v).cloned();
++                        let t = t.map_or("-".into(), |t| self.show(&t));
++                        self.put("h", "auto", &[&src.text(), &t], Some(arg.span));
++                    }
++                    self.mark(v, &src);
++                }
++            }
++        }
++        loop {
++            let mut changed = false;
++            for (g, ..) in goals {
++                let Some(e) = g.as_expr().cloned() else { continue };
++                let Some((f, pos, _)) = clause_call_parts(&e) else { continue };
++                match (self.kb.builtin_of(f), pos) {
++                    (Some(BuiltinTag::Unify | BuiltinTag::StructEq), [a, b]) => changed |= self.join(a, b),
++                    (Some(BuiltinTag::ForallIn | BuiltinTag::SomeIn), [binder, coll, ..]) => {
++                        let mut vs = Vec::new();
++                        self.value_vars(coll, &mut vs);
++                        if let (Some(src), Some(b)) =
++                            (vs.iter().find_map(|v| self.unproven.get(v)).cloned(), binder.var_key(self.kb))
++                        {
++                            changed |= self.mark(b, &src);
++                        }
++                    }
++                    _ => {}
++                }
++            }
++            if !changed {
++                break;
++            }
++        }
++    }
++
++    /// An argument at a position that says a type.
++    fn typed_position(&mut self, place: &str, of: &str, slot: &str, ty: &Value, arg: &Rc<NodeOccurrence>, inside: &str) {
++        let cls = class(self.kb, ty);
++        if arg.as_expr().is_some_and(|e| matches!(e, Expr::DotApply { .. })) {
++            return;
++        }
++        let Some(d) = arg.var_key(self.kb) else { return };
++        let Some(src) = self.unproven.get(&d).cloned() else { return };
++        let kind = match src {
++            Source::Own | Source::OwnPattern => "a",
++            Source::Column { .. } => "b",
++        };
++        let checked = if self.checked.contains(&d) { "checked" } else { "-" };
++        let known = match self.var_types.get(&d) {
++            Some(t) if class(self.kb, t) == "type" => "typed-today",
++            _ => "open-today",
++        };
++        let t = self.show(ty);
++        self.put(kind, place, &[cls, &format!("{of}.{slot}"), &t, &src.text(), checked, known, inside], Some(arg.span));
++        if cls == "type" {
++            self.put("h", "repair", &[&src.text(), &t], Some(arg.span));
++        }
++    }
++
++    /// The typed positions inside a value: a construction's fields, an operation's parameters.
++    fn value(&mut self, occ: &Rc<NodeOccurrence>, inside: &str) {
++        let Some(e) = occ.as_expr().cloned() else { return };
++        if type_written_as_term(self.kb, &e) || matches!(e, Expr::Lambda { .. }) {
++            return;
++        }
++        if let Expr::DotApply { receiver, name, .. } = &e {
++            if let Some(d) = receiver.var_key(self.kb) {
++                if let Some(src) = self.unproven.get(&d).cloned() {
++                    let t = self.var_types.get(&d).cloned().map_or("-".into(), |t| self.show(&t));
++                    let n = self.kb.local_name_of(*name).to_owned();
++                    self.put("dot", &n, &[&src.text(), &t, inside], Some(occ.span));
++                }
++            }
++        }
++        self.positions(occ, &e, false, inside);
++        for_each_child(&e, |_| {});
++        let mut children = Vec::new();
++        for_each_child(&e, |c| children.push(Rc::clone(c)));
++        for c in children {
++            self.value(&c, inside);
++        }
++    }
++
++    fn positions(&mut self, occ: &Rc<NodeOccurrence>, e: &Expr, goal: bool, inside: &str) {
++        let Some((f, ..)) = clause_call_parts(e) else { return };
++        let args = Self::args_of(e);
++        let of = self.qualified(f);
++        if self.kb.is_entity_constructor(f) {
++            let Some(fields) = self.kb.entity_field_types(f).map(<[_]>::to_vec) else { return };
++            let place = if goal { "entity-goal" } else { "construction" };
++            for (slot, arg) in args {
++                let field = match slot {
++                    SlotKey::Pos(i) => fields.get(i),
++                    SlotKey::Named(k) => fields.iter().find(|(n, _)| *n == k || self.kb.local_name_of(*n) == self.kb.local_name_of(k)),
++                };
++                if let Some((name, ty)) = field.cloned() {
++                    let name = self.kb.local_name_of(name).to_owned();
++                    self.typed_position(place, &of, &name, &ty, &arg, inside);
++                }
++            }
++            return;
++        }
++        let Some(op) = lookup_operation_info_full(self.kb, f) else { return };
++        let result = if goal { self.kb.functional_relation_goal(&Value::Node(Rc::clone(occ))).map(|(_, n)| n) } else { None };
++        let same = if self.kb.is_equality_connective_functor(f) { "equality" } else { "operation" };
++        for (slot, arg) in args {
++            if matches!(slot, SlotKey::Pos(i) if Some(i) == result) {
++                let ty = op.return_type.clone();
++                self.typed_position("result-column", &of, "result", &ty, &arg, inside);
++                continue;
++            }
++            let param = match slot {
++                SlotKey::Pos(i) => op.params.get(i).cloned(),
++                SlotKey::Named(k) => op.params.iter().find(|(n, _)| self.kb.local_name_of(*n) == self.kb.local_name_of(k)).cloned(),
++            };
++            let Some((name, ty)) = param else { continue };
++            let name = self.kb.local_name_of(name).to_owned();
++            self.typed_position(same, &of, &name, &ty, &arg, inside);
++            let mut vs = Vec::new();
++            self.value_vars(&arg, &mut vs);
++            for v in vs {
++                if !self.head.contains(&v) && !self.seen.contains(&v) {
++                    let how = if arg.var_key(self.kb).is_some() { "variable" } else { "inside-a-value" };
++                    let cls = class(self.kb, &ty);
++                    let t = self.show(&ty);
++                    self.put("c", same, &[cls, &format!("{of}.{name}"), &t, how, inside], Some(arg.span));
++                }
++            }
++        }
++    }
++
++    /// (d), (e): which clauses of the goal's relation apply.
++    fn choose(&mut self, relation: Symbol, e: &Expr, g: &Rc<NodeOccurrence>, inside: &str) {
++        let args = Self::args_of(e);
++        let rids: Vec<RuleId> = self.kb.rules_by_functor_iter(relation).collect();
++        let of = self.qualified(relation);
++        let mut st = ClauseConstraints::new();
++        st.var_types = self.var_types.clone();
++        let mut applies = 0usize;
++        let mut new_at: HashMap<u32, Vec<String>> = HashMap::new();
++        let mut unknown: Vec<(String, String)> = Vec::new();
++        let mut why_not = String::new();
++        let mut any_typed = false;
++        for rid in &rids {
++            let name = self.kb.intern("c");
++            let fresh = self.kb.fresh_rule_frame(*rid, name);
++            let mut subst = Substitution::new();
++            let mut out = false;
++            let mut here: Vec<(String, String)> = Vec::new();
++            let mut news: Vec<(u32, String)> = Vec::new();
++            for (slot, arg) in &args {
++                let said = self.said(relation, slot);
++                let Some((_, Said::Type(ty))) = said.into_iter().find(|(r, _)| r == rid) else { continue };
++                any_typed = true;
++                let col = open_value_type(self.kb, &ty, &fresh).0;
++                if let Some(d) = arg.var_key(self.kb) {
++                    if self.unproven.contains_key(&d) {
++                        continue;
++                    }
++                }
++                let actual = argument_type(self.kb, &st, arg);
++                if class(self.kb, &actual) == "param" && resolved_var(self.kb, &actual).is_some_and(|v| !self.rigid.iter().any(|(r, _)| r.raw() == v.raw())) {
++                    let at_param = class(self.kb, &col) == "param";
++                    match arg.var_key(self.kb) {
++                        Some(d) if self.typed_head.contains(&d) && !at_param => {
++                            here.push(("type-parameter".into(), format!("a type parameter at {}", self.show(&ty))));
++                        }
++                        Some(d) if self.seen.contains(&d) && !at_param => {
++                            here.push(("open-type".into(), format!("an open type at {}", self.show(&ty))));
++                        }
++                        Some(d) => news.push((d, self.show(&ty))),
++                        None if !at_param => here.push(("open-type".into(), format!("a value of an open type at {}", self.show(&ty)))),
++                        None => {}
++                    }
++                    continue;
++                }
++                let mut rigidify = Substitution::new();
++                for (v, r) in &self.rigid {
++                    rigidify.bind_term(self.kb, *v, *r);
++                }
++                let held = walk_type_deep_value(self.kb, &rigidify, &actual);
++                let col = walk_type_deep_value(self.kb, &subst, &col);
++                let (sa, sc) = (self.show(&actual), self.show(&col));
++                let mut trial = subst.clone();
++                if unify_types(self.kb, &mut trial, &held, &col) {
++                    subst = trial;
++                    if !matches!(class(self.kb, &col), "param") && arg.var_key(self.kb).is_some_and(|d| !self.head.contains(&d) && !self.seen.contains(&d)) {
++                        news.push((arg.var_key(self.kb).unwrap(), sc));
++                    }
++                    continue;
++                }
++                let mut trial = subst.clone();
++                if types_compatible(self.kb, &mut trial, &held, &col) {
++                    subst = trial;
++                    continue;
++                }
++                let mut trial = subst.clone();
++                if unify_types(self.kb, &mut trial, &actual, &col) || types_compatible(self.kb, &mut trial, &actual, &col) {
++                    here.push(("type-parameter".into(), format!("{sa} at {sc}")));
++                    continue;
++                }
++                let mut trial = subst.clone();
++                if types_compatible(self.kb, &mut trial, &col, &held) {
++                    here.push(("wider".into(), format!("{sa} at {sc}")));
++                    continue;
++                }
++                out = true;
++                why_not = format!("{sa} at {sc}");
++            }
++            if out {
++                continue;
++            }
++            applies += 1;
++            unknown.extend(here);
++            for (d, t) in news {
++                let e = new_at.entry(d).or_default();
++                if !e.contains(&t) {
++                    e.push(t);
++                }
++            }
++        }
++        if !any_typed {
++            return;
++        }
++        let n = rids.len().to_string();
++        self.put("typed-goal", &n, &[&of, inside], Some(g.span));
++        if applies == 0 {
++            self.put("e", &n, &[&of, &why_not, inside], Some(g.span));
++        }
++        if let Some((w, t)) = unknown.first().cloned() {
++            self.put("d", &w, &[&n, &of, &t, inside], Some(g.span));
++        }
++        for (_, ts) in new_at {
++            if ts.len() > 1 {
++                self.put("d", "new-variable", &[&n, &of, &ts.join(" / "), inside], Some(g.span));
++            }
++        }
++    }
++
++    fn run(&mut self, goals: &[(Rc<NodeOccurrence>, BodyPos, &'static str)]) {
++        self.prove(goals);
++        let mut before_cut: Vec<u32> = Vec::new();
++        for (g, pos, inside) in goals {
++            let Some(e) = g.as_expr().cloned() else { continue };
++            let Some((f, pos_args, _)) = clause_call_parts(&e) else { continue };
++            let tag = self.kb.builtin_of(f);
++            if tag == Some(BuiltinTag::Cut) {
++                let typed: Vec<String> = before_cut
++                    .iter()
++                    .filter_map(|d| self.var_types.get(d).cloned())
++                    .filter(|t| class(self.kb, t) != "param")
++                    .map(|t| self.show(&t))
++                    .collect();
++                self.put("g", "cut", &[&typed.len().to_string(), &typed.join(" / ")], Some(g.span));
++                continue;
++            }
++            if self.is_check(f) || self.is_fill(f) {
++                self.put("written", if self.is_check(f) { "check" } else { "fill" }, &[inside], Some(g.span));
++            } else if self.binder_goal(&e) {
++                self.value(&pos_args[1].clone(), inside);
++            } else {
++                if let Some(relation) = rule_goal_functor(self.kb, &e, *pos) {
++                    let of = self.qualified(relation);
++                    for (slot, arg) in Self::args_of(&e) {
++                        let said = self.said(relation, &slot);
++                        if let Some(ty) = said.iter().find_map(|(_, s)| match s {
++                            Said::Type(t) => Some(t.clone()),
++                            _ => None,
++                        }) {
++                            let name = slot_name(self.kb, &slot);
++                            let mixed = said.iter().any(|(_, s)| !matches!(s, Said::Type(_)));
++                            let place = if mixed { "column-mixed" } else { "column" };
++                            self.typed_position(place, &of, &name, &ty, &arg, inside);
++                        }
++                    }
++                    self.choose(relation, &e, g, inside);
++                } else if !matches!(tag, Some(BuiltinTag::Unify | BuiltinTag::StructEq | BuiltinTag::StructNeq)) {
++                    self.positions(g, &e, true, inside);
++                }
++                let mut children = Vec::new();
++                for_each_child(&e, |c| children.push(Rc::clone(c)));
++                for c in children {
++                    self.value(&c, inside);
++                }
++            }
++            let mut vs = Vec::new();
++            if self.binder_goal(&e) {
++                vars_of(self.kb, &pos_args[0], &mut vs);
++                vars_of(self.kb, &pos_args[1], &mut vs);
++            } else {
++                vars_of(self.kb, g, &mut vs);
++            }
++            for v in vs {
++                self.seen.insert(v);
++                if !before_cut.contains(&v) {
++                    before_cut.push(v);
++                }
++            }
++        }
++        // (g): the variables of the body that no head has, and that have a type.
++        let mut only: Vec<u32> = self.seen.iter().copied().filter(|d| !self.head.contains(d)).collect();
++        only.sort_unstable();
++        let typed: Vec<String> = only
++            .iter()
++            .filter(|d| !self.unproven.contains_key(d))
++            .filter_map(|d| self.var_types.get(d).cloned())
++            .filter(|t| class(self.kb, t) != "param")
++            .map(|t| self.show(&t))
++            .collect();
++        if !typed.is_empty() {
++            let at = self.kb.rule_head_span(self.rid);
++            self.put("g", "body", &[&typed.len().to_string(), &typed.join(" / ")], at);
++        }
++    }
++}
++
++fn head_patterns(kb: &KnowledgeBase, head: TermId) -> (Vec<u32>, Vec<u32>) {
++    let (mut bare, mut inside) = (Vec::new(), Vec::new());
++    if let Term::Fn { pos_args, named_args, .. } = kb.get_term(head) {
++        for a in pos_args.iter().copied().chain(named_args.iter().map(|(_, a)| *a)) {
++            match kb.get_term(a) {
++                Term::Var(Var::DeBruijn(d)) => bare.push(*d),
++                _ => head_var_keys(kb, a, &mut inside),
++            }
++        }
++    }
++    (bare, inside)
++}
++
++/// Count clause `rid`, once it is typed. `refused`: today's load refuses it.
++pub(super) fn count_060(
++    kb: &mut KnowledgeBase,
++    rid: RuleId,
++    head: TermId,
++    body: &[Rc<NodeOccurrence>],
++    var_types: &HashMap<u32, Value>,
++    refused: bool,
++) {
++    if !counting() {
++        return;
++    }
++    let functor = kb.head_functor(head);
++    let rule = functor.map_or("-".to_owned(), |r| kb.qualified_name_of(r).to_owned());
++    let kind = if is_equation(kb, rid) || kb.is_directional_equation(rid) || functor.is_some_and(|f| kb.is_equality_connective_functor(f)) {
++        "equation"
++    } else if own_domain_code(kb, rid).is_some() || rule.contains("SortDomain") {
++        "domain"
++    } else if functor.is_some_and(|f| kb.is_entity_constructor(f)) {
++        "entity-head"
++    } else if functor.is_some_and(|f| lookup_operation_info_full(kb, f).is_some()) {
++        "operation-head"
++    } else if functor.is_none() || rule.contains('⊥') {
++        "constraint"
++    } else {
++        "rule"
++    };
++    let test = std::thread::current().name().unwrap_or("?").to_owned();
++    let at = kb.rule_head_span(rid);
++    let place = at.map_or("?".to_owned(), |s| format!("{}:{}", kb.source_name(s.source), s.span.start));
++    let tail = format!("{kind}\t{rule}\t{place}\t{}\t{test}", if refused { "refused-today" } else { "loads-today" });
++    let (bare, inside) = head_patterns(kb, head);
++    let mut typed_head: HashSet<u32> = kb
++        .rule_type_bounds(rid)
++        .iter()
++        .map(|(d, _)| *d)
++        .filter(|d| !kb.is_inferred_bound(rid, *d))
++        .collect();
++    // An entity's fields and an operation's parameters are declared types of the head's columns.
++    if matches!(kind, "entity-head" | "operation-head") {
++        typed_head.extend(bare.iter().copied());
++        typed_head.extend(inside.iter().copied());
++    }
++    let mut unproven = HashMap::new();
++    for d in &bare {
++        if !typed_head.contains(d) {
++            unproven.insert(*d, Source::Own);
++        }
++    }
++    for d in &inside {
++        if !typed_head.contains(d) {
++            unproven.entry(*d).or_insert(Source::OwnPattern);
++        }
++    }
++    let mut head_all: HashSet<u32> = bare.iter().chain(inside.iter()).copied().collect();
++    let mut all = Vec::new();
++    head_var_keys(kb, head, &mut all);
++    head_all.extend(all);
++    // The clause's own type parameters: the variables its written types hold.
++    let frame: Vec<VarId> = kb.rule_globals(rid).iter().rev().copied().collect();
++    let bounds: Vec<Value> = kb
++        .rule_type_bounds(rid)
++        .iter()
++        .filter(|(d, _)| !kb.is_inferred_bound(rid, *d))
++        .map(|(_, b)| b.clone())
++        .collect();
++    let (mut vs, mut seen) = (Vec::new(), HashSet::new());
++    for b in bounds {
++        let b = open_value_type(kb, &b, &frame).0;
++        collect_value_type(kb, &b, &mut vs, &mut seen);
++    }
++    let rigid: Vec<(VarId, TermId)> = vs
++        .into_iter()
++        .map(|v| {
++            let r = fresh_rigid_named(kb, v.name());
++            (v, r)
++        })
++        .collect();
++    let mut c = Counter {
++        kb,
++        rid,
++        out: Vec::new(),
++        var_types,
++        typed_head,
++        head: head_all,
++        unproven,
++        checked: HashSet::new(),
++        seen: HashSet::new(),
++        rigid,
++        tail,
++    };
++    let untyped = bare.iter().filter(|d| c.unproven.contains_key(d)).count().to_string();
++    c.put("clause", &bare.len().to_string(), &[&untyped, &inside.len().to_string(), &body.len().to_string()], at);
++    let mut goals = Vec::new();
++    for g in body {
++        c.goals(g, BodyPos::Goal(GoalCommit::Top), "-", &mut goals);
++    }
++    c.run(&goals);
++    let out = std::mem::take(&mut c.out).concat();
++    use std::io::Write;
++    let path = std::env::var_os("ANTHILL_COUNT_060").expect("asked above");
++    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("count file");
++    f.write_all(out.as_bytes()).expect("count lines");
++}
+diff --git a/rustland/anthill-core/src/kb/typing/rule_constraints.rs b/rustland/anthill-core/src/kb/typing/rule_constraints.rs
+index 063db2c..885244a 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_constraints.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_constraints.rs
+@@ -7008,7 +7008,7 @@ pub(super) fn defined_by_a_value(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -
+ }
+ 
+ /// The De Bruijn slots of the variables the head term `head` holds, at any depth.
+-fn head_var_keys(kb: &KnowledgeBase, head: TermId, out: &mut Vec<u32>) {
++pub(super) fn head_var_keys(kb: &KnowledgeBase, head: TermId, out: &mut Vec<u32>) {
+     match kb.get_term(head) {
+         Term::Var(Var::DeBruijn(d)) => out.push(*d),
+         Term::Fn { pos_args, named_args, .. } => {
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index 31ef3c6..7280c71 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -469,6 +469,10 @@ pub(super) fn type_rule_bodies(
+         // routing pass to build the `SortDomain` dictionaries it passes at.
+         stamp_goal_column_types(&body_nodes, &typing.column_types);
+         let (var_types, contradiction) = (typing.var_types, typing.contradiction);
++        let counted = counting().then(|| (body_nodes.clone(), typing.disagreements.is_empty() && !contradiction));
++        if let Some((nodes, clean)) = &counted {
++            count_060(kb, rid, head, nodes, &var_types, !clean);
++        }
+         if contradiction {
+             // On a contradiction the receiver sorts are unreliable — skip dispatch
+             // and stamping.
+diff --git a/rustland/anthill-core/src/kb/typing.rs b/rustland/anthill-core/src/kb/typing.rs
+index c415712..494de6c 100644
+--- a/rustland/anthill-core/src/kb/typing.rs
++++ b/rustland/anthill-core/src/kb/typing.rs
+@@ -107,6 +107,7 @@ mod dep_projection;
+ mod dict;
+ mod dispatch;
+ mod display;
++mod count_060;
+ mod dot_rule;
+ mod effects;
+ mod fact_goals;
+@@ -181,6 +182,7 @@ pub use dep_projection::*;
+ pub use dict::*;
+ pub use dispatch::*;
+ pub use display::*;
++use count_060::*;
+ use dot_rule::*;
+ pub(crate) use effects::*;
+ pub(crate) use fact_goals::*;

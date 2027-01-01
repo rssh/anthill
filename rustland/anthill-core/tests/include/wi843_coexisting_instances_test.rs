@@ -374,7 +374,7 @@ fn a_rule_body_over_two_coexisting_witnesses_does_not_first_match() {
     sort HT = ?
     operation probe(a: HT, b: HT) -> HT requires Monoid[T = HT] = Monoid.combine(a, b)
   end
-  rule combined(?y)
+  rule combined(?y: Int64)
     :- eq(?y, Holder.probe(2, 3))"#;
     // CONTROL FIRST, and the order matters now that the tied program does not load: it is
     // what says this fixture drives a rule that fires at all. 5 = AddM, 6 = MulM.

@@ -328,7 +328,7 @@ fn a_file_holding_a_rule_beside_its_rows_is_refused() {
     fs::write(
         &extra,
         "-- a rule this project wrote, in a file that also holds a row\n\
-         rule my_urgent(?x)\n  \
+         rule my_urgent(?x: anthill.prelude.String)\n  \
            :- WorkItem(id: ?x, last_status_change: StatusChange(status: Open()))\n\n\
          fact WorkItem(\n  id: \"WI-003\",\n  created: \"2026-01-01T00:00:00Z\",\n  description: \"beside a rule\",\n  \
          acceptance: [ToolPasses(\"cargo-test\")],\n  depends_on: [],\n  last_status_change: StatusChange(status: Open()))\n",

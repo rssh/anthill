@@ -60,7 +60,7 @@ fn fifty_function_values() -> String {
          operation inc(x: Int64) -> Int64 = x + 1\n  \
          sort FH[E]\n    entity fh(t: Int64, h: E)\n  end\n{facts}  \
          sort Sel[A]\n    rule at(?t: Int64) :- SortDomain[A], FH[E = (A) -> Int64].fh(t: ?t)\n  end\n  \
-         rule checkF(?t) :- key(?t), Sel[Int64].at(?t)\nend\n"
+         rule checkF(?t: Int64) :- key(?t), Sel[Int64].at(?t)\nend\n"
     )
 }
 
@@ -115,7 +115,7 @@ namespace lc2
   sort Sel[A]
     rule at(?t: Int64) :- SortDomain[A], FH[E = (A) -> Int64].fh(t: ?t)
   end
-  rule checkP(?t) :- Sel[Pair[Colour]].at(?t)
+  rule checkP(?t: Int64) :- Sel[Pair[Colour]].at(?t)
 end
 "#;
 
@@ -203,7 +203,7 @@ namespace lc3
   sort Sel[A]
     rule at(?t: Int64) :- SortDomain[A], FH[E = (A) -> Int64].fh(t: ?t)
   end
-  rule checkM(?t) :- Sel[Mark].at(?t)
+  rule checkM(?t: Int64) :- Sel[Mark].at(?t)
 end
 "#;
 

@@ -65,7 +65,7 @@ namespace test.wi642.no_instance
   import anthill.prelude.{{Int64, Bool}}
   import test.wi642.no_instance.Relatable.{{related}}
 {PRELUDE}
-  rule linked(?x, ?y) :- I(b: ?x), I(b: ?y), related(?x, ?y)
+  rule linked(?x: Blob, ?y: Blob) :- I(b: ?x), I(b: ?y), related(?x, ?y)
 end
 "#
     );
@@ -204,7 +204,7 @@ namespace test.wi642.has_instance
   namespace Blob
     provides Relatable[T = Blob]
   end
-  rule linked(?x, ?y) :- I(b: ?x), I(b: ?y), related(?x, ?y)
+  rule linked(?x: Blob, ?y: Blob) :- I(b: ?x), I(b: ?y), related(?x, ?y)
 end
 "#;
     let (_kb, errs) = try_load(src);
@@ -237,7 +237,7 @@ namespace test.wi642.builtin_cmp
     entity I(b: Blob)
   end
 
-  rule ordered(?x, ?y) :- I(b: ?x), I(b: ?y), gt(?x, ?y)
+  rule ordered(?x: Blob, ?y: Blob) :- I(b: ?x), I(b: ?y), gt(?x, ?y)
 end
 "#;
     let (_kb, errs) = try_load(src);

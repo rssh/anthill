@@ -102,9 +102,9 @@ namespace test.wi5r2xt
   fact person(id: 1, name: "alice", age: 30)
   fact pet(owner: 1, name: "cat")
 
-  rule person_row(?id, ?name, ?age) :- person(id: ?id, name: ?name, age: ?age)
-  rule pet_row(?owner, ?name) :- pet(owner: ?owner, name: ?name)
-  rule pet_disjoint(?owner, ?petname) :- pet(owner: ?owner, name: ?petname)
+  rule person_row(?id: Int64, ?name: String, ?age: Int64) :- person(id: ?id, name: ?name, age: ?age)
+  rule pet_row(?owner: Int64, ?name: String) :- pet(owner: ?owner, name: ?name)
+  rule pet_disjoint(?owner: Int64, ?petname: String) :- pet(owner: ?owner, name: ?petname)
 "#;
 
 fn program(body: &str) -> String {
@@ -160,8 +160,8 @@ namespace test.wi5r2xt.own
   end
   fact person(id: 1, name: "alice", age: 30)
   fact pet(owner: 1, name: "cat")
-  rule person_row(?id, ?name, ?age) :- person(id: ?id, name: ?name, age: ?age)
-  rule pet_row(?owner, ?name) :- pet(owner: ?owner, name: ?name)
+  rule person_row(?id: Int64, ?name: String, ?age: Int64) :- person(id: ?id, name: ?name, age: ?age)
+  rule pet_row(?owner: Int64, ?name: String) :- pet(owner: ?owner, name: ?name)
 
   operation myRun[L, R](r1: Relation[T = L], r2: Relation[T = R])
     -> Relation[T = Concat[A = L, B = R]] = todo()
@@ -244,8 +244,8 @@ namespace test.wi5r2xt.front
   end
   fact person(id: 1, name: "alice", age: 30)
   fact pet(owner: 1, name: "cat")
-  rule person_row(?id, ?name, ?age) :- person(id: ?id, name: ?name, age: ?age)
-  rule pet_row(?owner, ?name) :- pet(owner: ?owner, name: ?name)
+  rule person_row(?id: Int64, ?name: String, ?age: Int64) :- person(id: ?id, name: ?name, age: ?age)
+  rule pet_row(?owner: Int64, ?name: String) :- pet(owner: ?owner, name: ?name)
 
   operation merge2[L, R](r1: Relation[T = L], r2: Relation[T = R])
     -> Relation[T = Concat[A = L, B = R]]

@@ -1,0 +1,25 @@
+namespace m
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.prelude.List.{nil, cons}
+  import anthill.reflect.{SortDomain, SortDomainFill}
+  rule same(?a, ?a) :- true
+  rule same(?a, ?b) :- ?a <=> "no", ?b <=> true
+  rule src(?r, ?h) :- ?r <=> [true, ?e], same(?e, ?h)
+  rule vals(?v) :- ?v <=> 5
+  rule vals(?v) :- ?v <=> "s"
+  rule vals(?v) :- ?v <=> false
+  operation any(b: Bool) -> Int64 = match b
+    case true -> 1
+    case _ -> 2
+  rule isTwo(?z) :- ?z <=> 2
+  -- the shape of the translation: narrow is `check` and `?l <=> ?r`
+  rule plain(?l) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?l <=> ?r, vals(?h)
+  rule cutAny(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> any(?b), vals(?h), !
+  rule cutSeen(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> any(?b), vals(?h), !
+  rule notAny(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> any(?b), vals(?h), not(isTwo(?z))
+  rule orAny(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], (any(?b, 2) | any(?b, 1)), vals(?h)
+  -- the operation waits BEFORE the check does, and a cut stands between
+  rule early(?h) :- src(?r, ?h), ?r <=> [?, ?b], ?z <=> any(?b), SortDomain[List[Bool]].check(?r), vals(?h), !
+  -- the fill of the part, and then a value of another type
+  rule filled(?l) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?l <=> ?r, vals(?h), SortDomainFill[Bool].fill(?h)
+end

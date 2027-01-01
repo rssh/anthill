@@ -444,6 +444,7 @@ fn written_sort_dot(
         member,
         receiver_sort: Some(head),
         receiver_param: None,
+        untyped_in_clause: None,
     })
 }
 

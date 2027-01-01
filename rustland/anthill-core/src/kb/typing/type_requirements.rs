@@ -10,7 +10,8 @@
 //! operation or its sort writes, as for a construction in its body.
 //!
 //! The sort-level slots of a domain's dictionary keep their padding (`relation::sort_domain_route`):
-//! no clause reads them, a block's rule having no way to write a goal at its sort's requirement.
+//! no goal reads them. A goal of a block's rule at what the sort requires reads the condition that the
+//! provision holds for it.
 //!
 //! NOT ASKED: a requirement with a name (`requires O: WeakOrd[T]`). It is a parameter of the type,
 //! and the type writes its provider (`named_requirement_route`).
@@ -534,10 +535,7 @@ pub(super) fn refuse_typed_variables_with_unmet_requirements(
         let Some(relation) = kb.rule_head_value(rid).head(kb).functor_sym() else { continue };
         let of_a_block = kb.is_clause_of_a_block(rid);
         let mut taken: Vec<RequiresEntry> = Vec::new();
-        for (slot, bound) in kb.rule_type_bounds(rid).to_vec() {
-            if kb.is_inferred_bound(rid, slot) {
-                continue;
-            }
+        for (_, bound) in kb.rule_type_bounds(rid).to_vec() {
             let Ok(ty) = crate::kb::node_occurrence::value_to_term(kb, &bound) else { continue };
             // A spec over its parameter is no value's type, and is refused for that
             // (`provision::check_rule_sort_uses`): one fault, one refusal.

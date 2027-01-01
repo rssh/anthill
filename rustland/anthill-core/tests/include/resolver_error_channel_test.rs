@@ -17,9 +17,9 @@
 //!
 //! CONTROLS, and what each measures. Back out the arm (return
 //! `BuiltinResult::Delay { truncated: true }` and drop the message) and:
-//!   * `an_unorderable_comparison_reports_a_diagnostic` FAILS — the only row that
+//!   * `a_goal_that_cannot_be_evaluated_reports_a_diagnostic` FAILS — the only row that
 //!     measures the new channel.
-//!   * `an_unorderable_comparison_still_residualizes` PASSES EITHER WAY, by design. It
+//!   * `a_goal_that_cannot_be_evaluated_still_residualizes` PASSES EITHER WAY, by design. It
 //!     is the WI-879 property this change had to PRESERVE — that arm's own doc calls the
 //!     residual "the machine-readable half … what a test can assert" — and it is what
 //!     fails instead if `Error` is given aborting or branch-failing semantics.
@@ -28,20 +28,19 @@
 
 use anthill_core::kb::resolve::ResolveConfig;
 
-/// `Tag(v: ?x)` binds `?x` from a field declared `Term`, which says nothing of the value's
-/// type, so the typer cannot see the operand sorts and `gt(?x, 1)` reaches the resolver as a
-/// String/Int64 pair. (Written DIRECTLY the typer refuses it — that is WI-879's own control;
-/// and so it does through a fact whose column it reads as `String`, 068-implementation
-/// §6.2, decision 3.)
-const CROSS_SORT: &str = r#"
+/// `pick` has no case for `7`, so `gt(pick(?x), 1)` cannot be evaluated. (A comparison of two
+/// different sorts is no such goal: the load refuses it, and it refuses a value at `Term` there too,
+/// proposal 060 §3.)
+const FAULTED: &str = r#"
 namespace rec.mix
   import anthill.prelude.{Int64, String, Bool, PartialOrd}
-  import anthill.reflect.{Term}
   import anthill.kernel.{unify}
 
-  entity Tag(v: Term)
-  fact Tag(v: "a")
-  rule answer(?r) :- Tag(v: ?x), PartialOrd.gt(?x, 1), unify(?r, 5)
+  operation pick(n: Int64) -> Int64 = match n
+    case 5 -> 5
+  fact seven(7)
+  rule number(?n: Int64) :- seven(?n)
+  rule answer(?r) :- number(?x), PartialOrd.gt(pick(?x), 1), unify(?r, 5)
 end
 "#;
 
@@ -51,7 +50,8 @@ namespace rec.ok
   import anthill.kernel.{unify}
 
   fact tag(7)
-  rule answer(?r) :- tag(?x), PartialOrd.gt(?x, 1), unify(?r, 5)
+  rule number(?x: Int64) :- tag(?x)
+  rule answer(?r) :- number(?x), PartialOrd.gt(?x, 1), unify(?r, 5)
 end
 "#;
 
@@ -64,8 +64,8 @@ fn resolve_answer(src: &str, ns: &str) -> (Vec<anthill_core::kb::resolve::Soluti
 }
 
 #[test]
-fn an_unorderable_comparison_reports_a_diagnostic() {
-    let (_, errors) = resolve_answer(CROSS_SORT, "rec.mix");
+fn a_goal_that_cannot_be_evaluated_reports_a_diagnostic() {
+    let (_, errors) = resolve_answer(FAULTED, "rec.mix");
     assert_eq!(
         errors.len(),
         1,
@@ -74,20 +74,18 @@ fn an_unorderable_comparison_reports_a_diagnostic() {
          deduped too; got: {errors:?}"
     );
     assert!(
-        errors[0].contains("two DIFFERENT literal sorts"),
-        "the message must name the CAUSE, not merely that something went wrong — this \
-         is a String against an Int64, which `SortMismatch` tells apart from an \
-         unimplemented ordering dispatch; got: {}",
+        errors[0].contains("match_failed"),
+        "the message must name the CAUSE, not merely that something went wrong; got: {}",
         errors[0]
     );
 }
 
 #[test]
-fn an_unorderable_comparison_still_residualizes() {
+fn a_goal_that_cannot_be_evaluated_still_residualizes() {
     // CONTROL (passes either way by design): `Error` must not abort the search and must
     // not fail the branch — "not greater" is a claim there is nothing here to make.
     // WI-879 asserts on exactly this residual.
-    let (sols, _) = resolve_answer(CROSS_SORT, "rec.mix");
+    let (sols, _) = resolve_answer(FAULTED, "rec.mix");
     assert!(
         !sols.is_empty(),
         "the goal must still come back as a residual answer, not vanish"
@@ -129,17 +127,15 @@ fn a_well_typed_comparison_reports_nothing() {
 #[test]
 fn a_faulted_constraint_guard_says_why() {
     // The REAL quantified-constraint syntax (`no ?x: <goal> -: <goal>`), which is what
-    // drives `eval_count_guard`. `holder(v: ?x)` binds `?x` from a field typed `Term`, which
-    // the constraint's typing reads as any term — a `String` in a plain column it refuses at
-    // load, since a constraint's goals are typed (WI-20261023-76KZN) — so `gt(?x, 1)`
-    // reaches the resolver as a String/Int64 pair and faults.
+    // drives `eval_count_guard`. `pick(7)` has no value, so the comparison faults.
     let src = r#"
 namespace rec.guard
   import anthill.prelude.{Int64, String, Bool, PartialOrd}
-  import anthill.reflect.Term
-  entity holder(v: Term)
-  fact holder(v: "a")
-  constraint no_big: no ?x: holder(v: ?x) -: PartialOrd.gt(?x, 1)
+  operation pick(n: Int64) -> Int64 = match n
+    case 5 -> 5
+  fact seven(7)
+  rule number(?n: Int64) :- seven(?n)
+  constraint no_big: no ?x: number(?x) -: PartialOrd.gt(pick(?x), 1)
 end
 "#;
     // The guard cannot decide, so the load blocks with `ConstraintUndecidable` — that
@@ -153,7 +149,7 @@ end
         "the guard must not DECIDE from a search that reported a fault; got:\n{err}"
     );
     assert!(
-        err.contains("two DIFFERENT literal sorts"),
+        err.contains("match_failed"),
         "and it must carry the resolver's own words rather than blaming a depth budget \
          the search never approached — the reason used to be a `&'static str` naming \
          the budget, with `ResolveStats::errors` dropped; got:\n{err}"
@@ -174,21 +170,21 @@ fn a_fault_on_a_branch_that_did_not_decide_does_not_mark_the_search_incomplete()
     // load-time failure where there was none. `note_error` records the message and
     // leaves the completeness claim alone.
     //
-    // CONTROL: `an_unorderable_comparison_reports_a_diagnostic` still requires
+    // CONTROL: `a_goal_that_cannot_be_evaluated_reports_a_diagnostic` still requires
     // `truncated` to be set on the path where the fault DOES decide the outcome — so
     // the two rows together say the split is on the right seam, not that `truncated`
     // was simply dropped.
     let src = r#"
 namespace rec.naf
   import anthill.prelude.{Int64, String, Bool, PartialOrd}
-  import anthill.reflect.{Term}
   import anthill.kernel.{unify, not}
 
-  entity Tag(v: Term)
-  fact Tag(v: "a")
+  operation pick(n: Int64) -> Int64 = match n
+    case 5 -> 5
   fact seven(7)
-  rule p :- Tag(v: ?x), PartialOrd.gt(?x, 1)
-  rule p :- seven(?y), PartialOrd.gt(?y, 1)
+  rule number(?n: Int64) :- seven(?n)
+  rule p :- number(?x), PartialOrd.gt(pick(?x), 1)
+  rule p :- number(?y), PartialOrd.gt(?y, 1)
   rule ok(?r) :- not(p), unify(?r, 1)
 end
 "#;
@@ -220,9 +216,7 @@ fn a_faulted_extent_read_refuses_with_the_reason() {
     // of the query owes the same refusal, and before the resolver had a fault channel
     // it instead returned a silently SHORT row list with the reason on stderr.
     //
-    // `derived` is rule-backed and its body compares a String against an Int64, which
-    // reaches `builtin_cmp`'s no-order arm: the String comes through `Tag`'s `Term` field,
-    // which says nothing of its type.
+    // `derived` is rule-backed and its body compares `pick(7)`, which has no value.
     //
     // CONTROL: `a_clean_extent_read_still_returns_rows` passes either way by design —
     // it says the new refusal did not swallow the ordinary read. Back out the
@@ -231,12 +225,13 @@ fn a_faulted_extent_read_refuses_with_the_reason() {
     let src = r#"
 namespace rec.ext
   import anthill.prelude.{Int64, String, Bool, PartialOrd}
-  import anthill.reflect.{Term}
-  entity Tag(v: Term)
-  fact Tag(v: "a")
+  operation pick(n: Int64) -> Int64 = match n
+    case 5 -> 5
+  fact seven(7)
+  rule number(?n: Int64) :- seven(?n)
   sort Rows
     entity derived(v: Int64)
-    rule derived(v: ?x) :- Tag(v: ?x), PartialOrd.gt(?x, 1)
+    rule derived(v: ?x) :- number(?x), PartialOrd.gt(pick(?x), 1)
   end
 end
 "#;
@@ -254,7 +249,7 @@ end
          got: {text}"
     );
     assert!(
-        text.contains("two DIFFERENT literal sorts"),
+        text.contains("match_failed"),
         "and must carry the resolver's own words; got: {text}"
     );
 }

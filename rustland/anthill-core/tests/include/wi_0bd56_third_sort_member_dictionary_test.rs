@@ -57,7 +57,7 @@ namespace test.bd56.gen
   operation probe() -> Int64 = Desc.describe(leaf())
   operation useGen() -> Int64 = gen(leaf())
   rule viaGen(?r) :- ?r <=> gen(leaf())
-  rule viaUse(?r) :- useGen(?r)
+  rule viaUse(?r: anthill.prelude.Int64) :- useGen(?r)
 end
 "#;
 

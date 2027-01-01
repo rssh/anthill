@@ -101,6 +101,7 @@ fn two_entities_with_a_field_of_one_name_are_two_constants() {
 
 const VAR: &str = r#"
 namespace test.vvrhj.var
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.{Float}
 
@@ -109,7 +110,7 @@ namespace test.vvrhj.var
 
   rule f: gte(?x, 3.0) :- E(var_0: ?v), lte(?x, 1.0), lte(?v, 9.0)
   proof f by z3 end
-  rule g: gte(?v, 4.0) :- E(var_0: ?v), lte(?x, 1.0)
+  rule g: gte(?v, 4.0) :- E(var_0: ?v), SortDomainFill[Float].fill(?x), lte(?x, 1.0)
   proof g by z3 end
 end
 "#;
@@ -138,6 +139,7 @@ fn a_field_named_like_a_variable_is_its_entitys() {
 
 const LIFT: &str = r#"
 namespace test.vvrhj.lift
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.{Float}
 
@@ -147,7 +149,7 @@ namespace test.vvrhj.lift
   rule lemma: gte(?a, 0.0) :- Lim(cap: ?c), gte(?c, 1.0), ?c = ?a + 1.0
   proof lemma by trust(reason: "a control") end
 
-  rule plain: gte(?x, 0.0) :- lte(?x, 100.0), gte(?w, 1.0)
+  rule plain: gte(?x, 0.0) :- lte(?x, 100.0), SortDomainFill[Float].fill(?w), gte(?w, 1.0)
   proof plain using lemma by z3 end
   rule reads: gte(?x, 0.0) :- Lim(cap: ?d), lte(?x, 100.0)
   proof reads using lemma by z3 end
@@ -229,12 +231,12 @@ namespace {namespace}
   entity State(upc: Int64, upc_next: Int64)
   {state}
 
-  rule bound_violation(?marker)
+  rule bound_violation(?marker: anthill.prelude.Int64)
     :- State(upc: ?u, upc_next: ?_), gte(?u, -6), lt(?u, 0), lt(?u, -3), eq(?marker, ?u)
-  rule decrease_violation(?marker)
+  rule decrease_violation(?marker: anthill.prelude.Int64)
     :- State(upc: ?u, upc_next: ?n), gte(?u, -6), lt(?u, 0), eq(?n, add(?u, 1)),
        gte(?n, ?u), lt(?n, ?u), eq(?marker, ?u)
-  rule rank_proof(?marker) :- eq(?marker, true)
+  rule rank_proof(?marker: anthill.prelude.Bool) :- eq(?marker, true)
   proof rank_proof
     by z3(tactic: ranking(boundedness: bound_violation, decrease: decrease_violation),
           logic: "LIA")

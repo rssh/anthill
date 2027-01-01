@@ -130,12 +130,12 @@ namespace s4d63.br.proj
     entity box(v: E)
   end
   operation pick(x: Box) -> Int64 requires Desc[T = x.E] = Desc.tag[T = x.E]()
-  rule r(?b, ?r) :- pick(?b, ?r)
-  rule rv(?b, ?r) :- ?r <=> pick(?b)
+  rule r(?b: Box, ?r: Int64) :- pick(?b, ?r)
+  rule rv(?b: Box, ?r) :- ?r <=> pick(?b)
 "#;
 
 /// A citation fills the condition the weave made for a call of the cited clause, where its
-/// argument types make the slot's requirement concrete: `r(?b, ?r) :- pick(?b, ?r)` over
+/// argument types make the slot's requirement concrete: `r(?b: Box, ?r: Int64) :- pick(?b, ?r)` over
 /// `pick(x: Box) requires Desc[T = x.E]` leaves `x.E` to its clause, and `r(box(v: red()), ?r)`
 /// builds `Desc[T = Red]` at load, so `pick` answers `7` with nothing derived: in the goal
 /// spelling, in a value slot, through a variable a construction makes, and in a written query. A
@@ -146,9 +146,9 @@ namespace s4d63.br.proj
 #[test]
 fn a_citation_fills_a_woven_slot_read() {
     let mut kb = load_kb_with(&format!(
-        "{PROJ}  rule q(?r) :- r(box(v: red()), ?r)\n  rule qv(?r) :- rv(box(v: red()), ?r)\n  \
-         rule q2(?r) :- ?b <=> box(v: red()), r(?b, ?r)\n  \
-         rule g[A](?b: Box[E = A], ?r) :- anthill.reflect.SortDomain[A], Desc[T = A], r(?b, ?r)\n  rule q3(?r) :- g(box(v: red()), ?r)\nend\n"
+        "{PROJ}  rule q(?r: Int64) :- r(box(v: red()), ?r)\n  rule qv(?r) :- rv(box(v: red()), ?r)\n  \
+         rule q2(?r: Int64) :- ?b <=> box(v: red()), r(?b, ?r)\n  \
+         rule g[A](?b: Box[E = A], ?r: Int64) :- anthill.reflect.SortDomain[A], Desc[T = A], r(?b, ?r)\n  rule q3(?r: Int64) :- g(box(v: red()), ?r)\nend\n"
     ));
     let goals = query_goals(&mut kb, &["s4d63.br.proj.r(s4d63.br.proj.Box.box(v: s4d63.br.proj.Red.red()), ?r)"]);
     let before = bridge_derivations_by_this_thread();

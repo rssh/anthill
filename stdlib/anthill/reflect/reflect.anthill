@@ -266,14 +266,48 @@ namespace anthill.reflect
     sort T = ?
     requires SortDomainFill[T = T]
     {< `?x` is a `T` (proposal 077 §9): a bound value is walked, constructor by
-       constructor, and an unbound part is waited on — `check` generates nothing. Its one
-       clause waits, `check(?x) :- nonvar(?x), checkCase(?x)`, and its cases are `fill`'s,
-       the constructor in the head. Derived beside `fill` for a sort with constructors. A
-       sort with no constructors has the `check` that it writes, and no other. A `SortDomain`
-       block may write its own, as
-       `Int64`'s does, over the type's own test, and as `Bool`'s does, a rule per literal. A
-       RULE, and so in the dictionary of `SortDomain`, as `fill` is in `SortDomainFill`'s. >}
-    rule check(?x)
+       constructor, and an unbound part is waited on — `check` generates nothing. `?open` is
+       the list `?rest` with one `SortDomainTask` in front of it for each part of `?x` that has
+       no value (proposal 077.1): the part and its `SortDomain`. The goal puts the task there,
+       and a rule says what holds for a value: a field's `check` goal hands `?open` to the
+       next field's, and the last one takes `?rest`,
+
+         rule check(cons(?h, ?t), ?rest, ?open)
+           :- SortDomain[T].check(?h, ?o, ?open), SortDomain[List[T]].check(?t, ?rest, ?o)
+
+       and a rule with no field to test writes one variable for both,
+       `rule check(true, ?rest, ?rest) :- true`. A goal that only tests is
+       `SortDomain[T].check(?x, [], ?)`. Derived beside `fill` for a sort with constructors.
+       A sort with no constructors has the `check` that it writes, and no other. A `SortDomain`
+       block may write its own, as `Int64`'s does, over the type's own test, and as `Bool`'s
+       does, a rule per literal. A RULE, and so in the dictionary of `SortDomain`, as `fill` is
+       in `SortDomainFill`'s. >}
+    rule check(?x, ?rest: List[SortDomainTask], ?open: List[SortDomainTask])
+
+    {< Gives a value a type (proposal 060 §3). `?x` has no type. If it has a value, the goal
+       tests it: if it is a `T`, `?y` gets it, and `?open` gets its parts that have no value. If
+       `?x` has no value, `?y` and `?x` are one variable, which `?open` holds, and the test
+       waits. It is the same for every type: a type writes only its `check`. >}
+    rule narrow(?x, ?y: T, ?open: List[SortDomainTask]) :-
+      SortDomain[T].check(?x, [], ?open), ?y <=> ?x
+    {< `narrow`, and then `fillEach` of the parts that it lists. >}
+    rule narrowAndFill(?x, ?y: T) :- SortDomain[T].narrow(?x, ?y, ?open), SortDomain.fillEach(?open)
+    {< Gives each part of the list that has no value the values of its type. Each task holds the
+       `SortDomain` of its part, so the goal is written with no type:
+       `SortDomain.fillEach(?open)`. It is the same for every type, and the kernel runs it. >}
+    rule fillEach(?open: List[SortDomainTask])
+  end
+
+  {< A part of a value that has no value, and the `SortDomain` of its type: what
+     `SortDomain[T].check(?x, ?rest, ?open)` lists (proposal 077.1). Each part has a type of its
+     own, so the pair of one type is a sort with a parameter, and the list is of the sort that
+     holds one. >}
+  sort SortDomainTaskValue[T]
+    entity sortDomainTaskValue(domain: SortDomain[T], openVar: T)
+  end
+
+  sort SortDomainTask
+    entity sortDomainTask(v: SortDomainTaskValue)
   end
 
   sort NodeOccurrence = ?
@@ -1180,16 +1214,16 @@ namespace anthill.reflect
   -- Join it by name: SortInfo(name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?m).
   -- No block means meta(). Rule/fact tags remain clause metadata; OperationInfo.meta
   -- is unchanged.
-  -- `name` is the declaration's symbol reference, the shape SortInfo.name has. It is
-  -- typed Term, chosen when a Symbol field refused a constructor's name (a clause's
-  -- Symbol slot reads one as the name since WI-930), and, like SortInfo.name, a rule
-  -- body cannot spell a sort or an operation in it: bind it by a join, or pass the name
-  -- in through a fact.
+  -- `name` is the declaration's name, a Symbol as SortInfo.name is, so the two join. A
+  -- rule body cannot write a sort or an operation there: bind it by a join, or pass the
+  -- name in through a fact whose field is a Symbol:
+  --   entity Subject(name: Symbol)
+  --   fact Subject(name: quoted(term: Int64.add))
   -- `kind` is which declaration the row is for, in MemberInfo's vocabulary, so an
   -- eponymous sort and its constructor keep two rows (Sort, Constructor) even when
   -- their blocks are equal, and `MemberInfo(name: ?s, kind: ?k)` joins to the
   -- member's own row. A rule can name the kind: `kind: Sort`.
-  entity DeclarationMeta(name: Term, kind: MemberKind, meta: Term)
+  entity DeclarationMeta(name: Symbol, kind: MemberKind, meta: Term)
 
   entity SortInfo(
     name         : Symbol,                          -- qualified name (symbol reference)

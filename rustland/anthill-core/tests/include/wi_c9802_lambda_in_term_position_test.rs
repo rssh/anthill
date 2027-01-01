@@ -55,8 +55,8 @@ const ONE_CLAUSE: [(&str, &str, Option<&str>); 6] = [
     ),
     // `=` tests: both spellings leave the same residual.
     (
-        "?f = lambda () -> plus1(1), applyThunk(?f, ?r)",
-        "?f = (lambda () -> plus1(1)), applyThunk(?f, ?r)",
+        "anthill.reflect.SortDomainFill[() -> Int64].fill(?f), ?f = lambda () -> plus1(1), applyThunk(?f, ?r)",
+        "anthill.reflect.SortDomainFill[() -> Int64].fill(?f), ?f = (lambda () -> plus1(1)), applyThunk(?f, ?r)",
         None,
     ),
     (
@@ -70,7 +70,7 @@ const ONE_CLAUSE: [(&str, &str, Option<&str>); 6] = [
 fn a_lambda_after_an_infix_operator_is_the_lambda_its_parentheses_write() {
     for (bare, paren, answer) in ONE_CLAUSE {
         let mut kb = load_kb_with(&with(&format!(
-            "rule bare(?r) :- {bare}\n  rule paren(?r) :- {paren}"
+            "rule bare(?r: anthill.prelude.Int64) :- {bare}\n  rule paren(?r: anthill.prelude.Int64) :- {paren}"
         )));
         // An unbound answer is a fresh variable, numbered per query: compared as one.
         let shape = |rows: Vec<(String, bool)>| -> Vec<(String, bool)> {
@@ -109,7 +109,7 @@ fn a_lambda_after_an_infix_operator_is_the_lambda_its_parentheses_write() {
 fn a_lambda_after_an_operator_runs_where_it_is_handed() {
     let mut kb = load_kb_with(&with(
         "rule giveOnly(?f: () -> Int64) :- ?f <=> lambda () -> plus1(1)\n  \
-         rule viaColumn(?r) :- giveOnly(?f), applyThunk(?f, ?r)\n  \
+         rule viaColumn(?r: anthill.prelude.Int64) :- giveOnly(?f), applyThunk(?f, ?r)\n  \
          operation thunkOf(x: Int64) -> () -> Int64\n  \
          rule thunkOf(?x) <=> lambda () -> ?x @[simp]\n  \
          rule viaSimp(?r) :- ?r <=> applyThunk(thunkOf(5))\n  \
@@ -137,7 +137,7 @@ fn a_lambda_after_an_operator_runs_where_it_is_handed() {
 const REFUSED: [&str; 6] = [
     "rule setElement(?s) :- ?s <=> {lambda () -> plus1(1)}",
     "rule openSetElement(?s, ?y) :- ?s <=> {lambda () -> ?y}",
-    "rule leftSide(?r) :- lambda () -> plus1(1) <=> ?f, applyThunk(?f, ?r)",
+    "rule leftSide(?r: anthill.prelude.Int64) :- lambda () -> plus1(1) <=> ?f, applyThunk(?f, ?r)",
     "rule notOperand() :- not lambda () -> true",
     "operation scrutinee() -> Int64 = match lambda () -> 1 case _ -> 2",
     "operation condition() -> Int64 = if lambda () -> true then 1 else 2",
@@ -259,7 +259,7 @@ fn a_keyword_less_lambda_keeps_its_refusal() {
         ),
         "{errors:?}"
     );
-    let errors = unrendered_load_errors_of(&with("rule ra(?r) :- applyOne((x) -> plus1(x), ?r)"));
+    let errors = unrendered_load_errors_of(&with("rule ra(?r: anthill.prelude.Int64) :- applyOne((x) -> plus1(x), ?r)"));
     assert!(
         matches!(
             errors.first().map(LoadError::peel),

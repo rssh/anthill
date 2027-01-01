@@ -98,7 +98,7 @@ pub(super) fn install_rule_provider_dictionaries(
             // Proposal 077 S2c — and the spec's RULE MEMBER goals: `Pick.pick(?x)` under `Pick[T =
             // A]` is read through the requirement's dictionary (`apply_member`).
             let mut member_goals: Vec<(Rc<NodeOccurrence>, Symbol, Symbol, Rc<NodeOccurrence>)> = Vec::new();
-            for (goal, member) in collect_covered_member_goals(kb, &body, spec_canon) {
+            for (goal, member) in collect_covered_member_goals(kb, &body, spec_canon, instance) {
                 member_goals.push((goal, member, spec_canon, out.clone()));
             }
             member_goals.append(&mut held_goals);

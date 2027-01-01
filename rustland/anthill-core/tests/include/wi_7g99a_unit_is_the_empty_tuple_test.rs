@@ -158,7 +158,7 @@ fn a_fact_holds_unit() {
     assert_answers(
         &ns(
             "g99athree",
-            "  sort U\n    entity u(v: Unit, n: Int64)\n  end\n  fact U.u(v: (), n: 4)\n  rule value(?r) :- U.u(v: ?v, n: ?r)",
+            "  sort U\n    entity u(v: Unit, n: Int64)\n  end\n  fact U.u(v: (), n: 4)\n  rule value(?r: Int64) :- U.u(v: ?v, n: ?r)",
         ),
         "test.g99athree.value",
         4,
@@ -171,7 +171,7 @@ fn a_goal_matches_a_facts_unit() {
     assert_answers(
         &ns(
             "g99afour",
-            "  sort U\n    entity u(v: Unit, n: Int64)\n  end\n  fact U.u(v: (), n: 4)\n  rule value(?r) :- U.u(v: (), n: ?r)",
+            "  sort U\n    entity u(v: Unit, n: Int64)\n  end\n  fact U.u(v: (), n: 4)\n  rule value(?r: Int64) :- U.u(v: (), n: ?r)",
         ),
         "test.g99afour.value",
         4,
@@ -342,13 +342,15 @@ fn a_tuple_matches_only_its_own_components() {
     assert_answers_nothing(&src, "test.g99aother.byswapped");
 }
 
-/// `(a: 1, b: 2)` and `(1, 2)` are two types (§4.5): the goal is refused at the column.
+/// `(a: 1, b: 2)` and `(1, 2)` are two types (§4.5): the goal is refused at a column that writes the
+/// type, and where the column writes none (proposal 060 §3) it matches nothing.
 #[test]
 fn a_named_tuple_does_not_match_a_positional_one() {
-    let errs = load_errors_of(&ns(
-        "g99anamed",
-        "  rule hp((1, 2)) :- true\n  operation mp() -> (a: Int64, b: Int64) = (a: 1, b: 2)\n  rule value(?r) :- ?u <=> mp(), hp(?u), ?r <=> 4",
-    ));
+    let with = |name: &str, hp: &str| {
+        ns(name, &format!("  {hp}\n  operation mp() -> (a: Int64, b: Int64) = (a: 1, b: 2)\n  rule value(?r) :- ?u <=> mp(), hp(?u), ?r <=> 4"))
+    };
+    assert_answers_nothing(&with("g99anamed", "rule hp((1, 2)) :- true"), "test.g99anamed.value");
+    let errs = load_errors_of(&with("g99anamed", "rule hp(?u: (Int64, Int64)) :- ?u <=> (1, 2)"));
     assert_refused_naming(
         &errs,
         &["hp._1", "expected (_1: Int64, _2: Int64), got (a: Int64, b: Int64)"],
@@ -517,7 +519,7 @@ fn a_tuple_field_holds_its_tuple() {
     assert_answers(
         &ns(
             "g99atfieldok",
-            "  sort W\n    entity w(v: (Int64, Int64), n: Int64)\n  end\n  fact W.w(v: (1, 2), n: 4)\n  rule value(?r) :- W.w(v: (1, 2), n: ?r)",
+            "  sort W\n    entity w(v: (Int64, Int64), n: Int64)\n  end\n  fact W.w(v: (1, 2), n: 4)\n  rule value(?r: Int64) :- W.w(v: (1, 2), n: ?r)",
         ),
         "test.g99atfieldok.value",
         4,
@@ -531,7 +533,7 @@ fn a_tuple_field_holds_components_the_value_typer_reads() {
     assert_answers(
         &ns(
             "g99atfieldspec",
-            "  sort Tagged\n    operation tag(x: Self) -> Int64\n  end\n  sort Box\n    provides Tagged\n    entity mk(v: Int64)\n    operation tag(x: Box) -> Int64 = 1\n  end\n  sort Pair\n    sort V = ?\n    entity pr(a: V, b: V)\n  end\n  sort W\n    entity w(v: (Tagged, Int64), n: Int64)\n    entity wl(v: (List[T = Int64], Int64), n: Int64)\n    entity wp(v: (Pair[V = Int64], Int64), n: Int64)\n  end\n  fact W.w(v: (Box.mk(1), 2), n: 4)\n  fact W.wl(v: ([1, 2], 2), n: 4)\n  fact W.wp(v: (Pair.pr(1, 2), 2), n: 4)\n  rule value(?r) :- W.w(v: ?a, n: ?r), W.wl(v: ?b, n: ?r), W.wp(v: ?c, n: ?r)",
+            "  sort Tagged\n    operation tag(x: Self) -> Int64\n  end\n  sort Box\n    provides Tagged\n    entity mk(v: Int64)\n    operation tag(x: Box) -> Int64 = 1\n  end\n  sort Pair\n    sort V = ?\n    entity pr(a: V, b: V)\n  end\n  sort W\n    entity w(v: (Tagged, Int64), n: Int64)\n    entity wl(v: (List[T = Int64], Int64), n: Int64)\n    entity wp(v: (Pair[V = Int64], Int64), n: Int64)\n  end\n  fact W.w(v: (Box.mk(1), 2), n: 4)\n  fact W.wl(v: ([1, 2], 2), n: 4)\n  fact W.wp(v: (Pair.pr(1, 2), 2), n: 4)\n  rule value(?r: Int64) :- W.w(v: ?a, n: ?r), W.wl(v: ?b, n: ?r), W.wp(v: ?c, n: ?r)",
         ),
         "test.g99atfieldspec.value",
         4,

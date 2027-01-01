@@ -46,7 +46,7 @@ namespace g8e02
 
   fact p(1)
   rule both: twin_a(?x), twin_b(?x) :- p(?x)
-  constraint positive: ?x > 0 :- p(?x)
+  constraint positive: ?x > 0 :- p(?x: Int64)
 end
 "#;
 

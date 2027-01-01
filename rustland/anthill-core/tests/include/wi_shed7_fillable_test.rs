@@ -1,16 +1,13 @@
 //! WI-20260925-SHED7 (proposal 060 §2.3, proposal 067) — `SortDomain provides Fillable` (until
 //! `Fillable` was removed, 2026-12-19: `SortDomain` declares `fill` since):
 //! a sort's domain is its `SortDomain`'s `fill`, derived PER ENTITY and PER FIELD, reached
-//! through a DICTIONARY, and a typed head is its FILL after the body — with, for a fillable
-//! bound, the TYPE TEST in front of it (code review, rounds 2 and 3):
-//!
-//! ```text
-//! rule p(?x: T) :- body      ≡      rule p(?x) :- __domain_guard(?x, T), body, SortDomainFill[T].fill(?x)
-//! ```
+//! through a DICTIONARY. Since WI-20261221-KRBX3 the `fill` goal of a typed variable with no value
+//! stands in the body of the caller, and the rule itself runs neither a test nor a `fill`; the
+//! back-outs [P], [G] and [T] below are of goals that it took out.
 //!
 //! THE MEASURED DEFECT this closes (on `861b3013`): `rule el(?x: T) :- true` in `sort Wrap[T]`
 //! answered NOTHING for `Wrap.el(7)` and `Wrap.el([red()])`, and undecided for `[1, 2]`,
-//! `none()` and `[]`; `q(?h) :- Wrap.same([?h], [red()])` answered nothing;
+//! `none()` and `[]`; `q(?h: Colour) :- Wrap.same([?h], [red()])` answered nothing;
 //! `Wrap[T = Colour].dom.takeN(5)` floundered and `List[T = Letter].domain` was refused at
 //! load. Each row below is one of those, driven.
 //!
@@ -25,7 +22,7 @@
 //!    before any fill waits on the open pin. `wi_5g28a_rule_head_type_variables_test`'s axis
 //!    B — all three pin sites together — reddens `the_second_column_pins_the_first_columns_
 //!    element` and ten rows more (round 3, measured).
-//!  * [G] the GUARD (`__domain_guard`, not prepended) — 3: the two round-2 rows it was written
+//!  * [G] the GUARD (the type test, not prepended) — 3: the two round-2 rows it was written
 //!    for and round 3's cut row. Its WAIT on an unbound `?x` (standing aside instead, as round
 //!    2 did) — 1, `a_value_bound_after_the_body_opened_is_type_tested_first`; its pass for a
 //!    GROUND value the closed reading cannot type (waiting instead) — 2,
@@ -85,7 +82,7 @@ namespace shed7
   rule elInts(1)    :- Wrap.el([1, 2])
   rule elNone(1)    :- Wrap[T = Option[T = Colour]].el(Option.none())
   rule elNil(1)     :- Wrap[T = List[T = Colour]].el([])
-  rule q(?h)        :- Wrap.same([?h], [red()])
+  rule q(?h: Colour)        :- Wrap.same([?h], [red()])
 
   rule ints(?w: List[T = Int64]) :- true
   rule letterLists(?l: List[T = Letter]) :- true
@@ -304,23 +301,34 @@ end
 
 /// EVERY PARAMETER IS A CONDITION, one no field fills too (077 S3b.6b++, decided with the user
 /// 2026-12-13: a provider is built from its parameters' providers, so the type read off it names
-/// each). `Tagged[T = Colour, O = Opaque]` provides no `SortDomain`, since `Opaque` provides none:
-/// the bound keeps its conformance check, which no row passes, so no row is definite. It provides
-/// `SortDomainFill` (proposal 077.1 §1), as `Opaque` does, so there is one row for each colour;
-/// before 077.1's stage 2 the column was not filled, and there was one row with no value. At `O =
-/// Int64` each row is definite. Before 6b++ the row was `conditions_are_per_field` (060 §2.3): `O`,
-/// which no field of `Tagged` is, took no condition, and `O = Opaque` gave three definite rows.
-///
-/// FAILS under 6b++'s [C] (`wi_v69ps_s3b6pp_provider_chains_test`): `tagged`'s rows are definite.
+/// each). `Tagged[T = Colour, O = Opaque]` provides no `SortDomain`, since `Opaque` provides none: a
+/// `check` at it is refused at load, and one at `O = Int64` tests the value. It provides
+/// `SortDomainFill` (proposal 077.1 §1), as `Opaque` does, so a typed variable at either has one row
+/// for each colour. Before 6b++ `O`, which no field of `Tagged` is, took no condition.
 #[test]
 fn every_parameter_is_a_condition() {
     let mut kb = crate::common::load_kb_with(FIELDS);
     let answers = crate::common::shown_rows(&mut kb, "shed7f.tagged");
     assert_eq!(answers.len(), 3, "one row per colour: {answers:?}");
-    assert!(answers.iter().all(|(_, d)| !*d), "not definite: {answers:?}");
+    assert!(answers.iter().all(|(_, d)| *d), "every row definite: {answers:?}");
     let answers = crate::common::shown_rows(&mut kb, "shed7f.taggedInt");
     assert_eq!(answers.len(), 3, "one `tag` per colour: {answers:?}");
     assert!(answers.iter().all(|(_, d)| *d), "every row definite: {answers:?}");
+    let tested = |o: &str| {
+        let rules = format!(
+            "  fact got(tag(v: red))\n  rule tested(1) :- got(?x), \
+             anthill.reflect.SortDomain[Tagged[Colour, {o}]].check(?x, [], ?)\nend\n"
+        );
+        let at = FIELDS.rfind("end").expect("the namespace's `end`");
+        format!("{}{rules}", &FIELDS[..at])
+    };
+    let refused = crate::common::load_errors_of(&tested("Opaque"));
+    assert!(
+        refused.len() == 1 && refused[0].contains("SortDomain") && refused[0].contains("Opaque"),
+        "a `check` at a type that provides none: {refused:?}"
+    );
+    let mut kb = crate::common::load_kb_with(&tested("Int64"));
+    assert_eq!(crate::common::one_definite_int(&mut kb, "shed7f.tested"), Some(1));
 }
 
 /// A FIELD WHOSE VALUES NOTHING CAN TEST leaves its sort without a `SortDomain`, and says why —
@@ -412,7 +420,7 @@ namespace shed7nd
 
   rule tupleList(1) :- anyList([(1, 2)])
   rule elTuple(1)   :- Wrap.el((1, 2))
-  rule tieBad(?h, ?v) :- tie([(1, 2)], [?h]), ?h <=> ?v
+  rule tieBad(?h: (Int64, Int64), ?v) :- tie([(1, 2)], [?h]), ?h <=> ?v
 end
 "#;
     let mut kb = crate::common::load_kb_with(NO_DOMAIN);
@@ -471,8 +479,9 @@ namespace shed7early
 
   fact reading(2.5)
   rule inc(?x: Int64, ?y) :- add(?x, 1, ?y)
-  rule incs(?x) :- inc(?x, ?)
-  rule noInc(?z) :- reading(?v), not(incs(?v)), ?z <=> 1
+  rule incs(?x: Int64) :- inc(?x, ?)
+  rule read(?v: Float) :- reading(?v)
+  rule noInc(?z) :- read(?v), not(incs(?v)), ?z <=> 1
 end
 "#;
     let mut kb = crate::common::load_kb_with(EARLY);
@@ -690,7 +699,8 @@ namespace shed7late
   import anthill.prelude.Numeric.{add}
 
   rule inc(?x: Int64, ?y) :- add(?x, 1, ?y), !
-  rule b(?v, ?z) :- inc(?x, ?), ?x <=> ?v, ?z <=> 1
+  rule late(?x: Int64, ?v) :- inc(?x, ?), ?x <=> ?v
+  rule b(?v, ?z) :- late(?, ?v), ?z <=> 1
   rule good(?z) :- inc(?x, ?z), ?x <=> 2
 end
 "#;
@@ -705,7 +715,7 @@ end
     );
     assert_eq!(crate::common::one_definite_int(&mut kb, "shed7late.good"), Some(3), "`add(2, 1)`");
     let errs = crate::common::load_errors_of(&LATE.replace(
-        "rule b(?v, ?z) :- inc(?x, ?), ?x <=> ?v, ?z <=> 1",
+        "rule b(?v, ?z) :- late(?, ?v), ?z <=> 1",
         "rule b(?z) :- inc(?x, ?), ?x <=> 2.5, ?z <=> 1",
     ));
     assert!(
@@ -714,22 +724,11 @@ end
     );
 }
 
-/// A WRITTEN `domain(…)` asked one question, of two operands: a stray one was a located ERROR,
-/// never read. `domain(?x, Int64, early: false)` once made the check stand aside — the `early`
-/// label turned it into the typed head's guard — and `chk` answered `"s"` definitely, a
-/// `String` through an `Int64` check. The guard is its own internal builtin now
-/// (`__domain_guard`), and `domain` refuses the shape at run time.
-///
-/// 077 S3b step 2 (user, 2026-12-10): the kernel's `domain` is not written in a program or a query,
-/// whatever its operands. The query is refused where it is typed, and the refusal says what it
-/// got: two positional operands and one named. The test a program writes is
-/// `SortDomain[T = X].check(?x)`: at `String` it holds of `"s"`, and at `Int64` it narrows `?x`, so
-/// `gen`'s `String` column refuses it, in a query and in a clause (068-implementation §6.2,
-/// decision 3; "Yes, check narrows"). FAILS with the refusal backed out (`refuse_written_type_test`):
-/// the query types, and the builtin reports the stray operand at run time instead. The run-time
-/// report is a fault check now: every goal that reaches it was built by the kernel.
+/// The test a program writes is `SortDomain[T = X].check(?x, [], ?)`: at `String` it holds of `"s"`,
+/// and at `Int64` it does not, in a query and in a clause. `gen` writes no type, so nothing is refused
+/// (proposal 060 §3).
 #[test]
-fn a_written_domain_with_a_stray_operand_is_an_error() {
+fn a_written_check_tests_its_value() {
     const WRITTEN: &str = r#"
 namespace shed7written
   import anthill.prelude.Int64
@@ -740,43 +739,29 @@ namespace shed7written
 end
 "#;
     let mut kb = crate::common::load_kb_with(WRITTEN);
-    crate::common::assert_refused_naming(
-        &crate::common::query_pattern_refusals(
-            &mut kb,
-            "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.String, early: false), \
-             shed7written.gen(?x))",
-        ),
-        &["got `anthill.kernel.domain`, the kernel's own test, which a program does not write, \
-           with 2 positional and 1 named operands"],
-        "the stray operand, where the query is typed",
-    );
-    // CONTROL — passes either way, BY DESIGN: the test a program writes holds of `"s"`.
     assert_eq!(
         crate::common::pattern_answer_counts(
             &mut kb,
-            "anthill.kernel.and(anthill.reflect.SortDomain[T = anthill.prelude.String].check(?x), \
+            "anthill.kernel.and(anthill.reflect.SortDomain[T = anthill.prelude.String].check(?x, [], ?), \
              shed7written.gen(?x))"
         ),
         (1, 1),
         "`\"s\"` is a `String`"
     );
-    crate::common::assert_refused_naming(
-        &crate::common::query_pattern_refusals(
+    assert_eq!(
+        crate::common::pattern_answer_counts(
             &mut kb,
-            "anthill.kernel.and(anthill.reflect.SortDomain[T = anthill.prelude.Int64].check(?x), \
+            "anthill.kernel.and(anthill.reflect.SortDomain[T = anthill.prelude.Int64].check(?x, [], ?), \
              shed7written.gen(?x))",
         ),
-        &["gen._1 (rule-column): expected String, got Int64"],
-        "the check at `Int64`, asked where it is read",
+        (0, 0),
+        "`\"s\"` is no `Int64`"
     );
-    let errs = crate::common::load_errors_of(&WRITTEN.replace(
+    let mut kb = crate::common::load_kb_with(&WRITTEN.replace(
         "  fact gen(\"s\")\n",
-        "  fact gen(\"s\")\n  rule chkPlain(?x) :- SortDomain[T = Int64].check(?x), gen(?x)\n",
+        "  fact gen(\"s\")\n  rule chkPlain(?x) :- SortDomain[T = Int64].check(?x, [], ?), gen(?x)\n",
     ));
-    assert!(
-        errs.len() == 1 && errs[0].contains("type mismatch in gen._1 (rule-column): expected String, got Int64"),
-        "written in the clause, the test is refused at load: {errs:#?}"
-    );
+    assert_eq!(crate::common::pattern_answer_counts(&mut kb, "shed7written.chkPlain(?x)"), (0, 0));
 }
 
 /// A typed head whose bound is an ALIAS fills as its target: `pick(?x: Hue)` under `sort Hue =
@@ -953,20 +938,18 @@ end
     );
 }
 
-/// A typed-head `apply_domain(?d, ?x, B)` whose evidence names NO domain — `7` is neither a
-/// dictionary nor a type — is a FAULT, reported as the two-operand form's always was
-/// (WI-20260925-YNCY3), never a type with no domain that the conformance check alone decides.
-/// FAILS with the typed-head arms reading `NoDomain` as `NoDomainType` again: `1` is checked
-/// against `7` and refused quietly, with no fault reported.
+/// An `apply_domain(E, ?x)` whose evidence names NO domain — `7` is neither a dictionary nor a type —
+/// is a FAULT (WI-20260925-YNCY3), and the goal stays undecided. The variable has no value: for one
+/// that has, a `fill` does nothing (proposal 060 §1).
 #[test]
-fn a_typed_head_evidence_that_names_no_domain_is_a_fault() {
+fn an_evidence_that_names_no_domain_is_a_fault() {
     const NO_DOMAIN: &str = r#"
 namespace shed7nodomain
   import anthill.prelude.Int64
   import anthill.kernel.*
 
-  rule bad(?r) :- ?x <=> 1, apply_domain(?d, ?x, 7), ?r <=> 1
-  rule good(?r) :- ?x <=> 1, apply_domain(?d, ?x, Int64), ?r <=> 1
+  rule bad(?r) :- apply_domain(7, ?x), ?r <=> 1
+  rule good(?r) :- apply_domain(Int64, ?x), ?x <=> 1, ?r <=> 1
 end
 "#;
     use anthill_core::kb::resolve::ResolveConfig;
@@ -979,7 +962,7 @@ end
         "the evidence that names no domain is reported: {:?}",
         stats.errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>(),
     );
-    // CONTROL — passes either way, BY DESIGN: a TYPE with a domain fills, `1` is an `Int64`.
+    // CONTROL: a TYPE with a domain is one; the goal waits, and is done when `?x` has its value.
     assert_eq!(crate::common::one_definite_int(&mut kb, "shed7nodomain.good"), Some(1));
 }
 
@@ -1058,15 +1041,19 @@ end
         let rows = crate::common::shown_pattern_rows(kb, &pattern);
         assert_eq!(rows.len(), 1, "`{rule}`: one row, {rows:?}");
         assert!(rows[0].1, "`{rule}`: the row is definite");
+        // The goals are built first: a goal's own types are the query's cost, and a typed column
+        // gives it more of them than an untyped one.
+        let goals: Vec<_> = (0..4).map(|_| crate::common::query_pattern_term(kb, &pattern)).collect();
         let before = kb.term_store_len();
-        for _ in 0..4 {
-            crate::common::shown_pattern_rows(kb, &pattern);
+        for goal in &goals {
+            assert_eq!(kb.resolve_typed(goal, &Default::default()).len(), 1, "`{rule}`");
         }
         kb.term_store_len() - before
     };
     let t = per_pattern(&mut kb, "typed");
     let u = per_pattern(&mut kb, "typedU");
-    assert_eq!(t, u, "`typed` interns {t} terms over four queries, its untyped twin `typedU` {u}");
+    // No more than its twin, whose query has a test the typed column does not need.
+    assert!(t <= u, "`typed` interns {t} terms over four queries, its untyped twin `typedU` {u}");
     for (typed, untyped) in [
         ("elRed", "elRedU"),
         ("elNil", "elNilU"),
@@ -1075,7 +1062,7 @@ end
     ] {
         let t = per_query(&mut kb, typed);
         let u = per_query(&mut kb, untyped);
-        assert_eq!(t, u, "`{typed}` interns {t} terms over four queries, its untyped twin `{untyped}` {u}");
+        assert!(t <= u, "`{typed}` interns {t} terms over four queries, its untyped twin `{untyped}` {u}");
     }
 }
 
@@ -1106,16 +1093,17 @@ end
 fn the_parameter_form_of_a_type_variable_bound_is_the_sigil_form() {
     const PARAM: &str = r#"
 namespace shed7param
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{List, Int64, Error}
 
   sort Bit
     entity t
     entity f
   end
-  fact neg(t(), f())
-  fact neg(f(), t())
-  rule or2(?a, ?)  :- ?a <=> t()
-  rule or2(?a, ?b) :- ?a <=> f(), ?b <=> t()
+  rule neg(?a: Bit, ?b: Bit) :- ?a <=> t(), ?b <=> f()
+  rule neg(?a: Bit, ?b: Bit) :- ?a <=> f(), ?b <=> t()
+  rule or2(?a: Bit, ?: Bit)  :- ?a <=> t()
+  rule or2(?a: Bit, ?b: Bit) :- ?a <=> f(), ?b <=> t()
 
   sort S[C]
     rule sig(?x: C) :- true
@@ -1155,7 +1143,7 @@ end
          sort ListBuilds\n    provides Builds[C = List[T = Bit]]\n    \
          operation fromList(l: List[T = Bit]) -> List[T = Bit] = l\n  end\n  \
          sort Sat[C]\n    requires Builds[C = C]\n    rule model(vs: C)\n      \
-         :- vs <=> Builds.fromList([?p, ?q, ?r]),\n         \
+         :- SortDomainFill[Bit].fill(?p), SortDomainFill[Bit].fill(?q), SortDomainFill[Bit].fill(?r), vs <=> Builds.fromList([?p, ?q, ?r]),\n         \
          neg(?p, ?np), neg(?q, ?nq), neg(?r, ?nr),\n         \
          or2(?p, ?nq), or2(?q, ?r), or2(?np, ?nr)\n  end\n",
     )

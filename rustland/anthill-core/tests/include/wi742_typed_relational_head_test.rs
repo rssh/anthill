@@ -18,7 +18,7 @@
 //!    `an_undischarged_guard_residualizes`, and the C666A dispatch row. The load-only
 //!    rows and the column-type rows keep passing, which is exactly why they are not
 //!    the evidence that anything RUNS.
-//!  * `BuiltinTag::TypeDomain`'s three-valued arm (Suspend → Failure) —
+//!  * the run-time test of a typed head (gone since 2027-01-01; Suspend → Failure) —
 //!    `delays_then_holds_when_a_later_goal_binds` and
 //!    `an_undischarged_guard_residualizes` fail; the mode-(in) rows pass either way.
 //!  * `typed_head_guards_its_own_carrier` (the C666A admission) — the two C666A
@@ -160,6 +160,7 @@ namespace test.wi742.delay
 
   rule named(?x: String) :- ?x <=> "abe"
   rule named_bad(?x: String, ?v) :- ?x <=> ?v
+  rule named_typed(?x: String, ?v: String) :- ?x <=> ?v
   rule named_untyped(?x) :- ?x <=> "abe"
 end
 "#;
@@ -181,8 +182,9 @@ fn delays_then_holds_when_a_later_goal_binds() {
 /// is refuted — 2 of the 3 rows.
 ///
 /// The value used to come from the query, `named_bad(?x, 5)`. Since 077 S3.5c item 6 a query
-/// is typed as a rule body is: `5` at `named_bad`'s second column, a `String` by `?x <=> ?v`
-/// under `?x: String`, is refused where it is read, as its clause twin is at load. A value
+/// is typed as a rule body is: `5` at the second column of `named_typed`, which writes `?v: String`,
+/// is refused where it is read, as its clause twin is at load. `named_bad`'s `?v` writes no type, so
+/// `5` is no misfit there (proposal 060 §3): the rule gives no answer. A value
 /// of another type reaches the guard from a relation whose facts hold several. The module's
 /// back-out of `install_typed_head_domain_goals` was measured on the query form, not again.
 #[test]
@@ -193,17 +195,18 @@ fn refutes_after_a_later_goal_binds() {
     assert_eq!(answers(&mut kb, "test.wi742.filter.anything_late(?x)"), 3);
 
     let mut kb = crate::common::load_kb_with(DELAY_SRC);
-    let message = "type mismatch in named_bad._2 (rule-column): expected String, got Int64";
+    let message = "type mismatch in named_typed._2 (rule-column): expected String, got Int64";
     let refusals =
-        crate::common::query_pattern_refusals(&mut kb, "test.wi742.delay.named_bad(?x, 5)");
+        crate::common::query_pattern_refusals(&mut kb, "test.wi742.delay.named_typed(?x, 5)");
     assert!(
         refusals.iter().any(|r| r.contains(message)),
         "the query is refused where it is read: {refusals:#?}"
     );
     let errs = crate::common::load_errors_of(
-        &DELAY_SRC.replace("end\n", "  rule viaRule(?x) :- named_bad(?x, 5)\nend\n"),
+        &DELAY_SRC.replace("end\n", "  rule viaRule(?x) :- named_typed(?x, 5)\nend\n"),
     );
     assert!(errs.iter().any(|e| e.contains(message)), "as its clause twin is: {errs:#?}");
+    assert_eq!(answers(&mut kb, "test.wi742.delay.named_bad(?x, 5)"), 0, "no type at the column, no answer");
     // CONTROL: a conforming one holds.
     assert_eq!(definite_answers(&mut kb, "test.wi742.delay.named_bad(?x, \"abe\")"), 1);
 }
@@ -273,7 +276,7 @@ namespace test.wi742.bodyless
   rule ok(?x: Colour) :- true
   rule ok_untyped(?x) :- true
 
-  rule typed_hits(?v) :- src(?v), ok(?v)
+  rule typed_hits(?v: Colour) :- src(?v), ok(?v)
   rule untyped_hits(?v) :- src(?v), ok_untyped(?v)
 end
 "#,
@@ -510,7 +513,7 @@ namespace test.wi742.entity
   end
   fact palette(c: red())
   fact palette(c: green())
-  rule any_colour(?c) :- palette(c: ?c)
+  rule any_colour(?c: Colour) :- palette(c: ?c)
 end
 "#,
     );
@@ -529,8 +532,8 @@ namespace test.wi742.namedarg
   sort Flow
     entity flow(from: Int64, to: Int64)
   end
-  fact flow(from: 1, to: 2)
-  rule reaches(from: ?a, to: ?b) :- flow(from: ?a, to: ?b)
+  fact leg(1, 2)
+  rule reaches(from: ?a, to: ?b) :- leg(?a, ?b)
 end
 "#,
     );
@@ -658,10 +661,6 @@ namespace test.wi742.c666a
     rule p(?x: B, "from B") :- true
   end
 
-  fact seed(a(n: 1))
-  fact seed(b(n: 2))
-  rule which(?v, ?tag) :- seed(?v), test.wi742.c666a.Spec.p(?v, ?tag)
-
   -- The per-carrier selection is driven from INSIDE the program: a query pattern
   -- cannot spell an entity constructor, so a `which(a(n: 1), …)` pattern would
   -- measure the query converter rather than the clause selection.
@@ -670,8 +669,11 @@ namespace test.wi742.c666a
 end
 "#,
     );
-    // Both clauses landed on the ONE predicate, and each answered for its own row.
-    assert_eq!(answers(&mut kb, "test.wi742.c666a.which(?v, ?tag)"), 2);
+    // Both clauses landed on the ONE predicate: a goal at a value of either sort, which the load
+    // cannot tell, is refused naming both types (060 §4, WI-20261221-KRBX3 S2; it had an answer from
+    // each clause before).
+    let errs = crate::common::query_pattern_refusals(&mut kb, "test.wi742.c666a.Spec.p(?v, ?tag)");
+    crate::common::assert_refused_naming(&errs, &["which rules of `p` it calls", "`A` and `B`"], "either sort");
     // An A-carried input fires ONLY the A clause, and a B-carried input only the B
     // clause — exactly one tag each, which is the dispatch the guard performs.
     assert_eq!(answers(&mut kb, "test.wi742.c666a.tag_of_a(?t)"), 1);
@@ -702,7 +704,7 @@ namespace test.wi742.c666a_param
     rule p(x: A) :- true
   end
   fact seed(a(n: 1))
-  rule hits(?v) :- seed(?v), test.wi742.c666a_param.Spec.p(?v)
+  rule hits(?v: A) :- seed(?v), test.wi742.c666a_param.Spec.p(?v)
 end
 "#,
     );
@@ -786,8 +788,8 @@ end
 
 /// The user's example (`docs/design/060-rewrite.md` §2.6, 2026-12-20): one relation whose two
 /// clauses take one column at two types. A call takes the clause at its argument's type: where
-/// the load knows that type (`q`, `qs`, `viaN(5, …)`), and where only the value does (`which`,
-/// over a fact that holds both). `len`'s second clause runs `List.length` on its column, so a call
+/// the load knows that type (`q`, `qs`, `viaN(5, …)`). Where only the value does — `which`, over a
+/// fact that holds both — the goal is refused at load since WI-20261221-KRBX3 S2. `len`'s second clause runs `List.length` on its column, so a call
 /// that opened it with `5` would fault there (`lenQ`).
 const CHOICE_SRC: &str = r#"
 namespace test.wi742.choice
@@ -797,18 +799,14 @@ namespace test.wi742.choice
   rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
   rule p(?x: String, ?y: String) :- ?y <=> "String"
 
-  rule q(?y) :- p(5, ?y)
-  rule qs(?y) :- p("a", ?y)
-  rule viaN(?n: Int64, ?y) :- p(?n, ?y)
+  rule q(?y: String) :- p(5, ?y)
+  rule qs(?y: String) :- p("a", ?y)
+  rule viaN(?n: Int64, ?y: String) :- p(?n, ?y)
 
-  fact seed(5)
-  fact seed("a")
-  rule which(?v, ?y) :- seed(?v), p(?v, ?y)
-
-  rule len(?x: Int64, ?n) :- ?n <=> 0
-  rule len(?x: List[T = Int64], ?n) :- List.length(?x, ?n)
-  rule lenQ(?n) :- len(5, ?n)
-  rule lenL(?n) :- len([1, 2], ?n)
+  rule len(?x: Int64, ?n: Int64) :- ?n <=> 0
+  rule len(?x: List[T = Int64], ?n: Int64) :- List.length(?x, ?n)
+  rule lenQ(?n: Int64) :- len(5, ?n)
+  rule lenL(?n: Int64) :- len([1, 2], ?n)
 end
 "#;
 
@@ -842,10 +840,19 @@ fn a_call_takes_the_clause_at_its_arguments_type() {
     assert_eq!(answers(&mut kb, &at("p(\"a\", ?y)")), 1);
     assert_eq!(answers(&mut kb, &at("p(\"a\", \"String\")")), 1);
 
-    // Only the value decides: `seed` holds an `Int64` and a `String`.
-    assert_eq!(answers(&mut kb, &at("which(?v, ?y)")), 2);
-    assert_eq!(answers(&mut kb, &at("which(5, \"Int\")")), 1);
-    assert_eq!(answers(&mut kb, &at("which(\"a\", \"String\")")), 1);
+    // Only the value decides: `seed` holds an `Int64` and a `String`. The load refuses the goal
+    // (060 §4); it had two answers while the test in front of each body chose.
+    let which = CHOICE_SRC.replace(
+        "\nend\n",
+        "\n  fact seed(5)\n  fact seed(\"a\")\n  rule which(?v, ?y) :- seed(?v), p(?v, ?y)\nend\n",
+    );
+    let errs = crate::common::load_errors_of(&which);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &["which rules of `p` it calls", "nothing gives the argument one type"],
+        "which",
+    );
 
     // A clause whose body would fault on a value of the other type is not opened with it: one
     // definite answer, and the search noted no fault (`List.length` raises on `5`).

@@ -18,7 +18,7 @@ fn ring_spec_loads_and_resolves() {
     let kb = crate::common::load_kb_with(
         r#"
         namespace test.algebra.ring_smoke
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
         end
     "#,
     );
@@ -73,7 +73,7 @@ fn vector_space_spec_loads_and_resolves() {
     let kb = crate::common::load_kb_with(
         r#"
         namespace test.algebra.vs_smoke
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
         end
     "#,
     );
@@ -116,7 +116,7 @@ fn float_provides_ring_and_vec3_provides_vector_space() {
     let kb = crate::common::load_kb_with(
         r#"
         namespace test.algebra.satisfaction
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
         end
     "#,
     );

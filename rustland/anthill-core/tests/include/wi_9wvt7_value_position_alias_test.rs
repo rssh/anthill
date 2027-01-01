@@ -234,7 +234,7 @@ fn a_fact_holding_an_alias_is_found_by_the_type() {
         ("box", "Box", vec![7, 8]),
     ] {
         let ns = format!("vaheld{tag}");
-        let decls = format!("{HELD}  rule r(?n) :- held(t: {goal}, n: ?n)\n");
+        let decls = format!("{HELD}  rule r(?n: Int64) :- held(t: {goal}, n: ?n)\n");
         assert_eq!(rule_answers(&ns, &decls), found, "{ns}");
     }
 }
@@ -258,7 +258,7 @@ fn a_query_reads_the_alias_too() {
 /// values, and no type, so the alias is read as written there and found by itself.
 #[test]
 fn an_alias_of_a_tuple_stays_its_name_in_a_clause() {
-    let decls = "  fact held(t: P2, n: 9)\n  rule r(?n) :- held(t: P2, n: ?n)\n";
+    let decls = "  fact held(t: P2, n: 9)\n  rule r(?n: Int64) :- held(t: P2, n: ?n)\n";
     assert_eq!(rule_answers("vaheldtuple", decls), vec![9]);
 }
 
@@ -285,10 +285,10 @@ fn a_type_application_in_a_clause_is_one_term() {
         ("variable", "Pair[Int64, ?s]"),
     ] {
         let ns = format!("vaone{tag}");
-        let decls = format!("{SPELLINGS}  rule r(?n) :- held(t: {goal}, n: ?n)\n");
+        let decls = format!("{SPELLINGS}  rule r(?n: Int64) :- held(t: {goal}, n: ?n)\n");
         assert_eq!(rule_answers(&ns, &decls), vec![1, 2, 3, 4, 5], "{ns}");
     }
-    let decls = format!("{SPELLINGS}  rule r(?n) :- held(t: List[T = Pair[B = Int64, A = String]], n: ?n)\n");
+    let decls = format!("{SPELLINGS}  rule r(?n: Int64) :- held(t: List[T = Pair[B = Int64, A = String]], n: ?n)\n");
     assert_eq!(rule_answers("vaonenested", &decls), vec![6]);
 }
 

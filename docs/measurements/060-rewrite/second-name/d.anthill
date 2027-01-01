@@ -1,0 +1,29 @@
+namespace m
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.prelude.List.{nil, cons}
+  import anthill.reflect.{SortDomain, SortDomainFill}
+  import anthill.reflect.{nonvar}
+  sort Hue
+    entity red
+    entity blue
+  end
+  rule vals(?v) :- ?v <=> 5
+  rule vals(?v) :- ?v <=> "s"
+  rule vals(?v) :- ?v <=> false
+  rule vals(?v) :- ?v <=> red
+  rule one5(?v) :- vals(?v)
+  operation code(b: Bool) -> Int64 = if b then 1 else 2
+  operation hue(b: Hue) -> Int64 = match b
+    case red -> 1
+    case blue -> 2
+  rule isB(?b) :- ?b <=> true
+  rule isB(?b) :- ?b <=> false
+  rule s1(?z) :- SortDomain[Bool].check(?b), code(?b, ?z), vals(?b)
+  rule s2(?z) :- SortDomain[Bool].check(?b), vals(?b), code(?b, ?z)
+  rule s3(?z) :- code(?b, ?z), SortDomain[Bool].check(?b), vals(?b)
+  rule s4(?z) :- nonvar(?b), isB(?b), code(?b, ?z), vals(?b)
+  rule s5(?z) :- SortDomain[Hue].check(?b), hue(?b, ?z), vals(?b)
+  rule s6(?z) :- SortDomain[List[Bool]].check([?b]), code(?b, ?z), vals(?b)
+  rule s7(?z) :- SortDomain[List[Bool]].check([?b]), vals(?b), code(?b, ?z)
+  rule s8(?z) :- SortDomain[List[Hue]].check([?b]), hue(?b, ?z), vals(?b)
+end

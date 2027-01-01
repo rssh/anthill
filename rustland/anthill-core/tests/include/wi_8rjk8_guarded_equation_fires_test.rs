@@ -343,6 +343,7 @@ end
 fn an_undetermined_guard_suspends_rather_than_naf_deciding() {
     const SRC: &str = r#"
 namespace test.wi8rjk8naf
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64}
   import anthill.prelude.PartialEq.{eq}
 
@@ -351,8 +352,8 @@ namespace test.wi8rjk8naf
   end
   fact thing(id: 1)
 
-  rule p_def(?x) :- thing(id: ?x)
-  rule p_flounder(?x: Int64) :- eq(?x, ?c)
+  rule p_def(?x: Int64) :- thing(id: ?x)
+  rule p_flounder(?x: Int64) :- SortDomainFill[Int64].fill(?c), eq(?x, ?c)
 
   sort Lib
     operation susp(x: Int64, y: Int64) -> Int64 = y
@@ -740,6 +741,7 @@ end
 fn a_binding_guard_that_may_have_missed_a_witness_does_not_fire() {
     const SRC: &str = r#"
 namespace test.wi8rjk8unseen
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64}
 
   sort Boxed
@@ -747,7 +749,7 @@ namespace test.wi8rjk8unseen
   end
 
   fact src(1, 42)
-  rule src(?a, ?p) :- Int64.lt(?p, ?q)
+  rule src(?a, ?p) :- SortDomainFill[Int64].fill(?q), Int64.lt(1, ?q), Int64.lt(?q, 0)
 
   sort Lib
     operation pick(x: Int64) -> Boxed = wrap(v: 0)
@@ -779,7 +781,7 @@ end
     let cut = SRC
         .replace("namespace test.wi8rjk8unseen", "namespace test.wi8rjk8cut")
         .replace(
-            "rule src(?a, ?p) :- Int64.lt(?p, ?q)",
+            "rule src(?a, ?p) :- SortDomainFill[Int64].fill(?q), Int64.lt(1, ?q), Int64.lt(?q, 0)",
             "rule src(?a, ?p) :- deep(?a, ?p)\n  rule deep(?a, ?p) :- deep(?a, ?p)",
         );
     let mut kb = crate::common::load_kb_with(&cut);
@@ -793,7 +795,7 @@ end
     let refuted = SRC
         .replace("namespace test.wi8rjk8unseen", "namespace test.wi8rjk8refuted")
         .replace(
-            "rule src(?a, ?p) :- Int64.lt(?p, ?q)",
+            "rule src(?a, ?p) :- SortDomainFill[Int64].fill(?q), Int64.lt(1, ?q), Int64.lt(?q, 0)",
             "fact other(2, 5)\n  rule src(?a, ?p) :- other(?a, ?p)",
         );
     let mut kb = crate::common::load_kb_with(&refuted);

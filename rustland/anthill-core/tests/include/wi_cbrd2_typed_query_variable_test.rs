@@ -131,11 +131,9 @@ fn a_typed_query_variable_lists_its_types_values() {
 /// `some(3)` is an `Option[T = Int64]`, and over `anyOf`, which binds nothing, `?o: Option[T =
 /// Color]` lists `none` and a `some` of each colour.
 ///
-/// `some(3)` is no `Option[T = String]`. Since 077 S3.5c item 6 a query is typed as a rule body
-/// is, `held`'s column is at `Option[T = Int64]` by its clause, and `?o: Option[T = String]`
-/// there is refused where it is read, as the head bound of `rule r(?o: Option[T = String]) :-
-/// held(?o)` is at load. Before item 6 the query was held to the column with its element open,
-/// and the fill answered nothing.
+/// `some(3)` is no `Option[T = String]`. The head of `held` writes no type, so the query `held(?o:
+/// Option[T = String])` has no answer, as the rule `r` has none (proposal 060 §3). Where the head
+/// writes `Option[T = Int64]`, both are refused.
 #[test]
 fn a_parameterised_type_is_checked_through_its_domain() {
     assert_eq!(
@@ -146,15 +144,18 @@ fn a_parameterised_type_is_checked_through_its_domain() {
         definite("test.cbrd2.tqv.anyOf(?o: anthill.prelude.Option[T = test.cbrd2.tqv.Color])"),
         4
     );
+    let r = "  rule r(?o: Option[T = String]) :- held(?o)\n";
+    let with = |head: &str| SRC.replace("rule held(?o) :- ?o <=> some(3)\n", &format!("rule held({head}) :- ?o <=> some(3)\n{r}"));
+    let query = "test.cbrd2.tqv.held(?o: anthill.prelude.Option[T = anthill.prelude.String])";
+    let mut kb = load_kb_with(&with("?o"));
+    assert_eq!(crate::common::pattern_answer_counts(&mut kb, query), (0, 0));
+    assert_eq!(crate::common::pattern_answer_counts(&mut kb, "test.cbrd2.tqv.r(?o)"), (0, 0));
+    let typed = "?o: Option[T = Int64]";
     let misfit = "held._1 (rule-column): expected Option[T = Int64], got Option[T = String]";
-    let errs = refusals("test.cbrd2.tqv.held(?o: anthill.prelude.Option[T = String])");
+    let mut kb = load_kb_with(&with(typed).replace(r, ""));
+    let errs = crate::common::query_pattern_refusals(&mut kb, query);
     assert!(errs.iter().any(|e| e.contains(misfit)), "the query: {errs:?}");
-    let errs = crate::common::load_errors_of(
-        &SRC.replace(
-            "rule held(?o) :- ?o <=> some(3)\n",
-            "rule held(?o) :- ?o <=> some(3)\n  rule r(?o: Option[T = String]) :- held(?o)\n",
-        ),
-    );
+    let errs = crate::common::load_errors_of(&with(typed));
     assert!(errs.iter().any(|e| e.contains("Option[T = String]")), "its clause twin: {errs:?}");
 }
 

@@ -66,8 +66,8 @@ sort probe.Thing
 end
 
 namespace probe
-  import anthill.prelude.{String}
-  import anthill.reflect.{Symbol, SortInfo, OperationInfo}
+  import anthill.prelude.{String, List}
+  import anthill.reflect.{Symbol, Term, SortInfo, OperationInfo}
   import anthill.reflect.typing.{list_contains}
   import anthill.realization.{Implementation}
   import probe.{Thing}
@@ -78,19 +78,19 @@ namespace probe
   fact Subject(sort: Thing)
 
   -- THE CAPABILITY: read a declared operation's effect row, from anthill.
-  rule subject_row(?e)
+  rule subject_row(?e: List[Term])
     :- Subject(sort: ?s),
        SortInfo(name: ?s, operations: ?ops),
        list_contains(?op, ?ops),
        OperationInfo(name: ?op, effects: ?e)
 
   -- The boundary control: the operation LIST needs no `OperationInfo` at all.
-  rule subject_ops(?ops)
+  rule subject_ops(?ops: List[Symbol])
     :- Subject(sort: ?s), SortInfo(name: ?s, operations: ?ops)
 
   -- THE CAPABILITY: read a `provides … language rust` block, from anthill. Pinned by a
   -- string literal, which is an ordinary value and needs no nominal-type occurrence.
-  rule subject_artifact(?a)
+  rule subject_artifact(?a: String)
     :- Implementation(target: "probe.Thing", artifact: ?a)
 
   provides Thing language rust

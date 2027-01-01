@@ -313,7 +313,7 @@ namespace test.n7bzx.ctor
     entity palette(c: Type)
   end
   fact palette(c: Palette)
-  rule any(?c) :- palette(c: ?c)
+  rule any(?c: anthill.prelude.Type) :- palette(c: ?c)
   rule palette(c: Red) :- true
 end
 "#,

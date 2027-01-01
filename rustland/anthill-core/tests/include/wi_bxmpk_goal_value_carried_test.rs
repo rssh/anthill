@@ -59,11 +59,11 @@ namespace test.bxmpk.ho
   operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
   operation pureThunk() -> () -> String = lambda () -> "x"
 
-  rule cc(?f: () -> String, ?r) :- applyThunk(?f, ?r)
+  rule cc(?f: () -> String, ?r: String) :- applyThunk(?f, ?r)
   rule same(?n, ?r) :- ?r <=> ?n
   rule apply2(?p, ?f, ?r) :- ?p(?f, ?r)
 
-  rule viaClosure(?r) :- pureThunk(?f), apply2(cc, ?f, ?r)
+  rule viaClosure(?r) :- ?f <=> pureThunk(), apply2(cc, ?f, ?r)
   rule viaLambda(?r) :- apply2(cc, lambda () -> "y", ?r)
   rule viaNumber(?r) :- apply2(same, 3, ?r)
   rule notClosure(1) :- not(viaClosure("x"))
@@ -286,7 +286,7 @@ namespace test.bxmpk.ct
     entity green
   end
 
-  rule known1(?x) :- eq(?x, 0)
+  rule known1(?x: Int64) :- eq(?x, 0)
   rule anything(?f) :- eq(1, 1)
 
   operation lamBody(x: Int64) -> () -> String
@@ -315,8 +315,8 @@ namespace test.bxmpk.ct
   import anthill.prelude.{String, Int64}
   import anthill.prelude.PartialEq.{eq}
 
-  rule known(?x, ?f) :- eq(?x, 0)
-  rule known1(?x) :- eq(?x, 0)
+  rule known(?x: Int64, ?f) :- eq(?x, 0)
+  rule known1(?x: Int64) :- eq(?x, 0)
 
   operation needsLam(x: Int64) -> Int64
     requires known(x, lambda () -> "x")

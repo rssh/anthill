@@ -28,12 +28,12 @@ const FOUR_CASES: &str = r#"
 namespace wi896.fourcases
   sort BareNew
     import anthill.prelude.{Int64}
-    rule bareNew896(?x) :- Int64.gt(?x, 0)
+    rule bareNew896(?x: Int64) :- Int64.gt(?x, 0)
   end
 
   sort LabeledNew
     import anthill.prelude.{Int64}
-    rule lbl896: labeledNew896(?x) :- Int64.gt(?x, 0)
+    rule lbl896: labeledNew896(?x: Int64) :- Int64.gt(?x, 0)
   end
 
   sort BarePrelude

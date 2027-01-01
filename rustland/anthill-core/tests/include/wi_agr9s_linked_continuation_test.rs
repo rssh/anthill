@@ -40,7 +40,7 @@ namespace wiagr9s
   fact ok(1)
   fact left(1)
   rule viaRule(?x) :- left(?x)
-  rule chain(?n) :- (?n = 0) | (?n > 0, chain(?n - 1), ok(1))
+  rule chain(?n: anthill.prelude.Int64) :- (?n = 0) | (?n > 0, chain(?n - 1), ok(1))
   rule waits(?x) :- not(left(?x)), not(ok(?x)), not(viaRule(?x))
 
   fact hyp(99)

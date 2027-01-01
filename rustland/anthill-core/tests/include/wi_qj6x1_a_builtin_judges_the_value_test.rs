@@ -273,7 +273,7 @@ fn a_facts_tuple_keys_a_map() {
     assert_answers(
         &ns(
             "qjfacttup",
-            "  operation byKey(k: (Int64, Int64)) -> Int64 =\n    look(Map[K = (Int64, Int64), V = Int64].empty().put(k, 4), k)\n  rule hp((1, 2)) :- true\n  rule value(?r) :- hp(?k), ?r <=> byKey(?k)",
+            "  operation byKey(k: (Int64, Int64)) -> Int64 =\n    look(Map[K = (Int64, Int64), V = Int64].empty().put(k, 4), k)\n  rule hp((1, 2)) :- true\n  rule kp(?k: (Int64, Int64)) :- hp(?k)\n  rule value(?r) :- kp(?k), ?r <=> byKey(?k)",
         ),
         "test.qjfacttup.value",
         4,
@@ -285,7 +285,7 @@ fn a_facts_entity_keys_a_map() {
     assert_answers(
         &ns(
             "qjfactent",
-            "  operation byKey(k: Box) -> Int64 =\n    lookB(Map[K = Box, V = Int64].empty().put(k, 4), k)\n  rule hb(Box.bx(1)) :- true\n  rule value(?r) :- hb(?k), ?r <=> byKey(?k)",
+            "  operation byKey(k: Box) -> Int64 =\n    lookB(Map[K = Box, V = Int64].empty().put(k, 4), k)\n  rule hb(Box.bx(1)) :- true\n  rule kb(?k: Box) :- hb(?k)\n  rule value(?r) :- kb(?k), ?r <=> byKey(?k)",
         ),
         "test.qjfactent.value",
         4,
@@ -297,7 +297,7 @@ fn a_facts_tuple_and_an_operation_built_one_are_one_key() {
     assert_answers(
         &ns(
             "qjcrosstup",
-            "  operation byKey(k: (Int64, Int64)) -> Int64 =\n    look(Map[K = (Int64, Int64), V = Int64].empty().put(k, 4), mp(1))\n  rule hp((1, 2)) :- true\n  rule value(?r) :- hp(?k), ?r <=> byKey(?k)",
+            "  operation byKey(k: (Int64, Int64)) -> Int64 =\n    look(Map[K = (Int64, Int64), V = Int64].empty().put(k, 4), mp(1))\n  rule hp((1, 2)) :- true\n  rule kp(?k: (Int64, Int64)) :- hp(?k)\n  rule value(?r) :- kp(?k), ?r <=> byKey(?k)",
         ),
         "test.qjcrosstup.value",
         4,
@@ -309,7 +309,7 @@ fn an_operation_built_tuple_and_a_facts_one_are_one_key() {
     assert_answers(
         &ns(
             "qjcrosstupr",
-            "  operation byKey(k: (Int64, Int64)) -> Int64 =\n    look(Map[K = (Int64, Int64), V = Int64].empty().put(mp(1), 4), k)\n  rule hp((1, 2)) :- true\n  rule value(?r) :- hp(?k), ?r <=> byKey(?k)",
+            "  operation byKey(k: (Int64, Int64)) -> Int64 =\n    look(Map[K = (Int64, Int64), V = Int64].empty().put(mp(1), 4), k)\n  rule hp((1, 2)) :- true\n  rule kp(?k: (Int64, Int64)) :- hp(?k)\n  rule value(?r) :- kp(?k), ?r <=> byKey(?k)",
         ),
         "test.qjcrosstupr.value",
         4,
@@ -321,7 +321,7 @@ fn a_facts_entity_and_an_operation_built_one_are_one_key() {
     assert_answers(
         &ns(
             "qjcrossent",
-            "  operation byKey(k: Box) -> Int64 =\n    lookB(Map[K = Box, V = Int64].empty().put(k, 4), mkb(1))\n  rule hb(Box.bx(1)) :- true\n  rule value(?r) :- hb(?k), ?r <=> byKey(?k)",
+            "  operation byKey(k: Box) -> Int64 =\n    lookB(Map[K = Box, V = Int64].empty().put(k, 4), mkb(1))\n  rule hb(Box.bx(1)) :- true\n  rule kb(?k: Box) :- hb(?k)\n  rule value(?r) :- kb(?k), ?r <=> byKey(?k)",
         ),
         "test.qjcrossent.value",
         4,

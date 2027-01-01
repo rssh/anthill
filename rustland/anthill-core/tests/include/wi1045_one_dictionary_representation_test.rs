@@ -139,13 +139,12 @@ fn sigma_dictionary(carrier: &str) -> (Interpreter, Value) {
     let pattern = format!("test.wi1045.probe(test.wi1045.{carrier}.{}())", carrier.to_lowercase());
     let goal = crate::common::query_pattern(&mut kb, &pattern);
     let passed = anthill_core::kb::load::query_passed_dictionaries(&kb, &goal);
-    // In the layout's order: the guard, written in the body; the column's own fill read, which
-    // only a caller's evidence fills, so a query passes nothing there; and the `SortDomain` of the
-    // column's `A`, which `?x: A` holds beside the guard (077 S3.5).
-    let [Some(value), None, Some(_column_domain)] = passed.as_slice() else {
+    // In the layout's order: the guard, written in the body; and the `SortDomainFill` of `A`, a
+    // type variable of the head, which a rule takes with no line written.
+    let [Some(value), Some(_fill)] = passed.as_slice() else {
         panic!(
-            "the query at `{carrier}` must pass the guard's dictionary, nothing for the column's fill \
-             read, and the column's `SortDomain`; got {:?}",
+            "the query at `{carrier}` must pass the guard's dictionary and the `SortDomainFill` of \
+             `A`; got {:?}",
             passed.iter().map(Option::is_some).collect::<Vec<_>>()
         );
     };

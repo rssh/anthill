@@ -330,14 +330,15 @@ rule viaVd(1) :- holdsVd(zzvd.inner.acct)
 rule slotVd(?t) :- ?t <=> zzvd.inner.acct
 ";
     let mut kb = crate::common::load_kb_with(SRC);
+    // One answer each, conditional: the pattern's field is an `Int64` that nothing gives a value.
     assert_eq!(
-        answers(&mut kb, "holdsVd(zzvd.inner.acct)"),
-        1,
+        crate::common::pattern_answer_counts(&mut kb, "holdsVd(zzvd.inner.acct)"),
+        (0, 1),
         "a QUERY's data slot spells the same term the fact's does"
     );
     assert_eq!(
-        answers(&mut kb, "viaVd(?x)"),
-        1,
+        crate::common::pattern_answer_counts(&mut kb, "viaVd(?x)"),
+        (0, 1),
         "…and so does a RULE BODY's — the third walk, and the one this ticket edits"
     );
 

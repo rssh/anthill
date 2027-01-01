@@ -67,14 +67,14 @@ namespace test.y6
 
   rule apply3(?p, ?a, ?b, ?r) :- ?p(?a, ?b, ?r)
   rule viaOpRef(?r) :- apply3(applyAt, pureAt, 1, ?r)
-  rule direct(?r) :- apply1(inc, 4, ?r)
+  rule direct(?r: Int64) :- apply1(inc, 4, ?r)
   rule handler(?f: (Int64) -> Int64) :- ?f <=> inc
-  rule viaFact(?r) :- handler(?f), apply1(?f, 4, ?r)
-  rule viaBound(?r) :- ?f <=> inc, apply1(?f, 10, ?r)
-  rule member2(?r) :- use_pair(contains, 2, [1, 2, 3], ?r)
-  rule member9(?r) :- use_pair(contains, 9, [1, 2, 3], ?r)
+  rule viaFact(?r: Int64) :- handler(?f), apply1(?f, 4, ?r)
+  rule viaBound(?r: Int64) :- ?f <=> inc, apply1(?f, 10, ?r)
+  rule member2(?r: Bool) :- use_pair(contains, 2, [1, 2, 3], ?r)
+  rule member9(?r: Bool) :- use_pair(contains, 9, [1, 2, 3], ?r)
   rule handsBack(?r) :- ?r <=> inc
-  rule viaLambda(?r) :- apply1(lambda (x: Int64) -> x * 2, 4, ?r)
+  rule viaLambda(?r: Int64) :- apply1(lambda (x: Int64) -> x * 2, 4, ?r)
 
   fact p(lambda x -> 1)
   rule written(?n) :- p(lambda x -> 1), ?n <=> 1
@@ -194,8 +194,8 @@ namespace test.y6.dict
   operation zeroOf[X](xs: List[T = X]) -> Int64 requires Zeroable[T = X] = Zeroable.zero[T = X]()
   operation applyS(f: (xs: List[T = Sum]) -> Int64, xs: List[T = Sum]) -> Int64 = f(xs)
   operation applyP(f: (xs: List[T = Prod]) -> Int64, xs: List[T = Prod]) -> Int64 = f(xs)
-  rule viaSum(?r) :- applyS(zeroOf, [], ?r)
-  rule viaProd(?r) :- applyP(zeroOf, [], ?r)
+  rule viaSum(?r: Int64) :- applyS(zeroOf, [], ?r)
+  rule viaProd(?r: Int64) :- applyP(zeroOf, [], ?r)
 
   sort Box
     import anthill.prelude.{Int64, List}
@@ -204,8 +204,8 @@ namespace test.y6.dict
     operation zeroIn(xs: List[T = E]) -> Int64 = Zeroable.zero[T = E]()
   end
   import test.y6.dict.Box.{zeroIn}
-  rule boxSum(?r) :- applyS(zeroIn, [], ?r)
-  rule boxProd(?r) :- applyP(zeroIn, [], ?r)
+  rule boxSum(?r: Int64) :- applyS(zeroIn, [], ?r)
+  rule boxProd(?r: Int64) :- applyP(zeroIn, [], ?r)
 end
 "#;
     let mut kb = load_kb_with(DICT_PROGRAM);

@@ -37,18 +37,18 @@ namespace test.splice
   operation okIt[E](e: E) -> E = e
   operation callIt[A](f: () -> A) -> A = f()
 
-  rule h(?e, ?r) :- callIt(lambda () -> okIt(?e), ?r)
+  rule h[E](?e: E, ?r: E) :- callIt(lambda () -> okIt(?e), ?r)
 
-  rule tuple(?r) :- h((1, 2), ?r)
-  rule tupleBack(?p) :- holder(p: ?p), h(?p, ?r), holder(p: ?r)
+  rule tuple(?r: (Int64, Int64)) :- h((1, 2), ?r)
+  rule tupleBack(?p: (Int64, Int64)) :- holder(p: ?p), h(?p, ?r), holder(p: ?r)
   -- Its head holds no set: a column at `Set` is passed its provider by the citation, which a
   -- query's variable has none of (077 S3.5c).
-  rule setBack(1) :- keepSet(?s), h(?s, ?r), keepSet(?r)
-  rule nestedBack(?b) :- holder(p: ?p), ?b <=> holder(p: ?p), h(?b, ?r), ?r <=> holder(p: ?p)
-  rule roundTrips(?p) :- h(?p, ?r), holder(p: ?r)
-  rule lost(?p) :- holder(p: ?p), not(roundTrips(?p))
-  rule scalar(?r) :- h(5, ?r)
-  rule written(?r) :- callIt(lambda () -> (1, 2), ?r)
+  rule setBack(1) :- ?s <=> {1, 1, 2}, h[E = anthill.prelude.Set[Int64]](?s, ?r), ?r <=> {1, 1, 2}
+  rule nestedBack(?b: Holder) :- holder(p: ?p), ?b <=> holder(p: ?p), h(?b, ?r), ?r <=> holder(p: ?p)
+  rule roundTrips(?p: (Int64, Int64)) :- h(?p, ?r), holder(p: ?r)
+  rule lost(?p: (Int64, Int64)) :- holder(p: ?p), not(roundTrips(?p))
+  rule scalar(?r: Int64) :- h(5, ?r)
+  rule written(?r: (Int64, Int64)) :- callIt(lambda () -> (1, 2), ?r)
 end
 "#;
 

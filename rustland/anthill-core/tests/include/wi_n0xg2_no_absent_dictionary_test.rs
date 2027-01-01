@@ -65,7 +65,7 @@ namespace test.n0xg2.weave
 
   rule genSize[M](?x: M, ?n: Int64) :- MapReadable[M = M, K = String, V = Int64, E = {}], MapReadable.size(?x, ?n)
   rule genHas[M](?x: M, ?k: String) :- MapReadable[M = M, K = String, V = Int64, E = {}], MapReadable.contains(?x, ?k)
-  rule sizeOfA(?n) :- genSize(a(), ?n)
+  rule sizeOfA(?n: Int64) :- genSize(a(), ?n)
   rule hasB(1) :- genHas(a(), "b")
   rule hasQ(1) :- genHas(a(), "q")
 end
@@ -123,7 +123,7 @@ namespace test.n0xg2.bridge
   operation b() -> Bag[K = String] = Bag.bag(n: 3)
 
   rule countOf[C](?x: C, ?n: Int64) :- Keyed[C = C, K = String, E = {Error}], Keyed.count(?x, ?n)
-  rule viaBag(?n) :- countOf(b(), ?n)
+  rule viaBag(?n: Int64) :- countOf(b(), ?n)
 end
 "#;
 
@@ -172,7 +172,7 @@ namespace test.n0xg2.self
   operation b() -> Bag[K = String] = Bag.bag(n: 3)
 
   rule viaS[C](?x: C, ?k: String, ?r: Bool) :- Keyed[C = C, K = String, E = {Error}], Keyed.viaSibling(?x, ?k, ?r)
-  rule top(?r) :- viaS(b(), "s", ?r)
+  rule top(?r: Bool) :- viaS(b(), "s", ?r)
 end
 "#;
 

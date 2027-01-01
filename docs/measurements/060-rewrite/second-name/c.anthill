@@ -1,0 +1,32 @@
+namespace m
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.prelude.List.{nil, cons}
+  import anthill.reflect.{SortDomain, SortDomainFill}
+
+  rule same(?a, ?a) :- true
+  rule same(?a, ?b) :- ?a <=> "no", ?b <=> true
+  rule src(?r, ?h) :- ?r <=> [true, ?e], same(?e, ?h)
+  rule vals(?v) :- ?v <=> 5
+  rule vals(?v) :- ?v <=> "s"
+  rule vals(?v) :- ?v <=> false
+
+  operation any(b: Bool) -> Int64 = match b
+    case true -> 1
+    case _ -> 2
+  operation code(b: Bool) -> Int64 = if b then 1 else 2
+
+  rule isTwo(?b) :- ?z <=> any(?b), ?z <=> 2
+
+  -- an operation that takes everything
+  rule useAny(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> any(?b), vals(?h)
+  rule useAnyG(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], any(?b, ?z), vals(?h)
+  rule useCode(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> code(?b), vals(?h)
+  rule useCodeG(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], code(?b, ?z), vals(?h)
+  -- the operation is written after the value comes
+  rule late(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], vals(?h), ?z <=> code(?b)
+  -- a cut after the value: it must keep `false`
+  rule cutV(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), vals(?h), !
+  -- a negation after the value
+  rule neg(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), vals(?h), not(isTwo(?h))
+  rule neg2(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), not(isTwo(?h)), vals(?h)
+end

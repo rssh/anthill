@@ -73,7 +73,7 @@ namespace test.nq
   fact q(t: anthill.reflect.quoted(term: seven))
   fact isSeven(7)
   fact holdsName(seven)
-  rule relHolds(?f: () -> Int64, ?r) :- applyThunk(?f, ?r)
+  rule relHolds(?f: () -> Int64, ?r: Int64) :- applyThunk(?f, ?r)
 
   rule bareValue(?r) :- ?r <=> seven
   rule atTypeParameter(?r) :- ?r <=> applyAny(seven)
@@ -90,12 +90,12 @@ const CLAUSES: &str = r#"
   operation oLabel() -> Int64 = two(f: seven, a: 1)
   operation oRow() -> Int64 = applyE(seven)
 
-  rule goalThunk(?r) :- applyThunk(seven, ?r)
+  rule goalThunk(?r: Int64) :- applyThunk(seven, ?r)
   rule valueThunk(?r) :- ?r <=> applyThunk(seven)
   rule viaAlias(?r) :- ?r <=> applyT(seven)
   rule viaFunction(?r) :- ?r <=> applyFn(seven)
   rule viaLabel(?r) :- ?r <=> two(f: seven, a: 1)
-  rule viaResultLabel(?r) :- two(f: seven, a: 1, result: ?r)
+  rule viaResultLabel(?r: Int64) :- two(f: seven, a: 1, result: ?r)
   rule viaRow(?r) :- ?r <=> applyE(seven)
   rule inArithmetic(?r) :- ?r <=> applyThunk(seven) + 1
 
@@ -249,7 +249,7 @@ fn a_nullary_name_elsewhere_is_its_call() {
 fn an_effectful_function_value_is_refused_by_its_row() {
     for clause in [
         "rule eff(?r) :- ?r <=> applyE(stampN)",
-        "rule effGoal(?r) :- applyE(stampN, ?r)",
+        "rule effGoal(?r: Int64) :- applyE(stampN, ?r)",
     ] {
         let errors = load_errors_of(&with(clause));
         assert_refused_naming(&errors, &["the call `test.nq.applyE`", "Clock"], clause);
@@ -265,7 +265,7 @@ fn an_effectful_function_value_is_refused_by_its_row() {
 #[test]
 fn a_call_written_with_parentheses_is_no_function() {
     for src in [
-        with("rule paren(?r) :- applyThunk(seven(), ?r)"),
+        with("rule paren(?r: Int64) :- applyThunk(seven(), ?r)"),
         with("operation oParen() -> Int64 = applyThunk(seven())"),
     ] {
         assert_refused_naming(&load_errors_of(&src), &["applyThunk.f", "expected () -> Int64"], &src);
@@ -292,7 +292,7 @@ fn a_call_written_with_parentheses_is_no_function() {
 /// got () -> Int64". The query was refused so too at 6b+ (measured by the CLI).
 #[test]
 fn a_relation_column_passes_the_function() {
-    let mut kb = load_kb_with(&with("rule viaRelation(?r) :- relHolds(seven, ?r)"));
+    let mut kb = load_kb_with(&with("rule viaRelation(?r: Int64) :- relHolds(seven, ?r)"));
     assert_eq!(rows(&mut kb, "viaRelation"), one("7"), "the clause");
     supply_invocation_imports(&mut kb, &["test.nq.*"]);
     assert_holds(&mut kb, "relHolds(seven, ?r) & (?r = 7)");

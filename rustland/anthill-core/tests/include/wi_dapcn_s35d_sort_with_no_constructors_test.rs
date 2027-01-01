@@ -192,8 +192,7 @@ fn its_fill_holds_of_a_value_the_typer_took() {
 ///
 /// Since 077 S4 `Int64`'s domain is the one its declaration writes
 /// (`stdlib/anthill/prelude/int64.anthill`), so what waits is the test that block's `fill` is
-/// written over, `is_int64(?)`; until then it was the kernel's test, `domain(?, Int64)`. The
-/// guard in front of the count's column is the kernel's still. With the `fill` written over the
+/// written over, `is_int64(?)`; until then it was the kernel's test, `domain(?, Int64)`. With the `fill` written over the
 /// block's `check`, as S4's step 3 was first built, the two goals `nonvar(?)` and
 /// `check#SortDomain(?)` waited (user, 2026-12-24: question 6 of `docs/design/077-s4-plan.md`;
 /// back-out [F] of `wi_v69ps_s4_primitive_domains_test`, whose header names the others that fail
@@ -230,7 +229,7 @@ fn its_fill_gives_no_value() {
     assert!(at_base.starts_with("relation_floundered(goals: [apply_domain("), "{at_base}");
     assert_eq!(
         raised("q9.Driver.generatedAtInt"),
-        "relation_floundered(goals: [__domain_guard(?_, Int64), is_int64(?_)])"
+        "relation_floundered(goals: [is_int64(?_)])"
     );
 }
 

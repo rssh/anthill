@@ -828,6 +828,23 @@ sentence for the rewritten 060 has to say both.
     The paragraph of 060 §6 is reworded so (the user: "ok"; `docs/design/060.1-review-after-060.md`,
     section 5, point 5). Decision 50's reason is said in these words too: a choice made when the
     program runs needs a type passed from one goal to the next, which item 7 of the rule excludes.
+52. `narrow`, `narrowAndFill` and `fillEach` are rules of `SortDomain` (2026-12-31). A program writes
+    `SortDomain[A].narrow(?x, ?y, ?open)` and `SortDomain[A].narrowAndFill(?x, ?y)`, in the form of
+    `SortDomain[A].check(…)`, and `SortDomain.fillEach(?open)` with no type: each part in `?open` has
+    its own `SortDomain`. It changes the spelling of decisions 31 and 43, and nothing else of them.
+    Alternatives not taken: the three beside `SortDomain` in `anthill.reflect`, as `narrow[A](…)`,
+    where `narrow` states the requirement `SortDomain[A]` again; the same in `anthill.prelude`,
+    apart from the sort whose `check` they run. `narrow` is the same for every type: a type's own
+    block does not write it.
+53. `?rest` and `?open` are a `List[SortDomainTask]` (2026-12-31): `docs/design/077.1-check-and-open.md`.
+    So §10 of proposal 060 has no item on the type of `narrow`'s third column.
+54. A test that waits on a variable runs before any other goal that waits on it, and to its end
+    (2026-12-31): the same file. It is what decision 29 asks: a value is tested at the moment the
+    variable gets it.
+55. An operation that reads a rule makes a query of it, so the reading has the `fill` goal of a query
+    at its end (2026-12-31; 060, "The rule", item 2). Over `rule colour(?c: Colour) :- true`, the
+    operation `firstTwo() = colour.takeN(2).length()` answers `2`, as today. Not taken: a reading with
+    no `fill` goal; `takeN(2)` would then read one colour with no value, and `firstTwo()` be `1`.
 
 ### 2.2 The rule they give
 
@@ -2808,7 +2825,7 @@ Decision 22 says: a sort with constructors may not write its domain. This sectio
 that has no constructors of its own, and writes a domain.
 
 **1. The program** (`docs/measurements/060-rewrite/refined.anthill`; it is the program of the test
-`wi_v69ps_s3b3_trust_widened_test`, cut down).
+`wi_v69ps_s3b3_typechecked_arguments_test`, cut down).
 
 ```anthill
 sort Shape
@@ -5543,10 +5560,7 @@ writes the name, and imports it. Two places:
 | `anthill.prelude` | `import anthill.prelude.{Int64, narrow}` | it is an everyday name, and its text uses nothing of `anthill.reflect` |
 | `anthill.reflect` | `import anthill.reflect.{narrow}` | it stands beside `SortDomain`, whose check its typed column runs |
 
-Recommended: `anthill.prelude`. Not asked yet.
-
-*2026-12-21: not asked. It stays point 5 of the draft's §10, and is chosen when the rule is
-built.*
+Decided 2026-12-31: inside `SortDomain` (decision 52).
 
 **4. The size.** A proposal is at most about 2 000 words. The draft has about 4 790, counted
 2026-12-21, without the changes to 077:
@@ -5986,7 +6000,7 @@ by paragraph and bullet by bullet.
 | §8, "An operation body has no goals, so it cannot narrow", and the last paragraph | `operation mk(c: Colour) -> Pair = pair(a: red, b: c)` is refused. A typed rule builds such a value. A written domain should come to mean a constructor with a proof | 25 |
 | §9, twelve bullets | each records one decision: the test at the caller; a typed column, and no written check, gives a type; no list of what proves a value; no sign for `narrow`; an untyped rule knows nothing of its columns; clauses are chosen by the goal's type; a value whose type only the run could tell is a load error; a wider sort at a clause of a refining sort is a load error; a fact with no declared type is untyped; the written domain decides; an operation body that builds such a value is a load error; the head's types are in one kernel term | 7, 35, 37, 36, 8, 10, 17, 24, 18, 23, 25 and 13, in that order |
 | §10, item 4 | an explicit bridge from untyped code to a typed rule is a later proposal: `untype(p)(?v, ?y)` or `bridge(p, ?v, ?y)` in place of the two clauses of `pAny` | 19 |
-| §10, item 7 | a rule that an operation reads, `colour.takeN(2)`: item 2 of the rule does not say where such a reading gets a `fill` goal. Not decided | |
+| §10, item 7 | a rule that an operation reads, `colour.takeN(2)`: item 2 of the rule does not say where such a reading gets a `fill` goal. Decided 2026-12-31: decision 55 | |
 | §10, item 8 | a column at which one clause writes a type and another writes none: whether the load refuses a goal with a new variable there is not decided | |
 | §10, item 9 | the type of the third column of `narrow` has no name yet, and its `fill` gives no values | |
 
@@ -8834,8 +8848,8 @@ read from the spec, and not run.
 **5. A side of `|`: here the place does matter (noted, not asked).**
 
 ```anthill
-rule orEndW()  :- (anyListU(?m), isOneU(?m) | true), SortDomain[List[Bool]].fill(?m)
-rule orSideW() :- (anyListU(?m), isOneU(?m), SortDomain[List[Bool]].fill(?m) | true)
+rule orEndW()  :- (anyListU(?m) & isOneU(?m) | true), SortDomain[List[Bool]].fill(?m)
+rule orSideW() :- (anyListU(?m) & isOneU(?m) & SortDomain[List[Bool]].fill(?m) | true)
 ```
 
 `?m` is written only in the left side of `|`. Measured, by hand: `orEndW()` answers `true`, and
@@ -8966,11 +8980,11 @@ point 5.
 
 ```anthill
 -- written
-rule oneOrTrue() :- (anyList(?m), isOne(?m) | true)
+rule oneOrTrue() :- (anyList(?m) & isOne(?m) | true)
 -- compiled by hand, with the fill at the end of the clause
-rule orEndW() :- (anyListU(?m), isOneU(?m) | true), SortDomain[List[Bool]].fill(?m)
+rule orEndW() :- (anyListU(?m) & isOneU(?m) | true), SortDomain[List[Bool]].fill(?m)
 -- compiled by hand, with the fill at the end of the side that writes ?m
-rule orSideW() :- (anyListU(?m), isOneU(?m), SortDomain[List[Bool]].fill(?m) | true)
+rule orSideW() :- (anyListU(?m) & isOneU(?m) & SortDomain[List[Bool]].fill(?m) | true)
 ```
 
 `orEndW()`: `true`, and the search does not end. `orSideW()`: `true`, and the search ends.
@@ -9598,9 +9612,7 @@ Two sentences beside them: under `viaSrcNarrowed`, "passes the value through `na
 `narrow` tests it" becomes "passes the value through `narrowAndFill`, and its `narrow` goal tests
 it"; and §10, "Where `narrow` is declared", names `narrowAndFill` and `fillEach` with it.
 
-*Noted for the build ticket, and not asked.* The type of `?open`. `fillEach` is passed `?open`,
-so `?open` needs a proof if `fillEach`'s column is typed; and by item 2 a typed variable of a body
-gets a `fill` goal, which must give no values for such a list.
+The type of `?open`: decision 53.
 
 **20. A cut, now that no rule has a fill for its own columns (2026-12-22).** Asked with way A
 recommended. The recommendation was taken back, and the user chose way B (at the end of this
@@ -10515,8 +10527,8 @@ the variable's scope, and a side of `|` is the scope of a variable that is writt
 And in §1, after the paragraph "Why a `fill` goal stands at the end":
 
 > **A side of `|`.** Over `rule anyList(?l: List[Bool]) :- true` and `rule isOne(?l: List[Bool])
-> :- ?l <=> [true]`, the body of `rule orTrue() :- (anyList(?m), isOne(?m) | true)` is translated
-> to `(anyList(?m), isOne(?m), SortDomain[List[Bool]].fill(?m) | true)`. Only the left side
+> :- ?l <=> [true]`, the body of `rule orTrue() :- (anyList(?m) & isOne(?m) | true)` is translated
+> to `(anyList(?m) & isOne(?m) & SortDomain[List[Bool]].fill(?m) | true)`. Only the left side
 > writes `?m`, so the goal stands at its end. `orTrue()` answers `true`, and the search ends.
 > With the goal at the end of the whole body, the right side would leave `?m` with no value, and
 > the goal would give it lists without end.
@@ -10528,7 +10540,7 @@ goal at the end of the side, `orSideW()` answers `true` and the search ends.
 *One reading in the new sentence is Claude's, and is asked with it.* The user's sentence speaks
 of a variable whose scope is inside a `|`. For a variable that two sides write, and nothing
 outside the `|` writes, the new sentence gives each of the two sides the goal at its own end:
-`(p(?m) | q(?m) | true)` becomes `(p(?m), F | q(?m), F | true)`, with `F` for the `fill` goal of
+`(p(?m) | q(?m) | true)` becomes `(p(?m) & F | q(?m) & F | true)`, with `F` for the `fill` goal of
 `?m`. The other reading, the goal once at the end of the body, would give the third side the
 values that item 6 was about. A variable that is also written outside the `|` has the body as its
 scope, as before: `(p(?m) | true), r(?m)` gets the goal at the end of the body.

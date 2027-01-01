@@ -80,9 +80,9 @@ namespace test.wi741.ground
   fact parent(of: "bart", is: "homer")
 
   -- `?x`'s ONLY typing source is the spec op `eq`, whose param type is `PartialEq.T`
-  rule tagged(?x) :- eq(?x, "root")
+  rule tagged(?x: String) :- eq(?x, "root")
   -- `?x` is typed `String` by `parent.of`
-  rule tagged(?x) :- parent(of: ?x, is: ?)
+  rule tagged(?x: String) :- parent(of: ?x, is: ?)
 
   -- a GROUND applied citation drains both clauses (`Relation[Unit]`, so it is counted)
   operation rootRows() -> Int64 effects Error =
@@ -109,8 +109,8 @@ namespace test.wi741.claimint
   sort Family
     entity parent(of: String, is: String)
   end
-  rule tagged(?x) :- eq(?x, "root")
-  rule tagged(?x) :- parent(of: ?x, is: ?)
+  rule tagged(?x: String) :- eq(?x, "root")
+  rule tagged(?x: String) :- parent(of: ?x, is: ?)
 
   operation rows() -> List[(x: Int64)] effects Error =
     let r = tagged
@@ -133,10 +133,10 @@ namespace test.wi741.generated
   fact parent(of: "bart", is: "homer")
 
   -- a RULE subgoal types nothing, so `?x` below is typed only by `eq`
-  rule source(?x) :- parent(of: ?x, is: ?)
+  rule source(?x: String) :- parent(of: ?x, is: ?)
 
-  rule picked(?x) :- source(?x), eq(?x, "root")
-  rule picked(?x) :- parent(of: ?x, is: "homer")
+  rule picked(?x: String) :- source(?x), eq(?x, "root")
+  rule picked(?x: String) :- parent(of: ?x, is: "homer")
 
   operation rows() -> List[(x: String)] effects Error =
     let r = picked
@@ -156,9 +156,9 @@ namespace test.wi741.solo
   end
   fact parent(of: "root", is: "top")
 
-  rule source(?x) :- parent(of: ?x, is: ?)
+  rule source(?x: String) :- parent(of: ?x, is: ?)
   -- one clause, and `?x` is typed only by `eq`
-  rule only(?x) :- source(?x), eq(?x, "root")
+  rule only(?x: String) :- source(?x), eq(?x, "root")
 
   operation rows() -> List[(x: String)] effects Error =
     let r = only
@@ -175,8 +175,8 @@ namespace test.wi741.disjoint
     entity parent(of: String, is: String)
     entity scored(who: String, pts: Int64)
   end
-  rule mixed(?x) :- parent(of: ?x, is: ?)
-  rule mixed(?x) :- scored(who: ?, pts: ?x)
+  rule mixed(?x: String) :- parent(of: ?x, is: ?)
+  rule mixed(?x: Int64) :- scored(who: ?, pts: ?x)
 
   operation rows() -> List[(x: String)] effects Error =
     let r = mixed
@@ -196,8 +196,8 @@ namespace test.wi741.outvotes
     entity scored(who: String, pts: Int64)
   end
   -- `?x` is constrained by `eq` (the bare parameter) AND by `parent.of` (`String`)
-  rule mixed(?x) :- eq(?x, ?y), parent(of: ?x, is: ?y)
-  rule mixed(?x) :- scored(who: ?, pts: ?x)
+  rule mixed(?x: String) :- eq(?x, ?y), parent(of: ?x, is: ?y)
+  rule mixed(?x: Int64) :- scored(who: ?, pts: ?x)
 
   operation rows() -> List[(x: String)] effects Error =
     let r = mixed
@@ -222,7 +222,7 @@ namespace test.wi741.twocarriers
     entity holder(b: Box, n: Int64, s: String)
   end
 
-  rule peeks(?b, ?n, ?s)
+  rule peeks(?b: Box, ?n: Int64, ?s: String)
     :- holder(b: ?b, n: ?n, s: ?s), eq(?n, ?b.peek()), eq(?s, "x")
 end
 "#;

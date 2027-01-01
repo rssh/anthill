@@ -121,8 +121,8 @@ namespace nx4fd
   fact Box(items: ["a", "b"])
   fact Box(items: [])
 
-  rule own_len(?n)  :- Box(items: ?ls), length(?ls, ?n)
-  rule spec_len(?n) :- Box(items: ?ls), size(?ls, ?n)
+  rule own_len(?n: Int64)  :- Box(items: ?ls), length(?ls, ?n)
+  rule spec_len(?n: Int64) :- Box(items: ?ls), size(?ls, ?n)
 end
 "#;
 
@@ -194,7 +194,7 @@ namespace nx4fd_f
   fact Box(items: ["a", "b"])
   fact Box(items: [])
 
-  rule flag(?r) :- Box(items: ?ls), isEmpty(?ls, ?r)
+  rule flag(?r: Bool) :- Box(items: ?ls), isEmpty(?ls, ?r)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -254,7 +254,7 @@ namespace nx4fd_vs
   end
   fact Holder(v: Vec3(x: 1.0, y: 2.0, z: 3.0))
 
-  rule doubled(?r) :- Holder(v: ?a), G.twice(?a, ?r)
+  rule doubled(?r: Vec3) :- Holder(v: ?a), G.twice(?a, ?r)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -319,7 +319,7 @@ namespace nx4fd_no
   end
 
   fact mark(1)
-  rule doubled(?r) :- mark(?m), G2.twice(blob(n: 1), ?r)
+  rule doubled(?r: Blob) :- mark(?m), G2.twice(blob(n: 1), ?r)
 end
 "#;
     let errs = load_errors(src);
@@ -370,7 +370,7 @@ namespace nx4fd_eff
   operation loud_twice(x: Int64) -> Int64 effects Clock = x + x
 
   fact mark(1)
-  rule pure_r(?r) :- mark(?m), pure_twice(21, ?r)
+  rule pure_r(?r: Int64) :- mark(?m), pure_twice(21, ?r)
   rule apply2(?p, ?x, ?r) :- ?p(?x, ?r)
   rule loud_at_run_time(?r) :- mark(?m), apply2(loud_twice, 21, ?r)
 end
@@ -402,7 +402,7 @@ end
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&src.replace(
             "\nend\n",
-            "\n  rule loud_r(?r) :- mark(?m), loud_twice(21, ?r)\nend\n",
+            "\n  rule loud_r(?r: Int64) :- mark(?m), loud_twice(21, ?r)\nend\n",
         )),
         &["loud_twice", "performs `Clock`, and a rule body performs no effect"],
         "the goal written in a rule body",
@@ -434,7 +434,7 @@ namespace nx4fd_ung
   import anthill.prelude.{List, String, Int64}
   import anthill.prelude.FiniteCollection.{size}
   fact mark(1)
-  rule gen(?n) :- mark(?m), size(?ls, ?n)
+  rule gen(?n: Int64) :- mark(?m), size(?ls, ?n)
 end
 "#;
     let errs = load_errors(src);
@@ -469,10 +469,10 @@ namespace nx4fd_rep
   fact Box(items: ["a", "b"])
   fact Box(items: [])
 
-  rule woven(?ls, ?n) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
-  rule typed(?ls: List[T = String], ?n) :- size(?ls, ?n)
-  rule answer(?n) :- Box(items: ?ls), woven(?ls, ?n)
-  rule answerTyped(?n) :- Box(items: ?ls), typed(?ls, ?n)
+  rule woven(?ls: List[String], ?n: Int64) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
+  rule typed(?ls: List[T = String], ?n: Int64) :- size(?ls, ?n)
+  rule answer(?n: Int64) :- Box(items: ?ls), woven(?ls, ?n)
+  rule answerTyped(?n: Int64) :- Box(items: ?ls), typed(?ls, ?n)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -540,8 +540,8 @@ namespace nx4fd_disc
   end
 
   fact mark(1)
-  rule ra(?x) :- mark(?m), Ghost.probe(alpha(), ?x)
-  rule rb(?x) :- mark(?m), Ghost.probe(beta(), ?x)
+  rule ra(?x: Int64) :- mark(?m), Ghost.probe(alpha(), ?x)
+  rule rb(?x: Int64) :- mark(?m), Ghost.probe(beta(), ?x)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -620,7 +620,7 @@ namespace nx4fd_hz
 "#
         )
     };
-    let base = |extra: &str| base_with(extra, "  rule r(?x) :- mark(?m), Ghost.probe(5, ?x)\n");
+    let base = |extra: &str| base_with(extra, "  rule r(?x: Int64) :- mark(?m), Ghost.probe(5, ?x)\n");
     let sole = load_errors(&base(""));
     assert!(
         sole.iter().any(|e| e.contains("`T = nx4fd_hz.Ghost.U` is unconstrained")),
@@ -629,7 +629,7 @@ namespace nx4fd_hz
     );
     let mut typed = load_kb_with(&base_with(
         "",
-        "  rule rv(?x) :- ?v <=> Leaf.leaf(), Ghost.probeAt(?v, ?x)\n",
+        "  rule rv(?x: Int64) :- ?v <=> Leaf.leaf(), Ghost.probeAt(?v, ?x)\n",
     ));
     let got = definite_unary(&mut typed, "nx4fd_hz.rv");
     assert!(
@@ -714,9 +714,9 @@ namespace nx4fd_weave
 
   fact Box(items: ["a", "b"])
 
-  rule woven(?ls, ?n) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
+  rule woven(?ls: List[String], ?n: Int64) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
 
-  rule answer_woven(?n) :- Box(items: ?ls), woven(?ls, ?n)
+  rule answer_woven(?n: Int64) :- Box(items: ?ls), woven(?ls, ?n)
 end
 "#;
     let mut kb = load_kb_with(src);

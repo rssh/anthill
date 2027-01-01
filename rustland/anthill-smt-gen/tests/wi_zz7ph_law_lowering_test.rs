@@ -224,7 +224,7 @@ end
 const ONE_VARIABLE_HEAD: &str = r#"
 namespace test.zz7ph.head
   import anthill.prelude.PartialOrd.{gte}
-  rule p(?x) :- gte(?x, 5.0), gte(0.0, ?x)
+  rule p(?x: anthill.prelude.Float) :- gte(?x, 5.0), gte(0.0, ?x)
 end
 "#;
 
@@ -304,7 +304,7 @@ namespace test.zz7ph.selfeq
   import anthill.prelude.{Float}
   import anthill.prelude.PartialEq.{eq}
   import anthill.prelude.PartialOrd.{gte}
-  rule p(?x) :- eq(?x, ?x), eq(?y, ?x + 1.0), gte(?y, 5.0)
+  rule p(?x: Float) :- eq(?x, ?x), ?y <=> ?x + 1.0, gte(?y, 5.0)
 end
 "#,
     );
@@ -333,7 +333,7 @@ namespace test.zz7ph.logic
     requires PartialOrd[T = T]
     rule p(?a: T) :- gte(?a, ?a)
   end
-  rule scalar(?x) :- gte(?x, 5.0)
+  rule scalar(?x: anthill.prelude.Float) :- gte(?x, 5.0)
 end
 "#;
 

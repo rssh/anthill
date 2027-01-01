@@ -1531,18 +1531,16 @@ sort Store {
         assert!(matches!(results[0], Solution::Definite { .. }));
     }
 
-    /// An ill-typed comparison the resolver cannot ASK. `Tag`'s field is a `Term`, which
-    /// says nothing of the value's type, so the typer cannot see the operand sorts and
-    /// `gt(?x, 1)` reaches the resolver as a String/Int64 pair. (Read from a fact whose
-    /// column the typer reads as `String`, the comparison is refused at load.)
+    /// A comparison the resolver cannot evaluate: `pick` has no case for `7`.
     const FAULTING_COMPARISON: &str = r#"
 namespace rstl.fault
   import anthill.prelude.{Int64, String, Bool, PartialOrd}
-  import anthill.reflect.{Term}
 
-  entity Tag(v: Term)
-  fact Tag(v: "a")
-  rule bad :- Tag(v: ?x), PartialOrd.gt(?x, 1)
+  operation pick(n: Int64) -> Int64 = match n
+    case 5 -> 5
+  fact seven(7)
+  rule number(?n: Int64) :- seven(?n)
+  rule bad :- number(?x), PartialOrd.gt(pick(?x), 1)
 end
 "#;
 
@@ -1583,8 +1581,8 @@ end
             ),
         };
         assert!(
-            reason.contains("two DIFFERENT literal sorts"),
-            "`reason` must carry the resolver's own words, naming the operand sorts; \
+            reason.contains("match_failed"),
+            "`reason` must carry the resolver's own words, naming the cause; \
              got: {reason}"
         );
         assert!(
@@ -1599,11 +1597,11 @@ end
         let (start, end) = (span.start() as usize, span.end() as usize);
         assert_eq!(
             FAULTING_COMPARISON.get(start..end),
-            Some("PartialOrd.gt(?x, 1)"),
+            Some("PartialOrd.gt(pick(?x), 1)"),
             "`at` must locate the WRITTEN comparison in the fixture, got {start}..{end}"
         );
         let (line, _) = anthill_core::span::LineIndex::new(FAULTING_COMPARISON).line_col(span.start());
-        assert_eq!(line, 8, "the comparison is on the fixture's `rule bad` line");
+        assert_eq!(line, 9, "the comparison is on the fixture's `rule bad` line");
     }
 
     /// The eager drains report the fault too. `take_n` and `exists` pump the resolver
@@ -1873,13 +1871,11 @@ end
 
     /// CONTROL for `at`, and the reason it is an `Option`: a goal REBUILT by the
     /// substitution has no span. The same fault, asked as the host-built conjunction
-    /// `Tag(v: ?x), gt(?x, 1)`, so `?x` reaches the comparison through the frame's
+    /// `number(?x), gt(pick(?x), 1)`, so `?x` reaches the comparison through the frame's
     /// substitution — `at` is `None`, NOT an occurrence with a fabricated `0..0` span. The
     /// carrier was PROBED at `located_at`: `Entity` here, `Node` for the written rule above
     /// (whose `?x` is bound the same way), before 077 S3.5c. Since then `execute` types the
-    /// host-built goals where it is asked, on occurrences with no span. The conjunction was
-    /// `unify(?x, "a"), gt(?x, 1)` until then: typed, `?x` is a `String` there and the query is
-    /// refused, so `?x` is read off `Tag`'s `Term` column, as the written rule reads it.
+    /// host-built goals where it is asked, on occurrences with no span.
     ///
     /// Passes with `located_at` backed out (it pins the absence); FAILS if the step loop
     /// ever locates a fault at a span-less goal.
@@ -1893,26 +1889,26 @@ end
                 anthill_core::eval::value_functor(kb, &Value::term(t))
                     .unwrap_or_else(|| panic!("`{qname}` names a functor"))
             };
-            // The entity's constructor, not the sort it names: the two share the name.
-            let tag_sort = functor_of(&mut kb, "rstl.fault.Tag");
-            let [tag] = kb.constructors_of_sort(tag_sort)[..] else {
-                panic!("`Tag` has one constructor")
-            };
-            // A field is keyed by its label, as the parser keys it.
-            let tag_v = kb.intern("v");
+            let number = functor_of(&mut kb, "rstl.fault.number");
+            let pick = functor_of(&mut kb, "rstl.fault.pick");
             let gt = functor_of(&mut kb, "anthill.prelude.PartialOrd.gt");
             let sx = kb.intern("?x");
             let vx = kb.fresh_var(sx);
             let var_x = kb.alloc(CoreTerm::Var(Var::Global(vx)));
             let one = kb.alloc(CoreTerm::Const(Literal::Int(1)));
             let bind_goal = kb.alloc(CoreTerm::Fn {
-                functor: tag,
-                pos_args: Default::default(),
-                named_args: vec![(tag_v, var_x)].into(),
+                functor: number,
+                pos_args: vec![var_x].into(),
+                named_args: Default::default(),
+            });
+            let picked = kb.alloc(CoreTerm::Fn {
+                functor: pick,
+                pos_args: vec![var_x].into(),
+                named_args: Default::default(),
             });
             let gt_goal = kb.alloc(CoreTerm::Fn {
                 functor: gt,
-                pos_args: vec![var_x, one].into(),
+                pos_args: vec![picked, one].into(),
                 named_args: Default::default(),
             });
             (bind_goal, gt_goal)
@@ -1929,7 +1925,7 @@ end
         match stream.split_first() {
             Err(ResolveStreamFailure::EvaluationFailure { reason, at, .. }) => {
                 assert!(
-                    reason.contains("two DIFFERENT literal sorts"),
+                    reason.contains("match_failed"),
                     "the same fault as the written rule's, got: {reason}"
                 );
                 assert!(

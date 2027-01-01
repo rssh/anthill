@@ -407,7 +407,7 @@ namespace {ns}
     requires neq(c, Red)
     = 0
 
-  rule uses(?r)
+  rule uses(?r: Int64)
     :- holder(c: ?), eq(?r, needy(Red))
 end
 "#

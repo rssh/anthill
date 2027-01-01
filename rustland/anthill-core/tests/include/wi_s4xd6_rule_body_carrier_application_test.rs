@@ -4,7 +4,7 @@
 //!
 //! `Store2 { sort State = ?  peek2(s: State, t: State) -> Int64 }` over `CB` at `Buf[T =
 //! String, N = Bool]` (answers `s.v + 20`) and `mky() -> Buf[T = Int64, N = Bool]`. MEASURED
-//! on the parent commit (8595d254f): beside `CB` alone, `rule rr(?r) :- Store2.peek2(mky(),
+//! on the parent commit (8595d254f): beside `CB` alone, `rule rr(?r: Int64) :- Store2.peek2(mky(),
 //! mky(), ?r)` loaded and `rr(?r)` answered `21` — `CB`'s member run on an `Int64` buffer —
 //! while `operation oo() -> Int64 = Store2.peek2(mky(), mky())` is refused, "no such row
 //! answers at these bindings". So did a defaulted member, the receiver spelling, an argument
@@ -161,7 +161,7 @@ fn assert_refused_at_int64(errs: &[String], ns: &str, why: &str) {
 #[test]
 fn beside_the_other_provider_alone_the_call_is_refused() {
     let ns = "wis4xd6.alone";
-    let errs = refusals(ns, &cb(), "  rule rr(?r) :- Store2.peek2(mky(), mky(), ?r)");
+    let errs = refusals(ns, &cb(), "  rule rr(?r: anthill.prelude.Int64) :- Store2.peek2(mky(), mky(), ?r)");
     assert_refused_at_int64(&errs, ns, "beside `CB` alone, a call at the `Int64` buffer");
 }
 
@@ -169,7 +169,7 @@ fn beside_the_other_provider_alone_the_call_is_refused() {
 /// operation body's, requirement and repair alike.
 #[test]
 fn the_refusal_is_the_operation_bodys() {
-    let in_rule = refusals("wis4xd6.same", &cb(), "  rule rr(?r) :- Store2.peek2(mky(), mky(), ?r)");
+    let in_rule = refusals("wis4xd6.same", &cb(), "  rule rr(?r: anthill.prelude.Int64) :- Store2.peek2(mky(), mky(), ?r)");
     let in_op = refusals("wis4xd6.same", &cb(), "  operation oo() -> Int64 = Store2.peek2(mky(), mky())");
     let sentence = |errs: &[String]| -> String {
         let [e] = errs else { panic!("one refusal each, got {errs:?}") };
@@ -181,14 +181,14 @@ fn the_refusal_is_the_operation_bodys() {
 
 #[test]
 fn beside_the_provider_at_its_instance_the_call_answers_it() {
-    let body = "  rule rr(?r) :- Store2.peek2(mky(), mky(), ?r)";
+    let body = "  rule rr(?r: anthill.prelude.Int64) :- Store2.peek2(mky(), mky(), ?r)";
     assert_eq!(answers("wis4xd6.ab", &format!("{}{}", ca(), cb()), body), vec![11]);
     assert_eq!(answers("wis4xd6.ba", &format!("{}{}", cb(), ca()), body), vec![11]);
 }
 
 #[test]
 fn the_provider_at_the_calls_instance_answers_it() {
-    assert_eq!(answers("wis4xd6.own", &cb(), "  rule rr(?r) :- Store2.peek2(mks(), mks(), ?r)"), vec![21]);
+    assert_eq!(answers("wis4xd6.own", &cb(), "  rule rr(?r: anthill.prelude.Int64) :- Store2.peek2(mks(), mks(), ?r)"), vec![21]);
 }
 
 /// A provision at a type parameter of its provider (`Buf[T = E, N = Bool]`) answers at every
@@ -202,7 +202,7 @@ fn a_generic_witness_answers_every_instance() {
     operation peek2(s: Buf[T = E, N = Bool], t: Buf[T = E, N = Bool]) -> Int64 = s.v + 30
   end
 "#;
-    assert_eq!(answers("wis4xd6.any", any, "  rule rr(?r) :- Store2.peek2(mky(), mky(), ?r)"), vec![31]);
+    assert_eq!(answers("wis4xd6.any", any, "  rule rr(?r: anthill.prelude.Int64) :- Store2.peek2(mky(), mky(), ?r)"), vec![31]);
 }
 
 // ── the other spellings of the call ───────────────────────────────────────────────────────
@@ -212,7 +212,7 @@ fn a_generic_witness_answers_every_instance() {
 #[test]
 fn a_defaulted_member_is_refused_alike() {
     let ns = "wis4xd6.dflt";
-    let errs = refusals(ns, &cb(), "  rule rr(?r) :- Store2.peek3(mky(), mky(), ?r)");
+    let errs = refusals(ns, &cb(), "  rule rr(?r: anthill.prelude.Int64) :- Store2.peek3(mky(), mky(), ?r)");
     let tokens = [
         format!("requirement `{ns}.Store2[State = {ns}.Buf[T = anthill.prelude.Int64, N = anthill.prelude.Bool]]` cannot be supplied for call to `{ns}.Store2.peek3`"),
         format!("`{ns}.CB` provides `{ns}.Store2` at `{ns}.Buf`"),
@@ -229,7 +229,7 @@ fn an_open_argument_takes_what_the_other_says_in_either_place() {
         ("wis4xd6.open_first", "Store2.peek2(mkb([]), mky(), ?r)"),
         ("wis4xd6.open_second", "Store2.peek2(mky(), mkb([]), ?r)"),
     ] {
-        let errs = refusals(ns, &cb(), &format!("  rule rr(?r) :- {call}"));
+        let errs = refusals(ns, &cb(), &format!("  rule rr(?r: anthill.prelude.Int64) :- {call}"));
         assert_refused_at_int64(&errs, ns, call);
     }
 }
@@ -237,7 +237,7 @@ fn an_open_argument_takes_what_the_other_says_in_either_place() {
 #[test]
 fn a_receiver_call_is_refused_alike() {
     let ns = "wis4xd6.recv";
-    let errs = refusals(ns, &cb(), "  rule rr(?r) :- mky().peek2(mky(), ?r)");
+    let errs = refusals(ns, &cb(), "  rule rr(?r: anthill.prelude.Int64) :- mky().peek2(mky(), ?r)");
     assert_refused_at_int64(&errs, ns, "`mky().peek2(mky(), ?r)`");
 }
 
@@ -249,13 +249,13 @@ fn a_head_variable_typed_at_the_application_is_refused() {
     let errs = refusals(
         ns,
         &cb(),
-        "  rule rr(?b: Buf[T = Int64, N = Bool], ?r) :- Store2.peek2(?b, ?b, ?r)",
+        "  rule rr(?b: Buf[T = Int64, N = Bool], ?r: anthill.prelude.Int64) :- Store2.peek2(?b, ?b, ?r)",
     );
     assert_refused_at_int64(&errs, ns, "a head variable typed at the `Int64` buffer");
     let errs = refusals(
         "wis4xd6.head_own",
         &cb(),
-        "  rule rr(?b: Buf[T = String, N = Bool], ?r) :- Store2.peek2(?b, ?b, ?r)",
+        "  rule rr(?b: Buf[T = String, N = Bool], ?r: anthill.prelude.Int64) :- Store2.peek2(?b, ?b, ?r)",
     );
     assert!(errs.is_empty(), "at `CB`'s own instance the clause loads: {errs:?}");
 }
@@ -284,7 +284,7 @@ fn a_carrier_of_another_sort_is_refused() {
     let providers = format!(
         "{STORE1}\n  sort C1\n    provides Store1[State = String]\n    operation peek1(s: String) -> Int64 = 1\n  end\n"
     );
-    let errs = refusals(ns, &providers, "  rule rr(?r) :- Store1.peek1(5, ?r)");
+    let errs = refusals(ns, &providers, "  rule rr(?r: anthill.prelude.Int64) :- Store1.peek1(5, ?r)");
     assert_refused_naming(
         &errs,
         &["`anthill.prelude.Int64` provides no `wis4xd6.other.Store1`", "no call here can discharge it"],
@@ -299,7 +299,7 @@ fn an_entity_sort_beside_a_provider_at_another_is_refused() {
         "{STORE1}\n  sort P\n    entity p(v: Int64)\n  end\n  sort Q\n    entity q(v: Int64)\n  end\n  \
          sort C1\n    provides Store1[State = Q]\n    operation peek1(s: Q) -> Int64 = 1\n  end\n"
     );
-    let errs = refusals(ns, &providers, "  rule rr(?r) :- Store1.peek1(p(v: 1), ?r)");
+    let errs = refusals(ns, &providers, "  rule rr(?r: anthill.prelude.Int64) :- Store1.peek1(p(v: 1), ?r)");
     assert_refused_naming(
         &errs,
         &["`wis4xd6.entity.P` provides no `wis4xd6.entity.Store1`"],
@@ -311,7 +311,7 @@ fn an_entity_sort_beside_a_provider_at_another_is_refused() {
 
 /// This pass's refusals render at the line and column of the call, the application's and the
 /// sort's: they ended "at 701..731", a byte range of no named file. A test's source has no file
-/// name, so the place is the line and the column the call starts at (`  rule rr(?r) :- ` is 17
+/// name, so the place is the line and the column the call starts at (`  rule rr(?r: anthill.prelude.Int64) :- ` is 17
 /// characters).
 #[test]
 fn the_refusals_name_their_line() {
@@ -324,13 +324,13 @@ fn the_refusals_name_their_line() {
     for (what, src) in [
         (
             "the application's",
-            program("wis4xd6.line", &cb(), "  rule rr(?r) :- Store2.peek2(mky(), mky(), ?r)"),
+            program("wis4xd6.line", &cb(), "  rule rr(?r: anthill.prelude.Int64) :- Store2.peek2(mky(), mky(), ?r)"),
         ),
-        ("the sort's", program("wis4xd6.line_sort", &store1, "  rule rr(?r) :- Store1.peek1(5, ?r)")),
+        ("the sort's", program("wis4xd6.line_sort", &store1, "  rule rr(?r: anthill.prelude.Int64) :- Store1.peek1(5, ?r)")),
     ] {
         let errs = load_errors_of(&src);
         let [e] = errs.as_slice() else { panic!("{what}: one refusal, got {errs:?}") };
-        let at = format!("{}:18: ", rule_line(&src));
+        let at = format!("{}:41: ", rule_line(&src));
         assert!(e.starts_with(&at), "{what} refusal is at `{at}`: {e}");
     }
 }

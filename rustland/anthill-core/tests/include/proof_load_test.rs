@@ -29,7 +29,7 @@ fn proof_record_is_emitted_with_strategy() {
     let src = r#"
         namespace test.proof_load
           import anthill.prelude.PartialOrd.{gt}
-          rule lower_violation(?x) :- gt(?x, 0)
+          rule lower_violation(?x: anthill.prelude.Int64) :- gt(?x, 0)
           proof lower_violation
             by z3(timeout: 5000, logic: "LRA")
           end

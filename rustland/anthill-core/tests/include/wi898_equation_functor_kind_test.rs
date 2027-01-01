@@ -51,7 +51,7 @@ namespace wi898.kinds
   sort S
     import anthill.prelude.{Int64, Bool}
     rule { eqn898(?x) <=> ?x @[simp] }
-    rule pred898(?x) :- Int64.gt(?x, 0)
+    rule pred898(?x: Int64) :- Int64.gt(?x, 0)
   end
 end
 "#;
@@ -102,7 +102,7 @@ namespace wi898.mixeda
   sort S
     import anthill.prelude.{Int64, Bool}
     rule { both898(?x) <=> ?x @[simp] }
-    rule both898(?x) :- Int64.gt(?x, 0)
+    rule both898(?x: Int64) :- Int64.gt(?x, 0)
   end
 end
 "#;
@@ -110,7 +110,7 @@ end
 namespace wi898.mixedb
   sort S
     import anthill.prelude.{Int64, Bool}
-    rule both898(?x) :- Int64.gt(?x, 0)
+    rule both898(?x: Int64) :- Int64.gt(?x, 0)
     rule { both898(?x) <=> ?x @[simp] }
   end
 end

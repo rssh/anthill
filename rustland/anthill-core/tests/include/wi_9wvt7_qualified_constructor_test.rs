@@ -58,7 +58,7 @@ namespace test.qc
   rule nestedByQualified :- plainM(Colour.method.sketch)
   rule sameTerm(?x) :- holds(?x), plain(?x)
   rule sameTermS(?x) :- holdsS(?x), plainS(?x)
-  rule eqQualified(?x) :- plain(?x), ?x = Colour.red
+  rule eqQualified(?x: Colour) :- plain(?x), ?x = Colour.red
   rule unifyNested(?x) :- ?x <=> Colour.method.sketch, plainM(?x)
 end
 "#;

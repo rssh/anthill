@@ -131,13 +131,13 @@ fn program(ns: &str, desc_body: &str, tail: &str) -> String {
 }
 
 /// The rule-body spelling — the path this ticket owns.
-const RULE: &str = "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n";
+const RULE: &str = "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n";
 /// The same call inside an OPERATION body, driven through a rule so one helper
 /// answers both. Not a redundant spelling: it reaches the callee by a different
 /// route (the enclosing op is bridged whole), and before this change that route
 /// raised an internal-error assert.
 const OP: &str = "  operation probe() -> Int64 = Desc.describe(leaf())\n  \
-                  rule answer(?r) :- probe(?r)\n";
+                  rule answer(?r: anthill.prelude.Int64) :- probe(?r)\n";
 
 /// The single definite `Int` answer of `{ns}.answer`. Panics on any other shape,
 /// `[]` included: "the query returned nothing" is a symptom this cluster exists to

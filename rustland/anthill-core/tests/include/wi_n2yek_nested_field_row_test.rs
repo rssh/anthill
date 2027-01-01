@@ -173,8 +173,8 @@ namespace win2yeknest.rule_option
     match o
       case some(f) -> f()
       case none() -> "none"
-  rule viaBare(?r) :- runOpt(lambda () -> now(), ?r)
-  rule viaSome(?r) :- runOpt(some(lambda () -> now()), ?r)
+  rule viaBare(?r: String) :- runOpt(lambda () -> now(), ?r)
+  rule viaSome(?r: String) :- runOpt(some(lambda () -> now()), ?r)
 end
 "#;
     let errs = load_errors_of(src);
@@ -269,8 +269,8 @@ end
         )
     };
     let errs = load_errors_of(&program(
-        "  rule viaList(?r) :- eachL([lambda () -> now()], ?r)\n  \
-         rule viaCons(?r) :- eachL(cons(lambda () -> now(), nil()), ?r)",
+        "  rule viaList(?r: String) :- eachL([lambda () -> now()], ?r)\n  \
+         rule viaCons(?r: String) :- eachL(cons(lambda () -> now(), nil()), ?r)",
     ));
     for rule in ["viaList", "viaCons"] {
         assert_refused_naming(
@@ -280,6 +280,6 @@ end
         );
     }
     load_kb_with(&program(
-        "  rule viaPure(?r) :- eachL([lambda () -> \"x\"], ?r)",
+        "  rule viaPure(?r: String) :- eachL([lambda () -> \"x\"], ?r)",
     ));
 }

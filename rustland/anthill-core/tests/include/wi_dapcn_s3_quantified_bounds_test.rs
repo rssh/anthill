@@ -496,12 +496,13 @@ fn a_guards_and_an_equations_bound_variables_are_quantified() {
         ));
     }
     // A constraint's goals clause has bounds, its variables' written types, and nothing cites it:
-    // `q(?x)` fixes `x.T` at `Int64`, and the constraint is decided against the facts. (Quantified,
+    // the constraint is decided against the facts. The type is written in full: a value of `pl`,
+    // whose column has no type, is no proven `List[Int64]` by `?x: List` (WI-20261221-KRBX3). (Quantified,
     // it panicked the loader — the clause has no rule a message could name; found by review.)
     let cons = "  fact pl([1])\n  fact pl([\"s\"])\n  rule q(?y: List[T = Int64]) :- pl(?y)\n";
-    load_kb_with(&program(ns, &format!("{cons}  constraint holds: no ?x: pl(?x: List), q(?x), ?x = [7] -: true\n")));
+    load_kb_with(&program(ns, &format!("{cons}  constraint holds: no ?x: pl(?x: List[T = Int64]), q(?x), ?x = [7] -: true\n")));
     assert_refused_naming(
-        &load_errors_of(&program(ns, &format!("{cons}  constraint broken: no ?x: pl(?x: List), q(?x) -: true\n"))),
+        &load_errors_of(&program(ns, &format!("{cons}  constraint broken: no ?x: pl(?x: List[T = Int64]), q(?x) -: true\n"))),
         &["integrity constraint", "broken", "violated"],
         "a constraint over a typed variable, decided against the facts",
     );

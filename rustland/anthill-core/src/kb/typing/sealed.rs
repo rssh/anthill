@@ -611,7 +611,8 @@ fn heads_reached(body: &Rc<NodeOccurrence>, heads: &HashMap<Symbol, Vec<RuleId>>
 /// (3) A CLAUSE, NOT A SEALED LOAD'S, THAT CHANGES HOW A SEALED RELATION'S COLUMNS READ
 /// (user, 2026-10-22).
 ///
-/// A goal on a relation reads its columns from its clauses ([`relation_columns_over`]), so a
+/// An operation reads the rows of a relation at the types its clauses give, and a goal reads the types
+/// that their heads write ([`relation_columns_over`], [`ColumnsOf`]), so a
 /// clause a later load adds to a relation a sealed load wrote can change what the sealed
 /// bodies that goal on it read — and those are not typed again. Measured with the typer
 /// oracle: `fact reaches("a", "b")` beside the library's `reaches(?from, ?to)`, whose
@@ -667,13 +668,21 @@ pub(super) fn clauses_that_change_a_sealed_relation(
             .copied()
             .filter(|&rid| clause_is_of_the_sealed_kb(kb, rid))
             .collect();
-        let (Some(before), Some(after)) = (
-            relation_columns_over(kb, &sealed),
-            relation_columns_over(kb, &all),
-        ) else {
-            continue;
-        };
-        let Some((slot, was, now)) = first_column_read_apart(kb, &before, &after) else {
+        let mut apart = None;
+        for of in [ColumnsOf::Row, ColumnsOf::Goal] {
+            let (Some(before), Some(after)) =
+                (relation_columns_over(kb, &sealed, of), relation_columns_over(kb, &all, of))
+            else {
+                continue;
+            };
+            let found = first_column_read_apart(kb, &before, &after)
+                .map(|(slot, was, now)| (slot, was.cloned(), now.cloned()));
+            if let Some((slot, was, now)) = found {
+                apart = Some((of, before, slot, was, now));
+                break;
+            }
+        }
+        let Some((of, before, slot, was, now)) = apart else {
             continue;
         };
         // Where to say it: the first later clause that changes the reading on its own, else
@@ -687,7 +696,7 @@ pub(super) fn clauses_that_change_a_sealed_relation(
         for &rid in &later_clauses {
             let mut one = sealed.clone();
             one.push(rid);
-            let changes = relation_columns_over(kb, &one)
+            let changes = relation_columns_over(kb, &one, of)
                 .is_some_and(|with| first_column_read_apart(kb, &before, &with).is_some());
             if changes {
                 culprit = Some(rid);
@@ -700,7 +709,7 @@ pub(super) fn clauses_that_change_a_sealed_relation(
         let render = |kb: &KnowledgeBase, ty: Option<&ColumnType>| match ty {
             Some(ColumnType::Of(t)) => format!("`{}`", format_value_for_goal(kb, t)),
             Some(ColumnType::Some) => "of some type".to_string(),
-            None => "no column".to_string(),
+            None => "no type".to_string(),
         };
         let column = match slot {
             SlotKey::Pos(i) => crate::intern::positional_label(i),
@@ -712,8 +721,8 @@ pub(super) fn clauses_that_change_a_sealed_relation(
              reads — {} over the sealed load's clauses, {} with this one: the sealed load's \
              bodies that read '{name}' were typed against the first and are not typed again. \
              Write the clause at the column's type, or for a relation of your own",
-            render(kb, Some(was)),
-            render(kb, now),
+            render(kb, was.as_ref()),
+            render(kb, now.as_ref()),
         );
         refuse(message, site, errors, sources);
     }

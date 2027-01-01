@@ -56,6 +56,7 @@ fn verdicts(kb: &mut KnowledgeBase, pattern: &str) -> Vec<bool> {
 
 const GOALS: &str = r#"
 namespace wpvvy.goal
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{PartialOrd, PartialEq}
   rule ltPos() :- Int64.lt(1, 5)
   rule ltLab() :- Int64.lt(a: 1, b: 5)
@@ -69,7 +70,7 @@ namespace wpvvy.goal
   rule eqLab() :- PartialEq.eq(a: 1, b: 1)
   rule neqLab() :- PartialEq.neq(a: 1, b: 2)
   rule notEq() :- not(PartialEq.eq(a: 1, b: 1))
-  rule delayed() :- Int64.lt(a: ?x, b: 5), ?x <=> 1
+  rule delayed() :- SortDomainFill[Int64].fill(?x), Int64.lt(a: ?x, b: 5), ?x <=> 1
   fact stored(Int64.lt(a: 1, b: 5))
   rule viaFact() :- stored(?g), ?g
 end
@@ -184,8 +185,8 @@ namespace wpvvy.clauses
   import anthill.prelude.PartialOrd.{gte}
   fact seed899(5.0)
   rule gte(?x, 3.0) :- seed899(?x)
-  rule pos(?x) :- gte(?x, 3.0)
-  rule lab(?x) :- gte(a: ?x, b: 3.0)
+  rule pos(?x: Float) :- gte(?x, 3.0)
+  rule lab(?x: Float) :- gte(a: ?x, b: 3.0)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);

@@ -283,11 +283,13 @@ fn a_longer_literal_and_an_empty_literal_both_decide() {
 fn a_literal_reached_through_a_head_or_a_fact_is_a_list() {
     let mut kb = kb_of(
         "  rule pass([1, 2, 3]) :- true\n  \
-           rule head_has(?m)   :- mark(?m), pass(?xs), contains(?xs, 2)\n  \
-           rule head_lacks(?m) :- mark(?m), pass(?xs), contains(?xs, 9)\n  \
+           rule passed(?xs: List[Int64]) :- pass(?xs)\n  \
+         rule held(?xs: List[Int64]) :- stored(?xs)\n  \
+         rule head_has(?m)   :- mark(?m), passed(?xs), contains(?xs, 2)\n  \
+           rule head_lacks(?m) :- mark(?m), passed(?xs), contains(?xs, 9)\n  \
            fact stored([1, 2, 3])\n  \
-           rule fact_has(?m)   :- mark(?m), stored(?xs), contains(?xs, 2)\n  \
-           rule fact_lacks(?m) :- mark(?m), stored(?xs), contains(?xs, 9)\n",
+           rule fact_has(?m)   :- mark(?m), held(?xs), contains(?xs, 2)\n  \
+           rule fact_lacks(?m) :- mark(?m), held(?xs), contains(?xs, 9)\n",
     );
     assert_eq!(decided(&mut kb, "wi1096.head_has"), 1);
     assert_eq!(any(&mut kb, "wi1096.head_lacks"), 0);
@@ -484,8 +486,9 @@ namespace wi1096.tvar
   end
 
   fact boxed(Box(v: [1, 2, 3]))
-  rule tvar_has(?m)   :- mark(?m), boxed(Box(v: ?l)), contains(?l, 2)
-  rule tvar_lacks(?m) :- mark(?m), boxed(Box(v: ?l)), contains(?l, 9)
+  rule listed(?l: List[Int64]) :- boxed(Box(v: ?l))
+  rule tvar_has(?m)   :- mark(?m), listed(?l), contains(?l, 2)
+  rule tvar_lacks(?m) :- mark(?m), listed(?l), contains(?l, 9)
   rule tvar_head(?m)  :- mark(?m), boxed(Box(v: cons(head: 1, tail: ?)))
 
   fact wrapped(some([1, 2, 3]))

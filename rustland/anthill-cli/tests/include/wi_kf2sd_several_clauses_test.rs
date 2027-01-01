@@ -163,33 +163,6 @@ fn refused_as_recursive(out: &Output, rule: &str, relation: &str, predicate: &st
     assert!(said.contains(&recursive), "expected `{recursive}`, got:\n{said}");
 }
 
-/// WI-20261127-DAPCN (proposal 060.1 §9) — the program `src` is REFUSED AT LOAD, so no
-/// proof of it is read and no document written: each `(clause, goal, said)` is one of its
-/// errors, at the goal `goal` of the one line of `src` that holds `clause`, saying `said`;
-/// and there is no other.
-fn refused_at_load(out: &Output, src: &str, refusals: &[(&str, &str, &str)]) {
-    let said = errors(out);
-    assert_eq!(said.len(), refusals.len(), "stderr:\n{}", out.stderr);
-    for (clause, goal, text) in refusals {
-        let lines: Vec<(usize, &str)> = src
-            .lines()
-            .enumerate()
-            .filter(|(_, l)| l.contains(clause))
-            .collect();
-        let [(index, line)] = lines[..] else {
-            panic!("one line holds `{clause}` in:\n{src}");
-        };
-        let col = line.find(goal).unwrap_or_else(|| panic!("`{line}` holds `{goal}`")) + 1;
-        let located = format!(".anthill:{}:{col}: {text}", index + 1);
-        assert!(
-            said.iter().any(|e| e.contains(&located)),
-            "expected `{located}`; stderr:\n{}",
-            out.stderr
-        );
-    }
-    assert!(!out.stdout.contains("--- "), "no document is written:\n{}", out.stdout);
-}
-
 /// THE TICKET'S TWO CASES, as filed. Each proved; KF2SD refused each; WI-20261013-1KF32
 /// reads each in a world for each clause, and the second world is where the conclusion
 /// fails (`related(1, 2)` by `lte`; `start(-1.0)`) — a COUNTEREXAMPLE, which
@@ -241,7 +214,7 @@ end
 
 /// A FACT BESIDE A CLAUSE WITH A BODY IS TWO. The one-argument form read the body and
 /// never looked at the fact; the other read the fact and never looked at the body.
-/// `at/2` is lf1's `real_pose_at` in small: a base fact, and a step whose head is all
+/// `at/2` is lf1's `real_pose_at` in small: a base rule, and a step whose head is all
 /// variables — which a ground argument does not rule out, so `at(0, ?x)` has two.
 /// KF2SD refused both. WI-20261013-1KF32: `capped` is a world for the fact and one for
 /// the body; `base` is refused still, now as RECURSIVE — the step's world reads the
@@ -255,12 +228,12 @@ namespace test.kf2sd.mixed
   import anthill.prelude.PartialOrd.{gte, lte}
 
   fact cap(100.0)
-  rule cap(?d) :- ?d = 2.0 + 3.0
+  rule cap(?d: anthill.prelude.Float) :- ?d = 2.0 + 3.0
   rule capped: lte(?d, 5.0) :- cap(?d)
   proof capped by z3 end
 
-  fact at(0, 1.0)
-  rule at(?k_next, ?x_next) :- at(?k, ?x), ?k_next = ?k + 1, ?x_next = ?x + 1.0
+  rule at(?k: anthill.prelude.Int64, ?x: anthill.prelude.Float) :- ?k = 0, ?x = 1.0
+  rule at(?k_next: anthill.prelude.Int64, ?x_next: anthill.prelude.Float) :- at(?k, ?x), ?k_next = ?k + 1, ?x_next = ?x + 1.0
   rule base: lte(?x, 1.0) :- at(0, ?x)
   proof base by z3 end
 end
@@ -333,8 +306,8 @@ namespace test.kf2sd.ctor
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.Option.{some, none}
 
-  rule gain(some(?x), ?r) :- ?r = ?x + 1.0
-  rule gain(none, ?r) :- ?r = 0.0
+  rule gain(some(?x: Float), ?r: Float) :- ?r = ?x + 1.0
+  rule gain(none, ?r: Float) :- ?r = 0.0
 
   rule with_some: gte(?r, 1.0) :- gain(some(0.0), ?r)
   proof with_some by z3 end
@@ -342,7 +315,7 @@ namespace test.kf2sd.ctor
   rule with_none: lte(?r, 0.0) :- gain(none, ?r)
   proof with_none by z3 end
 
-  rule bound_some: gte(?r, 3.0) :- ?o = some(2.0), gain(?o, ?r)
+  rule bound_some: gte(?r, 3.0) :- ?o <=> some(2.0), gain(?o, ?r)
   proof bound_some by z3 end
 
   sort OF
@@ -351,8 +324,8 @@ namespace test.kf2sd.ctor
   end
   import test.kf2sd.ctor.OF.{nf, sf}
 
-  rule gain_of(sf(?x), ?r) :- ?r = ?x + 1.0
-  rule gain_of(nf, ?r) :- ?r = 0.0
+  rule gain_of(sf(?x), ?r: Float) :- ?r = ?x + 1.0
+  rule gain_of(nf, ?r: Float) :- ?r = 0.0
 
   rule with_var_of: gte(?r, 0.0) :- gain_of(?o, ?r)
   proof with_var_of by z3 end
@@ -370,16 +343,10 @@ namespace test.kf2sd.ctor
 /// own variables into the caller's frame, WI-20261012-BR7P3), and that is WI-687's own
 /// refusal, naming the world. That is `with_var_of`, over `OF`.
 ///
-/// Over `Option` the same claim, `with_var: gte(?r, 0.0) :- gain(?o, ?r)`, is refused at
-/// LOAD since WI-20261127-DAPCN (proposal 060.1 §9), before any world is read: `gain`'s
-/// column is `Option[T = ?column]`, and nothing in `with_var` fixes its `T`. A program
-/// that holds it loads nothing, so it is the second program here. (`with_var` was the
-/// row's WI-687 refusal until then; `with_var_of` is that refusal over a type with no
-/// variable in it, which no citation leaves open.)
-///
-/// Backed out (measured): 060.1 §9's refusal at a rule goal backed out
-/// (`ANTHILL_DAPCN_S2_BACKOUT=A`), the second program loads, and its claims are read —
-/// this row fails.
+/// Over `Option` the same claim, `with_var: gte(?r, 0.0) :- gain(?o, ?r)`, has the same refusal:
+/// the heads of `gain` write no type at the column, so the goal leaves none open (proposal 060 §3).
+/// (From WI-20261127-DAPCN until WI-20261221-KRBX3 the goal read `Option[T = ?column]` off the
+/// patterns, and the program was refused at load.)
 #[test]
 fn a_constructor_in_the_head_selects_one_clause_with_a_body() {
     let out = dry_run("ctor", &format!("{CTOR}end\n"));
@@ -415,16 +382,13 @@ fn a_constructor_in_the_head_selects_one_clause_with_a_body() {
 end
 "
     );
-    refused_at_load(
-        &dry_run("ctor_var", &src),
-        &src,
-        &[(
-            "rule with_var:",
-            "gain(?o, ?r)",
-            "the type of `gain`'s column `_1` is left open at this goal: it is \
-             `Option[T = ?column]`, and nothing fixes its `T`",
-        )],
+    let out = dry_run("ctor_var", &src);
+    let said = refusal(&out, "test.kf2sd.ctor.with_var");
+    assert!(
+        said.contains("WI-687: 'test.kf2sd.ctor.gain' expects a concrete `anthill.prelude.Option.some` construction"),
+        "{said}"
     );
+    assert_eq!(errors(&out).len(), 2, "stderr:\n{}", out.stderr);
 }
 
 /// A CLAUSE OF ANOTHER ARITY WAS NO CANDIDATE: `span/2` beside `span/3` was two
@@ -440,8 +404,8 @@ fn a_clause_of_another_arity_is_refused_at_load() {
 namespace test.kf2sd.arity
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule span(?a, ?b) :- gte(?b, ?a)
-  rule span(?a, ?b, ?c) :- gte(?b, ?a), gte(?c, ?b)
+  rule span(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?b, ?a)
+  rule span(?a: anthill.prelude.Float, ?b: anthill.prelude.Float, ?c: anthill.prelude.Float) :- gte(?b, ?a), gte(?c, ?b)
 
   rule two: gte(?b, ?a) :- span(?a, ?b)
   proof two by z3 end
@@ -471,6 +435,7 @@ fn a_call_that_is_answered_and_cannot_be_read_is_refused() {
         "unread",
         r#"
 namespace test.kf2sd.unread
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.PartialOrd.{gte, lte}
 
   fact tab(1.0, 2.0)
@@ -479,7 +444,7 @@ namespace test.kf2sd.unread
   proof absent by z3 end
 
   fact row(5.0, 1.0)
-  rule computed: gte(?v, 0.0) :- row(?x + 1.0, ?v)
+  rule computed: gte(?v, 0.0) :- SortDomainFill[anthill.prelude.Float].fill(?x), row(?x + 1.0, ?v)
   proof computed by z3 end
 end
 "#,
@@ -514,7 +479,7 @@ namespace test.kf2sd.wrap
 
   rule related(?a: Float, ?b: Float) :- gte(?a, ?b)
   rule related(?a: Float, ?b: Float) :- lte(?a, ?b)
-  rule wrapper(?a, ?b) :- related(?a, ?b), gte(?a, 0.0)
+  rule wrapper(?a: Float, ?b: Float) :- related(?a, ?b), gte(?a, 0.0)
 
   rule deep: gte(?a, ?b) :- wrapper(?a, ?b)
   proof deep by z3 end
@@ -548,7 +513,7 @@ fn a_call_one_clause_answers_is_read_as_it_was() {
 namespace test.kf2sd.one
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule ordered(?a, ?b) :- gte(?a, ?b)
+  rule ordered(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
   rule by_body: gte(?a, ?b) :- ordered(?a, ?b)
   proof by_body by z3 end
 
@@ -556,7 +521,7 @@ namespace test.kf2sd.one
   rule by_fact: lte(?d, 5.0) :- limit(?d)
   proof by_fact by z3 end
 
-  rule bound(?d) :- ?d = 2.0 + 3.0
+  rule bound(?d: anthill.prelude.Float) :- ?d = 2.0 + 3.0
   rule by_one: lte(?d, 5.0) :- bound(?d)
   proof by_one by z3 end
 end
@@ -715,8 +680,8 @@ namespace test.kf2sd.heads
   rule bad: gte(?y, 5.0) :- gte(?y, 1.0)
   proof bad using both by z3 end
 
-  rule viol(?w) :- gte(?w, 1.0), lte(?w, 0.0)
-  rule viol(?w) :- gte(?w, 0.0)
+  rule viol(?w: anthill.prelude.Float) :- gte(?w, 1.0), lte(?w, 0.0)
+  rule viol(?w: anthill.prelude.Float) :- gte(?w, 0.0)
   proof viol by z3 end
 
   rule one_head: gte(?x, 0.0) :- gte(?x, 1.0)
@@ -810,9 +775,9 @@ namespace test.kf2sd.frames
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.Option.{some, none}
 
-  rule pick(some(none), ?r) :- ?r = -100.0
-  rule pick(some(some(?x)), ?r: Float) :- ?r = ?x
-  rule wrap(?o, ?r) :- ?z = some(1.0), pick(?o, ?r)
+  rule pick(some(none), ?r: Float) :- ?r = -100.0
+  rule pick(some(some(?x: Float)), ?r: Float) :- ?r = ?x
+  rule wrap(?o, ?r: Float) :- ?z <=> some(1.0), pick(?o, ?r)
 
   rule chosen: gte(?r, 0.0) :- wrap(some(some(3.0)), ?r)
   proof chosen by z3 end
@@ -821,11 +786,11 @@ namespace test.kf2sd.frames
 /// The two leaks of [`a_clause_is_selected_by_the_frame_being_read_and_no_other`], over
 /// `Option`.
 const FRAMES_LEAKS: &str = r#"
-  rule gain(none, ?r) :- ?r = 0.0
-  rule gain(some(?x), ?r) :- ?r = ?x + 1.0
-  rule bound(?d) :- gain(?o, ?d)
+  rule gain(none, ?r: Float) :- ?r = 0.0
+  rule gain(some(?x: Float), ?r: Float) :- ?r = ?x + 1.0
+  rule bound(?d: Float) :- gain(?o, ?d)
 
-  rule claim0: gte(?v, 1.0) :- ?s = some(2.0), bound(?v)
+  rule claim0: gte(?v, 1.0) :- ?s <=> some(2.0), bound(?v)
   proof claim0 by z3 end
 
   rule claim_a: gte(?r, 0.0) :- wrap(some(?y), ?r)
@@ -853,49 +818,32 @@ const FRAMES_LEAKS: &str = r#"
 /// read over `OF` and `OOF`, sorts with no parameter, by
 /// `a_clause_is_selected_by_the_frame_being_read_through_a_column`.
 ///
-/// OVER `Option` BOTH LEAKS ARE REFUSED AT LOAD since WI-20261127-DAPCN (proposal 060.1
-/// §9), before any world is read: `?o` in `bound` and `?y` in `claim_a` are variables
-/// nothing in their clause gives a type, so `gain`'s column is left `Option[T = ?column]`
-/// and `wrap`'s `Option[T = Option[T = ?column]]`. A program that holds them loads
-/// nothing, so it is the second program here.
+/// OVER `Option` BOTH LEAKS HAVE THAT REFUSAL TOO: `gain` and `wrap` write no type at their first
+/// column, so a goal there leaves none open (proposal 060 §3). (From WI-20261127-DAPCN until
+/// WI-20261221-KRBX3 the goals read `Option[T = ?column]` off the patterns, and the program was
+/// refused at load.)
 ///
-/// `chosen` IS REFUSED BEFORE ANY WORLD IS READ since WI-20261013-WF14Z (user decision
-/// 2026-10-22: an inferred bound is as written): `pick(?o, ?r)` types `wrap`'s column `?o`
-/// at `pick`'s, an `Option[T = Option[T = t]]`, a bound no SMT sort lowers — as the
-/// written `wrap(?o: Option[T = Option[T = ?t]], ?r)` was refused before.
+/// `chosen` READS THE SECOND RULE OF `pick`, the one that `some(some(3.0))` selects. `wrap`'s
+/// column `?o` writes no type, so it has none to lower (proposal 060; from WI-20261013-WF14Z
+/// until WI-20261221-KRBX3 the type that `pick` gives it was a bound, and the claim was refused).
 ///
-/// This row reads no selection any more: the leaks are the next row's. Backed out
-/// (measured): 060.1 §9's refusal at a rule goal backed out (`ANTHILL_DAPCN_S2_BACKOUT=A`),
-/// the second program loads and its claims are read — this row fails.
+/// The two leaks are the next row's too.
 #[test]
 fn a_clause_is_selected_by_the_frame_being_read_and_no_other() {
     let out = dry_run("frames", &format!("{FRAMES}end\n"));
-    let said = refusal(&out, "test.kf2sd.frames.chosen");
-    assert!(
-        said.contains("has no SMT sort: a bound is lowered when it is"),
-        "{said}"
-    );
-    assert_eq!(errors(&out).len(), 1, "stderr:\n{}", out.stderr);
+    assert_eq!(assertions(&out, "test.kf2sd.frames.chosen"), ["(assert (not (>= 3.0 0.0)))"]);
+    assert_eq!(errors(&out), Vec::<&str>::new(), "stderr:\n{}", out.stderr);
 
     let src = format!("{FRAMES}{FRAMES_LEAKS}end\n");
-    refused_at_load(
-        &dry_run("frames_leaks", &src),
-        &src,
-        &[
-            (
-                "rule bound(",
-                "gain(?o, ?d)",
-                "the type of `gain`'s column `_1` is left open at this goal: it is \
-                 `Option[T = ?column]`, and nothing fixes its `T`",
-            ),
-            (
-                "rule claim_a:",
-                "wrap(some(?y), ?r)",
-                "the type of `wrap`'s column `_1` is left open at this goal: it is \
-                 `Option[T = Option[T = ?column]]`, and nothing fixes its `Option.T`",
-            ),
-        ],
-    );
+    let out = dry_run("frames_leaks", &src);
+    for rule in ["claim0", "claim_a"] {
+        let said = refusal(&out, &format!("test.kf2sd.frames.{rule}"));
+        assert!(
+            said.contains("WI-687: nullary head constructor `anthill.prelude.Option.none` inlining"),
+            "{said}"
+        );
+    }
+    assert_eq!(errors(&out).len(), 2, "stderr:\n{}", out.stderr);
 }
 
 /// The two leaks of `a_clause_is_selected_by_the_frame_being_read_and_no_other`, and
@@ -923,16 +871,16 @@ namespace test.kf2sd.framesn
   import test.kf2sd.framesn.OF.{nf, sf}
   import test.kf2sd.framesn.OOF.{nof, sof}
 
-  rule gain(nf, ?r) :- ?r = 0.0
-  rule gain(sf(?x), ?r) :- ?r = ?x + 1.0
-  rule bound(?d) :- gain(?o, ?d)
+  rule gain(nf, ?r: Float) :- ?r = 0.0
+  rule gain(sf(?x), ?r: Float) :- ?r = ?x + 1.0
+  rule bound(?d: Float) :- gain(?o, ?d)
 
-  rule claim0: gte(?v, 1.0) :- ?s = sf(2.0), bound(?v)
+  rule claim0: gte(?v, 1.0) :- ?s <=> sf(2.0), bound(?v)
   proof claim0 by z3 end
 
-  rule pick(sof(nf), ?r) :- ?r = -100.0
-  rule pick(sof(sf(?x)), ?r) :- ?r = ?x
-  rule wrap(?o, ?r) :- ?z = sof(sf(1.0)), pick(?o, ?r)
+  rule pick(sof(nf), ?r: Float) :- ?r = -100.0
+  rule pick(sof(sf(?x)), ?r: Float) :- ?r = ?x
+  rule wrap(?o, ?r: Float) :- ?z <=> sof(sf(1.0)), pick(?o, ?r)
 
   rule claim_a: gte(?r, 0.0) :- wrap(sof(?y), ?r)
   proof claim_a by z3 end
@@ -984,13 +932,13 @@ fn a_number_selects_one_clause_written_or_bound() {
 namespace test.kf2sd.number
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule mode(0, ?r) :- ?r = 1.0
-  rule mode(1, ?r) :- ?r = 2.0
+  rule mode(0, ?r: anthill.prelude.Float) :- ?r = 1.0
+  rule mode(1, ?r: anthill.prelude.Float) :- ?r = 2.0
 
   rule mode0: lte(?r, 1.0) :- mode(0, ?r)
   proof mode0 by z3 end
 
-  rule mode1: gte(?r, 2.0) :- ?k = 1, mode(?k, ?r)
+  rule mode1: gte(?r, 2.0) :- ?k <=> 1, mode(?k, ?r)
   proof mode1 by z3 end
 
   rule mode_any: gte(?r, 1.0) :- mode(?k, ?r)
@@ -998,7 +946,7 @@ namespace test.kf2sd.number
 
   fact at(0, 1.0)
   fact at(1, 2.0)
-  rule at1: gte(?x, 2.0) :- ?k = 1, at(?k, ?x)
+  rule at1: gte(?x, 2.0) :- ?k <=> 1, at(?k, ?x)
   proof at1 by z3 end
 end
 "#,
@@ -1094,9 +1042,9 @@ fn a_lemma_stated_of_a_predicate_is_one_of_its_clauses() {
 namespace test.kf2sd.lemma
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule safe(?x, ?m) :- gte(?x, ?m)
+  rule safe(?x: anthill.prelude.Float, ?m: anthill.prelude.Float) :- gte(?x, ?m)
 
-  rule safe_weaken: safe(?x, ?n) :- safe(?x, ?m), gte(?m, ?n)
+  rule safe_weaken: safe(?x: anthill.prelude.Float, ?n: anthill.prelude.Float) :- safe(?x, ?m), gte(?m, ?n)
   proof safe_weaken by trust(reason: "a control") end
 
   rule uses: gte(?x, 0.0) :- safe(?x, 0.0)
@@ -1140,7 +1088,7 @@ namespace test.kf2sd.legacy
   entity Cfg(scale: Int64)
   fact Cfg(scale: 5)
 
-  rule legacy(?marker) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
+  rule legacy(?marker: Int64) :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
   proof legacy by z3(logic: "LIA") end
 end
 "#,

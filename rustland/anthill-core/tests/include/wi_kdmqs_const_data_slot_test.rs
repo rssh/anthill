@@ -240,8 +240,8 @@ const CONST_SRC: &str = "namespace kdmqs.c\n  \
      rule by_value(1) :- f(v: 1.5)\n  \
      rule by_alias(1) :- f(v: D_ALIAS)\n  \
      rule by_name(1) :- f(v: D_MIN)\n  \
-     rule by_test(?x) :- f(v: ?x), ?x = 1.5\n  \
-     rule g_value(?n) :- g(n: ?n)\n  \
+     rule by_test(?x: Float) :- f(v: ?x), ?x = 1.5\n  \
+     rule g_value(?n: Int64) :- g(n: ?n)\n  \
      rule gt(1) :- Int64.gt(nn, 3)\n  \
      rule flag_eq(1) :- flag = true\n  \
      rule flag_goal(1) :- flag\n  \

@@ -6,7 +6,7 @@
 //!
 //! ```text
 //!   rule cmp(?a, ?b, ?c) :- WeakOrd.compare(?a, ?b, ?c)                       -- refused
-//!   rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c) -- answers
+//!   rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c) -- answers
 //! ```
 //!
 //! What the inference wove — a spec operation's call through its dictionary, an ordinary
@@ -62,12 +62,12 @@ namespace wip7vp4.ord
   end
 
   -- the rule DECLARES the requirement its call needs
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
   -- a query-shaped caller of it: a rule goal hands `cmp` no dictionary
-  rule cmpOne(?c) :- cmp(1, 5, ?c)
+  rule cmpOne(?c: Int64) :- cmp(1, 5, ?c)
 
   -- the call at a CONCRETE carrier: decided at load, by the carrier
-  rule cmpInt(?c) :- WeakOrd.compare(1, 5, ?c)
+  rule cmpInt(?c: Int64) :- WeakOrd.compare(1, 5, ?c)
 
   sort Driver
     operation viaRule[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
@@ -284,7 +284,7 @@ fn holds_woven_call_reading_other_than(occ: &Rc<NodeOccurrence>, declared: &[u32
     false
 }
 
-/// A CARRIER NOTHING BINDS. `rule answer(?r) :- Desc.describe(?x, ?r)` leaves `?x` free, at a
+/// A CARRIER NOTHING BINDS. `rule answer(?r: Int64) :- Desc.describe(?x, ?r)` leaves `?x` free, at a
 /// type no head column reaches: no caller can fix it, and nothing is read from the value when
 /// the call runs, so it is refused at load (proposal 073 §6.2). It loaded and waited while the
 /// call's dictionary was found from the value, one UNDECIDED row (060.1 §4, §8.8). The clause
@@ -305,7 +305,7 @@ namespace wip7vp4.unground
     provides Desc[T = Leaf]
     operation describe(x: Leaf) -> Int64 = 7
   end
-  rule answer(?r) :- Desc.describe(?x, ?r)
+  rule answer(?r: Int64) :- Desc.describe(?x, ?r)
 end
 "#;
     crate::common::assert_refused_naming(
@@ -314,8 +314,8 @@ end
         "a call at a local variable",
     );
     let declared = PROGRAM.replace(
-        "rule answer(?r) :- Desc.describe(?x, ?r)",
-        "rule answer[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)",
+        "rule answer(?r: Int64) :- Desc.describe(?x, ?r)",
+        "rule answer[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)",
     );
     let mut kb = crate::common::load_kb_with(&declared);
     crate::common::assert_refused_naming(
@@ -350,8 +350,8 @@ namespace wip7vp4.slots
   end
 
   -- the rule DECLARES `sign`'s `requires`
-  rule viaOp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)
-  rule viaOpOne(?c) :- viaOp(1, 5, ?c)
+  rule viaOp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)
+  rule viaOpOne(?c: Int64) :- viaOp(1, 5, ?c)
 
   sort Driver
     operation cite[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
@@ -421,7 +421,7 @@ namespace wip7vp4.nr6fj
   end
 
   operation viaRich(x: Rich) -> Int64 requires Desc[T = Rich] = Desc.describe(x)
-  rule answerRich(?r) :- viaRich(rich(), ?r)
+  rule answerRich(?r: Int64) :- viaRich(rich(), ?r)
 {tail}end
 "#;
 
@@ -536,7 +536,7 @@ fn fix_program(ns: &str, body: &str) -> String {
 fn a_call_nested_in_a_woven_call_is_woven_too() {
     let kb = crate::common::load_kb_with(&fix_program(
         "wip7vp4.nest",
-        "  rule nested[A, B](?x: A, ?y: B, ?c) :- Scale[T = A], Scale[T = B], \
+        "  rule nested[A, B](?x: A, ?y: B, ?c: anthill.prelude.Int64) :- Scale[T = A], Scale[T = B], \
          Scale.scaled(?y, Scale.twice(?x), ?c)\n",
     ));
     let woven: Vec<(String, bool, Vec<String>)> = crate::common::body_calls(&kb, "wip7vp4.nest.nested")
@@ -561,7 +561,7 @@ fn a_call_nested_in_a_woven_call_is_woven_too() {
 fn a_call_that_does_not_align_is_refused_not_a_panic() {
     let errs = crate::common::try_load_kb_with(&fix_program(
         "wip7vp4.unaligned",
-        "  rule bad(?v, ?r) :- ?r = Desc.describe(y: ?v)\n",
+        "  rule bad(?v, ?r: anthill.prelude.Int64) :- ?r = Desc.describe(y: ?v)\n",
     ))
     .err()
     .unwrap_or_else(|| panic!("the unaligned call is a load error"))
@@ -584,8 +584,8 @@ fn a_written_requires_keeps_its_inherited_witness() {
          sort Derived\n    sort T = ?\n    requires Base[T = T]\n  end\n  \
          sort Leaf2\n    entity leaf2\n    provides Base[T = Leaf2]\n    \
          provides Derived[T = Leaf2]\n    operation op(x: Leaf2) -> Int64 = 5\n  end\n  \
-         rule viaDerived[A](?x: A, ?r) :- Derived[T = A], Base.op(?x, ?r)\n  \
-         rule derivedOne(?r) :- viaDerived(leaf2(), ?r)\n",
+         rule viaDerived[A](?x: A, ?r: anthill.prelude.Int64) :- Derived[T = A], Base.op(?x, ?r)\n  \
+         rule derivedOne(?r: anthill.prelude.Int64) :- viaDerived(leaf2(), ?r)\n",
     ));
     assert_eq!(crate::common::one_definite_int(&mut kb, "wip7vp4.inherited.derivedOne"), Some(5), "`Leaf2`'s own `op`");
 }
@@ -642,7 +642,7 @@ fn a_call_inside_a_quantifier_reads_its_condition_in_the_body() {
 #[test]
 fn a_woven_slot_call_that_waits_keeps_its_slots() {
     let driver = "  rule same2(?x: ?t, ?y: ?t) :- ?x <=> ?y\n  \
-                  rule late[A](?b: A, ?e: A, ?c) :- WeakOrd[T = A], Util.sign(?b, ?a, ?c), same2(?e, ?a)\n  \
+                  rule late[A](?b: A, ?e: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], anthill.reflect.SortDomainFill[A], anthill.reflect.SortDomainFill[A].fill(?a), Util.sign(?b, ?a, ?c), same2(?e, ?a)\n  \
                   sort Driver\n    \
                   operation citeLate[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
                   requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = late(x, y).head.c\n    \
@@ -663,7 +663,7 @@ fn a_woven_slot_call_that_waits_keeps_its_slots() {
 #[test]
 fn a_slot_routes_whichever_parameter_pins_it() {
     let driver = "  rule same2(?x: ?t, ?y: ?t) :- ?x <=> ?y\n  \
-                  rule rOrder[A](?b: A, ?y: A, ?c) :- WeakOrd[T = A], same2(?y, ?a), Util.sign(?a, ?b, ?c)\n  \
+                  rule rOrder[A](?b: A, ?y: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], same2(?y, ?a), Util.sign(?a, ?b, ?c)\n  \
                   sort Driver\n    \
                   operation citeOrder[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
                   requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = rOrder(x, y).head.c\n    \
@@ -720,7 +720,7 @@ namespace wip7vp4.partial
   end
 
   -- `?b` is no head column, so its slot is never routed: only the first slot is supplied
-  rule viaBoth[A](?a: A, ?c) :- Score[T = A], ?b <=> 7, Util.both(?a, ?b, ?c)
+  rule viaBoth[A](?a: A, ?c: Int64) :- Score[T = A], ?b <=> 7, Util.both(?a, ?b, ?c)
 
   sort Driver
     operation cite[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
@@ -749,14 +749,14 @@ fn an_unground_slot_call_is_refused() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&fix_program(
             "wip7vp4.unground2",
-            "  rule free(?c) :- Util.sign(?s, ?t, ?c)\n",
+            "  rule free(?c: Int64) :- Util.sign(?s, ?t, ?c)\n",
         )),
         &["free.body", "no head column of the clause reaches"],
         "a slot call at local variables",
     );
     let mut kb = crate::common::load_kb_with(&fix_program(
         "wip7vp4.unground2",
-        "  rule free[A](?s: A, ?t: A, ?c) :- WeakOrd[T = A], Util.sign(?s, ?t, ?c)\n",
+        "  rule free[A](?s: A, ?t: A, ?c: Int64) :- WeakOrd[T = A], Util.sign(?s, ?t, ?c)\n",
     ));
     crate::common::assert_refused_naming(
         &crate::common::query_pattern_refusals(&mut kb, "wip7vp4.unground2.free(?s, ?t, ?c)"),
@@ -811,17 +811,13 @@ end
     assert_eq!(
         crate::common::body_calls(&kb, "wip7vp4.symbolic.mk"),
         vec![
-            ("__domain_guard".to_string(), false, Vec::new()),
-            ("apply_check".to_string(), false, Vec::new()),
-            ("apply_domain".to_string(), false, Vec::new()),
             ("circle".to_string(), true, Vec::new()),
-            ("find_dictionary".to_string(), false, Vec::new()),
             ("find_dictionary".to_string(), false, Vec::new()),
             ("find_dictionary".to_string(), false, Vec::new()),
             ("unify".to_string(), false, Vec::new()),
         ],
         "the body-less operand is woven behind its guard's `find_dictionary`, beside the \
-         typed column's guard, fill and `SortDomain` reads (a guarded column fills, 077 S3.5)",
+         read of `A`'s `SortDomainFill`",
     );
     let rows = crate::common::query_unary(&mut kb, "wip7vp4.symbolic.mkOne");
     let [(s, true)] = rows.as_slice() else {
@@ -864,8 +860,8 @@ fn a_call_in_an_untaken_branch_costs_its_clause_nothing() {
 fn a_call_in_a_branch_reads_its_condition_in_the_branch() {
     let mut kb = crate::common::load_kb_with(&fix_program(
         "wip7vp4.branch",
-        "  rule pickB[A](?x: A, ?c) :- Scale[T = A], (Scale.twice(?x, ?c) | ?c <=> 99)\n  \
-         rule pickRod(?c) :- pickB(rod(), ?c)\n",
+        "  rule pickB[A](?x: A, ?c: Int64) :- Scale[T = A], (Scale.twice(?x, ?c) | ?c <=> 99)\n  \
+         rule pickRod(?c: Int64) :- pickB(rod(), ?c)\n",
     ));
     let mut definite = |rel: &str| {
         let mut ns: Vec<i64> = crate::common::query_unary(&mut kb, rel)
@@ -883,8 +879,8 @@ fn a_call_in_a_branch_reads_its_condition_in_the_branch() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&fix_program(
             "wip7vp4.branchfree",
-            "  rule pickB[A](?x: A, ?c) :- Scale[T = A], (Scale.twice(?x, ?c) | ?c <=> 99)\n  \
-             rule pickFree(?c) :- pickB(?x, ?c)\n",
+            "  rule pickB[A](?x: A, ?c: Int64) :- Scale[T = A], (Scale.twice(?x, ?c) | ?c <=> 99)\n  \
+             rule pickFree(?c: Int64) :- pickB(?x, ?c)\n",
         )),
         &["pickFree.body", "`Scale` at `pickB`'s `A`"],
         "a goal at a variable no head column reaches",
@@ -965,7 +961,7 @@ namespace wip7vp4.negated
   end
 
   -- `?b` is no head column, so its slot is never routed: only the first slot is supplied
-  rule viaBoth[A](?a: A, ?c) :- Score[T = A], ?b <=> 7, Util.both(?a, ?b, ?c)
+  rule viaBoth[A](?a: A, ?c: Int64) :- Score[T = A], ?b <=> 7, Util.both(?a, ?b, ?c)
 
   sort Driver
     operation negCite[A](x: A) -> Bool effects {Error, Error[EmptyStream]}
@@ -999,7 +995,7 @@ fn a_witness_supplied_carrier_answers_through_the_inferred_read() {
         ns,
         "",
         crate::wi1027_bodyless_supplier_tie_test::RIVAL_WITNESS,
-        "  rule viaVar[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  rule answer(?r) :- viaVar(leaf(), ?r)\n",
+        "  rule viaVar[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)\n  rule answer(?r: Int64) :- viaVar(leaf(), ?r)\n",
     );
     assert_eq!(
         crate::wi1026_rule_body_spec_op_dispatch_test::answer(ns, &src),
@@ -1021,7 +1017,7 @@ fn a_subtype_argument_does_not_block_a_slot_route() {
                   operation sign2[A](x: A, y: A, s: Shape) -> Int64 requires WeakOrd[T = A] =\n      \
                   WeakOrd.compare(x, y)\n  \
                   end\n  \
-                  rule viaS[A](?a: A, ?b: A, ?s: Shape, ?c) :- WeakOrd[T = A], Util2.sign2(?a, ?b, ?s, ?c)\n  \
+                  rule viaS[A](?a: A, ?b: A, ?s: Shape, ?c: Int64) :- WeakOrd[T = A], Util2.sign2(?a, ?b, ?s, ?c)\n  \
                   sort Driver\n    \
                   operation citeS[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
                   requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = viaS(x, y, circle()).head.c\n    \
@@ -1047,6 +1043,7 @@ fn a_subtype_argument_does_not_block_a_slot_route() {
 fn a_dispatched_call_that_waits_keeps_its_dictionary() {
     const PROGRAM: &str = r#"
 namespace wip7vp4.waitsdispatch
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.Int64
 
   sort Zeroable
@@ -1085,9 +1082,9 @@ namespace wip7vp4.waitsdispatch
     end
   end
 
-  rule via[A](?x: A, ?r) :- require z: Zeroable[T = A], z.tag(?x, ?t), z.zeroPlus(?n, ?r), ?n <=> 1
-  rule sumAnswer(?r) :- via(wrap(inner: sum()), ?r)
-  rule prodAnswer(?r) :- via(wrap(inner: prod()), ?r)
+  rule via[A](?x: A, ?r: Int64) :- require z: Zeroable[T = A], z.tag(?x, ?t), SortDomainFill[Int64].fill(?n), z.zeroPlus(?n, ?r), ?n <=> 1
+  rule sumAnswer(?r: Int64) :- via(wrap(inner: sum()), ?r)
+  rule prodAnswer(?r: Int64) :- via(wrap(inner: prod()), ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(PROGRAM);
@@ -1130,8 +1127,8 @@ namespace wip7vp4.mixed
     operation conv(a: Meters, b: String) -> Int64 = 7
   end
 
-  rule toN[X](?x: X, ?r) :- Conv[A = X, B = String], ?u <=> "km", Conv.conv(?x, ?u, ?r)
-  rule go(?r) :- toN(m(v: 3), ?r)
+  rule toN[X](?x: X, ?r: Int64) :- Conv[A = X, B = String], ?u <=> "km", Conv.conv(?x, ?u, ?r)
+  rule go(?r: Int64) :- toN(m(v: 3), ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(MIXED);
@@ -1176,7 +1173,7 @@ namespace wip7vp4.witness2
   entity seed(l: Leaf2, n: Int64)
   fact seed(l: leaf2(), n: 4)
 
-  rule r(?x) :- seed(l: ?l, n: ?n), Conv.conv(?l, ?n, ?x)
+  rule r(?x: Int64) :- seed(l: ?l, n: ?n), Conv.conv(?l, ?n, ?x)
 end
 "#;
     let mut kb = crate::common::load_kb_with(WITNESS2);
@@ -1195,11 +1192,11 @@ end
 fn a_clause_with_a_woven_goal_is_not_refuted_at_opening() {
     let mut kb = crate::common::load_kb_with(&fix_program(
         "wip7vp4.opening",
-        "  entity known(p: ?)\n  \
-         rule isPos(?n) :- Int64.gt(?n, 0)\n  \
-         fact known(p: isPos)\n  \
+        "  \n  \
+         rule isPos(?n: Int64) :- Int64.gt(?n, 0)\n  \
+         fact known(isPos)\n  \
          rule lessH[A](?p, ?a: A, ?b: A) :- WeakOrd[T = A], ?p(?a), Util.isLess(?a, ?b)\n  \
-         rule q(?r) :- lessH(?p, 1, 5), known(p: ?p), ?r <=> 1\n",
+         rule q(?r) :- lessH(?p, 1, 5), known(?p), ?r <=> 1\n",
     ));
     assert_eq!(crate::common::one_definite_int(&mut kb, "wip7vp4.opening.q"), Some(1), "`isPos(1)` and `isLess(1, 5)`, once `?p` is bound");
 }
@@ -1248,8 +1245,8 @@ namespace wip7vp4.split
         case blue() -> true
   end
 
-  rule w[X](?c, ?x: X) :- Palette[T = X], Palette.warm(?c, ?x)
-  rule wRod(?c) :- w(?c, rod())
+  rule w[X](?c: Colour, ?x: X) :- Palette[T = X], Palette.warm(?c, ?x)
+  rule wRod(?c: Colour) :- w(?c, rod())
 
   sort Driver
     import anthill.prelude.{Error, EmptyStream}
@@ -1390,8 +1387,8 @@ const HOLDER: &str = "  sort Holder\n    sort A = ?\n    requires WeakOrd[T = A]
 fn a_rule_goal_passes_its_callee_the_callers_dictionary() {
     let ns = "wip7vp4.viarule";
     let body = format!(
-        "  rule inner[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], inner(?a, ?b, ?c)\n{}{}",
+        "  rule inner[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], inner(?a, ?b, ?c)\n{}{}",
         cite_driver("Direct", "inner"),
         cite_driver("Through", "r"),
     );
@@ -1429,7 +1426,7 @@ fn an_operations_own_requires_is_its_clauses_condition_in_every_position() {
     let ns = "wip7vp4.operand";
     let woven = format!(
         "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> Util.sign(?a, ?b)\n  \
-         rule lit(?c) :- ?c = Util.sign(1, 5)\n{}",
+         rule lit(?c: anthill.prelude.Int64) :- ?c = Util.sign(1, 5)\n{}",
         cite_driver("Driver", "r"),
     );
     let mut interp = crate::common::interp_for(&fix_program(ns, &woven));
@@ -1458,8 +1455,8 @@ fn an_operations_own_requires_is_its_clauses_condition_in_every_position() {
     }
     let kb = crate::common::load_kb_with(&fix_program(
         ns,
-        "  rule r5[A](?a: A, ?b: A, ?c) :- WeakOrd[A], ?c = Util.sign(?a, ?b)\n  \
-           rule r6[A](?a: A, ?b: A, ?c) :- WeakOrd[A], PartialEq.eq(Util.sign(?a, ?b), ?c)\n",
+        "  rule r5[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[A], ?c = Util.sign(?a, ?b)\n  \
+           rule r6[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[A], PartialEq.eq(Util.sign(?a, ?b), ?c)\n",
     ));
     for rule in ["r5", "r6"] {
         let woven = kb
@@ -1491,7 +1488,7 @@ fn an_operations_own_requires_is_its_clauses_condition_in_every_position() {
 #[test]
 fn a_member_of_a_sort_that_requires_is_its_clauses_condition() {
     for (ns, clause) in [
-        ("wip7vp4.membergoal", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[A], Holder.hsign(?a, ?b, ?c)\n"),
+        ("wip7vp4.membergoal", "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[A], Holder.hsign(?a, ?b, ?c)\n"),
         ("wip7vp4.memberval", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[A], ?c <=> Holder.hsign(?a, ?b)\n"),
     ] {
         let src = fix_program(ns, &format!("{HOLDER}{clause}{}", cite_driver("Driver", "r")));
@@ -1506,8 +1503,8 @@ fn a_member_of_a_sort_that_requires_is_its_clauses_condition() {
     let mut kb = crate::common::load_kb_with(&fix_program(
         "wip7vp4.memberhead",
         &format!(
-            "{HOLDER}  rule m4(?a: Int64, ?b: Int64, ?c) :- Holder.hsign(?a, ?b, ?c)\n  \
-             rule q4(?c) :- m4(1, 5, ?c)\n"
+            "{HOLDER}  rule m4(?a: Int64, ?b: Int64, ?c: anthill.prelude.Int64) :- Holder.hsign(?a, ?b, ?c)\n  \
+             rule q4(?c: anthill.prelude.Int64) :- m4(1, 5, ?c)\n"
         ),
     ));
     assert_eq!(
@@ -1519,8 +1516,8 @@ fn a_member_of_a_sort_that_requires_is_its_clauses_condition() {
         "{HOLDER}  sort Via\n    \
          operation hs[A](x: A, y: A) -> Int64 requires WeakOrd[T = A] = Holder.hsign(x, y)\n  \
          end\n  \
-         rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Via.hs(?a, ?b, ?c)\n  \
-         rule lit(?c) :- Holder.hsign(1, 5, ?c)\n{}",
+         rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], Via.hs(?a, ?b, ?c)\n  \
+         rule lit(?c: anthill.prelude.Int64) :- Holder.hsign(1, 5, ?c)\n{}",
         cite_driver("Driver", "r"),
     );
     let mut interp = crate::common::interp_for(&fix_program(ns, &repaired));
@@ -1547,7 +1544,7 @@ fn a_member_of_a_sort_that_requires_is_its_clauses_condition() {
 #[test]
 fn a_requirement_no_argument_names_is_refused_in_every_position() {
     let decl = "  sort Mk\n    operation mk[B]() -> Int64 requires WeakOrd[T = B] = 5\n  end\n";
-    for (spelling, clause) in [("goal", "  rule five(?c) :- Mk.mk(?c)\n"), ("value", "  rule five(?c) :- ?c <=> Mk.mk()\n")] {
+    for (spelling, clause) in [("goal", "  rule five(?c: anthill.prelude.Int64) :- Mk.mk(?c)\n"), ("value", "  rule five(?c) :- ?c <=> Mk.mk()\n")] {
         crate::common::assert_refused_naming(
             &crate::common::load_errors_of(&fix_program("wip7vp4.unanchored", &format!("{decl}{clause}"))),
             &["wip7vp4.unanchored.Mk.mk", "nothing in the clause determines which `anthill.prelude.WeakOrd`"],
@@ -1589,8 +1586,8 @@ fn the_refusal_names_no_repair_that_is_not_one() {
              import anthill.prelude.{{Int64, String, List, FiniteCollection, Iterable}}\n  \
              import anthill.prelude.FiniteCollection.{{size}}\n  \
              rule sized(?ls, ?n) :- {clause}(?ls, ?n)\n  \
-             rule two(?n) :- sized([\"a\", \"b\"], ?n)\n  \
-             rule pinned(?n) :- size([\"a\", \"b\"], ?n)\nend\n"
+             rule two(?n: Int64) :- sized([\"a\", \"b\"], ?n)\n  \
+             rule pinned(?n: Int64) :- size([\"a\", \"b\"], ?n)\nend\n"
         )
     };
     let bare = crate::common::load_errors_of(&program("size"));
@@ -1609,13 +1606,14 @@ fn the_refusal_names_no_repair_that_is_not_one() {
         !bare.iter().any(|e| e.contains("`Iterable[…].size(…)`") || e.contains("explicit type argument")),
         "neither an instance that holds nothing nor a type argument is advised: {bare:?}",
     );
-    let mut kb = crate::common::load_kb_with(&program("FiniteCollection[C = List[T = String]].size"));
+    let mut kb = crate::common::load_kb_with(&program("FiniteCollection[C = List[T = String]].size")
+        .replace("sized(?ls, ?n) :-", "sized(?ls: List[String], ?n: Int64) :-"));
     assert_eq!(crate::common::one_definite_int(&mut kb, "wip7vp4.advice.two"), Some(2));
     assert_eq!(crate::common::one_definite_int(&mut kb, "wip7vp4.advice.pinned"), Some(2));
     // The guard the advice names, run.
     let guarded = program("size").replace(
         "rule sized(?ls, ?n) :- size(?ls, ?n)",
-        "rule sized[C](?ls: C, ?n) :- FiniteCollection[C = C], size(?ls, ?n)",
+        "rule sized[C](?ls: C, ?n: Int64) :- FiniteCollection[C = C], size(?ls, ?n)",
     );
     let mut kb = crate::common::load_kb_with(&guarded);
     assert_eq!(crate::common::one_definite_int(&mut kb, "wip7vp4.advice.two"), Some(2));

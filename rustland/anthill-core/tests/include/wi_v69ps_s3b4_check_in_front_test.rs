@@ -1,21 +1,13 @@
-//! WI-20261127-V69PS, 077 S3b step 4 (proposal 077 §9, question 8, amended with the user
-//! 2026-12-11) — a typed column's test in front of the body is the deep `check`, at a call that
-//! is not trusted. Both tests stand in front of the body, HEAD's shallow guard and the `check`,
-//! and the clause runs what its argument asks for when it opens:
-//!
-//! - a TRUSTED call runs neither test, nor the fill (step 3, unchanged);
-//! - a value runs the `check`, which walks it whole, and the fill after the body;
-//! - a COMPLETE (ground) value runs the `check` and no fill, which would walk it again;
-//! - an UNBOUND variable runs the guard, which waits, and the fill, which generates: the `check`
-//!   could only wait, and would walk again each value the fill generates.
-//!
-//! A query's typed variable keeps the guard. Each row names the back-out switches that fail it
-//! (`docs/measurements/077-s3b/s3b4-backouts.py`; the table is in
-//! `docs/design/077-s3b-check-member.md`, "S3b.4 — back-outs"). The cost of a bound value's `check`
-//! (A, R), the trusted call's (T) and the emitter's names (N) are measured by rows of other files:
-//! YR3N7's, 0WT09's, YFD7F's and FHEEK's.
+//! WI-20261127-V69PS, 077 S3b step 4, as proposal 060's rewrite (WI-20261221-KRBX3) leaves it — what a
+//! typed column does with the argument of a call. From step 4 to the rewrite the clause ran the deep
+//! `check` of a given value in front of its body, and a `fill` behind it. A call runs no test and no
+//! `fill` now: a value that a program or a query writes is tested at load, and a variable gets its
+//! values in the rule or the query that holds it.
 
-use crate::common::{load_kb_with, pattern_answer_counts, pattern_last_ints, query_pattern_term};
+use crate::common::{
+    assert_refused_naming, load_kb_with, pattern_answer_counts, pattern_last_ints, query_pattern_refusals,
+    query_pattern_term,
+};
 use anthill_core::kb::resolve::{ResolveConfig, ResolveStats};
 use anthill_core::kb::KnowledgeBase;
 
@@ -67,7 +59,7 @@ namespace s3b4
       rule fill(ob) :- true
       end
     provides SortDomain[T = Own] where
-      rule check(?x) :- ?x <=> oa
+      rule check(?x, ?rest, ?rest) :- ?x <=> oa
     end
   end
   rule ownCol(?x: Own) :- true
@@ -78,7 +70,7 @@ namespace s3b4
       rule fill(ta) :- true
       end
     provides SortDomain[T = Two] where
-      rule check(?x) :- true
+      rule check(?x, ?rest, ?rest) :- true
     end
   end
   rule twoCol(?x: Two) :- true
@@ -121,31 +113,19 @@ fn steps_to(kb: &mut KnowledgeBase, pattern: &str, n: usize) -> i64 {
     stats.steps as i64
 }
 
-/// A VALUE ITS DOMAIN LEAVES OUT IS REFUSED BEFORE THE BODY RUNS. `box(v: hb)` is a
-/// `Box[T = Hue]`, and `Hue`'s written domain leaves `hb` out. HEAD's guard reads only the
-/// value's outer type, so `pick`'s first clause ran its body: the cut committed to the clause,
-/// and the fill after it refuted the value, too late for the second clause. The `check` in front
-/// refuses it first, and the second clause answers `2`. `box(v: hr)` is in the domain: the first
-/// clause commits and answers `1`.
-/// FAILS under K (step 4 backed out: no answer for `hb`).
+/// A VALUE ITS DOMAIN LEAVES OUT IS REFUSED WHERE THE CALL IS WRITTEN. `box(v: hb)` is a
+/// `Box[T = Hue]`, and `Hue`'s written domain leaves `hb` out: no call passes it, so no body runs on
+/// it and no cut commits to a clause that refuses it. `box(v: hr)` is in the domain: the first clause
+/// of `pick` commits and answers `1`, and `many` enumerates its hundred answers.
 #[test]
-fn a_value_its_domain_leaves_out_is_refused_before_the_body() {
+fn a_value_its_domain_leaves_out_is_refused_at_the_call() {
     let mut kb = kb();
-    assert_eq!(pattern_last_ints(&mut kb, "s3b4.pick(s3b4.Box.box(v: s3b4.Hue.hb), ?n)"), vec![2], "`hb`");
+    let hb = "s3b4.Box.box(v: s3b4.Hue.hb)";
+    for query in [format!("s3b4.pick({hb}, ?n)"), format!("s3b4.many({hb}, ?n, ?m)")] {
+        let refused = query_pattern_refusals(&mut kb, &query);
+        assert_refused_naming(&refused, &["got `hb`, which the `fill` rules of `Hue` leave out"], &query);
+    }
     assert_eq!(pattern_last_ints(&mut kb, "s3b4.pick(s3b4.Box.box(v: s3b4.Hue.hr), ?n)"), vec![1], "`hr`");
-}
-
-/// THE BODY DOES NOT RUN ON SUCH A VALUE. `many`'s body enumerates a hundred answers and `few`'s
-/// none: at `box(v: hb)` both answer nothing, at the same cost, since neither body runs. At
-/// `box(v: hr)` `many` answers a hundred times.
-/// FAILS under K: `many`'s body enumerates its hundred answers, and the fill refutes each.
-#[test]
-fn the_body_does_not_run_on_a_value_its_domain_leaves_out() {
-    let mut kb = kb();
-    let hb = |rel: &str| format!("s3b4.{rel}(s3b4.Box.box(v: s3b4.Hue.hb), ?n, ?m)");
-    let (few, many) = (search(&mut kb, &hb("few"), 0), search(&mut kb, &hb("many"), 0));
-    assert_eq!((few.0, few.1, many.0, many.1), (0, 0, 0, 0), "neither answers at `hb`");
-    assert_eq!(many.2.steps, few.2.steps, "`many` costs what `few` costs at `hb`");
     assert_eq!(
         pattern_answer_counts(&mut kb, "s3b4.many(s3b4.Box.box(v: s3b4.Hue.hr), ?n, ?m)"),
         (100, 100),
@@ -153,18 +133,16 @@ fn the_body_does_not_run_on_a_value_its_domain_leaves_out() {
     );
 }
 
-/// A BLOCK'S OWN `check` IS THE TEST IN FRONT. `Own`'s block lists `oa` and `ob` in its `fill`,
-/// and its own `check` holds `oa` alone: `ownCol(ob)` runs that `check`, and answers nothing.
-/// Before step 4 the guard passed `ob` and the fill held it. `ownCol(oa)` answers. And the column
-/// GENERATES with the block's `fill`, behind the guard: `ownCol(?x)` answers `oa` and `ob`.
-/// Decided with the user (2026-12-11): a typed column tests a given value with the block's
-/// `check` and generates with its `fill`, so the two should agree.
-/// FAILS under K (`ownCol(ob)` answers once) and S (`ownCol(?x)` answers `oa` alone: the `check`
-/// woken behind the fill refutes `ob`).
+/// A BLOCK'S OWN `check` IS THE TEST OF A WRITTEN VALUE. `Own`'s block lists `oa` and `ob` in its
+/// `fill`, and its own `check` holds `oa` alone: `ownCol(ob)` is refused, and `ownCol(oa)` answers.
+/// The variable GENERATES with the block's `fill`: `ownCol(?x)` answers `oa` and `ob`.
+/// Decided with the user (2026-12-11): a given value is tested with the block's `check` and a
+/// variable gets its values from its `fill`, so the two should agree.
 #[test]
-fn a_blocks_own_check_is_the_test_in_front() {
+fn a_blocks_own_check_is_the_test_of_a_written_value() {
     let mut kb = kb();
-    assert_eq!(pattern_answer_counts(&mut kb, "s3b4.ownCol(s3b4.Own.ob)"), (0, 0), "`ob`");
+    let refused = query_pattern_refusals(&mut kb, "s3b4.ownCol(s3b4.Own.ob)");
+    assert_refused_naming(&refused, &["got `ob`, which the `check` of `Own` refuses"], "`ob`");
     assert_eq!(pattern_answer_counts(&mut kb, "s3b4.ownCol(s3b4.Own.oa)"), (1, 1), "`oa`");
     assert_eq!(pattern_answer_counts(&mut kb, "s3b4.ownCol(?x)"), (2, 2), "the `fill` generates `oa` and `ob`");
 }
@@ -193,45 +171,25 @@ fn a_value_with_an_unbound_part_keeps_its_fill() {
     assert_eq!(pattern_answer_counts(&mut kb, "s3b4.cl([?a, s3b4.Hue3.h2])"), (3, 3), "`?a` is generated");
 }
 
-/// AN UNBOUND ARGUMENT RUNS THE GUARD IN FRONT, and the fill generates: `cl(?l)` runs the tests
-/// a query's typed variable at its type runs (`anyL(?l: List[T = Hue3])`, whose test in front is
-/// the guard: decided with the user, 2026-12-11), and costs, to its first `n` answers, what the
-/// query costs but for a constant, the query's own goals. The `check` in front would wait, and
-/// walk again each value the fill generates.
-/// FAILS under S (an unbound argument runs the `check`: `cl` costs 16 / 261 / 931, the query
-/// 11 / 98 / 347). A query's typed variable that ran the `check` would fail it too: the
-/// prototype's did, and cost 22 / 267 / 937 (measured, not kept).
+/// A QUERY THAT WRITES THE TYPE THE COLUMN HAS ADDS NO TEST: `cl(?l: List[T = Hue3])`, over `cl(?l:
+/// List[T = Hue3])`, costs to its first `n` answers what `cl(?l)` costs, for the values that the
+/// `fill` gives are proven. CONTROL: `anyL(?l)` writes no type, so the query `anyL(?l: List[T = Hue3])`
+/// tests each value, and costs more.
 #[test]
-fn an_unbound_argument_runs_the_guard_in_front() {
+fn a_query_at_the_columns_own_type_adds_no_test() {
     let mut kb = kb();
-    let typed = "s3b4.anyL(?l: anthill.prelude.List[T = s3b4.Hue3])";
-    let cost = |kb: &mut KnowledgeBase, n: usize| (steps_to(kb, "s3b4.cl(?l)", n), steps_to(kb, typed, n));
-    let (c1, q1) = cost(&mut kb, 1);
-    let (c10, q10) = cost(&mut kb, 10);
-    let (c40, q40) = cost(&mut kb, 40);
-    assert_eq!(
-        (q10 - c10, q40 - c40),
-        (q1 - c1, q1 - c1),
-        "one cost but for a constant: `cl` {c1} {c10} {c40}, the query {q1} {q10} {q40}",
-    );
+    let list = "anthill.prelude.List[T = s3b4.Hue3]";
+    for n in [1, 10, 40] {
+        let plain = steps_to(&mut kb, "s3b4.cl(?l)", n);
+        assert_eq!(steps_to(&mut kb, &format!("s3b4.cl(?l: {list})"), n), plain, "{n}");
+        assert!(steps_to(&mut kb, &format!("s3b4.anyL(?l: {list})"), n) > plain, "{n}");
+    }
 }
 
-/// A WAITING ANSWER PRINTS THE TEST THE CLAUSE RUNS. `late(?x)` waits on `?x` (`nonvar`), and its
-/// answer is the clause's body, opened again for the residual: both of the column's tests stand in
-/// the stored body, and the residual keeps what the open keeps at an unbound argument, the guard.
-/// FAILS under W (the residual prints the `check` beside the guard) and S (the `check` in place
-/// of the guard).
+/// A CLAUSE THAT WAITS ON ITS ARGUMENT RUNS WITH EACH VALUE that the query's `fill` gives it: `late(?x)`
+/// waits on `?x` (`nonvar`), and answers once for each `Hue3`.
 #[test]
-fn a_waiting_answer_prints_the_test_the_clause_runs() {
+fn a_waiting_clause_runs_with_each_value_of_the_fill() {
     let mut kb = kb();
-    let goal = query_pattern_term(&mut kb, "s3b4.late(?x)");
-    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
-    assert_eq!(sols.len(), 1, "one waiting answer");
-    let printer = anthill_core::persistence::print::TermPrinter::new(&kb);
-    let residual: Vec<String> = sols[0].residual.iter().map(|v| printer.print_value(v)).collect();
-    assert_eq!(
-        residual,
-        ["__domain_guard(?x, Hue3)", "nonvar(?x)", "apply_domain(?_, ?x, Dictionary(Dictionary(impl: Hue3), impl: Hue3))"],
-        "the guard, the body and the fill",
-    );
+    assert_eq!(pattern_answer_counts(&mut kb, "s3b4.late(?x)"), (3, 3));
 }

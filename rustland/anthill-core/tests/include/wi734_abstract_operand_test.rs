@@ -38,8 +38,8 @@ const GENERIC: &str = r#"
   end
   fact member(who: "a", dept: "eng")
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
-  rule member_row(?who, ?dept) :- member(who: ?who, dept: ?dept)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
+  rule member_row(?who: String, ?dept: String) :- member(who: ?who, dept: ?dept)
 
   -- Both thread the operands' ACCESS-EFFECT rows, as `join` does. Declaring `E` is not
   -- incidental: a `Relation[T = ..]` written with no `E` is under-specified, and CONSUMING
@@ -121,7 +121,7 @@ fn wi734_concat_concrete_collision_is_still_loud() {
         r#"
 namespace test.wi734collide
 {GENERIC}
-  rule other_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule other_row(?name: anthill.prelude.String, ?age: anthill.prelude.Int64) :- person(name: ?name, age: ?age)
   operation useIt() -> Bool effects Error =
     let m = mergeWrap(person_row, other_row)
     let picked = m.(name, age)
@@ -153,7 +153,7 @@ namespace test.wi734nest
     entity person(name: String, age: Int64)
   end
   fact person(name: "a", age: 1)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation nest[S, D, B2](p: Relation[T = S], q: Relation[T = B2])
     -> Relation[T = Concat[A = Without[T = S, Drop = D], B = B2]] = todo()
@@ -181,7 +181,7 @@ namespace test.wi734den
     entity person(name: String, age: Int64)
   end
   fact person(name: "a", age: 1)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation den[R](p: Relation[T = R], c: Int64) -> Relation[T = Concat[A = c, B = R]]
   operation useDen() -> Bool effects Error =
@@ -212,7 +212,7 @@ namespace test.wi734without
     entity person(name: String, age: Int64)
   end
   fact person(name: "a", age: 1)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation wrapFix[S](p: Relation[T = S]) -> Relation = p.fix(name: "a")
 end
 "#;

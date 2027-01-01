@@ -213,8 +213,8 @@ fn an_operation_passes_the_requirement_on() {
 }
 
 /// AN OPERATION THAT HOLDS `SortDomainFill` ALONE PASSES IT ON: `count` at `Colour` counts pairs
-/// whose first half is a colour, so what the count cannot decide is about `red`; at `Handle` the
-/// first half has no value.
+/// whose first half is a colour, so what the count cannot decide is the `fill` of the second half; at
+/// `Handle` the `fill` of the first half waits.
 #[test]
 fn an_operation_passes_the_fill_alone() {
     let raised = |at: &str| {
@@ -236,11 +236,11 @@ fn an_operation_passes_the_fill_alone() {
     };
     let (colour, handle) = (raised("Colour"), raised("Handle"));
     assert!(
-        colour.starts_with("relation_floundered") && colour.contains("pair(first: red, second: ?"),
+        colour.starts_with("relation_floundered") && colour.contains("impl: Colour") && colour.contains(", 1), ?"),
         "{colour}"
     );
     assert!(
-        handle.starts_with("relation_floundered") && handle.contains("pair(first: ?"),
+        handle.starts_with("relation_floundered") && handle.contains(", 0), ?"),
         "{handle}"
     );
 }
@@ -265,8 +265,8 @@ fn two(condition: &str) -> String {
   end
   rule anyTwo(?t: Two[Colour]) :- true
   rule atHandle(?t: Two[Handle]) :- true
-  rule same(?n) :- ?n <=> 1, SortDomain[Two[Colour]].check(two(red, red))
-  rule other(?n) :- ?n <=> 1, SortDomain[Two[Colour]].check(two(red, green))\n"
+  rule same(?n) :- ?n <=> 1, SortDomain[Two[Colour]].check(two(red, red), [], ?)
+  rule other(?n) :- ?n <=> 1, SortDomain[Two[Colour]].check(two(red, green), [], ?)\n"
     )
 }
 
@@ -301,7 +301,7 @@ fn a_block_that_tests_writes_its_condition() {
             "  sort One[E]
     entity one(v: E)
     provides SortDomainFill[One[E]]{condition} where
-      rule fill(one(?x)) :- SortDomainFill[E].fill(?x), SortDomain[E].check(?x)
+      rule fill(one(?x)) :- SortDomainFill[E].fill(?x), SortDomain[E].check(?x, [], ?)
     end
   end
   rule anyOne(?t: One[Colour]) :- true\n"

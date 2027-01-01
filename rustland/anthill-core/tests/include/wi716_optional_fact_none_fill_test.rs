@@ -43,8 +43,8 @@ const SRC: &str = r#"
 
       entity Thing(id: String, note: Option[String])
 
-      rule has_note(?id, ?n) :- Thing(id: ?id, note: some(?n))
-      rule any_thing(?id)    :- Thing(id: ?id)
+      rule has_note(?id: anthill.prelude.String, ?n: anthill.prelude.String) :- Thing(id: ?id, note: some(?n))
+      rule any_thing(?id: anthill.prelude.String)    :- Thing(id: ?id)
 
       fact Thing(id: "A", note: some("hello"))
       fact Thing(id: "B")
@@ -103,7 +103,7 @@ const SRC_DERIVED: &str = r#"
 
       fact src("C")
       rule Thing(id: ?id) :- src(?id)                 -- DERIVES Thing; note omitted
-      rule has_note(?id, ?n) :- Thing(id: ?id, note: some(?n))
+      rule has_note(?id: anthill.prelude.String, ?n: anthill.prelude.String) :- Thing(id: ?id, note: some(?n))
     end
 "#;
 

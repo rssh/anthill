@@ -1486,7 +1486,7 @@ fn field_access_entity_extracts_field() {
 }
 
 #[test]
-fn field_access_delays_on_unbound_object() {
+fn field_access_of_a_variable_with_no_value_is_refused() {
     let mut kb = load_stdlib_kb();
 
     // Build goal: field_access(?x, Ident(fs), ?result) where ?x is unbound
@@ -1504,14 +1504,14 @@ fn field_access_delays_on_unbound_object() {
         &[obj_tid, field_ident, result_tid],
     );
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
-    // Should produce a residual (delayed) goal, not a solution with bound result
-    if !solutions.is_empty() {
-        assert!(
-            !solutions[0].residual.is_empty(),
-            "should have residual goals from delay"
-        );
-    }
+    // An operation reads its arguments, and no goal gives `?x` a value: refused where it is
+    // asked since WI-20261221-KRBX3 (proposal 060 §3), where it was a goal that waits.
+    let refused = kb.resolve(&[goal], &ResolveConfig::default()).expect_err("the query is refused");
+    crate::common::assert_refused_naming(
+        refused.refusals(),
+        &["field_access.object", "`?x`, which no goal before this one has"],
+        "a field of a variable that has no value",
+    );
 }
 
 #[test]
@@ -6117,7 +6117,7 @@ fn rule_typing_consistent_vars_no_error() {
     let source = r#"
 sort Math
   operation double(x: Int64) -> Int64
-  rule double_fact(?x, ?y) :- double(?x, ?y)
+  rule double_fact(?x: Int64, ?y: Int64) :- double(?x, ?y)
 end
 "#;
     let (mut kb, result) = load_with_result(source);
@@ -6158,7 +6158,7 @@ end
 sort Items
   entity Box(color: Color)
   entity Bag(color: Color)
-  rule same_color(?c) :- Box(color: ?c), Bag(color: ?c)
+  rule same_color(?c: Color) :- Box(color: ?c), Bag(color: ?c)
 end
 "#;
     let (mut kb, result) = load_with_result(source);
@@ -6356,7 +6356,7 @@ fn constructor_two_instantiations_in_rule() {
 sort Container
   import anthill.prelude.List
   entity Holder(ints: List[T = Int64], strings: List[T = String])
-  rule test(?x, ?y) :- Holder(ints: ?x, strings: ?y)
+  rule test(?x: List[Int64], ?y: List[anthill.prelude.String]) :- Holder(ints: ?x, strings: ?y)
 end
 "#;
     let (mut kb, result) = load_with_result(source);

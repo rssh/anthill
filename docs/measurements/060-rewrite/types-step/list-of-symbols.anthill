@@ -1,0 +1,40 @@
+namespace pr
+  import anthill.prelude.{List, Option, Int64, String, Bool, Set}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.prelude.Option.{some}
+  import anthill.reflect.{Symbol, Term}
+  sort Thing
+    entity mk(n: Int64)
+  end
+  sort Base
+  end
+  sort Sq
+    provides Base
+    entity sq(n: Int64)
+  end
+  entity HB(l: List[Base], o: Option[Base])
+  fact HB(l: [sq(1)], o: some(sq(2)))
+  entity HO(o: Option[Symbol])
+  fact HO(o: some(Thing))
+  entity HT(l: List[Term])
+  fact HT(l: [Thing])
+  operation inc(n: Int64) -> Int64 = n + 1
+  entity HF(l: List[(n: Int64) -> Int64])
+  fact HF(l: [inc])
+  entity HS(l: List[Symbol])
+  fact HS(l: [Thing])
+  entity W(s: Symbol)
+  entity HW(w: W)
+  fact HW(w: W(s: Thing))
+  rule b(?l: List[Base]) :- HB(l: ?l)
+  rule bo(?l: Option[Base]) :- HB(o: ?l)
+  rule o(?l: Option[Symbol]) :- HO(o: ?l)
+  rule t(?l: List[Term]) :- HT(l: ?l)
+  rule f(?l: List[(n: Int64) -> Int64]) :- HF(l: ?l)
+  rule s(?l: List[Symbol]) :- HS(l: ?l)
+  rule w(?l: W) :- HW(w: ?l)
+  rule wb(?r: Int64) :- HW(w: ?l), takes(?l), ?r <=> 1
+  rule takes(?l: W) :- true
+  rule sb(?r: Int64) :- HS(l: ?l), takel(?l), ?r <=> 1
+  rule takel(?l: List[Symbol]) :- true
+end

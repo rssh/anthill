@@ -282,7 +282,7 @@ fn a_query_takes_the_value_or_its_payload_by_type() {
 #[test]
 fn a_nested_construction_takes_the_payload() {
     let mut kb = kb(r#"
-  rule held(?i) :- holder(id: 1, src: ?i)
+  rule held(?i: Item) :- holder(id: 1, src: ?i)
   rule inside(1) :- holder(id: 1, src: item(id: 1, note: txt(1)))
   rule insideOpt(1) :- holder(id: 1, src: item(opt(1), id: 1))
   rule given(1) :- held(item(id: 1, note: txt(1)))
@@ -710,7 +710,7 @@ fn a_function_named_in_an_option_field_is_its_payload() {
 /// written. CONTROL: the option, computed or written, answers.
 #[test]
 fn a_payload_at_a_relations_option_column_is_refused() {
-    const NOTED: &str = "  rule noted(?o) :- item(id: 1, note: ?o)\n  \
+    const NOTED: &str = "  rule noted(?o: Option[String]) :- item(id: 1, note: ?o)\n  \
                          rule stated(?o: Option[T = String]) :- item(id: 1, note: ?o)\n";
     let mut kb = kb(&format!(
         "{NOTED}  rule option(1) :- noted(opt(1))\n  rule written(1) :- noted(some(txt(1)))\n  \
@@ -855,7 +855,7 @@ fn a_bare_option_takes_any_value_that_is_no_option_as_its_payload() {
         ("mixed", "raw(txt(1), id: 1)"),
         ("generic", "raw(id: 1, v: same(txt(1)))"),
         ("projected", "raw(id: 1, v: named(id: 1, name: \"x\").name)"),
-        ("arithmetic", "raw(id: 2, v: ?a + ?b), ?a <=> 2, ?b <=> 3"),
+        ("arithmetic", "anthill.reflect.SortDomainFill[Int64].fill(?a), anthill.reflect.SortDomainFill[Int64].fill(?b), raw(id: 2, v: ?a + ?b), ?a <=> 2, ?b <=> 3"),
         ("own", "raw(id: 1, v: opt(1))"),
         ("written", "raw(id: 1, v: some(txt(1)))"),
         ("parameter", "4 <=> takes(txt(1))"),
@@ -867,9 +867,9 @@ fn a_bare_option_takes_any_value_that_is_no_option_as_its_payload() {
         .collect();
     let mut kb = kb(&format!(
         "{RAW}  operation mk(n: Int64) -> raw = raw(id: 1, v: txt(n))\n{rules}  \
-         rule untyped(?a, ?b) :- raw(id: 2, v: ?a - ?b)\n  \
-         rule given(?a, ?b) :- 4 <=> takes(?a - ?b)\n  \
-         rule within(?a, ?b) :- raw(id: takes(same(?a - ?b)), v: ?)\n  \
+         rule untyped(?a: Int64, ?b: Int64) :- raw(id: 2, v: ?a - ?b)\n  \
+         rule given(?a: Int64, ?b: Int64) :- 4 <=> takes(?a - ?b)\n  \
+         rule within(?a: Int64, ?b: Int64) :- raw(id: takes(same(?a - ?b)), v: ?)\n  \
          fact raw(id: 4, v: none())\n"
     ));
     // Arithmetic nothing types gives no option, so it is the payload here too.
@@ -1015,9 +1015,9 @@ fn a_generic_call_waits_for_what_it_holds() {
   rule twice(1) :- item(id: 1, note: same(same("x")))
   rule two(1) :- item(id: 1, note: pick(true, txt(1), txt(2)))
   rule projected(1) :- item(id: 1, note: same(?m.name)), ?m <=> named(id: 1, name: "x")
-  rule later(1) :- item(id: 1, note: same(?n)), named(id: 1, name: ?n)
-  rule result(1) :- item(id: 1, note: same(?n)), txt(1, ?n)
-  rule beside(1) :- item(id: 1, note: same(?n)), same(txt(1), ?n)
+  rule later(1) :- anthill.reflect.SortDomainFill[anthill.prelude.String].fill(?n), item(id: 1, note: same(?n)), named(id: 1, name: ?n)
+  rule result(1) :- anthill.reflect.SortDomainFill[anthill.prelude.String].fill(?n), item(id: 1, note: same(?n)), txt(1, ?n)
+  rule beside(1) :- anthill.reflect.SortDomainFill[anthill.prelude.String].fill(?n), item(id: 1, note: same(?n)), same(txt(1), ?n)
   rule option(1) :- item(id: 1, note: same(opt(1)))
   rule other(1) :- item(id: 2, note: same(txt(1)))
 "#);
@@ -1048,7 +1048,7 @@ fn a_generic_call_waits_for_what_it_holds() {
 /// ONE NOTHING TYPES IS THE SLOT'S VALUE, as a variable there is: `c`'s column is an `Option`.
 #[test]
 fn a_generic_call_nothing_types_is_the_slots_value() {
-    const C: &str = "  rule c(?a) :- item(id: 1, note: same(?a))\n";
+    const C: &str = "  rule c(?a: anthill.prelude.Option[anthill.prelude.String]) :- item(id: 1, note: same(?a))\n";
     let mut kb = kb(&format!("{C}  rule option(1) :- c(some(\"x\"))\n"));
     assert_eq!(counts(&mut kb, &format!("{NS}.option(1)")), (1, 1));
     let errors =
@@ -1190,29 +1190,35 @@ fn a_reflect_constructor_and_a_name_are_written_data() {
     }
 }
 
-/// A NAME THAT NAMES NO VALUE IS WRITTEN DATA: a symbolic constant, which declares nothing (§5.3),
-/// a rule's label, a relation's name. In each spelling, in a fact and in a head. CONTROL: the name
-/// of a function that equations define, which may stand for what they rewrite it to, is refused.
+/// A NAME THAT NAMES NO VALUE: at a `Symbol` field a rule's label and a relation's name are data. A
+/// name that nothing declares has no type, so at a `String` field it is refused, in each spelling, in
+/// a fact and in a head (proposal 060 §3). CONTROL: the name of a function that equations define,
+/// which may stand for what they rewrite it to, is refused.
 #[test]
 fn a_name_that_names_no_value_is_written_data() {
     let mut kb = kb(r#"
   import anthill.reflect.{Symbol}
   entity num(v: Int64)
   entity ln(id: Int64, t: Option[T = Symbol])
-  rule lab: rel(?x) :- num(v: ?x)
-  fact item(id: 5, note: symbolic)
-  fact item(6, symbolic)
-  fact item(symbolic, id: 7)
-  rule item(id: 8, note: symbolic) :- named(id: 1, name: ?n)
+  rule lab: rel(?x: anthill.prelude.Int64) :- num(v: ?x)
   fact ln(id: 5, t: lab)
   fact ln(id: 6, t: rel)
-  rule note(?i) :- item(id: ?i, note: some(?x))
-  rule name(?i) :- ln(id: ?i, t: some(?x))
+  rule name(?i: anthill.prelude.Int64) :- ln(id: ?i, t: some(?x))
 "#);
-    for goal in [
-        "note(5)", "note(6)", "note(7)", "note(8)", "name(5)", "name(6)",
-    ] {
+    for goal in ["name(5)", "name(6)"] {
         assert_eq!(counts(&mut kb, &format!("{NS}.{goal}")), (1, 1), "{goal}");
+    }
+    for item in [
+        "fact item(id: 5, note: symbolic)",
+        "fact item(6, symbolic)",
+        "fact item(symbolic, id: 7)",
+        "rule item(id: 8, note: symbolic) :- named(id: 1, name: ?n)",
+    ] {
+        crate::common::assert_refused_naming(
+            &crate::common::load_errors_of(&source(&format!("  {item}\n"))),
+            &["expected String, got the name `symbolic`, which nothing declares here"],
+            item,
+        );
     }
     let errors = crate::common::load_errors_of(&source(
         "  import anthill.prelude.Bool.{ite}\n  fact item(id: 5, note: ite)\n",
@@ -1263,9 +1269,9 @@ fn arithmetic_over_untyped_variables_is_the_payload() {
                        entity num(id: Int64, v: Option[T = Int64])\n  fact num(id: 1, v: 3)\n  \
                        operation top[A](a: A, b: A) -> A requires Ord[A] = a\n";
     let mut kb = kb(&format!(
-        "{NUM}  rule minus(?a, ?b) :- num(id: 1, v: ?a - ?b)\n  \
-         rule nested(?a, ?b) :- num(id: 1, v: same(?a - ?b))\n  \
-         rule upper(?a, ?b) :- num(id: 1, v: top(?a, ?b))\n"
+        "{NUM}  rule minus(?a: anthill.prelude.Int64, ?b: anthill.prelude.Int64) :- num(id: 1, v: ?a - ?b)\n  \
+         rule nested(?a: anthill.prelude.Int64, ?b: anthill.prelude.Int64) :- num(id: 1, v: same(?a - ?b))\n  \
+         rule upper(?a: anthill.prelude.Int64, ?b: anthill.prelude.Int64) :- num(id: 1, v: top(?a, ?b))\n"
     ));
     for (goal, expected) in [
         ("minus(5, 2)", 1),
@@ -1274,7 +1280,6 @@ fn arithmetic_over_untyped_variables_is_the_payload() {
         ("nested(5, 1)", 0),
         ("upper(3, 1)", 1),
         ("upper(4, 1)", 0),
-        ("num(id: 1, v: ?a - ?b)", 1),
     ] {
         assert_eq!(
             counts(&mut kb, &format!("{NS}.{goal}")).0,
@@ -1368,10 +1373,10 @@ fn a_compound_expression_is_typed_where_it_runs() {
   operation goLet(n: Int64) -> Item = byLet(item(id: 1, note: "q"))
   operation goIf(n: Int64) -> Item = byIf(n)
   operation goLambda(n: Int64) -> Item = app(byLambda(n), "q")
-  rule runMatch(?s) :- item(id: 2, note: some(?s)) <=> goMatch(1)
-  rule runLet(?s) :- item(id: 2, note: some(?s)) <=> goLet(1)
-  rule runIf(?s) :- item(id: 1, note: some(?s)) <=> goIf(1)
-  rule runLambda(?s) :- item(id: 1, note: some(?s)) <=> goLambda(1)
+  rule runMatch(?s: anthill.prelude.String) :- item(id: 2, note: some(?s)) <=> goMatch(1)
+  rule runLet(?s: anthill.prelude.String) :- item(id: 2, note: some(?s)) <=> goLet(1)
+  rule runIf(?s: anthill.prelude.String) :- item(id: 1, note: some(?s)) <=> goIf(1)
+  rule runLambda(?s: anthill.prelude.String) :- item(id: 1, note: some(?s)) <=> goLambda(1)
   rule goal(1) :- holder(id: 1, src: ?h), holder(id: 1, src: (match ?h case item(i, n) -> item(id: i, note: n)))
   rule goalPayload(1) :- holder(id: 1, src: (let s = "x" item(id: 1, note: s)))
 "#);
@@ -1403,7 +1408,7 @@ fn a_written_some_is_read_by_what_it_holds() {
          rule literal(1) :- nest(id: 1, note: some(\"x\"))\n  \
          rule own(1) :- nest(id: 1, note: some(opt(1)))\n  \
          rule whole(1) :- nest(id: 1, note: some(some(txt(1))))\n  \
-         rule open(1) :- nest(id: 1, note: some(same(?)))\n  \
+         rule open(1) :- anthill.reflect.SortDomainFill[String].fill(?o), nest(id: 1, note: some(same(?o)))\n  \
          rule variable(1) :- nest(id: 1, note: some(?))\n  \
          rule beside(1) :- pair(k: opt(1), v: some(txt(1)))\n  \
          rule besideOwn(1) :- pair(k: opt(1), v: some(opt(1)))\n  \
@@ -1533,20 +1538,27 @@ fn a_call_in_a_head_of_unknown_type_is_refused() {
         ))
     };
     let head = |v: &str| format!("  rule bx(id: 5, v: {v}) :- bx(id: 6, v: some(?x))\n");
-    let either = [of(&head("idE(?x)"), ""), of("", &head("idE(?x)"))];
+    // In the sort the goal over the facts stands at the sort's parameter, and tests the value there.
+    let inside = |v: &str| {
+        let rule = head(v).replace(":- ", ":- SortDomain[E], ");
+        format!("    import anthill.reflect.SortDomain\n{rule}")
+    };
+    let either = [of(&inside("idE(?x)"), ""), of("", &head("idE(?x)"))];
     let any = source("  rule shown(item(id: 1, note: same(?n))) :- true\n");
-    for program in either.into_iter().chain([any]) {
+    // Outside the sort nothing fixes the type of the goal over the facts either, a second fault.
+    for (program, faults) in either.into_iter().zip([1, 2]).chain([(any, 1)]) {
         let errors = crate::common::load_errors_of(&program);
-        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors.len(), faults, "{errors:?}");
         assert!(
-            errors[0].contains("a value whose type is not known here"),
+            errors.iter().any(|e| e.contains("a value whose type is not known here")),
             "{errors:?}"
         );
     }
     for v in ["some(idE(?x))", "optE(?x)"] {
-        for program in [of(&head(v), ""), of("", &head(v))] {
+        let at_int = head(v).replace(":- bx", ":- Cell2[Int64].bx");
+        for program in [of(&inside(v), ""), of("", &at_int)] {
             let mut kb = crate::common::load_kb_with(&program);
-            let met = format!("{NS}.Cell2.bx(id: 5, v: ?v)");
+            let met = format!("{NS}.Cell2[anthill.prelude.Int64].bx(id: 5, v: ?v)");
             assert_eq!(counts(&mut kb, &met), (1, 1), "{v}");
         }
     }
@@ -1618,7 +1630,6 @@ fn a_value_of_unknown_type_is_refused() {
     for clause in [
         "rule r(1) :- item(id: 1, note: ite(?c, \"x\", \"y\"))",
         "rule r(1) :- holder(id: 1, src: item(id: 1, note: ite(?c, \"x\", \"y\")))",
-        "rule r(?h) :- item(id: 1, note: ?h.note)",
         "rule item(id: 5, note: ite(?c, ?n, \"y\")) :- named(id: 1, name: ?n), ?c <=> true",
         "operation h(b: Bool) -> Bool requires item(id: 1, note: ite(b, \"x\", \"y\")) = b",
         "operation h(n: Int64) -> Int64 requires named(id: 1, name: ?k), item(id: 1, note: same(?k)) = n",
@@ -2012,7 +2023,7 @@ fn a_call_with_no_argument_in_a_query_is_no_function_name() {
   entity fn(id: Int64, f: Option[T = (Int64) -> String])
   operation mkf() -> Option[T = (Int64) -> String] = none()
   fact fn(id: 1, f: none())
-  rule found(?i) :- fn(id: ?i, f: mkf())
+  rule found(?i: anthill.prelude.Int64) :- fn(id: ?i, f: mkf())
 "#);
     for query in [
         format!("{NS}.fn(id: ?i, f: {NS}.mkf())"),
@@ -2172,10 +2183,10 @@ fn the_argument_that_gives_no_option_is_found_by_its_parameter() {
   entity num(id: Int64, v: Option[T = Int64])
   fact num(id: 1, v: some(3))
   operation mix[A](a: A, n: Int64) -> A = a
-  rule label(?a, ?b) :- num(id: 1, v: same(a: ?a - ?b))
-  rule labels(?a, ?b) :- num(id: 1, v: mix(n: 1, a: ?a - ?b))
-  rule rank(?a, ?b) :- num(id: 1, v: mix(1, a: ?a - ?b))
-  rule other(?x, ?y, ?z) :- num(id: 1, v: mix(?x + ?y, a: ?z))
+  rule label(?a: anthill.prelude.Int64, ?b: anthill.prelude.Int64) :- num(id: 1, v: same(a: ?a - ?b))
+  rule labels(?a: anthill.prelude.Int64, ?b: anthill.prelude.Int64) :- num(id: 1, v: mix(n: 1, a: ?a - ?b))
+  rule rank(?a: anthill.prelude.Int64, ?b: anthill.prelude.Int64) :- num(id: 1, v: mix(1, a: ?a - ?b))
+  rule other(?x: anthill.prelude.Int64, ?y: anthill.prelude.Int64, ?z: anthill.prelude.Option[anthill.prelude.Int64]) :- num(id: 1, v: mix(?x + ?y, a: ?z))
 "#);
     for (goal, expected) in [
         ("label(5, 2)", (1, 1)),

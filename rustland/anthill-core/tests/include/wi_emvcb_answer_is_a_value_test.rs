@@ -244,7 +244,7 @@ fn a_fact_matched_literal_answers_the_value() {
         "emvcb.fact",
         "  sort C\n    entity code(n: Int64)\n  end\n  \
          fact code(n: 7)\n  \
-         rule value(?r) :- code(n: ?r)\n",
+         rule value(?r: anthill.prelude.Int64) :- code(n: ?r)\n",
     );
     assert_eq!(sole_native_int(&mut kb, "emvcb.fact.value"), 7);
 }
@@ -262,7 +262,7 @@ fn a_fact_matched_compound_keeps_its_hash_consed_carrier() {
         "  sort D\n    entity pt(x: Int64)\n  end\n  \
          sort H\n    entity holds(p: D)\n  end\n  \
          fact holds(p: pt(x: 7))\n  \
-         rule value(?r) :- holds(p: ?r)\n",
+         rule value(?r: D) :- holds(p: ?r)\n",
     );
     let vs = definite_unary(&mut kb, "emvcb.factfn.value");
     assert!(

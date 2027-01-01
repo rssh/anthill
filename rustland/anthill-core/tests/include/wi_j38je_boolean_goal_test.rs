@@ -397,10 +397,11 @@ fn a_constant_in_a_value_position_is_untouched() {
          sort Box\n    entity box(n: Int64)\n  end\n  \
          fact base(42)\n  \
          rule arg(1)  :- base(42)\n  \
-         rule cmp(1)  :- base(?n), ?n = 42\n  \
-         rule cmpno(1) :- base(?n), ?n = 43\n  \
+         rule based(?n: Int64) :- base(?n)\n  \
+         rule cmp(1)  :- based(?n), ?n = 42\n  \
+         rule cmpno(1) :- based(?n), ?n = 43\n  \
          rule lst(1)  :- base(?n), [?n, 1] <=> [42, 1]\n  \
-         rule fld(1)  :- base(?n), box(n: ?n) = box(n: 42)\nend\n",
+         rule fld(1)  :- based(?n), box(n: ?n) = box(n: 42)\nend\n",
     );
     assert_eq!(answers(&mut kb, "j38jef.arg(1)"), 1, "a constant ARGUMENT is data");
     assert_eq!(answers(&mut kb, "j38jef.cmp(1)"), 1, "a constant `eq` operand is a value");

@@ -133,7 +133,7 @@ namespace d5wfq.apart
     provides Pc2[C = Bag, Element = String]
     operation emp() -> Bag = bstr()
   end
-  rule rUse(?b) :- ?b = bint()
+  rule rUse(?b: Bag) :- ?b = bint()
   operation ap(f: Function[(), Bag]) -> Bag = f()
 
   sort Driver
@@ -477,15 +477,15 @@ fn a_bracket_the_provisions_say_apart_is_refused() {
         ("rule", "  rule r(?n) :- ?n <=> Pc2[C = Bag].both()\n"),
         (
             "ruleArg",
-            "  rule r(?n) :- rUse(Pc2[C = Bag].both()), ?n = 1\n",
+            "  rule r(?n: Int64) :- rUse(Pc2[C = Bag].both()), ?n = 1\n",
         ),
         (
             "ruleIf",
-            "  rule r(?n) :- rUse(if true then Pc2[C = Bag].both() else bint()), ?n = 1\n",
+            "  rule r(?n: Int64) :- rUse(if true then Pc2[C = Bag].both() else bint()), ?n = 1\n",
         ),
         (
             "ruleLambda",
-            "  rule r(?n) :- ?f <=> (lambda () -> Pc2[C = Bag].both()), ?n = 1\n",
+            "  rule r(?n: Int64) :- ?f <=> (lambda () -> Pc2[C = Bag].both()), ?n = 1\n",
         ),
     ];
     let wrong: Vec<String> = sites
@@ -835,7 +835,7 @@ fn a_citation_the_caller_supplies_or_a_rule_body_holds_loads() {
     for decl in [
         "    operation a() -> Int64 effects {Error} requires Pc2[C = Foo, Element = Bit] =\n      \
          Sat[C = Foo].model(foo()).takeN(5).length()\n",
-        "  end\n  rule r(?n) :- Sat.model(foo()), ?n = 1\n  sort Rest\n",
+        "  end\n  rule r(?n: Int64) :- Sat.model(foo()), ?n = 1\n  sort Rest\n",
     ] {
         let src = CITE.swap("  sort Driver\n", &format!("  sort Driver\n{decl}"));
         let errors = crate::common::load_errors_of(&src);

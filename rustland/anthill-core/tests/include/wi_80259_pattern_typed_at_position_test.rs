@@ -52,9 +52,9 @@
 //!   compared now, and a name that denotes no constructor is a load error at any position:
 //!   `SetLiteral` is no case of `Set`, and is written `anthill.reflect.SetLiteral`.
 //!   [`a_constructor_is_never_matched_by_its_last_segment`],
-//!   [`a_collection_marker_is_the_collection_it_builds`]. ONE READING BY NAME IS LEFT, and
-//!   it is of DATA, not of a pattern: a value whose functor the loader left unresolved
-//!   ([`a_name_the_loader_left_unresolved_in_data_is_read_by_that_name`]).
+//!   [`a_collection_marker_is_the_collection_it_builds`]. A value whose name nothing declares was
+//!   matched by its name where it stood at a typed field; since WI-20261221-KRBX3 the load refuses it
+//!   there ([`a_name_that_nothing_declares_is_refused_at_a_typed_field`]).
 //! * A lambda's parameter with no annotation and no expected arrow takes the type its
 //!   pattern states (`typing::pattern_own_type`), so `lambda circle(r) -> r` applied to a
 //!   `Box` is refused at the call. NOT REACHED: a constructor of a PARAMETRIC sort there
@@ -98,9 +98,7 @@
 //!   load), [`a_collection_marker_is_the_collection_it_builds`] (the unnamed marker) and
 //!   the `Bogus.e1` row above. Dropped only INSIDE A MISCOUNTED TUPLE — 1 FAILS, the first.
 //! * THE MATCHER COMPARING LAST SEGMENTS FOR EVERY PAIR AGAIN — 1 FAILS:
-//!   [`a_constructor_is_never_matched_by_its_last_segment`], 11 for 21. Comparing ONE
-//!   SYMBOL AND NOTHING ELSE instead — 1 FAILS:
-//!   [`a_name_the_loader_left_unresolved_in_data_is_read_by_that_name`], `match_failed`.
+//!   [`a_constructor_is_never_matched_by_its_last_segment`], 11 for 21.
 //! * A PARAMETER NOT GIVEN ITS PATTERN'S TYPE — 2 FAIL: [`where_the_pattern_may_not_fail`],
 //!   the two rows of a parameter nothing types, and the lambda row of
 //!   [`a_position_admits_what_its_sort_is_provided_by`]. THE RESTRICTION TO A SORT WITHOUT
@@ -689,13 +687,13 @@ fn a_case_is_named_among_the_scrutinees_own_constructors() {
         "  operation pick(c: Color) -> Int64 = match c case red -> 1 case green -> 2\n";
     const GO: &str = "  operation go() -> Int64\n    effects Error\n  = length(which.takeN(5))";
     runs(
-        &format!("{F}{PICK}  rule which(?c) :- pick(?c) = 2, f(X.e1(v: 7)) = 7\n{GO}"),
+        &format!("{F}{PICK}  rule which(?c: Color) :- pick(?c) = 2, f(X.e1(v: 7)) = 7\n{GO}"),
         1,
     );
     runs(
         &format!(
             "{PICK}  operation ap(g: (x: X) -> Int64, x: X) -> Int64 = g(x)\n  \
-             rule which(?c) :- pick(?c) = 2,\n    \
+             rule which(?c: Color) :- pick(?c) = 2,\n    \
                ap(lambda (y: X) -> match y case e1(v) -> v case _ -> 0, X.e1(v: 7)) = 7\n{GO}"
         ),
         1,
@@ -809,21 +807,12 @@ fn a_constructor_is_never_matched_by_its_last_segment() {
     );
 }
 
-/// A NAME THE LOADER LEFT UNRESOLVED IN DATA, pinned as it is: a value whose functor the LOADER
-/// left unresolved. A fact written where `red` is not imported holds the name `red` — an atom,
-/// no constructor of anything. Where nothing checks it, `case red()` over that field answers
-/// through the matcher's comparison of the atom's name (`eval::pattern::functor_matches`); with
-/// one symbol compared and nothing else this died `match_failed` (MEASURED, review). The defect
-/// is the fact, which is not held to its field's type where it is loaded.
-///
-/// Since 077 S3b step 5 the clause that reads the field refuses the name: `col`'s typing types
-/// `?c` at `Color`, a check-only column, and its check holds of no atom. So `go()` answers `0`,
-/// the empty list's arm, where it answered `7` through the matcher. With `red` imported where the
-/// fact is written, the fact holds the constructor, and `go()` answers `7` (the control). FAILS
-/// under that step's [C] and [N] (`go()` answers `7` without the import); the control passes
-/// either way.
+/// A NAME THAT NOTHING DECLARES IS REFUSED AT A TYPED FIELD (proposal 060 §3). A fact written where
+/// `red` is not imported held the name `red`, no constructor of anything, and `case red()` over
+/// that field answered through the matcher's comparison of names. With `red` imported where the
+/// fact is written, the fact holds the constructor, and `go()` answers `7` (the control).
 #[test]
-fn a_name_the_loader_left_unresolved_in_data_is_refused_where_a_column_checks_it() {
+fn a_name_that_nothing_declares_is_refused_at_a_typed_field() {
     let src = r#"
 namespace wi80259.data.shop
   import anthill.prelude.{Int64}
@@ -847,7 +836,7 @@ namespace wi80259.data.user
   import anthill.prelude.List.{cons, nil}
   import wi80259.data.shop.{Color, Item}
   import wi80259.data.shop.Item.{item}
-  rule col(?c) :- item(c: ?c, n: ?n)
+  rule col(?c: Color) :- item(c: ?c, n: ?n)
   operation go() -> Int64
     effects Error
   =
@@ -856,7 +845,11 @@ namespace wi80259.data.user
       case nil() -> 0
 end
 "#;
-    assert_eq!(run_int64(src, "wi80259.data.user.go"), Ok(0), "the name `red`, refused by `col`'s check");
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(src),
+        &["item.c (entity-field): expected Color, got the name `red`, which nothing declares here"],
+        "the fact",
+    );
     let imported = src.replace(
         "  fact item(c: red, n: 1)\n",
         "  import wi80259.data.shop.Color.{red}\n  fact item(c: red, n: 1)\n",

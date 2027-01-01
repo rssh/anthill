@@ -104,7 +104,7 @@ fn answer(ns: &str, spec_op: &str, tail: &str) -> Option<i64> {
 fn via(requires: &str, bracket: &str) -> String {
     format!(
         "  operation viaop() -> Int64 {requires}= Desc.tag{bracket}()\n  \
-         rule answer(?r) :- viaop(?r)\n"
+         rule answer(?r: Int64) :- viaop(?r)\n"
     )
 }
 
@@ -264,7 +264,7 @@ fn an_argument_pinned_carrier_outranks_the_declared_slot() {
   end
 
   operation viaop(x: Plain) -> Int64 requires Desc[T = Rich] = Desc.describe(x)
-  rule answer(?r) :- viaop(plain(), ?r)
+  rule answer(?r: Int64) :- viaop(plain(), ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
@@ -322,7 +322,7 @@ fn a_parameterized_carrier_in_the_slot_dispatches_to_its_own_member() {
   end
 
   operation viaop() -> Int64 requires Desc[T = Box[E = Int64]] = Desc.tag[T = Box[E = Int64]]()
-  rule answer(?r) :- viaop(?r)
+  rule answer(?r: Int64) :- viaop(?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
@@ -370,7 +370,7 @@ fn an_abstract_argument_owes_its_instance() {
   end
 
   operation viaop[U](x: U) -> Int64 REQUIRES = Desc.describe(x)
-  rule answer(?r) :- viaop(plain(), ?r)
+  rule answer(?r: Int64) :- viaop(plain(), ?r)
 end
 "#;
     crate::common::assert_refused_naming(
@@ -424,7 +424,7 @@ end
 #[test]
 fn a_type_variable_slot_now_reaches_the_provider_too() {
     let tv = "  operation viaop[U](x: U) -> Int64 requires Desc[T = U] = Desc.tag[T = U]()\n  \
-              rule answer(?r) :- viaop(rich(), ?r)\n";
+              rule answer(?r: Int64) :- viaop(rich(), ?r)\n";
     // The `DEFAULTED` spelling is refused at load since WI-20261105-CBRD2.
     assert_static_override_refused("test.defb.tvd", tv);
     assert_eq!(answer("test.defb.tvb", BODY_LESS, tv), Some(7));

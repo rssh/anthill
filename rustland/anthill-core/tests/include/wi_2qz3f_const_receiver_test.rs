@@ -155,7 +155,7 @@ fn a_library_member_is_called_on_a_const() {
 fn a_relation_a_const_holds_is_drained_by_a_dot_on_it() {
     assert_reads(
         "cr11",
-        "  import anthill.prelude.List.{length}\n  import anthill.prelude.PartialEq.{eq}\n  sort People\n    entity person(name: String, age: Int64)\n  end\n  fact person(name: \"alice\", age: 30)\n  fact person(name: \"bob\", age: 25)\n  fact person(name: \"carol\", age: 30)\n  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)\n  const thirty: Relation[T = (name: String, age: Int64)] = person_row.where(lambda c -> eq(c.age, 30))\n  operation rd() -> Int64 effects Error = length(thirty.takeN(100))",
+        "  import anthill.prelude.List.{length}\n  import anthill.prelude.PartialEq.{eq}\n  sort People\n    entity person(name: String, age: Int64)\n  end\n  fact person(name: \"alice\", age: 30)\n  fact person(name: \"bob\", age: 25)\n  fact person(name: \"carol\", age: 30)\n  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)\n  const thirty: Relation[T = (name: String, age: Int64)] = person_row.where(lambda c -> eq(c.age, 30))\n  operation rd() -> Int64 effects Error = length(thirty.takeN(100))",
         2,
     );
 }

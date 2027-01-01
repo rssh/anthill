@@ -79,7 +79,7 @@ fn two(ns: &str, src: &str) -> (Option<i64>, Option<i64>) {
 /// `first` and `second` over `get(args…, ?r1, ?r2)`.
 fn firsts(call: &str) -> String {
     format!(
-        "  rule first(?r) :- {}\n  rule second(?r) :- {}\n",
+        "  rule first(?r: Int64) :- {}\n  rule second(?r: Int64) :- {}\n",
         call.replace("?r1", "?r").replace("?r2", "?"),
         call.replace("?r1", "?").replace("?r2", "?r"),
     )
@@ -94,7 +94,7 @@ fn refusal(src: &str) -> String {
 
 /// The clause under test: two requirements of one spec at two type parameters, each under a
 /// name, and a nullary call through each.
-const GET2: &str = "  rule get2[A, B](?x: A, ?y: B, ?r1, ?r2) :- \
+const GET2: &str = "  rule get2[A, B](?x: A, ?y: B, ?r1: Int64, ?r2: Int64) :- \
      require d1: Desc[T = A], require d2: Desc[T = B], d1.tag(?r1), d2.tag(?r2)\n";
 
 /// THE ACCEPTANCE. `d1` is the dictionary at `?x`'s type and `d2` at `?y`'s, and each nullary
@@ -120,8 +120,8 @@ fn the_single_require_clause_is_unchanged() {
         let src = two_carriers(
             ns,
             &format!(
-                "  rule get[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n  \
-                 rule first(?r) :- get({arg}, ?r)\n"
+                "  rule get[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n  \
+                 rule first(?r: Int64) :- get({arg}, ?r)\n"
             ),
         );
         assert_eq!(two(ns, &src).0, Some(want), "{arg}");
@@ -141,7 +141,7 @@ fn the_control_without_the_requires_the_row_above_would_lie() {
     let bare = two_carriers(
         ns,
         &format!(
-            "  rule get2(?x, ?y, ?r1, ?r2) :- Desc.tag(?r1), Desc.tag(?r2)\n{}",
+            "  rule get2(?x, ?y, ?r1: Int64, ?r2: Int64) :- Desc.tag(?r1), Desc.tag(?r2)\n{}",
             firsts("get2(leaf(), other(), ?r1, ?r2)")
         ),
     );
@@ -152,7 +152,7 @@ fn the_control_without_the_requires_the_row_above_would_lie() {
     );
     let errs = refusal(&two_carriers(
         "test.w96ztm.ctlu",
-        "  rule get2[A, B](?x: A, ?y: B, ?r1, ?r2) :- Desc[T = A], Desc[T = B], \
+        "  rule get2[A, B](?x: A, ?y: B, ?r1: Int64, ?r2: Int64) :- Desc[T = A], Desc[T = B], \
          Desc.tag(?r1), Desc.tag(?r2)\n",
     ));
     assert!(errs.contains("`require s: Desc[…]`") && errs.contains("`s.tag(…)`"), "unnamed: {errs}");
@@ -167,7 +167,7 @@ fn two_equal_requires_are_refused() {
     let ns = "test.w96ztm.eq";
     let src = two_carriers(
         ns,
-        &format!("  rule get2[A](?x: A, ?r1, ?r2) :- require d1: Desc[T = A], require d2: Desc[T = A], \
+        &format!("  rule get2[A](?x: A, ?r1: Int64, ?r2: Int64) :- require d1: Desc[T = A], require d2: Desc[T = A], \
          d1.tag(?r1), d2.tag(?r2)\n{}",
         firsts("get2(leaf(), ?r1, ?r2)")),
     );
@@ -183,7 +183,7 @@ fn a_call_two_dictionaries_both_claim_is_refused() {
     let ns = "test.w96ztm.amb";
     let errs = refusal(&two_carriers(
         ns,
-        "  rule anchored[A, B](?x: A, ?y: B, ?r) :- require d1: Desc[T = A], \
+        "  rule anchored[A, B](?x: A, ?y: B, ?r: Int64) :- require d1: Desc[T = A], \
          require d2: Desc[T = B], Desc.tag(?r)\n",
     ));
     assert!(errs.contains("write `d1.tag(…)` or `d2.tag(…)`"), "got:\n{errs}");
@@ -200,9 +200,9 @@ fn a_witness_grounded_pair_is_refused_whatever_the_bracket_says() {
     let ns = "test.w96ztm.wit";
     let src = two_carriers(
         ns,
-        "  rule anchored[A, B](?x: A, ?y: B, ?r) :- require d1: Desc[T = A], \
+        "  rule anchored[A, B](?x: A, ?y: B, ?r: Int64) :- require d1: Desc[T = A], \
          require d2: Desc[T = B], Desc.describe(?x, ?r)\n  \
-         rule first(?r) :- anchored(leaf(), other(), ?r)\n",
+         rule first(?r: Int64) :- anchored(leaf(), other(), ?r)\n",
     );
     assert_eq!(two(ns, &src).0, Some(7));
 }
@@ -215,13 +215,13 @@ fn the_control_a_single_require_threads_through_a_nullary_call() {
     let ns = "test.w96ztm.one2";
     let src = two_carriers(
         ns,
-        "  rule anchored[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n  \
-         rule first(?r) :- anchored(leaf(), ?r)\n",
+        "  rule anchored[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n  \
+         rule first(?r: Int64) :- anchored(leaf(), ?r)\n",
     );
     assert_eq!(two(ns, &src).0, Some(7), "one named requirement threads through `tag()`");
     let bare = two_carriers(
         ns,
-        "  rule anchored(?x, ?r) :- Desc.tag(?r)\n  rule first(?r) :- anchored(leaf(), ?r)\n",
+        "  rule anchored(?x, ?r: Int64) :- Desc.tag(?r)\n  rule first(?r: Int64) :- anchored(leaf(), ?r)\n",
     );
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&bare),
@@ -237,7 +237,7 @@ fn the_bracket_decides_and_not_the_written_order() {
     let ns = "test.w96ztm.ord";
     let src = two_carriers(
         ns,
-        &format!("  rule get2[A, B](?x: A, ?y: B, ?r1, ?r2) :- require d2: Desc[T = B], \
+        &format!("  rule get2[A, B](?x: A, ?y: B, ?r1: Int64, ?r2: Int64) :- require d2: Desc[T = B], \
          require d1: Desc[T = A], d1.tag(?r1), d2.tag(?r2)\n{}",
         firsts("get2(leaf(), other(), ?r1, ?r2)")),
     );
@@ -321,6 +321,7 @@ fn two_specs(ns: &str, tail: &str) -> String {
   fact combo(7, 7, 101)
   fact combo(9, 9, 202)
   fact combo(9, 7, 303)
+  rule pairs(?a: Int64, ?b: Int64, ?c: Int64) :- combo(?a, ?b, ?c)
 
 {tail}end
 "#
@@ -352,9 +353,9 @@ fn two_typed_head_parameters_bounded_by_DIFFERENT_specs_thread_both_dictionaries
     assert_eq!(
         two_spec_answer(
             "test.twospec.concrete",
-            "  rule p(x: Red, y: Blue, ?r) :- Ord[A = Red].otag(?a), Eqq[B = Blue].etag(?b), \
-             combo(?a, ?b, ?r)\n  \
-             rule answer(?r) :- p(red(), blue(), ?r)\n",
+            "  rule p(x: Red, y: Blue, ?r: Int64) :- Ord[A = Red].otag(?a), Eqq[B = Blue].etag(?b), \
+             pairs(?a, ?b, ?r)\n  \
+             rule answer(?r: Int64) :- p(red(), blue(), ?r)\n",
         ),
         Some(16),
         "both dictionaries must reach their own call",
@@ -369,8 +370,8 @@ fn the_control_one_require_of_the_pair_answers_its_own_number() {
     assert_eq!(
         two_spec_answer(
             "test.twospec.one",
-            "  rule p(x: Red, y: Blue, ?r) :- Ord[A = Red].otag(?a), combo(?a, ?a, ?r)\n  \
-             rule answer(?r) :- p(red(), blue(), ?r)\n",
+            "  rule p(x: Red, y: Blue, ?r: Int64) :- Ord[A = Red].otag(?a), pairs(?a, ?a, ?r)\n  \
+             rule answer(?r: Int64) :- p(red(), blue(), ?r)\n",
         ),
         Some(101),
     );
@@ -388,8 +389,8 @@ fn the_control_without_either_require_neither_call_answers() {
     // candidate selection and the clause answered nothing, silently.
     let errs = crate::common::load_errors_of(&two_specs(
         "test.twospec.none",
-        "  rule p(x: Red, y: Blue, ?r) :- Ord.otag(?a), Eqq.etag(?b), combo(?a, ?b, ?r)\n  \
-         rule answer(?r) :- p(red(), blue(), ?r)\n",
+        "  rule p(x: Red, y: Blue, ?r: Int64) :- Ord.otag(?a), Eqq.etag(?b), pairs(?a, ?b, ?r)\n  \
+         rule answer(?r: Int64) :- p(red(), blue(), ?r)\n",
     ));
     crate::common::assert_refused_naming(
         &errs,
@@ -413,9 +414,9 @@ fn the_other_two_bound_spellings_thread_both_as_well() {
     assert_eq!(
         two_spec_answer(
             "test.twospec.introducer",
-            "  rule p[A, B](x: A, y: B, ?r) :- require o: Ord[A = A], require e: Eqq[B = B], \
-             o.otag(?a), e.etag(?b), combo(?a, ?b, ?r)\n  \
-             rule answer(?r) :- p(red(), blue(), ?r)\n",
+            "  rule p[A, B](x: A, y: B, ?r: Int64) :- require o: Ord[A = A], require e: Eqq[B = B], \
+             o.otag(?a), e.etag(?b), pairs(?a, ?b, ?r)\n  \
+             rule answer(?r: Int64) :- p(red(), blue(), ?r)\n",
         ),
         Some(16),
         "the introducer spelling must thread both",
@@ -432,9 +433,9 @@ fn the_other_two_bound_spellings_thread_both_as_well() {
 fn a_parameter_typed_at_the_spec_itself_is_refused() {
     let errs = crate::common::load_errors_of(&two_specs(
         "test.twospec.direct",
-        "  rule p(x: Ord, y: Eqq, ?r) :- Ord[A = Red].otag(?a), Eqq[B = Blue].etag(?b), \
-         combo(?a, ?b, ?r)\n  \
-         rule answer(?r) :- p(red(), blue(), ?r)\n",
+        "  rule p(x: Ord, y: Eqq, ?r: Int64) :- Ord[A = Red].otag(?a), Eqq[B = Blue].etag(?b), \
+         pairs(?a, ?b, ?r)\n  \
+         rule answer(?r: Int64) :- p(red(), blue(), ?r)\n",
     ));
     assert_eq!(errs.len(), 2, "one refusal per parameter; got {errs:#?}");
     assert!(

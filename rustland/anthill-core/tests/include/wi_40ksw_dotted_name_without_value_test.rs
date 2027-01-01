@@ -246,8 +246,8 @@ fn a_value_prefix_is_read_as_before() {
 fn every_value_position_reads_the_name_whole() {
     for (at, decls) in [
         ("const", "  const c: Int64 = zz.inner"),
-        ("constraint", "  fact val(1)\n  constraint k1: val(?v) :- val(?v), ?v = zz.inner"),
-        ("rule lambda", "  rule r(?f) :- ?f = lambda (x: Int64) -> zz.inner"),
+        ("constraint", "  fact val(1)\n  constraint k1: val(?v: Int64) :- val(?v), ?v = zz.inner"),
+        ("rule lambda", "  rule r(?f) :- ?f <=> lambda (x: Int64) -> zz.inner"),
         (
             "operation lambda",
             "  operation h() -> Function[A = Int64, B = Int64] = lambda (x: Int64) -> zz.inner",
@@ -325,12 +325,12 @@ fn a_member_by_a_path_to_its_sort_is_read_in_a_rule_body() {
     assert_eq!(holds("k40p", "0 = zm.CA.zero"), 1);
     let bracket = load_errors_of(&format!(
         "{MEMBERS}namespace k40q\n  import anthill.prelude.{{Int64, String}}\n  \
-         rule r(?v) :- ?v = zm.CA.empty, ?v = zm.Box.bx(\"s\")\nend\n"
+         rule r(?v: zm.Box[String]) :- ?v = zm.CA.empty, ?v = zm.Box.bx(\"s\")\nend\n"
     ));
     assert_refused_naming(&bracket, &["expected Box[V = String], got Box[V = Int64]"], "the alias's bracket");
     let open = load_errors_of(&format!(
         "{MEMBERS}namespace k40r\n  import anthill.prelude.{{Int64, String}}\n  \
-         rule r(?v) :- ?v = zm.Box.empty, ?v = zm.Box.bx(\"s\")\nend\n"
+         rule r(?v: zm.Box[String]) :- ?v = zm.Box.empty, ?v = zm.Box.bx(\"s\")\nend\n"
     ));
     assert!(open.is_empty(), "no bracket, no binding: {open:#?}");
 }
@@ -361,8 +361,8 @@ fn a_member_a_sort_does_not_declare_is_refused_once() {
 /// A path whose prefix names a value reads the rest off that value, as the operation body
 /// does: `3 = zm.S.mk.x` holds in a rule body and `4 = zm.S.mk.x` does not; a field the
 /// value's sort lacks is refused about the sort; a constructor's field by a path is read
-/// off its bare instance, refused once in an operation body, where that instance is an
-/// incomplete construction; an operation's parameter by a path is no member.
+/// off its bare instance, an incomplete construction: refused once in an operation body, and in
+/// a rule body, where the field has no value (WI-20261221-KRBX3); an operation's parameter by a path is no member.
 #[test]
 fn a_path_with_a_value_prefix_is_read_off_the_value() {
     assert_eq!(holds("k40u", "3 = zm.S.mk.x"), 1);
@@ -371,7 +371,7 @@ fn a_path_with_a_value_prefix_is_read_off_the_value() {
         refused_once(&errs, &["zm.P.z", "no such member"], at);
     }
     let [(_, rule), (_, op)] = both_bodies_over_members("k40x", "zm.Color.blue.n");
-    assert!(rule.is_empty(), "the bare instance's field in a rule body: {rule:#?}");
+    refused_once(&rule, &["field_access.object", "which no goal before this one has"], "rule body");
     refused_once(&op, &["`blue` is constructed without its field `n`"], "operation body");
     for (at, errs) in both_bodies_over_members("k40y", "zm.Box.wrapIt.x") {
         refused_once(&errs, &["wrapIt"], at);

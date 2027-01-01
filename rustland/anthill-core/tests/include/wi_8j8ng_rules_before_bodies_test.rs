@@ -123,7 +123,7 @@ const CMP_RULE: &str = r#"  sort Descending
     provides Ord[T = Int64]
     operation compare(a: Int64, b: Int64) -> Int64 = sub(b, a)
   end
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)"#;
+  rule cmp[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)"#;
 
 const MADE: &str = r#"  operation made[A](x: A, y: A) -> Relation[T = (c: Int64), E = {Error}]
     requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y)
@@ -195,7 +195,7 @@ fn law_ns(ns: &str, body: &str) -> String {
 /// and declares both beside its `EuclideanDomain`.
 const NZ: &str = "  rule nz[A](?b: A) :- PartialEq[T = A], Additive[T = A], neq(?b, zero)";
 /// The control: an `nz` that needs no dictionary, decided before as now.
-const NZ_PLAIN: &str = "  rule nz(?b) :- neq(?b, 0)";
+const NZ_PLAIN: &str = "  rule nz(?b: anthill.prelude.Int64) :- neq(?b, 0)";
 const LAW: &str = "  rule mul_div: div[A](mul(?a, ?b: A), ?b) = ?a :- EuclideanDomain[T = A], Additive[T = A], \
                    PartialEq[T = A], nz(?b)";
 /// The law at the one type the plain `nz` holds at: its `[A]` over that `nz` is refused
@@ -283,7 +283,7 @@ fn a_laws_bound_variable_its_condition_fixes_is_refused() {
   import anthill.prelude.{{Int64, List}}
   import anthill.prelude.PartialEq.{{neq}}
   import anthill.prelude.List.{{append}}
-  rule nzl(?l) :- neq(?l, [0])
+  rule nzl(?l: List[Int64]) :- neq(?l, [0])
   rule appNil: append(?l: List[T = {element}], []) = ?l :- nzl(?l)
 end
 "

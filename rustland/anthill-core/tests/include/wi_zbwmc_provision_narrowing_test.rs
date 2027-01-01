@@ -494,8 +494,8 @@ fn omitted_option(label: &str, open: &str, close: &str) -> (Vec<Option<i64>>, us
          import anthill.prelude.Option.{{none, some}}\n  \
          sort Rec\n    entity rec(id: Int64, note: Option[T = Int64])\n  end\n\
          {open}  fact rec(id: 1)\n{close}  \
-         rule noted(?i) :- rec(id: ?i, note: some(?))\n  \
-         rule unnoted(?i) :- rec(id: ?i, note: none)\nend\n"
+         rule noted(?i: Int64) :- rec(id: ?i, note: some(?))\n  \
+         rule unnoted(?i: Int64) :- rec(id: ?i, note: none)\nend\n"
     );
     let mut kb = crate::common::load_kb_with(&src);
     let unnoted = definite_unary(&mut kb, &format!("{ns}.unnoted"));

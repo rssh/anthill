@@ -227,7 +227,7 @@ end
 namespace test.wi839.rule_ref
   import anthill.prelude.{Int64, Relation}
   import anthill.prelude.PartialEq.{eq}
-  rule p(?x) :- eq(?x, 1)
+  rule p(?x: Int64) :- eq(?x, 1)
   sort Driver
     operation main() -> Relation = p[Bogus = Int64](1)
   end
@@ -241,7 +241,7 @@ end
 namespace test.wi839.rule_ref_pos
   import anthill.prelude.{Int64, Relation}
   import anthill.prelude.PartialEq.{eq}
-  rule p(?x) :- eq(?x, 1)
+  rule p(?x: Int64) :- eq(?x, 1)
   sort Driver
     operation main() -> Relation = p[Int64, Int64, Int64](1)
   end
@@ -262,7 +262,7 @@ fn an_applied_rule_citation_without_a_bracket_still_loads() {
 namespace test.wi839.rule_ref_ok
   import anthill.prelude.{Int64, Relation}
   import anthill.prelude.PartialEq.{eq}
-  rule p(?x) :- eq(?x, 1)
+  rule p(?x: Int64) :- eq(?x, 1)
   sort Driver
     operation main() -> Relation = p(1)
   end
@@ -399,7 +399,7 @@ namespace test.wi839.body_nested
   import anthill.prelude.{Int64, Bool}
   import anthill.prelude.PartialEq.{eq}
   operation plainp(n: Int64) -> Bool = true
-  rule ok(?b) :- eq(?b, plainp[Bogus = Int64](1))
+  rule ok(?b: Bool) :- eq(?b, plainp[Bogus = Int64](1))
 end
 "#,
         "call-site type arguments `plainp[…](…)` are not supported here",
@@ -410,7 +410,7 @@ end
 namespace test.wi839.body_atom
   import anthill.prelude.{Int64, Bool}
   operation plainp(n: Int64) -> Bool = true
-  rule r(?t) :- plainp[Bogus = Int64](?t)
+  rule r(?t: Int64) :- plainp[Bogus = Int64](?t)
 end
 "#,
         "call-site type arguments `plainp[…](…)` are not supported here",
@@ -423,7 +423,7 @@ namespace test.wi839.body_ctor
   sort Thing
     entity boxed(n: Int64)
   end
-  rule ok(?x) :- boxed[Bogus = Int64](n: ?x)
+  rule ok(?x: Int64) :- boxed[Bogus = Int64](n: ?x)
 end
 "#,
         "call-site type arguments `boxed[…](…)` are not supported here",
@@ -457,7 +457,7 @@ namespace test.wi839.constraint
   import anthill.prelude.{Int64, Bool}
   import anthill.prelude.PartialEq.{eq}
   operation plainp(n: Int64) -> Bool = true
-  rule p(?x) :- eq(?x, 1)
+  rule p(?x: Int64) :- eq(?x, 1)
   constraint c
     :- p(?x), eq(?x, plainp[Bogus = Int64](1))
 end
@@ -516,7 +516,7 @@ fn a_rule_head_with_a_concrete_binding_is_refused_with_head_specific_advice() {
 namespace test.wi839.head_binding
   import anthill.prelude.{Int64}
   import anthill.prelude.PartialEq.{eq}
-  rule r[A = Int64](?x) :- eq(?x, 1)
+  rule r[A = Int64](?x: Int64) :- eq(?x, 1)
 end
 "#,
         "a rule head's bracket declares type-variable INTRODUCERS only",
@@ -538,8 +538,8 @@ namespace test.wi839.type_app
   import anthill.reflect.{is_modifiable}
   import anthill.prelude.PartialEq.{eq}
   rule modifiable_elem(?t) :- Modifiable[T = ?t]
-  rule any_list(?t, ?b) :- eq(?b, is_modifiable(List[T = ?t]))
-  rule cell_body(?b) :- eq(?b, is_modifiable(Cell[V = Int64]))
+  rule any_list(?t, ?b: Bool) :- eq(?b, is_modifiable(List[T = ?t]))
+  rule cell_body(?b: Bool) :- eq(?b, is_modifiable(Cell[V = Int64]))
 end
 "#,
         "a rule-body type application is WI-710's producer and is unaffected",
@@ -556,7 +556,7 @@ namespace test.wi839.type_app_bad
   import anthill.prelude.{Cell, Int64, Bool}
   import anthill.reflect.{is_modifiable}
   import anthill.prelude.PartialEq.{eq}
-  rule bad(?x) :- eq(?x, is_modifiable(Cell[W = Int64]))
+  rule bad(?x: Bool) :- eq(?x, is_modifiable(Cell[W = Int64]))
 end
 "#,
         "has no type parameter named 'W'",

@@ -136,10 +136,10 @@ fn a_rule_with_a_type_parameter_writes_the_requirement() {
         &["Rank[T = E]", "the rule does not write it", "`rule anyRanked[E](…) :- Rank[E], …`"],
     );
     assert_eq!(
-        rows("rule go(?r) :- rankedOf[Size](?r)", "go(?r)"),
+        rows("rule go(?r: Ranked[Size]) :- rankedOf[Size](?r)", "go(?r)"),
         unconditional(&["ranked(v: small)", "ranked(v: big)"])
     );
-    refused("rule go(?r) :- rankedOf[Colour](?r)", &[NO_RANK]);
+    refused("rule go(?r: Ranked[Colour]) :- rankedOf[Colour](?r)", &[NO_RANK]);
 }
 
 /// A RULE OF A SORT with a typed variable at its parameter: the sort writes the requirement, and a
@@ -153,7 +153,7 @@ fn a_rule_of_a_sort_takes_the_requirement_of_its_sort() {
     let holder = |at: &str| {
         format!(
             "sort Holder[T]\n    requires Rank[T]\n    rule el(?r: Ranked[T]) :- true\n  end
-  rule go(?r) :- Holder[{at}].el(?r)"
+  rule go(?r: Ranked[{at}]) :- Holder[{at}].el(?r)"
         )
     };
     assert_eq!(rows(&holder("Size"), "go(?r)"), unconditional(&["ranked(v: small)", "ranked(v: big)"]));
@@ -166,8 +166,8 @@ fn a_rule_of_a_sort_takes_the_requirement_of_its_sort() {
 #[test]
 fn a_type_that_a_goal_passes() {
     for rest in [
-        "rule go(?r) :- anyOf[Ranked[Colour]](?r)",
-        "rule go(?r) :- Wrap[Ranked[Colour]].el(?r)",
+        "rule go(?r: Ranked[Colour]) :- anyOf[Ranked[Colour]](?r)",
+        "rule go(?r: Ranked[Colour]) :- Wrap[Ranked[Colour]].el(?r)",
         "rule go() :- anyOf(ranked(red))",
         "rule go() :- anyOf([ranked(red)])",
         "rule go() :- not(anyOf(ranked(red)))",
@@ -180,7 +180,7 @@ fn a_type_that_a_goal_passes() {
     );
     for goal in ["anyOf[Ranked[Size]](?r)", "Wrap[Ranked[Size]].el(?r)"] {
         assert_eq!(
-            rows(&format!("rule go(?r) :- {goal}"), "go(?r)"),
+            rows(&format!("rule go(?r: Ranked[Size]) :- {goal}"), "go(?r)"),
             unconditional(&["ranked(v: small)", "ranked(v: big)"]),
             "{goal}"
         );
@@ -190,7 +190,7 @@ fn a_type_that_a_goal_passes() {
     let of_the_sort = |at: &str| {
         format!(
             "sort Holder[T]\n    requires Rank[T]\n    rule el(?x: T) :- ?r <=> ranked(?x), anyOf(?r)\n  end
-  rule go(?x) :- Holder[{at}].el(?x)"
+  rule go(?x: {at}) :- Holder[{at}].el(?x)"
         )
     };
     assert_eq!(rows(&of_the_sort("Size"), "go(?x)"), unconditional(&["small", "big"]));
@@ -278,7 +278,7 @@ fn a_rule_that_writes_no_type_is_not_asked() {
 fn a_written_goal_at_the_type() {
     refused("rule go(?r) :- SortDomainFill[Ranked[Colour]].fill(?r)", &[NO_RANK]);
     refused(
-        "fact have(ranked(red))\n  rule go(?r) :- have(?r), SortDomain[Ranked[Colour]].check(?r)",
+        "fact have(ranked(red))\n  rule go(?r) :- have(?r), SortDomain[Ranked[Colour]].check(?r, [], ?)",
         &[NO_RANK],
     );
 }
@@ -336,7 +336,7 @@ fn a_deeply_nested_type_with_a_requirement_at_each_level() {
   operation go(x: {closed}) -> Bool = isHigh(x)
   rule closed(?x: {closed}) :- true
   rule open[A](?x: {open}, ?a: A) :- High[A], true
-  rule use(?x) :- open(?x, red)
+  rule use(?x: HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[HBox[Colour]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) :- open(?x, red)
 end
 "
     ));
@@ -385,12 +385,12 @@ const UPPER: &str = "sort Upper[T]
 /// is refused. [C] fails each answer; [T] fails the last refusal.
 #[test]
 fn a_requirement_that_another_one_brings() {
-    let own = format!("{UPPER}\n  rule r[E](?x: Ranked[E]) :- Upper[E], true\n  rule go(?x) :- r[Eight](?x)");
+    let own = format!("{UPPER}\n  rule r[E](?x: Ranked[E]) :- Upper[E], true\n  rule go(?x: Ranked[Eight]) :- r[Eight](?x)");
     assert_eq!(rows(&own, "go(?x)"), unconditional(&["ranked(v: eight)"]));
     let holder = |at: &str| {
         format!(
             "{UPPER}\n  sort Holder[T]\n    requires Upper[T]\n    rule el(?r: Ranked[T]) :- true\n  end
-  rule go(?x) :- Holder[{at}].el(?x)"
+  rule go(?x: Ranked[{at}]) :- Holder[{at}].el(?x)"
         )
     };
     assert_eq!(rows(&holder("Eight"), "go(?x)"), unconditional(&["ranked(v: eight)"]));
@@ -404,7 +404,7 @@ fn a_requirement_that_another_one_brings() {
 fn a_requirement_of_the_sort_at_a_type_built_of_its_parameter() {
     refused(
         "sort Holder[T]\n    requires Rank[Pack[T]]\n    rule el(?r: Ranked[Pack[T]]) :- true\n  end
-  rule go(?r) :- Holder[Colour].el(?r)",
+  rule go(1) :- Holder[Colour].el(?r)",
         &["which no goal can pass to the rule"],
     );
 }
@@ -416,7 +416,7 @@ fn a_type_at_a_parameter_that_no_column_names() {
     let holder = |at: &str| {
         format!(
             "sort Holder[T]\n    requires Rank[T]\n    rule f(?n: Int64) :- Wrap[Ranked[T]].el(?r), ?n <=> 1\n  end
-  rule go(?n) :- Holder[{at}].f(?n)"
+  rule go(?n: anthill.prelude.Int64) :- Holder[{at}].f(?n)"
         )
     };
     assert_eq!(rows(&holder("Size"), "go(?n)").first(), Some(&("1".to_owned(), true)));

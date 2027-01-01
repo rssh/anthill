@@ -980,20 +980,17 @@ impl Copier {
             label,
             type_bounds,
             fixed_bound_types,
-            check_only_bounds,
-            inferred_bounds,
             provider_requirements,
             type_params,
             head_projections,
             head_vars,
-            fact_key,
             head_span,
             item_span,
             rhs_node,
             origin,
         } = rule;
         RuleEntry {
-            head: self.value(head),
+            head: head.copied(|part| self.value(part)),
             body_nodes: self.nodes(body_nodes),
             clause_kind: plain(clause_kind),
             domain: plain(domain),
@@ -1005,13 +1002,10 @@ impl Copier {
             label: plain(label),
             type_bounds: self.keyed_values(type_bounds),
             fixed_bound_types: plain(fixed_bound_types),
-            check_only_bounds: plain(check_only_bounds),
-            inferred_bounds: plain(inferred_bounds),
             provider_requirements: plain(provider_requirements),
             type_params: plain(type_params),
             head_projections: plain(head_projections),
             head_vars: plain(head_vars),
-            fact_key: plain(fact_key),
             head_span: plain(head_span),
             item_span: plain(item_span),
             rhs_node: rhs_node.as_ref().map(|rhs| {
@@ -1069,7 +1063,7 @@ impl Copier {
 
     /// A typed query's goals, each copied: the typing they carry is on their occurrences.
     fn typed_query(&mut self, typed: &TypedQuery) -> TypedQuery {
-        TypedQuery::from_typing(typed.goals().iter().map(|g| self.value(g)).collect())
+        TypedQuery::of_query(typed.goals().iter().map(|g| self.value(g)).collect(), typed.len())
     }
 
     fn operation_record(&mut self, record: &OperationRecord) -> OperationRecord {
@@ -1241,6 +1235,8 @@ impl KnowledgeBase {
             entity_parent: plain(&self.entity_parent),
             sort_info: plain(&self.sort_info),
             discrim: plain(&self.discrim),
+            head_symbols: plain(&self.head_symbols),
+            untyped_columns: plain(&self.untyped_columns),
             fact_dedup: plain(&self.fact_dedup),
             value_fact_dedup: plain(&self.value_fact_dedup),
             builtins: plain(&self.builtins),
@@ -1265,6 +1261,7 @@ impl KnowledgeBase {
             op_bodies_refused: plain(&self.op_bodies_refused),
             simp_limit: plain(&self.simp_limit),
             predicate_declarations: plain(&self.predicate_declarations),
+            declared_columns: plain(&self.declared_columns),
             decl_sites: plain(&self.decl_sites),
             scan_type_decls: plain(&self.scan_type_decls),
             last_load: plain(&self.last_load),
@@ -1344,7 +1341,6 @@ impl KnowledgeBase {
             sort_domain_syms: plain(&self.sort_domain_syms),
             sort_domain_cases_sym: plain(&self.sort_domain_cases_sym),
             unrouted_read_sym: plain(&self.unrouted_read_sym),
-            trusted_read_sym: plain(&self.trusted_read_sym),
             ranking_rigids: plain(&self.ranking_rigids),
             rigid_projection_formations: plain(&self.rigid_projection_formations),
             existential_return_ops: plain(&self.existential_return_ops),
@@ -1372,7 +1368,9 @@ impl KnowledgeBase {
             unsuppliable_requirements: plain(&self.unsuppliable_requirements),
             citation_refusals: Vec::new(),
             pending_citation_routes: Vec::new(),
+            written_values: Vec::new(),
             rules_elaborated: self.rules_elaborated,
+            check_host_results: self.check_host_results,
             bodies_in_run: None,
             // ── memo caches whose rows hold an `Rc` START EMPTY — see the module docs.
             requires_chain_cache: RefCell::new(HashMap::new()),
@@ -1457,6 +1455,7 @@ impl KnowledgeBase {
             // Kept by one typer run and reported by the same run (`typing/relation.rs`).
             ("citation_refusals", !self.citation_refusals.is_empty()),
             ("pending_citation_routes", !self.pending_citation_routes.is_empty()),
+            ("written_values", !self.written_values.is_empty()),
             ("bodies_in_run", self.bodies_in_run.is_some()),
         ];
         let in_flight = in_flight
@@ -1589,7 +1588,10 @@ mod tests {
     /// stamped on its occurrences.
     fn value_payloads(kb: &KnowledgeBase) -> Vec<Weak<[Value]>> {
         let mut out = Vec::new();
-        kb.rules.iter().for_each(|rule| payloads(&rule.head, &mut out));
+        kb.rules.iter().for_each(|rule| {
+            payloads(rule.head.term(), &mut out);
+            payloads(rule.head.application(), &mut out);
+        });
         kb.guards.iter().for_each(|guard| payloads(&guard.query, &mut out));
         for fields in kb.entity_field_types.values() {
             fields.iter().for_each(|(_, ty)| payloads(ty, &mut out));

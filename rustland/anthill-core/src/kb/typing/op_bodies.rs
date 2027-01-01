@@ -1010,6 +1010,7 @@ pub(super) fn check_operation_bodies(
                             .inferred_type()
                             .and_then(|ty| sort_functor_of_view(kb, &ty)),
                         receiver_param: None,
+                        untyped_in_clause: None,
                     });
                 }
                 // A call eval cannot run as the typer left it, on the stored tree for the

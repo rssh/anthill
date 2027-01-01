@@ -249,7 +249,7 @@ namespace test.wi888.bodygoal
   entity item(k: Int64, v: Int64)
   fact item(k: 1, v: 1)
   fact item(k: 2, v: 9)
-  rule same(?k) :- item(k: ?k, v: ?v), ?k = ?v
+  rule same(?k: Int64) :- item(k: ?k, v: ?v), ?k = ?v
 end
 "#;
     assert!(

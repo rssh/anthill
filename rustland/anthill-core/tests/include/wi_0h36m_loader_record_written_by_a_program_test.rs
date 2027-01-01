@@ -236,7 +236,7 @@ namespace hand.reads
   import anthill.prelude.{Int64}
   import anthill.reflect.{OperationInfo}
   operation chk() -> Int64 = 1
-  rule declared(?n) :- OperationInfo(name: ?n)
+  rule declared(?n: anthill.reflect.Symbol) :- OperationInfo(name: ?n)
 end
 "#,
     );
@@ -260,7 +260,7 @@ fn a_guarded_record_rule_is_left_alone() {
 namespace hand.guarded
   import anthill.prelude.{Int64, String}
   import anthill.reflect.{OperationInfo}
-  rule never(?x) :- ?x = 2
+  rule never(?x: Int64) :- ?x = 2
   rule OperationInfo(name: chk, return_type: String) :- never(1)
   operation chk() -> Int64 = 1
   operation go() -> Int64 = chk()

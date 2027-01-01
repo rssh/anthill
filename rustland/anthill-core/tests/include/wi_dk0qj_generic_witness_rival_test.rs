@@ -125,8 +125,8 @@ namespace dk0qj
     operation hostFlat(n: Int64) -> Bool = MySet.contains(flat(n), pair("a", "z"))
     operation hostNested(n: Int64) -> Bool = MySet.contains(nested(n), boxed(v: pair("a", "z")))
   end
-  rule byResult(?x: Pair[A = String, B = String], ?r) :- Driver.flat(0, ?s), MySet.contains(?s, ?x, ?r)
-  rule byEquation(?x: Pair[A = String, B = String], ?r) :- ?s <=> Driver.flat(0), MySet.contains(?s, ?x, ?r)
+  rule byResult(?x: Pair[A = String, B = String], ?r: Bool) :- Driver.flat(0, ?s), MySet.contains(?s, ?x, ?r)
+  rule byEquation(?x: Pair[A = String, B = String], ?r: Bool) :- ?s <=> Driver.flat(0), MySet.contains(?s, ?x, ?r)
 end
 "#;
 

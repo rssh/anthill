@@ -102,10 +102,10 @@ namespace test.wi733
 
   -- One free head var → Relation[(name: String)] (WI-20260818-YQB1Y: the schema names
   -- the column; it used to 1-collapse to `Relation[String]`).
-  rule person_name(?name) :- person(name: ?name, age: ?)
-  rule one_name(?name) :- person(name: ?name, age: 30)
-  rule rare_name(?name) :- person(name: ?name, age: 41)
-  rule no_name(?name) :- person(name: ?name, age: 999)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
+  rule one_name(?name: String) :- person(name: ?name, age: 30)
+  rule rare_name(?name: String) :- person(name: ?name, age: 41)
+  rule no_name(?name: String) :- person(name: ?name, age: 999)
 
   operation oneHeadOption() -> Option[T = (name: String)] effects Error =
     one_name.headOption
@@ -290,8 +290,8 @@ namespace test.wi733lazy
   fact edge(from: "b", to: "a")
 
   -- Clause 1 yields "b" in ONE step; clause 2 walks the cycle forever.
-  rule reach(?x) :- edge(from: "a", to: ?x)
-  rule reach(?x) :- reach(?y), edge(from: ?y, to: ?x)
+  rule reach(?x: String) :- edge(from: "a", to: ?x)
+  rule reach(?x: String) :- reach(?y), edge(from: ?y, to: ?x)
 
   operation firstReach() -> (x: String) effects {Error, Error[T = EmptyStream]} =
     reach.head
@@ -373,7 +373,7 @@ namespace test.wi733guard
   end
   fact person(name: "alice", age: 30)
 
-  rule one_name(?name) :- person(name: ?name, age: 30)
+  rule one_name(?name: String) :- person(name: ?name, age: 30)
 
   operation underDeclared() -> (name: String) effects {Error, -Error[EmptyStream]} =
     one_name.head
@@ -423,7 +423,7 @@ namespace test.wi733gguard
   end
   fact person(name: "alice", age: 30)
 
-  rule one_name(?name) :- person(name: ?name, age: 30)
+  rule one_name(?name: String) :- person(name: ?name, age: 30)
 
   operation underDeclared() -> (name: String) effects {Error, -Error[EmptyStream]} =
     if not(one_name.isEmpty) then one_name.head else (name: "none")

@@ -86,7 +86,7 @@ fn check_reports_a_derivation_sidecar_stale_after_its_fact_changes() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule shines(?b) :- Light(state: ?b)
+          rule shines(?b: anthill.prelude.String) :- Light(state: ?b)
           proof shines by derivation end
         end
     "#,
@@ -165,7 +165,7 @@ fn check_reports_a_derivation_sidecar_stale_after_an_operation_it_ran_changes() 
           fact Light(level: 3)
           operation helper(n: Int64) -> Int64 = n + 1
 
-          rule shines(?b) :- Light(level: ?b), ?b {equals} helper(2)
+          rule shines(?b: Int64) :- Light(level: ?b), ?b {equals} helper(2)
           proof shines by derivation end
         end
     "#
@@ -214,7 +214,7 @@ fn check_does_not_pass_an_smt_sidecar_the_kb_has_moved_on_from() {
           entity Cfg(scale: Int64)
           fact Cfg(scale: 5)
 
-          rule simple_unsat(?marker)
+          rule simple_unsat(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
 
           proof simple_unsat by z3(logic: "LIA") end
@@ -264,13 +264,14 @@ fn prove_refuses_a_cite_whose_sidecar_is_stale() {
         "cite",
         r#"
         namespace test.stale.cite
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.PartialOrd.{gte, lt}
 
           rule bound_d: gte(?x, 3.0)
             :- gte(?x, 5.0)
 
           rule target_violation: ⊥
-            :- gte(?x, 5.0),
+            :- SortDomainFill[Float].fill(?x), gte(?x, 5.0),
                lt(?x, 3.0)
 
           proof bound_d
@@ -326,13 +327,14 @@ fn prove_refuses_a_cite_whose_lemma_failed_in_this_run() {
         "failed-cite",
         r#"
         namespace test.stale.failed
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.PartialOrd.{gte, lt}
 
           rule bound_d: gte(?x, 3.0)
             :- gte(?x, 5.0)
 
           rule target_violation: ⊥
-            :- gte(?x, 5.0),
+            :- SortDomainFill[Float].fill(?x), gte(?x, 5.0),
                lt(?x, 3.0)
 
           proof bound_d

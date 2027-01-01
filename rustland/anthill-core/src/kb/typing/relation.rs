@@ -1334,11 +1334,9 @@ pub(super) fn holds_a_type_placeholder(kb: &mut KnowledgeBase, ty: &Value) -> bo
 /// `match_failed`. A citation's variable fixed by a later use would need one substitution
 /// threaded through the operation body (WI-20261004-KEGNC).
 ///
-/// WHAT A FIXED VARIABLE IS TRUSTED FOR: the run time drops the solutions at another instance
-/// through the column's bound's domain check, handed the instance the citation fixed
-/// (060-implementation §7.3 S3a) — a written bound's, or the one the clause's typing installs
-/// for an inferred column (`install_inferred_column_bounds`). Not filled at the caller's own
-/// type parameter unless the caller holds its `SortDomain`: a stated limit of
+/// NO SOLUTION IS AT ANOTHER INSTANCE than the one that the citation fixed: a column that the head
+/// writes at a type gets only values that are proven at it (proposal 060 §3). Not filled at the
+/// caller's own type parameter unless the caller holds its `SortDomain`: a stated limit of
 /// `wi_0rrqp_clause_typed_through_constructor_test`.
 ///
 /// THE HOLDER'S EXISTENTIALS, opened as a field read opens a declaration's
@@ -1540,7 +1538,13 @@ fn citation_routes(
 /// the run's report ([`take_citation_refusals`]).
 fn route_citation(kb: &mut KnowledgeBase, pending: PendingCitationRoutes) {
     let mut misfits = Vec::new();
-    let routes = citation_requirement_routes(kb, &pending, &mut misfits);
+    let mut routes = citation_requirement_routes(kb, &pending, &mut misfits);
+    let mut unmet = Vec::new();
+    routes.extend(citation_column_fills(kb, &pending, &mut unmet).into_iter().map(Some));
+    // A type that the cited rule asks for too is refused once.
+    if misfits.is_empty() {
+        misfits = unmet;
+    }
     if !routes.is_empty() {
         pending.occ.set_op_dicts(routes);
     }
@@ -1553,8 +1557,27 @@ fn route_citation(kb: &mut KnowledgeBase, pending: PendingCitationRoutes) {
     if expected_refused || misfits.iter().any(|m| !matches!(m, CarriedMisfit::EveryInstance { .. })) {
         misfits.retain(|m| !matches!(m, CarriedMisfit::EveryInstance { .. }));
     }
+    // A `SortDomain` holds the `SortDomainFill` of its type: where both are missing, one
+    // requirement is to write.
+    use crate::kb::fill_derive::DomainMember;
+    let without_test: Vec<String> = misfits
+        .iter()
+        .filter_map(|m| match m {
+            CarriedMisfit::UnheldDomain { at, want: DomainMember::Check, .. } => Some(at.said().1.to_string()),
+            _ => None,
+        })
+        .collect();
+    misfits.retain(|m| match m {
+        CarriedMisfit::UnheldDomain { at, want: DomainMember::Fill, .. } => {
+            !without_test.iter().any(|t| t == at.said().1)
+        }
+        _ => true,
+    });
     for misfit in misfits {
-        let refusal = citation_misfit_error(kb, pending.relation, pending.occ.span, misfit);
+        let refusal = match rules_not_chosen(kb, &pending, &misfit) {
+            Some(error) => (error, Some(pending.occ.span.source)),
+            None => citation_misfit_error(kb, pending.relation, pending.occ.span, misfit),
+        };
         kb.citation_refusals.push(refusal);
     }
 }
@@ -1994,7 +2017,7 @@ fn citation_requirement_routes(
         // 077 S3b step 2 — a clause variable standing for the cited sort's parameter that no
         // column pinned above, at what this citation fixes the parameter to: this citation's
         // variable for it where a column opened it, else what the bracket writes. `Wrap[T =
-        // Bool].isT(true)` over `rule isT(?x) :- SortDomain[T = T].check(?x)` reads `Bool`'s
+        // Bool].isT(true)` over `rule isT(?x) :- SortDomain[T = T].check(?x, [], ?)` reads `Bool`'s
         // domain there. A column's pin stands where there is one.
         if !fresh.is_empty() && !param_slots.is_empty() {
             let globals = kb.rule_globals(rid).to_vec();
@@ -2042,13 +2065,14 @@ fn citation_requirement_routes(
             // 077 S3.3 — a typed column's parameter read: the parameter's `SortDomain` at the
             // type this citation fixes it to.
             if let Some(p) = domain_param_read_slot(kb, read) {
+                let written = is_written_test(kb, fd, rid, read);
                 let route = domain_param_citation_route(
                     kb,
                     pending,
                     rid,
                     p,
                     domain_param_read_member(kb, read),
-                    is_written_test(kb, fd, rid, read),
+                    written,
                     &fresh,
                     &carrier_subst,
                     misfits,
@@ -2080,33 +2104,6 @@ fn citation_requirement_routes(
                 clause_types.as_ref(),
                 misfits,
             );
-            // 077 S3b step 3 (proposal 077 question 8) — an operation's or a `const`'s body
-            // cites a typed column at an argument it binds: the argument is a value of the
-            // body, which the typer has at the column's type here (it refuses the citation
-            // otherwise), and a value conforms to its type (type preservation). Where the
-            // domain at that type holds every value of it, the column is handed its dictionary
-            // as TRUSTED, and its guard and fill run as no goal (`typing::trusted_columns`). A
-            // column the citation leaves free is generated, and keeps the plain dictionary; so
-            // does one at a type a written domain checks (it may list fewer values), and one
-            // at a type with a variable, a generic operation's.
-            // A type passed as it is (no domain, 077 S3.3) is no dictionary, and a trusted
-            // slot always wraps one (060.1 §8.18).
-            let route = match route {
-                Some(dict)
-                    if pending.from.is_body()
-                        && passed_type_of_route(kb, dict).is_none()
-                        && bound_column_type_at_citation(kb, rid, read, &slots, bound_types, &fresh, &carrier_subst)
-                            .is_some_and(|ty| domain_holds_every_value(kb, &ty)) =>
-                {
-                    let trusted = crate::kb::resolve::trusted_read_symbol(kb);
-                    Some(kb.alloc(Term::Fn {
-                        functor: trusted,
-                        pos_args: SmallVec::from_slice(&[dict]),
-                        named_args: SmallVec::new(),
-                    }))
-                }
-                route => route,
-            };
             any |= route.is_some();
             routes.push(route);
         }
@@ -2118,36 +2115,86 @@ fn citation_requirement_routes(
     }
 }
 
-/// 077 S3b step 3 — where `read`, a requirement read of the cited clause `rid` whose head slots
-/// are `slots`, is a typed column's own `SortDomain` read (not a parameter read) at a column the
-/// citation binds with an argument (`bound_types`): the column's type as the citation fixes it,
-/// its bound opened at `fresh` and walked through `carrier_subst`. `None` for any other read.
-fn bound_column_type_at_citation(
+/// The route of a `fill` goal at the end of the query that an operation makes of a rule it reads:
+/// `column_fill(c, route)`, for the column `c` ([`citation_column_fills`]).
+const COLUMN_FILL: &str = "anthill.kernel.column_fill";
+
+/// Proposal 060, "The rule", item 2 — an operation that reads a rule makes a query of it, so the
+/// query ends with a `fill` goal for each typed column of the rule that the operation gives no
+/// value: the provider of each at the column's type here, stamped on the citation after the routes
+/// of the rule's requirement reads. A type parameter of the operation is asked of its `requires`.
+fn citation_column_fills(
     kb: &mut KnowledgeBase,
-    rid: RuleId,
-    read: &Rc<NodeOccurrence>,
-    slots: &[(SlotKey, Symbol, u32)],
-    bound_types: &[(Symbol, Value)],
-    fresh: &[VarId],
-    carrier_subst: &Substitution,
-) -> Option<Value> {
-    if !is_typed_head_domain_goal(kb, read) || is_domain_param_read(kb, read) {
-        return None;
+    pending: &PendingCitationRoutes,
+    misfits: &mut Vec<CarriedMisfit>,
+) -> Vec<TermId> {
+    use crate::kb::fill_derive::DomainMember;
+    let qn = kb.qualified_name_of(pending.relation).to_string();
+    let mut typed: Vec<Symbol> = Vec::new();
+    for rid in kb.rule_ids_by_qn(&qn) {
+        let bounds = kb.rule_type_bounds(rid).to_vec();
+        for (_, name, d) in rule_head_var_slots(kb, rid) {
+            if bounds.iter().any(|(b, _)| *b == d) && !typed.contains(&name) {
+                typed.push(name);
+            }
+        }
     }
-    let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {
-        return None;
-    };
-    let Some(Expr::Var(Var::DeBruijn(column))) = pos_args.get(2).and_then(|a| a.as_expr()) else {
-        unreachable!("a typed column's read is of its column variable");
-    };
-    let column = *column;
-    let (_, name, _) = slots.iter().find(|(_, _, d)| *d == column)?;
-    if !bound_types.iter().any(|(bound, _)| bound == name) {
-        return None;
+    let mut fills = Vec::new();
+    for (name, ty) in pending.column_types.clone() {
+        if !typed.contains(&name) || pending.bound_types.iter().any(|(bound, _)| *bound == name) {
+            continue;
+        }
+        let ty = walk_type_deep_value(kb, &pending.subst, &ty);
+        let provided = crate::kb::node_occurrence::value_to_term(kb, &ty)
+            .is_ok_and(|term| type_provides(kb, term, DomainMember::Fill));
+        if !provided {
+            continue;
+        }
+        let shown = ty.clone();
+        let open = |kb: &mut KnowledgeBase| EveryInstanceOf::Type(type_display_name_value(kb, &shown));
+        if let Some(route) = domain_route_at(kb, pending, ty, DomainMember::Fill, false, &open, misfits) {
+            let functor = kb.intern(COLUMN_FILL);
+            let column = kb.alloc(Term::Ref(name));
+            fills.push(kb.alloc(Term::Fn {
+                functor,
+                pos_args: SmallVec::from_slice(&[column, route]),
+                named_args: SmallVec::new(),
+            }));
+        }
     }
-    let bound = kb.rule_type_bounds(rid).iter().find(|(d, _)| *d == column).map(|(_, b)| b.clone())?;
-    let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, fresh);
-    Some(walk_type_deep_value(kb, carrier_subst, &opened))
+    fills
+}
+
+/// A [`COLUMN_FILL`] route with its provider evaluated.
+pub(crate) fn column_fill_value(kb: &mut KnowledgeBase, column: Symbol, provider: Value) -> Value {
+    Value::Entity {
+        functor: kb.intern(COLUMN_FILL),
+        pos: vec![Value::SymbolRef(column), provider].into(),
+        named: Vec::new().into(),
+    }
+}
+
+/// The column and the provider of a [`column_fill_value`]; `None` for any other value.
+pub(crate) fn column_fill_of(kb: &KnowledgeBase, value: &Value) -> Option<(Symbol, Value)> {
+    let marker = kb.symbols.lookup(COLUMN_FILL)?;
+    match value {
+        Value::Entity { functor, pos, .. } if *functor == marker => match &pos[..] {
+            [Value::SymbolRef(column), provider] => Some((*column, provider.clone())),
+            _ => unreachable!("built by `column_fill_value`"),
+        },
+        _ => None,
+    }
+}
+
+/// The column and the provider's route of a [`COLUMN_FILL`] route; `None` for any other.
+pub(crate) fn column_fill_route(kb: &KnowledgeBase, route: TermId) -> Option<(Symbol, TermId)> {
+    let functor = kb.symbols.lookup(COLUMN_FILL)?;
+    let Term::Fn { functor: f, pos_args, .. } = kb.get_term(route) else { return None };
+    let [column, route] = pos_args.as_slice() else { return None };
+    match kb.get_term(*column) {
+        Term::Ref(name) if *f == functor => Some((*name, *route)),
+        _ => None,
+    }
 }
 
 /// ROW (g) of WI-20261102-ATVC1 — a citation through a goal that reaches its callee with a
@@ -2377,6 +2424,9 @@ pub(super) fn bracketed_goal_routes(
     callee: Symbol,
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Result<(SmallVec<[Option<TermId>; 2]>, Vec<CitedParam>), TypeError> {
+    if let Some(params) = entity_goal_params(kb, goal, callee) {
+        return Ok((SmallVec::new(), params));
+    }
     // A parameter the bracket leaves free is not refused here: a rule body's goal owes its
     // callee nothing at load, and the callee derives what no route gives.
     let edge = rule_goal_edge(kb, goal, callee)?;
@@ -2392,6 +2442,9 @@ pub(super) fn goal_sort_param_values(
     goal: &Rc<NodeOccurrence>,
     callee: Symbol,
 ) -> Result<Vec<CitedParam>, TypeError> {
+    if let Some(params) = entity_goal_params(kb, goal, callee) {
+        return Ok(params);
+    }
     let parametric = impl_parent_sort_of_op(kb, callee)
         .is_some_and(|owner| !sort_type_params_as_pairs(kb, owner).is_empty());
     if !parametric {
@@ -2399,6 +2452,25 @@ pub(super) fn goal_sort_param_values(
     }
     let edge = rule_goal_edge(kb, goal, callee)?;
     Ok(cited_param_values(kb, &edge))
+}
+
+/// What a goal of an entity fixes the parameters of the entity's sort to: the types that it selects
+/// the entity's facts by ([`entity_params_at_goal`]), else its bracket. `None` for a relation, whose
+/// columns say it.
+fn entity_goal_params(kb: &mut KnowledgeBase, goal: &Rc<NodeOccurrence>, callee: Symbol) -> Option<Vec<CitedParam>> {
+    let sort = kb.is_entity_constructor(callee).then(|| kb.sort_of_constructor(callee))??;
+    let found = entity_params_at_goal(kb, goal, callee);
+    let bracket = call_recv_type_of(goal).cloned();
+    let params = sort_type_params_as_pairs(kb, sort);
+    let cited = params.iter().filter_map(|&(param, var)| {
+        let Term::Var(Var::Global(canonical)) = kb.get_term(var) else { return None };
+        let canonical = *canonical;
+        let written = found.iter().find(|(p, _)| *p == param).map(|(_, at)| at.clone()).or_else(|| {
+            bracket.as_ref()?.named_field(kb, short_name_of(kb.local_name_of(param))).map(|v| v.to_value())
+        });
+        Some(CitedParam { param, canonical, written })
+    });
+    Some(cited.collect())
 }
 
 /// A rule-body goal of `callee` read as a citation of it ([`goal_edge_citation`]): a rule body
@@ -2598,11 +2670,11 @@ fn domain_param_citation_route(
     }
     let Some(at) = carrier_subst.resolve_as_value(*fresh.get(p as usize)?).cloned() else {
         // 077 S3b — a parameter of the clause's sort that no column carries, which a written
-        // `SortDomain[T = A].check(?x)` took into its frame (`block_members::
-        // lower_parameter_check_goal`): a citation that writes nothing for it is refused, as for
+        // `SortDomain[T = A].check(?x, [], ?)` took into its frame (`block_members::
+        // lower_parameter_domain_goal`): a citation that writes nothing for it is refused, as for
         // the implicit read ([`domain_type_citation_route`]). MEASURED before (2026-12-19):
         // `Fwd.go` from an operation, over `rule go(?t) :- vals(?t, ?x), SortDomain[T =
-        // A].check(?x), Wrap[T = A].el(?x)`, was refused for `Wrap`'s `T` at `el`'s goal, the
+        // A].check(?x, [], ?), Wrap[T = A].el(?x)`, was refused for `Wrap`'s `T` at `el`'s goal, the
         // fault being `Fwd`'s `A`, which the citation writes nothing for.
         if let Some(param) = callee_sort_param_at(kb, rid, p).filter(|_| !a_column_names_slot(kb, rid, p)) {
             if cited_param_written(&cited_param_values(kb, pending), param).is_none() {
@@ -2865,25 +2937,6 @@ pub(crate) fn passed_type_of_route(kb: &KnowledgeBase, route: TermId) -> Option<
     }
 }
 
-/// 077 S3b step 3 — the route a citation's TRUSTED route `__trusted(route)` wraps
-/// ([`crate::kb::resolve::TRUSTED_READ`]; built in [`citation_requirement_routes`]), or `None`
-/// for any other route. Eval builds the dictionary of the inner route and hands the clause
-/// `__trusted(dictionary)`.
-pub(crate) fn trusted_route_inner(kb: &KnowledgeBase, route: TermId) -> Option<TermId> {
-    let functor = kb.symbols.lookup(crate::kb::resolve::TRUSTED_READ)?;
-    match kb.get_term(route) {
-        Term::Fn {
-            functor: f,
-            pos_args,
-            named_args,
-        } if *f == functor => match (pos_args.as_slice(), named_args.is_empty()) {
-            ([inner], true) => Some(*inner),
-            _ => unreachable!("a trusted route holds its one route, as `citation_requirement_routes` builds it"),
-        },
-        _ => None,
-    }
-}
-
 /// One read's route for [`citation_requirement_routes`] — `pos_args` is the read's
 /// `[spec, op, witness…]`, and `named_args` carries a SLOT read's `slot: k`.
 #[allow(clippy::too_many_arguments)]
@@ -3096,9 +3149,19 @@ fn route_requirement_read(
     // citation fixes the sort's parameters to — `Conv.conv(?x, ?r)` with `?x: T` in `sort Two2`
     // with `requires Conv[A = T, B = U]`, cited at `Two2[T = Int64, U = Bool]`, reads `Conv[A =
     // Int64, B = Bool]`, which the witness's `Int64` alone leaves to two providers.
+    //
+    // A requirement with a name is what the argument's type fixes it to, first, as where the
+    // receiver is no column: `CBox.atColumn(asc(), 1)` over `atColumn(?p: Self, ?x: T, ?c)`
+    // compares by the `O` of `asc()`'s type. Asked of the requirement alone it was `Int64`'s own
+    // order, whatever the argument's type named.
     if slot_read_index(kb, named_args).is_none()
         && call_read_is_the_sorts_requirement(kb, rid, spec_sort, op_functor, &pos_args[2..])
     {
+        let written = requirement_bracket(kb, &Value::Node(Rc::clone(&pos_args[0]))).written;
+        let carried = carried_reading(kb, chain, clause_types, spec_sort, op_functor, &pos_args[2..], &written);
+        if !matches!(carried, CarriedReading::None) {
+            return route_carried(kb, chain, param_rigids, subst, spec_sort, carried, misfits);
+        }
         match sort_requirement_route(kb, pending, rid, spec_sort, fresh, carrier_subst) {
             Some(Ok(route)) => return Some(route),
             Some(Err(misfit)) => {
@@ -3148,34 +3211,8 @@ fn route_requirement_read(
         let syms = ProjectionSyms::resolve(kb)?;
         return sort_domain_route(kb, chain, param_rigids, subst, spec_sort, &ty, &syms, misfits);
     }
-    let anchor = is_anchor_form(kb, spec_sort, op_functor);
-    let read_goal = |kb: &mut KnowledgeBase, types: &[Value]| {
-        if anchor {
-            anchor_sort_goal(kb, spec_sort, types, &bracket.written)
-        } else {
-            witness_sort_goal(kb, spec_sort, op_functor, types, &bracket.written)
-        }
-        .map(|built| built.goal)
-    };
-    let goal = read_goal(kb, &arg_types)?;
-    // A read a named slot of a clause variable's type answers is answered by what this
-    // citation fixes the slot to, as a call reads the slot off its argument's type.
-    let stamped: Option<Vec<Value>> = clause_types.and_then(|c| {
-        pos_args[2..]
-            .iter()
-            .map(|w| match w.as_expr() {
-                Some(Expr::Var(Var::DeBruijn(d))) => c.stamped_type(*d),
-                _ => None,
-            })
-            .collect()
-    });
-    let carried = match (clause_types, stamped) {
-        (Some(c), Some(stamped)) => match read_goal(kb, &stamped) {
-            Some(stated) => carried_slot_reading(kb, chain, c, &stated),
-            None => CarriedReading::None,
-        },
-        _ => CarriedReading::None,
-    };
+    let goal = read_goal_at(kb, spec_sort, op_functor, &arg_types, &bracket.written)?;
+    let carried = carried_reading(kb, chain, clause_types, spec_sort, op_functor, &pos_args[2..], &bracket.written);
     match carried {
         CarriedReading::None => {
             // A read no slot of the clause's variables states is answered by the caller's
@@ -3195,6 +3232,63 @@ fn route_requirement_read(
             let open = pending.from.is_body();
             resolve_route(kb, chain, param_rigids, subst, &goal, owner, open, misfits)
         }
+        carried => route_carried(kb, chain, param_rigids, subst, spec_sort, carried, misfits),
+    }
+}
+
+/// The goal a requirement read states, its witnesses at `types`.
+fn read_goal_at(
+    kb: &mut KnowledgeBase,
+    spec_sort: Symbol,
+    op_functor: Symbol,
+    types: &[Value],
+    written: &[(Symbol, Value)],
+) -> Option<SortGoal> {
+    if is_anchor_form(kb, spec_sort, op_functor) {
+        anchor_sort_goal(kb, spec_sort, types, written)
+    } else {
+        witness_sort_goal(kb, spec_sort, op_functor, types, written)
+    }
+    .map(|built| built.goal)
+}
+
+/// What the citation fixes a read to through a named slot of a clause variable's type, as a call
+/// reads the slot off its argument's type ([`carried_slot_reading`]).
+fn carried_reading(
+    kb: &mut KnowledgeBase,
+    chain: &DictChain,
+    clause_types: Option<&ClauseTypes>,
+    spec_sort: Symbol,
+    op_functor: Symbol,
+    witnesses: &[Rc<NodeOccurrence>],
+    written: &[(Symbol, Value)],
+) -> CarriedReading {
+    let Some(c) = clause_types else { return CarriedReading::None };
+    let stamped: Option<Vec<Value>> = witnesses
+        .iter()
+        .map(|w| match w.as_expr() {
+            Some(Expr::Var(Var::DeBruijn(d))) => c.stamped_type(*d),
+            _ => None,
+        })
+        .collect();
+    match stamped.and_then(|types| read_goal_at(kb, spec_sort, op_functor, &types, written)) {
+        Some(stated) => carried_slot_reading(kb, chain, c, &stated),
+        None => CarriedReading::None,
+    }
+}
+
+/// The route of a read that a named slot answers ([`carried_reading`]).
+fn route_carried(
+    kb: &mut KnowledgeBase,
+    chain: &DictChain,
+    param_rigids: &[(VarId, TermId)],
+    subst: &Substitution,
+    spec_sort: Symbol,
+    carried: CarriedReading,
+    misfits: &mut Vec<CarriedMisfit>,
+) -> Option<TermId> {
+    match carried {
+        CarriedReading::None => None,
         CarriedReading::Scope(i) => emit_route(
             kb,
             chain,
@@ -3329,6 +3423,29 @@ pub(crate) enum UnheldAt {
     Projection(String),
     /// Another rigid type of the body.
     Rigid(String),
+}
+
+/// Proposal 060 §4 — a citation that has no one type at a column where the relation's rules write
+/// different types says no rule, as a goal there does. No requirement of the operation repairs it.
+///
+/// ```text
+/// rule mix(?v: Int64) :- …      rule mix(?v: String) :- …
+/// operation n() -> Int64 … = mix.takeN(5).length()
+/// ```
+fn rules_not_chosen(kb: &mut KnowledgeBase, pending: &PendingCitationRoutes, misfit: &CarriedMisfit) -> Option<TypeError> {
+    let CarriedMisfit::UnheldDomain { at: UnheldAt::Rigid(_), .. } = misfit else { return None };
+    let (slot, written) = rule_choice::column_of_different_types(kb, pending.relation)?;
+    let column = match slot {
+        SlotKey::Pos(i) => kb.intern(&format!("_{}", i + 1)),
+        SlotKey::Named(k) => k,
+    };
+    Some(TypeError::RuleNotChosen {
+        span: Some(pending.occ.span.span),
+        relation: pending.relation,
+        column,
+        why: rule_choice::WhyUnchosen::NoType,
+        written,
+    })
 }
 
 impl UnheldAt {
@@ -4643,7 +4760,7 @@ pub(super) fn named_requirement_route(
 ///
 /// With the columns, each declaring clause's variable for each type parameter it declares, as
 /// the columns read it ([`seed_rule_citation_bracket`]).
-fn relation_columns_and_params(
+pub(super) fn relation_columns_and_params(
     kb: &mut KnowledgeBase,
     sym: Symbol,
     span: Option<Span>,
@@ -6059,7 +6176,7 @@ fn relation_clause_columns(
     // The clause as written ([`body_without_goal_markers`]): a relation's columns read the same
     // before its goals are routed and after (077 S3.4).
     let body_nodes: Vec<Rc<NodeOccurrence>> = body_without_goal_markers(kb, kb.rule_body_nodes(rid));
-    let typing = collect_rule_var_types(kb, rid, head, &body_nodes);
+    let typing = collect_row_types(kb, rid, head, &body_nodes);
     let (mut var_types, some_typed) = (typing.var_types, typing.some_typed);
     // WI-20260911-5G28A — OPEN THIS CLAUSE'S BOUNDS PER CITATION, and that is what makes
     // a TIE between two columns readable at a call site. `rule my_rule(?x: List[T = ?t],
@@ -6375,9 +6492,20 @@ pub(crate) fn resolve_relation_arg_columns(
     Ok(bound)
 }
 
-/// The columns of a relation as a goal on it reads them: per head slot, the type its
-/// clauses give it — a variable's, written or inferred, or the term's own type where the
-/// slot is no variable — generalized across the clauses ([`generalize_columns`]), and opened
+/// Who reads the columns of a relation.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum ColumnsOf {
+    /// A goal of a rule or of a query: the types that the heads of the relation's rules write. A column
+    /// with no written type has none (proposal 060 §2, §3), whatever values its clauses give. MEASURED
+    /// before (2027-01-01): over `fact one(5)`, `rule g(?v) :- one(?v), SortDomain[String].check(?v, [],
+    /// ?)` was refused, and a second `fact one("a")` made it load.
+    Goal,
+    /// An operation that reads the rows of the relation: also the types its clauses give.
+    Row,
+}
+
+/// The columns of a relation as a goal on it reads them: per head slot, the type that its clauses'
+/// heads write ([`ColumnsOf::Goal`]) — generalized across the clauses ([`generalize_columns`]), and opened
 /// fresh for each goal. A slot some clause does not have is left out. `None` where a
 /// clause's head cannot be read, or for a relation of no clause.
 ///
@@ -6397,8 +6525,9 @@ pub(crate) fn resolve_relation_arg_columns(
 pub(super) fn rule_goal_columns(
     kb: &mut KnowledgeBase,
     functor: Symbol,
+    of: ColumnsOf,
 ) -> Option<Vec<(SlotKey, ColumnType)>> {
-    let columns = rule_goal_columns_unopened(kb, functor)?;
+    let columns = rule_goal_columns_unopened(kb, functor, of)?;
     Some(freshen_columns(kb, &columns))
 }
 
@@ -6414,11 +6543,6 @@ pub(super) struct GoalColumns {
     /// name, and whether a guard bounds it: what its own bracket binds (`tag[T = Int64](?x)`), and
     /// a guarded one its requirement's routing fixes.
     pub(super) declared: Vec<(Symbol, VarId, bool)>,
-    /// 077 S3.4 — on a relation of FACTS its columns' open slots make parametrized
-    /// ([`fact_relation_open_slots`]), the goal's copy of each slot, in the relation's order, as
-    /// the goal's brackets leave it; empty for any other relation. An entity's goal is not one:
-    /// it is no relation goal, and is at its sort ([`EntityFactGoal`]).
-    pub(super) fact_slots: Vec<Value>,
 }
 
 /// 060.1 §9 (WI-20261127-DAPCN S2) — [`rule_goal_columns`] read at the goal's RECEIVER
@@ -6439,19 +6563,11 @@ pub(super) fn rule_goal_columns_at_goal(
     kb: &mut KnowledgeBase,
     functor: Symbol,
     goal: &Rc<NodeOccurrence>,
+    of: ColumnsOf,
 ) -> Option<GoalColumns> {
-    let unopened = rule_goal_columns_unopened(kb, functor)?;
-    let open_slots: Vec<VarId> = if relation_of_facts(kb, functor) {
-        fact_relation_open_slots(kb, &unopened)
-    } else {
-        Vec::new()
-    };
+    let unopened = rule_goal_columns_unopened(kb, functor, of)?;
     let (columns, renaming) = freshen_columns_renaming(kb, &unopened);
     let copy_of = |v: VarId| renaming.iter().find(|(x, _)| x.raw() == v.raw()).map(|(_, c)| *c);
-    let fact_slot_copies: Vec<VarId> = open_slots
-        .iter()
-        .map(|v| copy_of(*v).expect("an open slot of a relation's columns is renamed with them"))
-        .collect();
     // The goal's copy of each type parameter the relation declares, where a column holds it.
     let declared: Vec<(Symbol, VarId, bool)> = relation_type_params(kb, functor)
         .into_iter()
@@ -6485,12 +6601,10 @@ pub(super) fn rule_goal_columns_at_goal(
         .collect();
     let Some(owner) = impl_parent_sort_of_op(kb, functor) else {
         let columns = walk_goal_columns(kb, &bracket, columns);
-        let fact_slots = walk_fact_slots(kb, &bracket, &fact_slot_copies);
         return Some(GoalColumns {
             columns,
             unwritten_params: Vec::new(),
             declared,
-            fact_slots,
         });
     };
     // The goal's copy of each of the owner's parameters a column mentions.
@@ -6520,22 +6634,11 @@ pub(super) fn rule_goal_columns_at_goal(
         }
     }
     let columns = walk_goal_columns(kb, &bracket, columns);
-    let fact_slots = walk_fact_slots(kb, &bracket, &fact_slot_copies);
     Some(GoalColumns {
         columns,
         unwritten_params,
         declared,
-        fact_slots,
     })
-}
-
-/// A goal's copies of its relation's open slots ([`GoalColumns::fact_slots`]), read through what
-/// its brackets bound (`bracket`).
-fn walk_fact_slots(kb: &mut KnowledgeBase, bracket: &Substitution, copies: &[VarId]) -> Vec<Value> {
-    copies
-        .iter()
-        .map(|v| walk_type_deep_value(kb, bracket, &Value::Var(Var::Global(*v))))
-        .collect()
 }
 
 /// `columns` read through what a goal's brackets bound (`bracket`).
@@ -6560,10 +6663,11 @@ fn walk_goal_columns(
 }
 
 /// [`rule_goal_columns`] before they are opened for a goal: the relation's columns as its
-/// clauses type them, each read once per typer run.
+/// clauses type them, each read once per typer run for each reader.
 pub(super) fn rule_goal_columns_unopened(
     kb: &mut KnowledgeBase,
     functor: Symbol,
+    of: ColumnsOf,
 ) -> Option<Rc<Vec<(SlotKey, ColumnType)>>> {
     if kb.rule_goal_columns_in_flight.borrow().contains(&functor) {
         // A goal on a relation being read — its own, or one of a cycle the walk of
@@ -6571,16 +6675,17 @@ pub(super) fn rule_goal_columns_unopened(
         // clauses for ever.
         return None;
     }
-    let memo = kb.rule_goal_columns_memo.borrow().get(&functor).cloned();
+    let key = (functor, of);
+    let memo = kb.rule_goal_columns_memo.borrow().get(&key).cloned();
     let columns = match memo {
         Some(columns) => columns?,
         None => {
             kb.rule_goal_columns_in_flight.borrow_mut().insert(functor);
-            let columns = relation_goal_columns(kb, functor).map(Rc::new);
+            let columns = relation_goal_columns(kb, functor, of).map(Rc::new);
             kb.rule_goal_columns_in_flight.borrow_mut().remove(&functor);
             kb.rule_goal_columns_memo
                 .borrow_mut()
-                .insert(functor, columns.clone());
+                .insert(key, columns.clone());
             columns?
         }
     };
@@ -6607,9 +6712,19 @@ pub(crate) enum ColumnType {
 fn relation_goal_columns(
     kb: &mut KnowledgeBase,
     functor: Symbol,
+    of: ColumnsOf,
 ) -> Option<Vec<(SlotKey, ColumnType)>> {
     let rids: Vec<RuleId> = kb.rules_by_functor_iter(functor).collect();
-    relation_columns_over(kb, &rids)
+    if rids.is_empty() {
+        // A rule a sort declares, which its providers answer: the types the declaration writes.
+        return kb.declared_columns.get(&functor).map(|columns| {
+            columns
+                .iter()
+                .map(|&(i, ty)| (SlotKey::Pos(i), ColumnType::Of(Value::term(ty))))
+                .collect()
+        });
+    }
+    relation_columns_over(kb, &rids, of)
 }
 
 /// [`relation_goal_columns`] over the clauses `rids` of one relation: what a goal on it reads
@@ -6618,6 +6733,7 @@ fn relation_goal_columns(
 pub(super) fn relation_columns_over(
     kb: &mut KnowledgeBase,
     rids: &[RuleId],
+    of: ColumnsOf,
 ) -> Option<Vec<(SlotKey, ColumnType)>> {
     let rids = rids.to_vec();
     let arity = |kb: &KnowledgeBase, rid: RuleId| {
@@ -6630,9 +6746,10 @@ pub(super) fn relation_columns_over(
         }
     }
     let keep = unguarded_param_vars(kb, &rids);
+    let rids_of = rids.clone();
     let mut joined: Option<Vec<GoalColumn>> = None;
     for rid in rids {
-        let columns = clause_goal_columns(kb, rid)?;
+        let columns = clause_goal_columns(kb, rid, of)?;
         joined = Some(match joined.take() {
             None => columns,
             Some(previous) => generalize_columns(kb, &previous, &columns, &keep),
@@ -6641,26 +6758,20 @@ pub(super) fn relation_columns_over(
     Some(
         joined?
             .into_iter()
-            .map(|c| {
-                let ty = if c.some {
-                    ColumnType::Some
-                } else {
-                    ColumnType::Of(Value::term(c.ty))
-                };
-                (c.slot, ty)
-            })
+            .filter(|c| of == ColumnsOf::Row || column_is_written_by(kb, &rids_of, c.slot))
+            .map(|c| (c.slot, if c.some { ColumnType::Some } else { ColumnType::Of(Value::term(c.ty)) }))
             .collect(),
     )
 }
 
 /// The first column two readings of one relation ([`relation_columns_over`]) read apart: a
-/// column of some type beside one of a type, or two types that are not one up to the names
-/// of their variables. `None` where they agree at every slot.
+/// column of some type beside one of a type, two types that are not one up to the names
+/// of their variables, or a column with a type in one reading alone. `None` where they agree at every slot.
 pub(super) fn first_column_read_apart<'a>(
     kb: &KnowledgeBase,
     before: &'a [(SlotKey, ColumnType)],
     after: &'a [(SlotKey, ColumnType)],
-) -> Option<(SlotKey, &'a ColumnType, Option<&'a ColumnType>)> {
+) -> Option<(SlotKey, Option<&'a ColumnType>, Option<&'a ColumnType>)> {
     for (slot, was) in before {
         let now = after.iter().find(|(s, _)| s == slot).map(|(_, t)| t);
         let agree = match (was, now) {
@@ -6671,10 +6782,11 @@ pub(super) fn first_column_read_apart<'a>(
             _ => false,
         };
         if !agree {
-            return Some((*slot, was, now));
+            return Some((*slot, Some(was), now));
         }
     }
-    None
+    let new = after.iter().find(|(slot, _)| before.iter().all(|(s, _)| s != slot));
+    new.map(|(slot, now)| (*slot, None, Some(now)))
 }
 
 /// `a` and `b` are one type but for the names of their variables, renamed one-to-one. Read
@@ -6940,7 +7052,7 @@ fn generalize_term(
 }
 
 /// How often the variable `v` stands in `t`.
-fn count_var_occurrences(kb: &KnowledgeBase, t: TermId, v: Var) -> usize {
+pub(super) fn count_var_occurrences(kb: &KnowledgeBase, t: TermId, v: Var) -> usize {
     match kb.get_term(t) {
         Term::Var(w) => usize::from(*w == v),
         Term::Fn {
@@ -6976,7 +7088,7 @@ fn term_mentions_type_var(kb: &KnowledgeBase, t: TermId) -> bool {
 /// One clause's columns: its typing ([`collect_rule_var_types`]) read at each head slot, as
 /// terms, the carrier [`generalize_columns`] compares on. `None` where a column's type has
 /// none.
-fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalColumn>> {
+fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId, of: ColumnsOf) -> Option<Vec<GoalColumn>> {
     let head = kb.fact_head_term(rid)?;
     let (pos_args, named_args) = match kb.get_term(head) {
         Term::Fn {
@@ -6999,6 +7111,7 @@ fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalCo
     // Int64](?x)` read its goal without the bracket, and its column at `Wrap[T = ?]` (077 S3.4).
     let body: Vec<Rc<NodeOccurrence>> = body_without_goal_markers(kb, kb.rule_body_nodes(rid));
     let mut st = ClauseConstraints::new();
+    st.columns_of = of;
     walk_clause(kb, rid, head, &body, &mut st);
     // A slot that is no variable is typed as a term filling a slot of its own type.
     let mut term_slots: Vec<(SlotKey, Value)> = Vec::new();
@@ -7049,9 +7162,22 @@ fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalCo
     // says nothing ([`GoalColumn::unread`]).
     let mut unread_slots: Vec<SlotKey> = Vec::new();
     let mut frame: Option<Vec<VarId>> = None;
+    // Proposal 060 §3 — A COLUMN THAT THE HEAD GIVES NO TYPE, AND THAT THE CLAUSE TESTS, TAKES ANY
+    // VALUE, where the head types another column: `rule narrow(?x, ?y: T, …) :-
+    // SortDomain[T].check(?x, [], ?open), ?y <=> ?x` is there for a `?x` that nothing proves a `T`.
+    // Every other column with no written type is still read with the body, and so is each column of
+    // a head that writes no type.
+    let written: Vec<u32> = kb.rule_type_bounds(rid).iter().map(|(d, _)| *d).collect();
+    let tested = if written.is_empty() { Vec::new() } else { tested_vars(kb, &body) };
     for (slot, arg) in slots {
         let d = arg.var_key(kb);
+        let left_open = d.is_some_and(|d| tested.contains(&d) && !written.contains(&d));
         let ty = match d {
+            Some(_) if left_open => {
+                let name = kb.intern("column");
+                let fresh = kb.fresh_var(name);
+                Value::term(kb.alloc(Term::Var(Var::Global(fresh))))
+            }
             // A variable the clause types nowhere is a column of every type; left out, the
             // slot was dropped from the relation and the other clauses' type with it.
             Some(d) => match typing.var_types.get(&d) {
@@ -7091,7 +7217,7 @@ fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalCo
         };
         // A variable a column of some type gives, and nothing else types, makes this column
         // one too: `anyHolds(?x) :- holds(?x)` holds `holds`'s values.
-        let some = d.is_some_and(|d| typing.some_typed.contains_key(&d));
+        let some = !left_open && d.is_some_and(|d| typing.some_typed.contains_key(&d));
         columns.push(GoalColumn {
             slot,
             ty,
@@ -7114,6 +7240,26 @@ fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalCo
                 || typing.unread.iter().any(|u| u.index_var(kb) == Some(v)));
     }
     Some(columns)
+}
+
+/// The clause variables that a goal of `body` tests: `?x` of `SortDomain[T].check(?x, ?rest, ?open)`,
+/// as written and as the typer lowered it. A test in a choice or under a `not` is not one of the
+/// clause's own.
+fn tested_vars(kb: &KnowledgeBase, body: &[Rc<NodeOccurrence>]) -> Vec<u32> {
+    let lowered = [APPLY_CHECK_GOAL, APPLY_CHECK_OPEN_GOAL].map(|goal| kb.try_resolve_symbol(goal));
+    body.iter()
+        .filter_map(|goal| {
+            let (functor, args, _) = expr_call_parts(goal.as_expr()?)?;
+            let value = match is_domain_check(kb, functor) {
+                true => args.first()?,
+                false => args.get(1).filter(|_| lowered.contains(&Some(functor)))?,
+            };
+            match value.as_expr() {
+                Some(Expr::Var(Var::DeBruijn(d))) => Some(*d),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// `columns` with every variable in them renamed to a fresh one — the enclosing sort's

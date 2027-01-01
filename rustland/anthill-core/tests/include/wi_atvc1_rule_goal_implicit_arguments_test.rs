@@ -93,9 +93,9 @@ fn pair(interp: &mut anthill_core::eval::Interpreter, ns: &str, op: &str) -> (i6
 fn a_rule_goal_hands_its_callee_the_callers_dictionary() {
     let ns = "atvc1.ord";
     let body = format!(
-        "  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n  \
-         rule outer2[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], outer(?a, ?b, ?c)\n{}{}{}  \
+        "  rule cmp[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule outer[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n  \
+         rule outer2[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], outer(?a, ?b, ?c)\n{}{}{}  \
          operation plain() -> Int64 effects {{Error, Error[EmptyStream]}} = outer(1, 5).head.c\n",
         cite_pair("viaCmp", "cmp"),
         cite_pair("viaOuter", "outer"),
@@ -117,12 +117,12 @@ fn a_rule_goal_hands_its_callee_the_callers_dictionary() {
 fn every_kind_of_read_is_handed_on() {
     let ns = "atvc1.kinds";
     let body = format!(
-        "  rule cmpW[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         rule outW[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmpW(?a, ?b, ?c)\n  \
-         rule cmpS[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)\n  \
-         rule outS[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmpS(?a, ?b, ?c)\n  \
-         rule order[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)\n  \
-         rule outO[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], order(?p, ?c)\n{}{}  \
+        "  rule cmpW[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule outW[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], cmpW(?a, ?b, ?c)\n  \
+         rule cmpS[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)\n  \
+         rule outS[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], cmpS(?a, ?b, ?c)\n  \
+         rule order[A](?p: Pr[T = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)\n  \
+         rule outO[A](?p: Pr[T = A], ?c: anthill.prelude.Int64) :- WeakOrd[T = A], order(?p, ?c)\n{}{}  \
          operation viaO[A](p: Pr[T = A]) -> Int64 effects {{Error, Error[EmptyStream]}}\n    \
          requires WeakOrd[T = A], SortDomain[T = A] = outO(p).head.c\n  \
          operation viaOD() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
@@ -149,8 +149,8 @@ fn every_kind_of_read_is_handed_on() {
 fn a_goal_in_a_connective_is_handed_on() {
     let ns = "atvc1.conn";
     let body = format!(
-        "  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         rule ord[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c) | cmp(?b, ?a, ?c)\n  \
+        "  rule cmp[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule ord[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], cmp(?a, ?b, ?c) | cmp(?b, ?a, ?c)\n  \
          rule notGreater[A](?a: A, ?b: A) :- WeakOrd[T = A], not(cmp(?a, ?b, 4))\n  \
          rule notBoth[A](?a: A, ?b: A) :- WeakOrd[T = A], not(cmp(?a, ?b, 4) & cmp(?b, ?a, -4))\n  \
          rule uncited(1) :- notGreater(1, 5), notBoth(1, 5)\n{}  \
@@ -218,8 +218,8 @@ fn a_recursive_goal_hands_on_what_its_clause_took() {
 fn a_goal_at_literals_reads_its_own_instance() {
     let ns = "atvc1.lit";
     let body = "  \
-        rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-        rule atLit(?c) :- cmp(1, 5, ?c)\n  \
+        rule cmp[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+        rule atLit(?c: anthill.prelude.Int64) :- cmp(1, 5, ?c)\n  \
         operation viaLit[A](x: A) -> Int64 effects {Error, Error[EmptyStream]} requires WeakOrd[T = A] =\n    \
           atLit.head.c\n  \
         operation litD() -> Int64 effects {Error, Error[EmptyStream]} = viaLit[A = Int64, WeakOrd = Descending](1)\n";
@@ -270,14 +270,14 @@ fn a_bracket_on_a_rule_body_goal_is_read() {
         "the bare goal",
     );
     let mut kb = crate::common::load_kb_with(&bracket(
-        "  rule atInt(?x) :- Wrap[T = Int64].el(?x)\n  \
-         rule atColour(?x) :- Wrap[T = Colour].el(?x)\n  \
+        "  rule atInt(?x: Int64) :- Wrap[T = Int64].el(?x)\n  \
+         rule atColour(?x: Colour) :- Wrap[T = Colour].el(?x)\n  \
          rule negated(1) :- not(Wrap[T = Int64].el(\"a\"))\n  \
-         rule alias(?x) :- WI.el(?x)\n  \
-         rule dotted(?x) :- (Wrap[T = Int64]).el(?x)\n  \
+         rule alias(?x: Int64) :- WI.el(?x)\n  \
+         rule dotted(?x: Int64) :- (Wrap[T = Int64]).el(?x)\n  \
          rule bare[A](?x: A) :- anthill.reflect.SortDomain[A], Wrap.el(?x)\n  \
-         rule bareInt(?x) :- bare[A = Int64](?x)\n  \
-         rule op(?m) :- Map[K = String, V = Int64].empty(?m)\n",
+         rule bareInt(?x: Int64) :- bare[A = Int64](?x)\n  \
+         rule op(?m) :- ?m <=> Map[K = String, V = Int64].empty()\n",
     ));
     let ints = |kb: &mut anthill_core::kb::KnowledgeBase, rel: &str| -> Vec<Option<i64>> {
         crate::common::definite_unary(kb, &format!("atvc1.br.{rel}"))
@@ -311,7 +311,7 @@ fn a_bracket_on_a_rule_body_goal_is_read() {
 /// relation with no clause of its own. Since proposal 077 S3.1 it reads the dictionary built at
 /// load, and answers both colours, as its advised repair does — a variable typed at the sort,
 /// `rule colours(?x: Colour) :- true` (`wi_v69ps_s3_domain_by_head_test`, where the member goals
-/// still refused are rowed). That last repair, `filled(?x) :- colours(?x)`, FAILS under 077
+/// still refused are rowed). That last repair, `filled(?x: Colour) :- colours(?x)`, FAILS under 077
 /// S3b.5's [E]: `filled`'s `?x` is a check-only column at `Colour`, and taken as evidence for
 /// `colours`' column, which fills, it answers nothing definite.
 #[test]
@@ -331,7 +331,7 @@ fn a_bracket_nothing_reads_is_refused_and_its_repairs_answer() {
     ));
     assert_eq!(int(&mut interp, "atvc1.br", "cited"), 1, "cited from an operation body");
     let mut kb = crate::common::load_kb_with(&bracket(
-        "  rule colours(?x: Colour) :- true\n  rule filled(?x) :- colours(?x)\n",
+        "  rule colours(?x: Colour) :- true\n  rule filled(?x: Colour) :- colours(?x)\n",
     ));
     assert_eq!(crate::common::definite_unary(&mut kb, "atvc1.br.filled").len(), 2);
 }
@@ -348,17 +348,17 @@ namespace atvc1.free
   sort Wrap[T]
     entity wrap(v: T)
     rule dom(?x: Wrap[T = T]) :- true
-    rule again(?y) :- dom(?y)
+    rule again(?y: Wrap) :- dom(?y)
     rule againT(?y: Wrap[T = T]) :- dom(?y)
-    rule again2(?z) :- again(?z)
+    rule again2(?z: Wrap) :- again(?z)
     rule el(?x: T) :- src(?x), SortDomain[T]
-    rule twice(?y) :- dom(?y), dom(?y)
-    rule twice(?y) :- dom(?y)
+    rule twice(?y: Wrap) :- dom(?y), dom(?y)
+    rule twice(?y: Wrap) :- dom(?y)
   end
   fact src(1)
   fact src("a")
   fact src(red)
-  rule anyDom(?y) :- Wrap.dom(?y)
+  rule anyDom(?y: Wrap) :- Wrap.dom(?y)
 "#;
 
 fn free(ops: &str) -> String {
@@ -435,7 +435,7 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
 
     // 077 S3.5d — refused at the clause, once, cited or not.
     let in_wrap = |clause: &str, op: &str| {
-        free(op).replace("    rule twice(?y) :- dom(?y), dom(?y)\n", &format!("    {clause}\n    rule twice(?y) :- dom(?y), dom(?y)\n"))
+        free(op).replace("    rule twice(?y: Wrap) :- dom(?y), dom(?y)\n", &format!("    {clause}\n    rule twice(?y: Wrap) :- dom(?y), dom(?y)\n"))
     };
     let at_the_clause = [
         (
@@ -444,9 +444,9 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
             "`againOr` cites `atvc1.free.Wrap.dom` at the type of its column `?y`, which it leaves open",
         ),
         (
-            free("").replace("  rule anyDom(?y) :- Wrap.dom(?y)\n", "  rule anyDom(?y) :- Wrap.dom(?y)\n  rule bare(?x) :- Wrap.el(?x)\n"),
+            free("").replace("  rule anyDom(?y: Wrap) :- Wrap.dom(?y)\n", "  rule anyDom(?y: Wrap) :- Wrap.dom(?y)\n  rule bare(?x) :- Wrap.el(?x)\n"),
             free(&free_op("facts", "bare.takeN(5).length()"))
-                .replace("  rule anyDom(?y) :- Wrap.dom(?y)\n", "  rule anyDom(?y) :- Wrap.dom(?y)\n  rule bare(?x) :- Wrap.el(?x)\n"),
+                .replace("  rule anyDom(?y: Wrap) :- Wrap.dom(?y)\n", "  rule anyDom(?y: Wrap) :- Wrap.dom(?y)\n  rule bare(?x) :- Wrap.el(?x)\n"),
             "`bare` cites `atvc1.free.Wrap.el` at the type of its column `?x`, which it leaves open",
         ),
         (
@@ -508,8 +508,8 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
 fn a_later_load_routes_a_goal_again_for_its_callees_new_clause() {
     let ns = "atvc1.later";
     let body = format!(
-        "  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n{}  \
+        "  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule outer[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n{}  \
          operation count[A](x: A, y: A) -> Int64 effects {{Error}}\n    \
          requires WeakOrd[T = A], SortDomain[T = A] = outer(x, y).takeN(5).length()\n  \
          operation countD() -> Int64 effects {{Error}} = count[A = Int64, WeakOrd = Descending](1, 5)\n",
@@ -520,7 +520,7 @@ fn a_later_load_routes_a_goal_again_for_its_callees_new_clause() {
     let frame = kb.rule_globals(outer).len();
     let later = format!(
         "namespace {ns}\n  import anthill.prelude.{{Int64, WeakOrd}}\n  \
-         rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?b, ?a, ?c)\nend\n"
+         rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?b, ?a, ?c)\nend\n"
     );
     crate::common::expect_loaded(crate::common::load_in_a_later_call(
         &mut kb,
@@ -572,7 +572,7 @@ fn a_residual_goal_prints_as_written() {
     use anthill_core::persistence::print::TermPrinter;
     let mut kb = crate::common::load_kb_with(
         "namespace atvc1.res\n  import anthill.prelude.{Int64, WeakOrd}\n  \
-         rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
          rule notCmp(1) :- not(cmp(1, 5, ?))\nend\n",
     );
     let sym = kb.try_resolve_symbol("atvc1.res.notCmp").expect("`notCmp` is loaded");
@@ -590,7 +590,8 @@ fn a_residual_goal_prints_as_written() {
         .iter()
         .flat_map(|sol| sol.residual.iter().map(|g| printer.print_value(g)))
         .collect();
-    assert_eq!(printed, ["not(cmp(1, 5, ?_))"], "the residual as written");
+    // The second is what the `fill` of the anonymous variable, an `Int64`, waits for.
+    assert_eq!(printed, ["not(cmp(1, 5, ?_))", "is_int64(?_)"], "the residual as written");
 }
 
 const PATTERN: &str = r#"

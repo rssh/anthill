@@ -37,7 +37,7 @@ pub(super) struct GoalColumnTypes {
 /// 077 S3.5b — the types each goal of `cited` puts its relation's columns at, once the clause or
 /// query is typed: at a column the clause types, the column's type as the typing leaves it (the
 /// goal's argument was met with it); at a column of some type, which meets nothing, the
-/// argument's own type. The mark of the module doc is written in, and the rigids a head's bound
+/// argument's own type; at a column where no rule writes one, the mark of any type. The mark of the module doc is written in, and the rigids a head's bound
 /// read a parameter at are the parameter again ([`unrigidify_clause_types`]).
 pub(super) fn settle_goal_column_types(
     kb: &mut KnowledgeBase,
@@ -69,6 +69,7 @@ pub(super) fn settle_goal_column_types(
         let column_type = |kb: &mut KnowledgeBase, slot: SlotKey, arg: &Rc<NodeOccurrence>| -> TermId {
             let ty = match goal.columns.iter().find(|(s, _)| *s == slot) {
                 Some((_, ColumnType::Of(ty))) => walk_type_deep_value(kb, &st.subst, ty),
+                None if takes_any_term(kb, functor, slot) => return any,
                 Some((_, ColumnType::Some)) | None => argument_type(kb, st, arg),
             };
             let ty = unrigidify_clause_types(kb, rigids, &ty);
@@ -96,6 +97,20 @@ pub(super) fn settle_goal_column_types(
         });
     }
     out
+}
+
+/// Does no rule of `functor` write a type at column `slot`, in a pattern neither? No rule reads the
+/// type of an argument there, so a goal says nothing of it: the argument's own would be a variable
+/// stored for each query whose variable stands there.
+/// MEASURED without this: 2 terms more in the store for each query (`wi_n20ez_…`, `wi_9wvt7_review7_…`).
+fn takes_any_term(kb: &KnowledgeBase, functor: Symbol, slot: SlotKey) -> bool {
+    kb.rules_by_functor_iter(functor).all(|rid| {
+        let bounds = kb.rule_type_bounds(rid);
+        bounds.is_empty()
+            || rule_head_var_slots(kb, rid)
+                .iter()
+                .any(|(at, _, d)| *at == slot && bounds.iter().all(|(of, _)| of != d))
+    })
 }
 
 /// 077 S3.5b — write each goal's column types ([`settle_goal_column_types`]) on it, and clear them

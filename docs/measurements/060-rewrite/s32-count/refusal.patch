@@ -1,0 +1,588 @@
+--- a/rustland/anthill-core/src/kb/typing/unproved_values.rs
++++ b/rustland/anthill-core/src/kb/typing/unproved_values.rs
+@@ -36,6 +36,24 @@
+     OwnHead,
+ }
+ 
++/// S3.2, TEMPORARY SWITCH `S32`: `refuse` refuses a value with no proof at every type;
++/// `count:<file>` refuses what the build refused before and writes each finding to the file.
++#[derive(Clone, PartialEq)]
++pub(super) enum Every {
++    Off,
++    Refuse,
++    Count(String),
++}
++
++pub(super) fn every() -> &'static Every {
++    static MODE: std::sync::OnceLock<Every> = std::sync::OnceLock::new();
++    MODE.get_or_init(|| match std::env::var("S32") {
++        Ok(v) if v == "refuse" => Every::Refuse,
++        Ok(v) => Every::Count(v.strip_prefix("count:").expect("S32=refuse or S32=count:<file>").to_owned()),
++        Err(_) => Every::Off,
++    })
++}
++
+ /// A variable at a typed position.
+ struct AtTyped {
+     var: Rc<NodeOccurrence>,
+@@ -44,10 +62,12 @@
+     /// The type written there; `None` in a construction, at a field whose type is its sort's
+     /// parameter: what the clause's typing gives the variable is its type there.
+     ty: Option<Value>,
++    place: &'static str,
+ }
+ 
+ #[derive(Default)]
+ struct Reading {
++    every: bool,
+     unproved: Vec<(u32, Unproved)>,
+     typed: Vec<AtTyped>,
+     /// The sides of each `<=>` and `===`.
+@@ -65,10 +85,27 @@
+     st: &ClauseConstraints,
+     rigids: &[(VarId, VarId)],
+ ) -> Vec<ClauseDisagreement> {
++    match every() {
++        Every::Off => unproved_values_read(kb, site, st, rigids, false),
++        Every::Refuse => unproved_values_read(kb, site, st, rigids, true),
++        Every::Count(_) => {
++            unproved_values_read(kb, site, st, rigids, true);
++            unproved_values_read(kb, site, st, rigids, false)
++        }
++    }
++}
++
++fn unproved_values_read(
++    kb: &mut KnowledgeBase,
++    site: ClauseSite<'_>,
++    st: &ClauseConstraints,
++    rigids: &[(VarId, VarId)],
++    every: bool,
++) -> Vec<ClauseDisagreement> {
+     if kb.sort_domain_member_syms().is_none() {
+         return Vec::new();
+     }
+-    let mut read = Reading::default();
++    let mut read = Reading { every, ..Reading::default() };
+     // The clause's own typed columns, and a query's typed variables, each with its type.
+     let mut own: Vec<(u32, Value, TypeErrorContext)> = Vec::new();
+     // Those of them that the signature of the operation types, whose definition the clause is.
+@@ -79,7 +116,7 @@
+                 return Vec::new();
+             }
+             let rule = site.name(kb);
+-            for (d, bound) in written_bounds(kb, rid) {
++            for (d, bound) in written_bounds(kb, rid, every) {
+                 let context = TypeErrorContext::RuleBound { rule, var: clause_var_name(kb, rid, d) };
+                 own.push((d, bound, context));
+             }
+@@ -87,8 +124,11 @@
+                 ViewHead::Functor { functor, .. } | ViewHead::Ident(functor) => Some(functor),
+                 _ => None,
+             };
++            if every {
++                head_patterns(kb, rid, functor, &mut read.unproved, &mut by_signature);
++            }
+             for (slot, name, d) in rule_head_var_slots(kb, rid) {
+-                if own.iter().any(|(b, ..)| *b == d) {
++                if own.iter().any(|(b, ..)| *b == d) || by_signature.contains(&d) {
+                     continue;
+                 }
+                 match signature_type(kb, functor, slot) {
+@@ -121,7 +161,7 @@
+     };
+     let body = site.body(kb);
+     for goal in &body {
+-        read_goal(kb, goal, &mut read);
++        read_goal(kb, goal, BodyPos::Goal(GoalCommit::Top), &mut read);
+     }
+     take_in_negations(kb, &body, &head, &mut read);
+     let proven: HashSet<u32> = own.iter().map(|(d, ..)| *d).chain(by_signature).collect();
+@@ -139,12 +179,66 @@
+     for (a, b) in &read.joined {
+         for (side, other) in [(a, b), (b, a)] {
+             if side.var_key(kb).is_some_and(|d| proven.contains(&d)) && other.var_key(kb).is_none() {
+-                let mut inside = Reading::default();
++                let mut inside = Reading { every, ..Reading::default() };
+                 read_typed_argument(kb, other, None, None, &mut inside);
++                // A typed variable of the head may be joined with a value that has no proof
++                // (proposal 060 §3): the value is tested where the variable gets it.
++                for at in inside.typed.iter_mut().filter(|at| at.ty.is_none()) {
++                    at.place = "head-join";
++                }
+                 typed.extend(inside.typed);
+             }
+         }
+     }
++    let mut counted: Vec<String> = Vec::new();
++    if every {
++        // A typed variable of a constraint or of a query is as one of a rule head
++        // (kernel-language §6.2, §8.1).
++        let mut named: HashSet<u32> = head.union(&proven).copied().collect();
++        if let ClauseSite::Rule { head, .. } = site {
++            let mut all = Vec::new();
++            head_vars_060(kb, head, &mut all);
++            named.extend(all);
++        }
++        let mut new = NewVariables { head: &named, seen: HashSet::new(), found: Vec::new() };
++        // A constraint writes what must hold before the condition that it holds under.
++        let denial = match site {
++            ClauseSite::Rule { head, .. } => kb.head_functor(head).is_none(),
++            ClauseSite::Query { constraint, .. } => constraint.is_some(),
++        };
++        if denial {
++            for goal in &body {
++                let relation = goal.as_expr().and_then(clause_call_parts).map(|(f, ..)| f);
++                if relation.is_some_and(|f| crate::kb::op_info::lookup_operation_info(kb, f).is_none()) {
++                    all_vars(kb, goal, &mut new.seen);
++                }
++            }
++        }
++        for goal in &body {
++            new.goal(kb, goal, BodyPos::Goal(GoalCommit::Top));
++        }
++        for (var, op, param, ty, how) in new.found {
++            let d = var.var_key(kb).expect("a variable");
++            let shown = type_display_name_value(kb, &ty);
++            counted.push(count_line(kb, site, "new", how, op, param, &shown, "-", var.span));
++            if *self::every() == Every::Refuse && !read_at_contains(&found, var.span) {
++                let who = occurrence_var_name(kb, site, &var);
++                let who = kb.local_name_of(who).to_string();
++                let _ = d;
++                found.push(ClauseDisagreement {
++                    span: Some(var.span),
++                    context: TypeErrorContext::OperationArgument { op_name: op, param },
++                    misfit: Misfit::Said {
++                        expected: "a value: an operation computes its result from the values of its arguments".into(),
++                        actual: format!(
++                            "`?{who}`, which no goal before this one has and which the rule head does not \
++                             name; write first a goal that has it at a typed column of a rule",
++                        ),
++                    },
++                });
++            }
++        }
++    }
+     let mut read_at: Vec<*const NodeOccurrence> = Vec::new();
+     for at in typed {
+         // A construction at two positions of the clause's typing is read at each.
+@@ -154,11 +248,59 @@
+         let Some((_, from)) = unproved.iter().find(|(v, _)| *v == at.d) else { continue };
+         let var = occurrence_var_name(kb, site, &at.var);
+         let span = Some(at.var.span);
++        if every && at.place != "head-join" {
++            let given = st.var_types.get(&at.d).cloned().map(|t| walk_type_deep_value(kb, &st.subst, &t));
++            let ty = at.ty.clone().filter(|t| !type_names_a_variable(kb, t)).or(given);
++            if ty.as_ref().is_some_and(|t| takes_every_value(kb, t)) {
++                continue;
++            }
++            let shown = ty.as_ref().map_or("-".into(), |t| type_display_name_value(kb, t));
++            let source = match from {
++                Unproved::OwnHead => "own".to_owned(),
++                Unproved::Goal(r) => format!("goal:{}", kb.qualified_name_of(*r)),
++            };
++            let (of, slot) = context_names(&at.context);
++            let own = at.ty.as_ref().map_or("part", |t| if type_names_a_variable(kb, t) { "param" } else { "type" });
++            counted.push(count_line(kb, site, at.place, own, of, slot, &shown, &source, at.var.span));
++            if *self::every() == Every::Refuse {
++                read_at.push(Rc::as_ptr(&at.var));
++                let who = kb.local_name_of(var).to_string();
++                let (from, say) = match from {
++                    Unproved::OwnHead => (
++                        "the rule's own head, whose column has no written type".to_owned(),
++                        "write its type there".to_owned(),
++                    ),
++                    Unproved::Goal(relation) => (
++                        format!("`{}`, whose column has no written type", kb.local_name_of(*relation)),
++                        format!("narrow it: `SortDomain[{shown}].narrowAndFill(?{who}, ?y)`, and pass `?y`"),
++                    ),
++                };
++                found.push(ClauseDisagreement {
++                    span,
++                    context: at.context,
++                    misfit: Misfit::Said {
++                        expected: format!("a value whose type is proven, a `{shown}`"),
++                        actual: format!("the value of `?{who}`, which comes from {from}; {say}"),
++                    },
++                });
++                continue;
++            }
++        }
+         if let Some(refused) = refusal(kb, site, st, rigids, at.d, at.ty.as_ref(), *from, var, span, at.context) {
+             read_at.push(Rc::as_ptr(&at.var));
+             found.push(refused);
+         }
+     }
++    let own_code = st.at.is_none_or(|at| !kb.source_name(at.source).starts_with("anthill/"));
++    if let (Every::Count(path), true) = (self::every(), every && (own_code || !counted.is_empty())) {
++        use std::io::Write;
++        if let Some(at) = st.at {
++            let none = kb.intern("-");
++            counted.push(count_line(kb, site, "clause", "-", none, none, "-", "-", at));
++        }
++        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).expect("count file");
++        f.write_all(counted.concat().as_bytes()).expect("count lines");
++    }
+     if found.is_empty() {
+         found.extend(undeclared_check(kb, site, st, &body));
+     }
+@@ -242,10 +384,10 @@
+ 
+ /// The bounds that clause `rid`'s head writes: not one that the rule typer took from the clause's
+ /// typing (`KnowledgeBase::is_check_only_bound`).
+-fn written_bounds(kb: &KnowledgeBase, rid: RuleId) -> Vec<(u32, Value)> {
++fn written_bounds(kb: &KnowledgeBase, rid: RuleId, every: bool) -> Vec<(u32, Value)> {
+     kb.rule_type_bounds(rid)
+         .iter()
+-        .filter(|(d, _)| !kb.is_check_only_bound(rid, *d))
++        .filter(|(d, _)| !kb.is_check_only_bound(rid, *d) && !(every && kb.is_inferred_bound(rid, *d)))
+         .cloned()
+         .collect()
+ }
+@@ -262,12 +404,19 @@
+ }
+ 
+ /// What `occ`, a goal or an expression of the body, says of the variables in it.
+-fn read_goal(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, read: &mut Reading) {
++fn read_goal(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, pos: BodyPos, read: &mut Reading) {
+     use crate::kb::resolve::BuiltinTag;
++    if read.every && pos == BodyPos::Untyped {
++        return;
++    }
+     let Some(expr) = occ.as_expr() else { return };
+     if type_written_as_term(kb, expr) {
+         return;
+     }
++    if let (true, Expr::DotApply { receiver, name, .. }) = (read.every, expr) {
++        let context = TypeErrorContext::OperationArgument { op_name: *name, param: *name };
++        read_at(kb, receiver, None, Some(context), "dot", read);
++    }
+     if let Some((functor, pos_args, named_args)) = clause_call_parts(expr) {
+         let builtin = kb.builtin_of(functor);
+         if let (Some(BuiltinTag::Unify | BuiltinTag::StructEq), [a, b]) = (builtin, pos_args) {
+@@ -282,20 +431,259 @@
+                 });
+                 if let Some(arg) = arg {
+                     let context = TypeErrorContext::OperationArgument { op_name: functor, param: *param };
+-                    read_typed_argument(kb, arg, Some(ty), Some(context), read);
++                    let place = if kb.is_equality_connective_functor(functor) { "equality" } else { "operation" };
++                    read_at(kb, arg, Some(ty), Some(context), place, read);
++                }
++            }
++            if read.every && matches!(pos, BodyPos::Goal(_) | BodyPos::GoalTuple(_)) {
++                if let (Some(result), true) = (pos_args.get(op.params.len()), builtin.is_none()) {
++                    let context = TypeErrorContext::OperationArgument { op_name: functor, param: functor };
++                    read_at(kb, result, Some(&op.return_type), Some(context), "result", read);
+                 }
+             }
+         } else if builtin.is_none() && kb.entity_field_types(functor).is_none() {
+             read_relation_goal(kb, functor, pos_args, named_args, read);
++        } else if read.every && builtin.is_none() && matches!(pos, BodyPos::Goal(_) | BodyPos::GoalTuple(_)) {
++            for_each_part(kb, occ, &mut |field, declared, part| {
++                let (entity, field) = field.expect("an entity's field");
++                read_at(kb, part, declared, Some(TypeErrorContext::EntityField { entity, field }), "entity-goal", read);
++            });
++        }
++        if let (true, Some(BuiltinTag::ForallIn | BuiltinTag::SomeIn), [binder, coll, ..]) = (read.every, builtin, pos_args) {
++            read.joined.push((Rc::clone(binder), Rc::clone(coll)));
+         }
+         if builtin == Some(BuiltinTag::Not) {
+-            let mut inside = Reading::default();
+-            for_each_child(expr, |c| read_goal(kb, c, &mut inside));
++            let mut inside = Reading { every: read.every, ..Reading::default() };
++            read_children(kb, expr, pos, &mut inside);
+             read.negated.push((Rc::clone(occ), inside));
+             return;
+         }
+     }
+-    for_each_child(expr, |c| read_goal(kb, c, read));
++    read_children(kb, expr, pos, read);
++}
++
++fn read_children(kb: &KnowledgeBase, expr: &Expr, pos: BodyPos, read: &mut Reading) {
++    let mut children = Vec::new();
++    for_each_child(expr, |c| children.push(Rc::clone(c)));
++    let positions = child_body_positions(kb, expr, pos, children.len());
++    for (c, p) in children.iter().zip(positions) {
++        read_goal(kb, c, p, read);
++    }
++}
++
++/// The variables in the patterns of clause `rid`'s head, and, where the head is an entity's, every
++/// one: a field of a closed type holds a value of it wherever the construction was made.
++fn head_patterns(
++    kb: &KnowledgeBase,
++    rid: RuleId,
++    functor: Option<Symbol>,
++    unproved: &mut Vec<(u32, Unproved)>,
++    typed: &mut HashSet<u32>,
++) {
++    fn vars(kb: &KnowledgeBase, t: TermId, open: bool, out: &mut Vec<(u32, bool)>) {
++        match kb.get_term(t) {
++            Term::Var(Var::DeBruijn(d)) => out.push((*d, open)),
++            Term::Fn { functor, pos_args, named_args, .. } => {
++                let fields = kb.entity_field_types(*functor).unwrap_or_default();
++                for (i, a) in pos_args.iter().enumerate() {
++                    let ty = fields.get(i).map(|(_, t)| t);
++                    vars(kb, *a, open && ty.is_none_or(|t| type_names_a_variable(kb, t)), out);
++                }
++                for (k, a) in named_args {
++                    let ty = fields.iter().find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*k)).map(|(_, t)| t);
++                    vars(kb, *a, open && ty.is_none_or(|t| type_names_a_variable(kb, t)), out);
++                }
++            }
++            _ => {}
++        }
++    }
++    let Value::Term { id, .. } = kb.rule_head_value(rid) else { return };
++    let Term::Fn { pos_args, named_args, .. } = kb.get_term(*id) else { return };
++    let declared = functor
++        .is_some_and(|f| kb.entity_field_types(f).is_some() || crate::kb::op_info::lookup_operation_info(kb, f).is_some());
++    let entity = functor.is_some_and(|f| kb.entity_field_types(f).is_some());
++    for a in pos_args.iter().chain(named_args.iter().map(|(_, a)| a)) {
++        let bare = matches!(kb.get_term(*a), Term::Var(_));
++        if bare && !entity {
++            continue;
++        }
++        let mut found = Vec::new();
++        vars(kb, *a, !declared, &mut found);
++        for (d, open) in found {
++            if open {
++                unproved.push((d, Unproved::OwnHead));
++            } else {
++                typed.insert(d);
++            }
++        }
++    }
++}
++
++/// Does a position of the type `ty` take every value: `Term`, and an occurrence, which is quoted.
++fn takes_every_value(kb: &KnowledgeBase, ty: &Value) -> bool {
++    is_reflect_term_type(kb, ty)
++        || sort_functor_of_view(kb, ty).is_some_and(|s| kb.qualified_name_of(s) == "anthill.reflect.NodeOccurrence")
++}
++
++/// Proposal 060 §3 — the arguments of an operation that are new: in no rule head, and in no goal
++/// before the call.
++struct NewVariables<'a> {
++    head: &'a HashSet<u32>,
++    seen: HashSet<u32>,
++    found: Vec<(Rc<NodeOccurrence>, Symbol, Symbol, Value, &'static str)>,
++}
++
++impl NewVariables<'_> {
++    fn goal(&mut self, kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, pos: BodyPos) {
++        use crate::kb::resolve::BuiltinTag;
++        let Some(expr) = occ.as_expr() else { return };
++        let mut children = Vec::new();
++        for_each_child(expr, |c| children.push(Rc::clone(c)));
++        let positions = child_body_positions(kb, expr, pos, children.len());
++        let connective = positions.iter().any(|p| matches!(p, BodyPos::Goal(_) | BodyPos::GoalTuple(_)));
++        if connective {
++            let conjunction = clause_call_parts(expr).is_none_or(|(f, args, _)| {
++                kb.is_goal_conjunction(f, args.len()) || matches!(pos, BodyPos::GoalTuple(_))
++                    || matches!(kb.builtin_of(f), Some(BuiltinTag::ForallIn | BuiltinTag::SomeIn | BuiltinTag::ForallImpl))
++            });
++            let before = self.seen.clone();
++            for (c, p) in children.iter().zip(positions) {
++                let outer = self.seen.clone();
++                if !conjunction {
++                    self.seen = before.clone();
++                }
++                match p {
++                    BodyPos::Goal(_) | BodyPos::GoalTuple(_) => self.goal(kb, c, p),
++                    _ => {
++                        self.value(kb, c);
++                        all_vars(kb, c, &mut self.seen);
++                    }
++                }
++                if !conjunction {
++                    self.seen.extend(outer);
++                }
++            }
++            return;
++        }
++        self.value(kb, occ);
++        all_vars(kb, occ, &mut self.seen);
++    }
++
++    /// The calls in `occ`.
++    fn value(&mut self, kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>) {
++        use crate::kb::resolve::BuiltinTag;
++        let Some(expr) = occ.as_expr() else { return };
++        if type_written_as_term(kb, expr) || matches!(expr, Expr::Lambda { .. }) {
++            return;
++        }
++        if let Some((functor, pos_args, named_args)) = clause_call_parts(expr) {
++            let joins = matches!(
++                kb.builtin_of(functor),
++                Some(BuiltinTag::Unify | BuiltinTag::StructEq | BuiltinTag::StructNeq)
++            );
++            let op = crate::kb::op_info::lookup_operation_info(kb, functor).filter(|_| !joins);
++            for (i, (param, ty)) in op.iter().flat_map(|op| op.params.iter().enumerate()) {
++                let named = named_args.iter().find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*param));
++                let Some(arg) = pos_args.get(i).or(named.map(|(_, a)| a)) else { continue };
++                if takes_every_value(kb, ty) {
++                    continue;
++                }
++                let mut vars = Vec::new();
++                value_vars(kb, arg, &mut vars);
++                for var in vars {
++                    let d = var.var_key(kb).expect("a variable");
++                    if !self.head.contains(&d) && !self.seen.contains(&d) {
++                        let how = if arg.var_key(kb).is_some() { "variable" } else { "inside" };
++                        self.found.push((var, functor, *param, ty.clone(), how));
++                    }
++                }
++            }
++        }
++        for_each_child(expr, |c| self.value(kb, c));
++    }
++}
++
++/// The variables of a value: through constructions, not into a call.
++fn value_vars(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, out: &mut Vec<Rc<NodeOccurrence>>) {
++    if occ.var_key(kb).is_some() {
++        out.push(Rc::clone(occ));
++        return;
++    }
++    for_each_part(kb, occ, &mut |_, _, part| value_vars(kb, part, out));
++}
++
++fn all_vars(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, out: &mut HashSet<u32>) {
++    out.extend(occ.var_key(kb));
++    if let Some(expr) = occ.as_expr() {
++        for_each_child(expr, |c| all_vars(kb, c, out));
++    }
++}
++
++fn head_vars_060(kb: &KnowledgeBase, t: TermId, out: &mut Vec<u32>) {
++    match kb.get_term(t) {
++        Term::Var(Var::DeBruijn(d)) => out.push(*d),
++        Term::Fn { pos_args, named_args, .. } => {
++            for a in pos_args.iter().chain(named_args.iter().map(|(_, a)| a)) {
++                head_vars_060(kb, *a, out);
++            }
++        }
++        _ => {}
++    }
++}
++
++fn read_at_contains(found: &[ClauseDisagreement], span: crate::span::SourceSpan) -> bool {
++    found.iter().any(|f| f.span == Some(span))
++}
++
++fn context_names(context: &TypeErrorContext) -> (Symbol, Symbol) {
++    match context {
++        TypeErrorContext::OperationArgument { op_name, param } => (*op_name, *param),
++        TypeErrorContext::EntityField { entity, field } => (*entity, *field),
++        TypeErrorContext::RuleColumn { relation, column } => (*relation, *column),
++        TypeErrorContext::RuleBound { rule, var } => (*rule, *var),
++        _ => unreachable!("a typed position is an argument, a field or a column"),
++    }
++}
++
++/// One finding of the count.
++#[allow(clippy::too_many_arguments)]
++fn count_line(
++    kb: &KnowledgeBase,
++    site: ClauseSite<'_>,
++    place: &str,
++    how: &str,
++    of: Symbol,
++    slot: Symbol,
++    ty: &str,
++    source: &str,
++    at: crate::span::SourceSpan,
++) -> String {
++    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>();
++    let text = flat(kb.source_text(at).unwrap_or("?"));
++    let (rule, kind, rule_at) = match site {
++        ClauseSite::Query { constraint, .. } => {
++            ("-".to_owned(), if constraint.is_some() { "constraint-query" } else { "query" }, None)
++        }
++        ClauseSite::Rule { rid, head } => (
++            kb.head_functor(head).map_or("-".to_owned(), |f| kb.qualified_name_of(f).to_owned()),
++            match kb.head_functor(head) {
++                Some(f) if kb.entity_field_types(f).is_some() => "entity-head",
++                Some(f) if crate::kb::op_info::lookup_operation_info(kb, f).is_some() => "operation-head",
++                None => "constraint",
++                _ => "rule",
++            },
++            kb.rule_head_span(rid),
++        ),
++    };
++    let rule_at = rule_at.or(Some(at)).map_or("?".into(), |s| format!("{}:{}", kb.source_name(s.source), s.span.start));
++    let test = std::thread::current().name().unwrap_or("?").to_owned();
++    format!(
++        "{place}\t{how}\t{}.{}\t{}\t{source}\t{text}\t{kind}\t{rule}\t{rule_at}\t{}\t{test}\n",
++        kb.qualified_name_of(of),
++        kb.local_name_of(slot),
++        flat(ty),
++        at.span.start,
++    )
+ }
+ 
+ /// A goal on a relation of rules or of facts: each column is typed at what a clause's head writes
+@@ -309,10 +697,19 @@
+ ) {
+     let clauses: Vec<(Vec<(SlotKey, Symbol, u32)>, Vec<(u32, Value)>)> = kb
+         .rules_by_functor_iter(relation)
+-        .map(|rid| (rule_head_var_slots(kb, rid), written_bounds(kb, rid)))
++        .map(|rid| (rule_head_var_slots(kb, rid), written_bounds(kb, rid, read.every)))
+         .collect();
+     // A rule that a spec declares: its clauses are its providers'.
+     if clauses.is_empty() {
++        if let (true, Some(columns)) = (read.every, kb.declared_columns.get(&relation)) {
++            for (i, arg) in pos_args.iter().enumerate() {
++                if let Some((_, ty)) = columns.iter().find(|(at, _)| *at == i) {
++                    let column = kb.symbols.positional_label_symbol(i).unwrap_or(relation);
++                    let context = TypeErrorContext::RuleColumn { relation, column };
++                    read_at(kb, arg, Some(&Value::term(*ty)), Some(context), "declared", read);
++                }
++            }
++        }
+         return;
+     }
+     let columns = pos_args
+@@ -334,7 +731,7 @@
+             match written {
+                 Some((name, ty)) => {
+                     let context = TypeErrorContext::RuleColumn { relation, column: label.unwrap_or(name) };
+-                    read_typed_argument(kb, arg, Some(ty), Some(context), read);
++                    read_at(kb, arg, Some(ty), Some(context), "column", read);
+                 }
+                 None => every_clause = false,
+             }
+@@ -348,6 +745,22 @@
+     }
+ }
+ 
++/// [`read_typed_argument`], with what the count calls the place.
++fn read_at(
++    kb: &KnowledgeBase,
++    arg: &Rc<NodeOccurrence>,
++    ty: Option<&Value>,
++    context: Option<TypeErrorContext>,
++    place: &'static str,
++    read: &mut Reading,
++) {
++    let from = read.typed.len();
++    read_typed_argument(kb, arg, ty, context, read);
++    for at in &mut read.typed[from..] {
++        at.place = place;
++    }
++}
++
+ /// `arg` stands at a typed position: a variable at `ty`, the type written there, and in a
+ /// construction each variable at its field. `context` is `None` only for a construction that no
+ /// call holds, whose fields have their own.
+@@ -360,7 +773,7 @@
+ ) {
+     if let Some(d) = arg.var_key(kb) {
+         let Some(context) = context else { return };
+-        read.typed.push(AtTyped { var: Rc::clone(arg), d, context, ty: ty.cloned() });
++        read.typed.push(AtTyped { var: Rc::clone(arg), d, context, ty: ty.cloned(), place: "field" });
+         return;
+     }
+     for_each_part(kb, arg, &mut |field, declared, part| {

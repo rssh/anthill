@@ -90,7 +90,7 @@ fn a_rule_body_classification_emits_no_dispatch_rewrite() {
         "an OPERATION body's classified spec-op call must emit its dispatch rewrite",
     );
 
-    let rule_tail = "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n";
+    let rule_tail = "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n";
     assert_eq!(
         crate::wi1026_rule_body_spec_op_dispatch_test::answer(
             "wi1036.rewrite",
@@ -123,8 +123,8 @@ fn a_rule_body_classification_emits_no_dispatch_rewrite() {
 fn the_stdlib_family_runs_its_primitive_behind_the_pin() {
     let mut kb = crate::common::load_kb_with(
         "namespace wi1036.tags\n  import anthill.prelude.{Int64, Float, Bool, PartialOrd}\n  \
-         rule i(?r) :- PartialOrd.gt(3, 1, ?r)\n  \
-         rule f(?r) :- PartialOrd.lt(2.5, 1.5, ?r)\nend\n",
+         rule i(?r: Bool) :- PartialOrd.gt(3, 1, ?r)\n  \
+         rule f(?r: Bool) :- PartialOrd.lt(2.5, 1.5, ?r)\nend\n",
     );
     let builtin = |kb: &anthill_core::kb::KnowledgeBase, qn: &str| {
         let s = kb
@@ -245,7 +245,7 @@ fn a_supplied_override_of_a_spec_op_is_reached_from_a_rule_body_goal() {
          spec body's `true`",
     );
     let from_rule_goal =
-        own_gt_answer("  rule answer(?r) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)\n");
+        own_gt_answer("  rule answer(?r: Bool) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)\n");
     assert_eq!(
         from_rule_goal, "false",
         "the same call as a rule-body GOAL answers the carrier's supplied `gt`",
@@ -285,7 +285,7 @@ fn a_rule_body_tie_on_a_builtin_mapped_spec_op_refuses_at_load() {
     );
 
     let from_rule_body = refusal(format!(
-        "  rule answer(?r) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)\n{RIVAL}"
+        "  rule answer(?r: anthill.prelude.Bool) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)\n{RIVAL}"
     ))
     .expect(
         "WI-1036: the SAME tie named in a rule body must refuse too — with the \

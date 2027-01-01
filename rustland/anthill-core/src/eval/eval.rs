@@ -1380,23 +1380,25 @@ impl Interpreter {
         // resolver unwraps it and binds the reads when it opens a clause
         // ([`crate::kb::resolve::WITHIN_REQUIREMENTS`]).
         //
-        // 077 S3b step 3 — a TRUSTED slot (`citation_requirements`) runs the callee's guard and
-        // fill of its column as no goal, and the fill is what generates an unbound part. A value
-        // an operation is handed through the bridge may hold its caller's unknowns (068 §2), and
-        // nothing after the citation fills them. So where an argument holds anything unbound,
-        // every slot of the citation is handed on plain, and the callee checks and fills.
-        let all_ground = supplied_pos
-            .iter()
-            .chain(supplied_named.iter().map(|(_, v)| v))
-            .all(|v| self.kb.value_is_ground_no_subst(v));
-        let requirements: Vec<Value> = if all_ground {
-            requirements.to_vec()
-        } else {
-            requirements
+        // Proposal 060, "The rule", item 2 — the `fill` goals of the columns left free stand at
+        // the end of the query this makes ([`crate::kb::typing::column_fill_route`]).
+        let (fills, requirements): (Vec<&Value>, Vec<&Value>) =
+            requirements.iter().partition(|r| crate::kb::typing::column_fill_of(&self.kb, r).is_some());
+        let mut goals: Vec<Value> = Vec::new();
+        for fill in fills {
+            let (column, provider) = crate::kb::typing::column_fill_of(&self.kb, fill).expect("partitioned so");
+            let (_, var) = columns
                 .iter()
-                .map(|r| crate::kb::resolve::without_trust(&self.kb, r.clone()))
-                .collect()
-        };
+                .find(|(name, _)| *name == column)
+                .expect("the typer gives a `fill` goal to a column that the citation leaves free");
+            let var = Value::Var(Var::Global(*var));
+            goals.push(Value::Entity {
+                functor: self.kb.resolve_symbol(crate::kb::typing::APPLY_DOMAIN_GOAL),
+                pos: vec![provider, var].into(),
+                named: Vec::new().into(),
+            });
+        }
+        let requirements: Vec<Value> = requirements.into_iter().cloned().collect();
         let goal_atom = if requirements
             .iter()
             .any(|r| !crate::kb::resolve::is_unrouted_read(&self.kb, r))
@@ -1409,10 +1411,17 @@ impl Interpreter {
         // was typed where its body was: the requirements it passes are captured above, at
         // this call's values. Its goal is handed on so, and run as it is; it is not typed
         // again from the value (`tag3(e)` at `e = []` would leave its `T` open there).
-        let typed = crate::kb::TypedQuery::from_typing(vec![goal_atom.clone()]);
+        goals.insert(0, goal_atom);
+        let typed = crate::kb::TypedQuery::from_typing(goals.clone());
         // Wrap as `pattern_query(term: <goal atom>)` — the arbitrary-goal-atom
         // LogicalQuery constructor `execute_logical_query` lowers to one goal.
-        let query = self.build_logical_query_value("pattern_query", vec![("term", goal_atom)])?;
+        let mut goals = goals.into_iter();
+        let goal = goals.next().expect("the citation's own goal");
+        let mut query = self.build_logical_query_value("pattern_query", vec![("term", goal)])?;
+        for fill in goals {
+            let fill = self.build_logical_query_value("pattern_query", vec![("term", fill)])?;
+            query = self.build_logical_query_value("conjunction", vec![("left", query), ("right", fill)])?;
+        }
         Ok(Value::Relation {
             query: Rc::new(query),
             columns: columns.into(),
@@ -1434,23 +1443,21 @@ impl Interpreter {
         let routes = occ.op_dicts();
         let mut out: Vec<Value> = Vec::with_capacity(routes.len());
         for route in routes.iter() {
+            let fill = route.and_then(|tid| crate::kb::typing::column_fill_route(&self.kb, tid));
+            if let Some((column, provider)) = fill {
+                // A provider that this frame cannot build is one its operation was not given: the
+                // column stays with no value, and its goal waits.
+                if let Some(d) = self.try_eval_stored_requirement(provider)? {
+                    let d = d.into_stored(&mut self.kb);
+                    out.push(crate::kb::typing::column_fill_value(&mut self.kb, column, d));
+                }
+                continue;
+            }
             let dict = match route {
-                // 077 S3b step 3 — a typed column the citation's argument binds: the dictionary
-                // of the route inside, handed on as TRUSTED. Where this frame cannot build it,
-                // the read derives its own and the column is checked.
-                Some(tid) => match crate::kb::typing::trusted_route_inner(&self.kb, *tid) {
-                    Some(inner) => {
-                        self.try_eval_stored_requirement(inner)?
-                            .map(|d| {
-                                let d = d.into_stored(&mut self.kb);
-                                crate::kb::resolve::trusted_slot_value(&mut self.kb, d)
-                            })
-                    }
-                    // 077 S3.5b — a type with no domain, passed as it is.
-                    None => match crate::kb::typing::passed_type_of_route(&self.kb, *tid) {
-                        Some(ty) => Some(Value::term(ty)),
-                        None => self.try_eval_stored_requirement(*tid)?.map(|d| d.into_stored(&mut self.kb)),
-                    },
+                // 077 S3.5b — a type with no domain, passed as it is.
+                Some(tid) => match crate::kb::typing::passed_type_of_route(&self.kb, *tid) {
+                    Some(ty) => Some(Value::term(ty)),
+                    None => self.try_eval_stored_requirement(*tid)?.map(|d| d.into_stored(&mut self.kb)),
                 },
                 None => None,
             };

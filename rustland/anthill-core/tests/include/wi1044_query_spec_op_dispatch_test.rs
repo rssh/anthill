@@ -9,7 +9,7 @@
 //!
 //! | how the goal is written | before | after |
 //! |---|---|---|
-//! | `rule answer(?r) :- Desc.describe(leaf(), ?r)`, queried as `answer(?r)` | `Int(7)` | unchanged |
+//! | `rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)`, queried as `answer(?r)` | `Int(7)` | unchanged |
 //! | `Desc.describe(leaf(), ?r)` as a TOP-LEVEL QUERY | **`Int(1)`** — the DEFAULT | **`Int(7)`** |
 //!
 //! Both definite. One goal text, two answers, decided by nothing but whether a rule
@@ -224,7 +224,7 @@ fn a_top_level_query_reaches_the_supplied_impl() {
 #[test]
 fn the_query_and_the_rule_body_answer_alike() {
     let ns = "test.wi1044.alike";
-    let src = one_supplier(ns, "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n");
+    let src = one_supplier(ns, "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n");
     let mut kb = crate::common::load_kb_with(&src);
     let via_rule = crate::common::query_unary(&mut kb, &format!("{ns}.answer"));
     let via_query = query_answers(&mut kb, &describe_pattern(ns));
@@ -287,7 +287,7 @@ fn a_two_supplier_query_is_refused() {
 #[test]
 fn the_query_refusal_shares_the_load_refusals_message_body() {
     let ns = "test.wi1044.faces";
-    let rule_src = two_suppliers(ns, "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n");
+    let rule_src = two_suppliers(ns, "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n");
     let load_msg = crate::wi1012_static_supplier_tie_test::refusal(&rule_src);
     let (_, load_body) = crate::wi1012_static_supplier_tie_test::located(&load_msg);
 

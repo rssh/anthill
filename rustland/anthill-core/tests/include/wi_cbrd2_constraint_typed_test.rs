@@ -92,16 +92,16 @@ fn counting<R>(f: impl FnOnce() -> R) -> (R, usize) {
 #[test]
 fn a_constraint_is_decided_at_its_member() {
     for (n, (facts, constraint, violated)) in [
-        ("fact src(leaf(v: 3))", "no ?y: src(?y) -: Pred.ok(?y)", true),
-        ("fact src(leaf(v: 1))", "no ?y: src(?y) -: Pred.ok(?y)", false),
-        ("fact src(leaf(v: 3))", "no ?y: src(?y) -: Pred.ok(?y, true)", true),
-        ("fact src(leaf(v: 3))", "forall ?y: src(?y) -: Pred.ok(?y)", false),
-        ("fact src(leaf(v: 1))", "forall ?y: src(?y) -: Pred.ok(?y)", true),
-        ("fact src(leaf(v: 3))", "some ?y: src(?y) -: Pred.ok(?y)", false),
-        ("fact src(leaf(v: 3))", "no ?y: src(?y) -: not(Pred.ok(?y))", false),
+        ("fact src(leaf(v: 3))", "no ?y: src(?y: Leaf) -: Pred.ok(?y)", true),
+        ("fact src(leaf(v: 1))", "no ?y: src(?y: Leaf) -: Pred.ok(?y)", false),
+        ("fact src(leaf(v: 3))", "no ?y: src(?y: Leaf) -: Pred.ok(?y, true)", true),
+        ("fact src(leaf(v: 3))", "forall ?y: src(?y: Leaf) -: Pred.ok(?y)", false),
+        ("fact src(leaf(v: 1))", "forall ?y: src(?y: Leaf) -: Pred.ok(?y)", true),
+        ("fact src(leaf(v: 3))", "some ?y: src(?y: Leaf) -: Pred.ok(?y)", false),
+        ("fact src(leaf(v: 3))", "no ?y: src(?y: Leaf) -: not(Pred.ok(?y))", false),
         (
             "fact held(leaf(v: 3))\n  rule src(?y: Leaf) :- held(?y)",
-            "no ?y: src(?y) -: Pred.ok(?y)",
+            "no ?y: src(?y: Leaf) -: Pred.ok(?y)",
             true,
         ),
     ]
@@ -195,7 +195,7 @@ fn no_ok_guard(kb: &mut KnowledgeBase, ns: &str) -> Value {
 #[test]
 fn a_guard_added_at_run_time_is_typed() {
     let ns = "test.cbrd2.ct.run";
-    let mut kb = load_kb_with(&program(ns, "  fact src(leaf(v: 3))"));
+    let mut kb = load_kb_with(&program(ns, "  fact held(leaf(v: 3))\n  rule src(?y: Leaf) :- held(?y)"));
     let guard = no_ok_guard(&mut kb, ns);
     kb.add_guard(guard);
     let (checks, reads) = counting(|| kb.check_all_guards());

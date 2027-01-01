@@ -61,6 +61,10 @@ pub struct Substitution {
     pub parent: Option<Box<Substitution>>,
     /// Set to true when a variable is bound to two different concrete terms.
     pub contradiction: bool,
+    /// Whether the match of a goal with a clause's head bound a variable to make two of its
+    /// parts equal ([`KnowledgeBase::unify_head_match`]): only then may a variable of the head
+    /// be bound to a part of the head, which `KnowledgeBase::with_fresh_vars` must open.
+    pub head_parts_joined: bool,
     /// WI-374: contradicting rebinds recorded for diagnostics — every
     /// conflicting `(prior, attempted)` pair, deduplicated by structurally
     /// equal `attempted` per var. Per-var completeness matters twice over: a
@@ -127,6 +131,7 @@ impl Substitution {
             bindings: ImHashMap::new(),
             parent: None,
             contradiction: false,
+            head_parts_joined: false,
             contradiction_details: Vec::new(),
             occurs_refusals: Vec::new(),
             constraints: ImHashMap::new(),
@@ -138,6 +143,7 @@ impl Substitution {
             bindings: ImHashMap::new(),
             parent: Some(Box::new(parent)),
             contradiction: false,
+            head_parts_joined: false,
             contradiction_details: Vec::new(),
             occurs_refusals: Vec::new(),
             constraints: ImHashMap::new(),
@@ -253,7 +259,7 @@ impl Substitution {
     /// (`resolve_leaf` with `unify_rebind = true`): like [`Self::bind_value`],
     /// but a re-bind of an already-bound var attempts structural,
     /// occurs-checked UNIFICATION of the existing and incoming values
-    /// ([`KnowledgeBase::unify_match_values`]) instead of requiring structural
+    /// ([`KnowledgeBase::unify_head_match`]) instead of requiring structural
     /// identity. SLD rule-head selection IS unification: a repeated rule-head
     /// var (or a repeated query var, WI-512) makes its two matched subterms
     /// EQUAL-UP-TO-UNIFICATION — `p(box(v: ?v), ?v)` queried
@@ -273,7 +279,10 @@ impl Substitution {
     /// via [`Self::bind_leaf`]`(…, unify_rebind = false)`.
     pub fn bind_value_unifying(&mut self, kb: &KnowledgeBase, var: VarId, val: Value) {
         let Some(existing) = self.bindings.get(&var) else {
-            self.bindings.insert(var, val);
+            // A variable that the match has made `var` already says nothing new.
+            if !kb.match_ends_at(&val, var, self) {
+                self.bindings.insert(var, val);
+            }
             return;
         };
         // Hash-consed fast path (`bind_term` parity): structural equality IS
@@ -284,7 +293,7 @@ impl Substitution {
             }
         }
         let existing = existing.clone();
-        if kb.unify_match_values(&existing, &val, self) {
+        if kb.unify_head_match(&existing, &val, self) {
             return;
         }
         // Every distinct conflict per var — see `bind_term`.

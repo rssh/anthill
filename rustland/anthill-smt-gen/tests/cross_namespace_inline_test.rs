@@ -45,17 +45,17 @@ const COMMON_NS: &str = r#"
       fact real_pose_at(0, Follower,
         Pose(position: Vec3(x: -4.0, y: 0.0, z: 12.0)))
 
-      rule reachable_real(?leader_real, ?follower_real)
+      rule reachable_real(?leader_real: Pose, ?follower_real: Pose)
         :- real_pose_at(?k, Leader, ?leader_real),
            real_pose_at(?k, Follower, ?follower_real)
 
-      rule position_distance_sq(?d_sq: Float, ?p1, ?p2)
-        :- ?dx = ?p1.position.x - ?p2.position.x,
-           ?dy = ?p1.position.y - ?p2.position.y,
-           ?dz = ?p1.position.z - ?p2.position.z,
+      rule position_distance_sq(?d_sq: Float, ?p1: Pose, ?p2: Pose)
+        :- ?dx <=> ?p1.position.x - ?p2.position.x,
+           ?dy <=> ?p1.position.y - ?p2.position.y,
+           ?dz <=> ?p1.position.z - ?p2.position.z,
            ?d_sq = ?dx * ?dx + ?dy * ?dy + ?dz * ?dz
 
-      rule position_distance(?d, ?p1, ?p2)
+      rule position_distance(?d: Float, ?p1: Pose, ?p2: Pose)
         :- position_distance_sq(?d_sq, ?p1, ?p2),
            ?d * ?d = ?d_sq,
            gte(?d, 0.0)
@@ -74,7 +74,7 @@ fn source_with_import() -> String {
             reachable_real, position_distance, DistanceBounds
           }}
 
-          rule safety_min_distance(?w)
+          rule safety_min_distance(?w: Float)
             :- reachable_real(?leader_real, ?follower_real),
                position_distance(?d, ?leader_real, ?follower_real),
                DistanceBounds(d_min: ?d_min),
@@ -95,7 +95,7 @@ fn source_without_import() -> String {
           import anthill.prelude.Ord.{{lt}}
           import test.smt_gen.common.{{ reachable_real, DistanceBounds }}
 
-          rule safety_min_distance(?w)
+          rule safety_min_distance(?w: Float)
             :- reachable_real(?leader_real, ?follower_real),
                position_distance(?d, ?leader_real, ?follower_real),
                DistanceBounds(d_min: ?d_min),

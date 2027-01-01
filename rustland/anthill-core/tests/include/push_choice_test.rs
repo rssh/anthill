@@ -360,7 +360,7 @@ fn wi580_relational_append_solves_first_arg() {
     let src = r#"
         namespace test.wi580ra
           import anthill.prelude.List.{append, cons, nil}
-          rule solve(?a) :- append(?a, cons(head: 3, tail: nil)) === cons(head: 1, tail: cons(head: 3, tail: nil))
+          rule solve(?a: anthill.prelude.List[anthill.prelude.Int64]) :- append(?a, cons(head: 3, tail: nil)) === cons(head: 1, tail: cons(head: 3, tail: nil))
         end
     "#;
     let mut kb = load_with(src);
@@ -422,7 +422,9 @@ fn wi668_term_carried_opcall_eq_case_splits() {
     // does NOT exercise this path). Same equation, queried as a bare `struct_eq(...)`.
     let src = r#"
         namespace test.wi668
+          import anthill.prelude.{Int64, List}
           import anthill.prelude.List.{append, cons, nil}
+          rule ints(?l: List[Int64]) :- true
         end
     "#;
     let mut kb = load_with(src);
@@ -470,7 +472,14 @@ fn wi668_term_carried_opcall_eq_case_splits() {
         named_args: SmallVec::new(),
     });
 
-    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
+    // `?a` is typed by a goal before the call, which takes values alone (proposal 060 §3).
+    let ints = kb.try_resolve_symbol("test.wi668.ints").unwrap();
+    let typed = kb.alloc(Term::Fn {
+        functor: ints,
+        pos_args: SmallVec::from_slice(&[a_term]),
+        named_args: SmallVec::new(),
+    });
+    let sols = kb.resolve(&[typed, goal], &ResolveConfig::default()).expect("the query types");
     let definite: Vec<_> = sols.iter().filter(|s| s.is_definite()).collect();
     assert_eq!(
         definite.len(),
@@ -509,7 +518,7 @@ fn wi580_catchall_arm_declines_no_overgeneration() {
             match n
               case 0 -> "zero"
               case _ -> "nonzero"
-          rule q(?n) :- eq(label(?n), "nonzero")
+          rule q(?n: Int64) :- eq(label(?n), "nonzero")
         end
     "#;
     let mut kb = load_with(src);
@@ -532,8 +541,9 @@ fn wi580_catchall_arm_declines_no_overgeneration() {
 
 #[test]
 fn wi580_op_call_other_operand_that_waits_declines() {
-    // WI-580 §3.3: the OTHER operand is read as its value (068 §1.1), and `append(?b, [4])`
-    // waits on `?b`, so `unfold_eq_operand` declines and the goal DELAYS — one suspension.
+    // WI-580 §3.3: the OTHER operand is read as its value (068 §1.1), and `append(upTo(?n), [4])`
+    // waits on `?n`, so `unfold_eq_operand` declines and the goal DELAYS: each list that `?a` gets
+    // (WI-20261221-KRBX3 stage S4) is an answer conditional on it.
     // Split against the waiting call, no arm could bind the hoisted variables against data:
     // read raw, the unfold recursed to the depth cap, 24 rows (WI-20261013-2HX69).
     let src = r#"
@@ -541,7 +551,12 @@ fn wi580_op_call_other_operand_that_waits_declines() {
           import anthill.prelude.List.{append, cons, nil}
           import anthill.prelude.PartialEq.{eq}
           import anthill.prelude.Option.{some}
-          rule q(?a, ?b) :- eq(append(?a, cons(head: 3, tail: nil)), append(?b, cons(head: 4, tail: nil)))
+          import anthill.prelude.{Int64, List}
+          operation upTo(n: Int64) -> List[Int64] =
+            match n
+              case 1 -> cons(head: 1, tail: nil)
+              case _ -> nil
+          rule q(?a: List[Int64], ?n: Int64) :- append(?a, cons(head: 3, tail: nil)) === append(upTo(?n), cons(head: 4, tail: nil))
         end
     "#;
     let mut kb = load_with(src);
@@ -559,8 +574,8 @@ fn wi580_op_call_other_operand_that_waits_declines() {
     });
     let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
-        sols.len() == 1 && !sols[0].is_definite(),
-        "an OTHER operand that waits declines the unfold: one suspension; got {} solution(s)",
+        !sols.is_empty() && sols.iter().all(|s| !s.is_definite()),
+        "an OTHER operand that waits declines the unfold: no decided answer; got {} solution(s)",
         sols.len(),
     );
 }
@@ -711,7 +726,7 @@ fn wi580_member_relational_unground_residualizes_not_wrong() {
           import anthill.prelude.{Int64, Bool, List}
           import anthill.prelude.List.{contains, cons, nil}
           import anthill.prelude.Option.{some}
-          rule contains5(?l) :- contains(?l, 5)
+          rule contains5(?l: List[Int64]) :- contains(?l, 5)
         end
     "#;
     let mut kb = load_with(src);

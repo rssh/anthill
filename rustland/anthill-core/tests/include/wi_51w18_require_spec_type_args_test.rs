@@ -55,8 +55,8 @@ fn program(ns: &str, spec: &str) -> String {
   end
 
   fact item(1)
-  rule g[A](?x: A, ?r) :- {spec}, Sp.crecv(?x, ?r)
-  rule answer(?r) :- g(red(), ?r)
+  rule g[A](?x: A, ?r: Int64) :- {spec}, Sp.crecv(?x, ?r)
+  rule answer(?r: Int64) :- g(red(), ?r)
 end
 "#
     )
@@ -159,9 +159,9 @@ fn the_name_is_the_enclosing_sorts_parameter_where_one_is_declared() {
     for (bracket, want) in [("Bool", 6), ("Int64", 5)] {
         let ns = format!("test.w51w18.insort{bracket}");
         let src = program(&ns, "Sp[C = A]").replace(
-            "  rule g[A](?x: A, ?r) :- Sp[C = A], Sp.crecv(?x, ?r)\n",
+            "  rule g[A](?x: A, ?r: Int64) :- Sp[C = A], Sp.crecv(?x, ?r)\n",
             "  sort Box\n    import anthill.prelude.Int64\n    sort P = ?\n    \
-             rule g[A](?x: A, ?r) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n  end\n",
+             rule g[A](?x: A, ?r: Int64) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n  end\n",
         );
         assert!(src.contains("sort Box"), "the fixture's rule line moved");
         let src = src.replace("g(red(), ?r)", &format!("Box[P = {bracket}].g(red(), ?r)"));

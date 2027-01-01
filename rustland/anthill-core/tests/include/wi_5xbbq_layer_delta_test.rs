@@ -25,7 +25,7 @@ namespace xbbq.cand
 
   fact gadget(id: 7)
 
-  rule wide(?i)
+  rule wide(?i: Int64)
     :- gadget(id: ?i)
 end
 

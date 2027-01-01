@@ -100,7 +100,7 @@ fn definite_solution_survives_definite_only() {
             entity thing(id: Int64)
           end
           fact thing(id: 1)
-          rule has(?i) :- thing(id: ?i)
+          rule has(?i: Int64) :- thing(id: ?i)
         end
     "#;
     let mut kb = load_with(src);
@@ -137,14 +137,15 @@ fn naf_three_way_over_ground_inner() {
     // inners are GROUND, exercising step_naf's ground three-way.
     let src = r#"
         namespace wi519.naf
+          import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Int64}
           import anthill.prelude.PartialEq.{eq}
           sort Thing
             entity thing(id: Int64)
           end
           fact thing(id: 1)
-          rule p_def(?x) :- thing(id: ?x)
-          rule p_flounder(?x: Int64) :- eq(?x, ?b)
+          rule p_def(?x: Int64) :- thing(id: ?x)
+          rule p_flounder(?x: Int64) :- SortDomainFill[Int64].fill(?b), eq(?x, ?b)
           rule nf_holds(?z) :- not(p_def(1))
           rule nf_fails(?z) :- not(p_def(999))
           rule nf_flounder(?z) :- not(p_flounder(1))

@@ -48,7 +48,7 @@ use anthill_core::persistence::print::TermPrinter;
 
 use crate::common::{load_errors_of, load_kb_with, query_goals, query_pattern_refusals, query_unary, run_time_goals};
 
-const SRC: &str = "namespace vtkq4\n  rule pos(?x) :- ?x > 0\nend\n";
+const SRC: &str = "namespace vtkq4\n  rule pos(?x: anthill.prelude.Int64) :- ?x > 0\nend\n";
 
 /// The ticket's rows, each holding at one branch: an `=` in a conjunction that is a branch of a
 /// disjunction, at `Int64` and at `Bool`, beside a comparison or a rule goal, in either branch.
@@ -233,7 +233,7 @@ fn a_parenthesized_list_in_a_query_value_position_is_a_tuple() {
 const CONTRACTS: &str = r#"
 namespace vtkq4c
   import anthill.prelude.{Int64, Bool}
-  rule live(?x) :- ?x > 0
+  rule live(?x: Int64) :- ?x > 0
   sort Ops
     operation inRange(x: Int64) -> Int64
       requires (x > 0, x < 10)

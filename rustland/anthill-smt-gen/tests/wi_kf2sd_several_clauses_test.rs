@@ -144,7 +144,7 @@ fn a_call_at_an_arity_no_clause_has_is_a_loud_error() {
 namespace test.kf2sd.arity
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule only3(?a, ?b, ?c) :- gte(?b, ?a), gte(?c, ?b)
+  rule only3(?a: anthill.prelude.Float, ?b: anthill.prelude.Float, ?c: anthill.prelude.Float) :- gte(?b, ?a), gte(?c, ?b)
 
   rule wrong: gte(?b, ?a) :- only3(?a, ?b)
 end
@@ -215,10 +215,10 @@ fn an_obligation_on_a_rule_of_several_clauses_is_refused() {
 namespace test.kf2sd.oblig
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule cap(?d) :- ?d = 2.0 + 3.0
-  rule cap(?d) :- ?d = 100.0
+  rule cap(?d: anthill.prelude.Float) :- ?d = 2.0 + 3.0
+  rule cap(?d: anthill.prelude.Float) :- ?d = 100.0
 
-  rule one(?d) :- ?d = 2.0 + 3.0
+  rule one(?d: anthill.prelude.Float) :- ?d = 2.0 + 3.0
 end
 "#,
     );

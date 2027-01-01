@@ -33,7 +33,7 @@
 //!       HEAD before Q, the rows of `through_a_binding_it_is_the_term`,
 //!       `a_child_bound_by_a_pattern_is_data` and `through_an_operation_it_is_the_term`:
 //!       CONDITIONAL rows only, none definite, except `in_list`, `in_box` and
-//!       `beside_a_variable`, "3", DEFINITE — a wrong answer; and
+//!       `out_of_a_call` (then with a variable for the list's tail), "3", DEFINITE — a wrong answer; and
 //!       `a_head_stores_a_call_in_a_term_field_as_data`'s fact and rule-head rows "3" /
 //!       some(3) / "11", definite.
 //!
@@ -111,8 +111,8 @@ namespace t.mkfn
   rule left(quoted(term: Int64.add(?a, ?)), ?a) :- true
   rule head_child(?r) :- ?t <=> nested(), left(?t, ?a), ?r <=> term_to_string(?a)
 
-  rule beside_a_variable(?r) :-
-    ?p <=> List.splitFirst(cons(head: addT(), tail: ?tl)),
+  rule out_of_a_call(?r) :-
+    ?p <=> List.splitFirst([addT()]),
     ?p <=> some(value: pair(fst: ?h, snd: ?)),
     ?r <=> term_to_string(?h)
   rule nested_arg(?r) :- ?t <=> addT(), ?r <=> term_to_string(make_fn("anthill.prelude.Option.some", [?t]))
@@ -249,15 +249,15 @@ fn a_child_bound_by_a_pattern_is_data() {
     );
 }
 
-/// Q through the interpreter: a term an operation hands back beside a variable it could
-/// not bind (`List.splitFirst` over a list whose tail is unbound), and a term nested in an
+/// Q through the interpreter: a term an operation hands back inside its result
+/// (`List.splitFirst` over a list), and a term nested in an
 /// argument a host function reads.
 #[test]
 fn through_an_operation_it_is_the_term() {
     assert_eq!(
-        table(&["beside_a_variable", "nested_arg"]),
+        table(&["out_of_a_call", "nested_arg"]),
         expected(&[
-            ("beside_a_variable", &[("\"add(1, 2)\"", true)]),
+            ("out_of_a_call", &[("\"add(1, 2)\"", true)]),
             ("nested_arg", &[("\"some(value: add(1, 2))\"", true)]),
         ]),
     );

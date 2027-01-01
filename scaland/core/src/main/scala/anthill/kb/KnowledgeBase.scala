@@ -49,6 +49,9 @@ class KnowledgeBase:
   // The DECLARATION tables (WI-20261020-80VNX): keyed by `Decl`, which drops a type face,
   // so a constructor's type `red[]` answers what `red`'s declaration answers. They were
   // keyed by the name TERM's id, which a face — a different term — would have missed.
+  /** The types a SORT's rule declaration writes for its columns, by position (proposal 061;
+    * rustland's `KnowledgeBase::declared_columns`), by the rule's symbol. */
+  private[anthill] val declaredColumns = HashMap.empty[TermSymbol, IndexedSeq[(Int, TermId)]]
   private val sortEntities_ = HashMap.empty[Decl, ArrayBuffer[TermId]]
   private val entityParent_ = HashMap.empty[Decl, TermSymbol]
   private val sortInfo_ = HashMap.empty[Decl, SortKind]
@@ -628,10 +631,15 @@ class KnowledgeBase:
     for (tsVid, boundTerm) <- treeSubst.bindings do
       Var.syntheticDebruijnIndex(tsVid, arity) match
         case Some(dbIndex) if dbIndex < freshVars.length =>
-          bodyRename.bind(freshVars(dbIndex), boundTerm)
+          // A slot the match bound to a part of the head opens as the head does.
+          val bound = if treeSubst.headPartsJoined then termFromDebruijn(boundTerm, freshVars) else boundTerm
+          bodyRename.bind(freshVars(dbIndex), bound)
         case _ =>
 
     val answerLinks = Substitution()
+    if treeSubst.headPartsJoined && !completeHeadRename(bodyRename) then
+      answerLinks.markContradiction()
+      return (IndexedSeq.empty, answerLinks)
     for (tsVid, boundTerm) <- treeSubst.bindings do
       if Var.syntheticDebruijnIndex(tsVid, arity).isEmpty then
         val opened = termFromDebruijn(boundTerm, freshVars)
@@ -646,6 +654,31 @@ class KnowledgeBase:
 
     val freshBody = body.map(b => applySubst(termFromDebruijn(b, freshVars), bodyRename))
     (freshBody, answerLinks)
+
+  /** Make each value of `rename`, a head's variables with what a match bound them to, name no
+    * variable that `rename` itself binds: its readers substitute once. `false` where a
+    * variable's value holds the variable: no finite term is that, and the candidate is
+    * dropped. (rustland `complete_head_rename`.) */
+  private def completeHeadRename(rename: Substitution): Boolean =
+    var pending = rename.bindings.toList
+    val done = Substitution()
+    var acyclic = true
+    while acyclic && pending.nonEmpty do
+      val open = pending.map(_._1).toSet
+      val (later, now) = pending.partition((_, bound) => mentionsAny(bound, open))
+      if now.isEmpty then acyclic = false
+      else
+        for (vid, bound) <- now do done.bind(vid, applySubst(bound, done))
+        pending = later
+    if acyclic then rename.bindings ++= done.bindings
+    acyclic
+
+  private def mentionsAny(term: TermId, vars: Set[VarId]): Boolean =
+    terms.get(term) match
+      case Term.Var(v) => vars.contains(v.varId)
+      case fn: Term.Fn[TermId] =>
+        fn.posArgs.exists(mentionsAny(_, vars)) || fn.namedArgs.exists((_, t) => mentionsAny(t, vars))
+      case _ => false
 
   def applySubstEach(goals: IndexedSeq[TermId], subst: Substitution): IndexedSeq[TermId] =
     goals.map(g => applySubst(g, subst))

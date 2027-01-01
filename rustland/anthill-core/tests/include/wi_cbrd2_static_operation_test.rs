@@ -139,7 +139,7 @@ fn a_carrier_taking_default_at_a_carrier_that_provides_nothing_is_refused() {
     let van = "  sort Leaf\n    entity leaf(n: Int64)\n    provides Desc[T = Leaf]\n  end\n  \
                sort Van\n    entity van(n: Int64)\n  end\n";
     for (site, tail) in [
-        ("rule body", "  rule r(?v) :- Desc.describe(van(1), ?v)\n"),
+        ("rule body", "  rule r(?v: Int64) :- Desc.describe(van(1), ?v)\n"),
         ("operation body", "  operation o() -> Int64 = Desc.describe(van(1))\n"),
     ] {
         crate::common::assert_refused_naming(
@@ -278,7 +278,7 @@ fn an_unbracketed_static_call_over_a_body_less_sibling_is_refused() {
         "  operation q2[P]() -> Int64 = Tag[T = P].twice()\n  operation atLeaf() -> Int64 = q2[Leaf]()\n  rule r(?v) :- ?v <=> atLeaf()\n",
         rules,
     );
-    for rule in ["  rule t(?v) :- ?v <=> Tag.twice()\n", "  rule g(?v) :- Tag.twice(?v)\n"] {
+    for rule in ["  rule t(?v) :- ?v <=> Tag.twice()\n", "  rule g(?v: Int64) :- Tag.twice(?v)\n"] {
         let program = src(rule);
         assert!(program.contains(rule), "the fixture's rules were replaced");
         crate::common::assert_refused_naming(

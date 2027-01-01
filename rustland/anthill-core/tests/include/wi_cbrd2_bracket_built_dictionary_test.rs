@@ -58,12 +58,13 @@ namespace test.cbrd2.bracket
   end
   fact Box(items: ["a", "b"])
   fact Box(items: [])
-  rule sized(?ls, ?n) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
-  rule boxSizes(?n) :- Box(items: ?ls), sized(?ls, ?n)
+  rule sized(?ls: List[String], ?n: Int64) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
+  rule boxSizes(?n: Int64) :- Box(items: ?ls), sized(?ls, ?n)
   fact src([1, 2])
   fact src([])
-  rule shown(?x, ?t) :- Show[T = List[T = Int64]].show(?x, ?t)
-  rule srcShown(?t) :- src(?x), shown(?x, ?t)
+  rule shown(?x: List[Int64], ?t: Int64) :- Show[T = List[T = Int64]].show(?x, ?t)
+  rule given(?x: List[Int64]) :- src(?x)
+  rule srcShown(?t: Int64) :- given(?x), shown(?x, ?t)
 {tail}end
 namespace anthill.prelude.Int64
   import test.cbrd2.bracket.Show

@@ -62,6 +62,7 @@ namespace c6vn0
 
   -- Binds nothing and fixes no type: each column is the argument's own.
   rule bind(?x, ?x) :- true
+  rule bindInts(?x: List[T = Int64], ?x) :- true
 end
 "#;
 
@@ -290,8 +291,8 @@ fn a_written_typed_variable_types_the_call() {
     let mut kb = load_kb_with(SRC);
     for (ys, expected) in [(NIL, 1), (ONE, 0)] {
         let patterns = [
-            format!("c6vn0.bind(?xs, {NIL})"),
-            format!("c6vn0.bind(?ys, {ys})"),
+            format!("c6vn0.bindInts(?xs, {NIL})"),
+            format!("c6vn0.bindInts(?ys, {ys})"),
             format!("{EQ}(?xs: {L}, ?ys: {L})"),
         ];
         let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();

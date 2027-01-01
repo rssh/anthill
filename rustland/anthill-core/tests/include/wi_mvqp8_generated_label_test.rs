@@ -78,10 +78,10 @@ namespace mvqp8.row1
   import anthill.prelude.Int64
   fact p(1)
   fact q(1)
-  rule big(?x) :- ?x > 5
-  rule small(?x) :- ?x < 0
-  constraint forall ?x: p(?x) -: big(?x)
-  constraint forall ?x: q(?x) -: small(?x)
+  rule big(?x: Int64) :- ?x > 5
+  rule small(?x: Int64) :- ?x < 0
+  constraint forall ?x: p(?x: Int64) -: big(?x)
+  constraint forall ?x: q(?x: Int64) -: small(?x)
 end
 "#;
 
@@ -111,8 +111,8 @@ fn a_written_label_is_reported_as_written() {
 namespace mvqp8.row2
   import anthill.prelude.Int64
   fact p(1)
-  rule small(?x) :- ?x < 0
-  constraint labeled_one: forall ?x: p(?x) -: small(?x)
+  rule small(?x: Int64) :- ?x < 0
+  constraint labeled_one: forall ?x: p(?x: Int64) -: small(?x)
 end
 "#,
     );
@@ -125,9 +125,9 @@ const ROW3: &str = r#"
 namespace mvqp8.row3
   import anthill.prelude.Int64
   fact p(1)
-  rule big(?x) :- ?x > 5
+  rule big(?x: Int64) :- ?x > 5
   {< every p is big >}
-  constraint forall ?x: p(?x) -: big(?x)
+  constraint forall ?x: p(?x: Int64) -: big(?x)
 end
 "#;
 
@@ -175,11 +175,11 @@ namespace mvqp8.s6
   {< a fact about one >}
   fact n(1)
   {< every n is positive >}
-  rule pos(?x) :- n(?x), ?x > 0
+  rule pos(?x: Int64) :- n(?x), ?x > 0
   {< it holds >}
   fact holds
   {< no n is huge >}
-  constraint no ?x: n(?x) -: ?x > 1000
+  constraint no ?x: n(?x: Int64) -: ?x > 1000
   {< an equation's own intent >}
   rule twice(?x) <=> ?x + ?x
 end
@@ -219,11 +219,11 @@ end
             "this one",
         )
     };
-    let alone = label("rule pos(?x) :- n(?x), ?x > 0", "");
+    let alone = label("rule pos(?x: Int64) :- n(?x), ?x > 0", "");
     assert!(is_generated(&alone, "mvqp8.stable.pos"), "{alone}");
-    assert_eq!(alone, label("rule pos(?x) :- n(?x), ?x > 0", "rule pos(?x) :- n(?x), ?x > 100"));
-    assert_eq!(alone, label("rule pos(?y) :- n(?y),\n      ?y > 0", ""));
-    assert_ne!(alone, label("rule pos(?x) :- n(?x), ?x > 1", ""));
+    assert_eq!(alone, label("rule pos(?x: Int64) :- n(?x), ?x > 0", "rule pos(?x: Int64) :- n(?x), ?x > 100"));
+    assert_eq!(alone, label("rule pos(?y: Int64) :- n(?y),\n      ?y > 0", ""));
+    assert_ne!(alone, label("rule pos(?x: Int64) :- n(?x), ?x > 1", ""));
 }
 
 /// A fact and `rule … :- true` are one clause (§6.1), so they share one label; a rule and
@@ -254,7 +254,7 @@ end
 /// does — both measured refused before.
 #[test]
 fn a_generated_label_is_a_name_like_a_written_one() {
-    const CLAUSE: &str = "rule pos(?x) :- n(?x), ?x > 0";
+    const CLAUSE: &str = "rule pos(?x: Int64) :- n(?x), ?x > 0";
     let label = {
         let kb = load_kb_with(&format!(
             "namespace mvqp8.name\n  import anthill.prelude.Int64\n  fact n(1)\n  {{< inline >}}\n  {CLAUSE}\nend\n"

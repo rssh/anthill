@@ -201,7 +201,7 @@ fn held_program(animal: bool, own: bool, calls: &str) -> String {
 
 const HELD_BODY: &str = "  operation go() -> Int64 = Desc[T = Cat].tag()\n";
 const HELD_GENERIC: &str = "  operation go() -> Int64 = tagAt[X = Cat]()\n";
-const HELD_RULE: &str = "  rule viaRule(?r) :- Desc[T = Cat].tag(?r)\n";
+const HELD_RULE: &str = "  rule viaRule(?r: Int64) :- Desc[T = Cat].tag(?r)\n";
 const HELD_CONTRACT: &str =
     "  sort Wrap\n    sort T = ?\n    requires Desc[T = T]\n  end\n  sort WrapCat\n    provides \
      Wrap[T = Cat]\n  end\n";

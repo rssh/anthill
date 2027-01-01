@@ -69,7 +69,7 @@ use anthill_core::kb::KnowledgeBase;
 
 const MARKER: &str = r#"
     namespace test.vec3.probe
-      rule Marker(?x) :- ?x = 1
+      rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
     end
 "#;
 
@@ -277,7 +277,7 @@ fn the_imported_short_name_answers_through_the_derived_view() {
 namespace test.vec3.legacy
   import anthill.geometry.{Vec3, vec_add}
 
-  rule try_add(?c) :- vec_add(Vec3(x: 1.0, y: 2.0, z: 3.0),
+  rule try_add(?c: Vec3) :- vec_add(Vec3(x: 1.0, y: 2.0, z: 3.0),
                               Vec3(x: 10.0, y: 20.0, z: 30.0), ?c)
 end
 "#,
@@ -305,10 +305,10 @@ fn every_member_answers_relationally() {
 namespace test.vec3.rel
   import anthill.geometry.{Vec3}
 
-  rule sub_r(?c)   :- Vec3.vec_sub(Vec3(x: 1.0, y: 2.0, z: 3.0),
+  rule sub_r(?c: Vec3)   :- Vec3.vec_sub(Vec3(x: 1.0, y: 2.0, z: 3.0),
                                    Vec3(x: 10.0, y: 20.0, z: 30.0), ?c)
-  rule scale_r(?c) :- Vec3.vec_scale(2.0, Vec3(x: 1.0, y: 2.0, z: 3.0), ?c)
-  rule zero_r(?c)  :- Vec3.vec_zero(?c)
+  rule scale_r(?c: Vec3) :- Vec3.vec_scale(2.0, Vec3(x: 1.0, y: 2.0, z: 3.0), ?c)
+  rule zero_r(?c: Vec3)  :- Vec3.vec_zero(?c)
 end
 "#,
     );

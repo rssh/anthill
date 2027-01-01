@@ -34,6 +34,7 @@ use anthill_smt_gen::{emit_satisfiability_check_with, ProofConfig};
 fn build_kb() -> KnowledgeBase {
     let source = r#"
         namespace test.smt_gen.wi686
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float, Bool}
           import anthill.prelude.Ord.{lt, lte, gte}
 
@@ -46,17 +47,17 @@ fn build_kb() -> KnowledgeBase {
           end
 
           -- TRUE property `clamp(x).v >= 0`: the violation `< 0` is unsat.
-          rule clamp_negative(?w)
-            :- Ops.clamp(?x, ?r),
-               ?v = ?r.v,
+          rule clamp_negative(?w: Float)
+            :- SortDomainFill[Float].fill(?x), Ops.clamp(?x, ?r),
+               ?v <=> ?r.v,
                lt(?v, 0.0),
                ?w = ?v
 
           -- FALSE property `clamp(x).v > 0`: the violation `<= 0` is sat
           -- (x < 0 gives clamp = 0 <= 0). Guards against a vacuous lowering.
-          rule clamp_nonpos(?w)
-            :- Ops.clamp(?x, ?r),
-               ?v = ?r.v,
+          rule clamp_nonpos(?w: Float)
+            :- SortDomainFill[Float].fill(?x), Ops.clamp(?x, ?r),
+               ?v <=> ?r.v,
                lte(?v, 0.0),
                ?w = ?v
 
@@ -65,9 +66,9 @@ fn build_kb() -> KnowledgeBase {
           -- forwarded `var_j`) — exercising `scalar_param_occ`'s frozen-
           -- fragment path with a compound literal. clamp(-2).v = 0, so the
           -- violation `< 0` is unsat AND the input `(- 2.0)` reaches the ite.
-          rule clamp_neg_literal(?w)
+          rule clamp_neg_literal(?w: Float)
             :- Ops.clamp(-2.0, ?r),
-               ?v = ?r.v,
+               ?v <=> ?r.v,
                lt(?v, 0.0),
                ?w = ?v
         end

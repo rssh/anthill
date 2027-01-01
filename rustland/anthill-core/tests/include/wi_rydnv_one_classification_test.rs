@@ -137,7 +137,7 @@ fn an_unfixed_carrier_is_refused_in_both_bodies() {
         &crate::common::load_errors_of(&program(
             "rydnv.unfixedrule",
             &[AT_A],
-            "  rule t(?r) :- Conv.tag(\"km\", ?r)",
+            "  rule t(?r: Int64) :- Conv.tag(\"km\", ?r)",
         )),
         &["rydnv.unfixedrule.Conv.tag", "it leaves `A` open", "Write the instance: `Conv[A = …, B = String].tag(…)`"],
         "a rule body names the instance at the call as the repair",
@@ -168,9 +168,9 @@ fn the_repairs_of_an_unfixed_carrier_answer() {
          operation br() -> Int64 = Conv[A = Meters].tag(\"km\")\n    \
          operation viaReq[X](s: X) -> Int64 requires Conv[A = Meters, B = X] = Conv.tag(s)\n  \
          end\n  \
-         rule full(?r) :- Conv[A = Meters, B = String].tag(\"km\", ?r)\n  \
-         rule part(?r) :- Conv[A = Meters].tag(\"km\", ?r)\n  \
-         rule feet(?r) :- Conv[A = Feet, B = String].tag(\"km\", ?r)\n  \
+         rule full(?r: Int64) :- Conv[A = Meters, B = String].tag(\"km\", ?r)\n  \
+         rule part(?r: Int64) :- Conv[A = Meters].tag(\"km\", ?r)\n  \
+         rule feet(?r: Int64) :- Conv[A = Feet, B = String].tag(\"km\", ?r)\n  \
          rule through(?r) :- ?r <=> U.viaReq(\"km\")",
     );
     let mut kb = crate::common::load_kb_with(&src);
@@ -195,7 +195,7 @@ fn providers_at_the_carrier_that_fix_the_open_parameter_apart_are_refused() {
         &crate::common::load_errors_of(&program(
             "rydnv.apartrule",
             &[AT_B, FEET],
-            "  rule t(?r) :- Conv.tag(\"km\", ?r)",
+            "  rule t(?r: Int64) :- Conv.tag(\"km\", ?r)",
         )),
         &[
             "names no instance of `rydnv.apartrule.Conv`: it leaves `A` open",
@@ -233,7 +233,7 @@ fn a_clause_require_names_the_instance_at_its_carrier() {
         ns,
         &[AT_B, FEET],
         "  sort U\n    operation br() -> Int64 = Conv[A = Feet].tag(\"km\")\n  end\n  \
-         rule t(?r) :- Conv[A = Feet, B = String].tag(\"km\", ?r)",
+         rule t(?r: Int64) :- Conv[A = Feet, B = String].tag(\"km\", ?r)",
     );
     let mut kb = crate::common::load_kb_with(&src);
     assert_eq!(crate::common::one_definite_int(&mut kb, &format!("{ns}.t")), Some(4));
@@ -249,7 +249,7 @@ fn a_provision_at_the_carrier_determines_what_the_call_leaves_open() {
             ns,
             &decls,
             "  sort U\n    operation use() -> Int64 = Conv.tag(\"km\")\n  end\n  \
-             rule t(?r) :- Conv.tag(\"km\", ?r)",
+             rule t(?r: Int64) :- Conv.tag(\"km\", ?r)",
         );
         let mut kb = crate::common::load_kb_with(&src);
         assert_eq!(crate::common::one_definite_int(&mut kb, &format!("{ns}.t")), Some(3), "{ns}");
@@ -331,10 +331,10 @@ fn an_operations_own_requirement_its_call_fixes_is_decided_at_load() {
     let src = program(
         ns,
         &[OWN],
-        "  rule viaRule(?n) :- U.d(?n)\n  \
+        "  rule viaRule(?n: Int64) :- U.d(?n)\n  \
          rule viaVal(?n) :- ?n <=> U.d()\n  \
-         rule r(?o: Option[T = Int64], ?t) :- U.whichN(?o, ?t)\n  \
-         rule which(?t) :- r(Option.none(), ?t)",
+         rule r(?o: Option[T = Int64], ?t: Type) :- U.whichN(?o, ?t)\n  \
+         rule which(?t: Type) :- r(Option.none(), ?t)",
     );
     let mut kb = crate::common::load_kb_with(&src);
     for rule in ["viaRule", "viaVal"] {
@@ -366,7 +366,7 @@ fn an_operations_own_requirement_its_call_fixes_with_no_provider_is_refused() {
     operation twin() -> Int64 = d()
   end
 "#],
-        "  rule v(?n) :- U.d(?n)",
+        "  rule v(?n: Int64) :- U.d(?n)",
     ));
     let refused: Vec<&String> = errs
         .iter()
@@ -404,10 +404,10 @@ fn a_requirement_at_a_projection_the_clause_leaves_open_is_its_condition() {
   end
   operation pick(x: Box) -> Int64 requires Desc[T = x.E] = Desc.tag[T = x.E]()
 "#],
-        "  rule r(?b, ?r) :- pick(?b, ?r)\n  \
-         rule rv(?b, ?r) :- ?r <=> pick(?b)\n  \
-         rule q(?r) :- r(box(v: red()), ?r)\n  \
-         rule qv(?r) :- rv(box(v: red()), ?r)",
+        "  rule r(?b: Box, ?r: Int64) :- pick(?b, ?r)\n  \
+         rule rv(?b: Box, ?r: Int64) :- ?r <=> pick(?b)\n  \
+         rule q(?r: Int64) :- r(box(v: red()), ?r)\n  \
+         rule qv(?r: Int64) :- rv(box(v: red()), ?r)",
     );
     let mut kb = crate::common::load_kb_with(&src);
     for rule in ["q", "qv"] {
@@ -531,20 +531,20 @@ fn cited_counts(ns: &str, rules: &str, rel: &str) -> [(i64, Option<i64>); 3] {
 #[test]
 fn a_call_in_a_branch_is_its_clauses_condition() {
     for (ns, rule) in [
-        ("rydnv.branchl", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], (Util.sign(?a, ?b, ?c) | 1 = 2)"),
-        ("rydnv.branchr", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], (1 = 2 | Util.sign(?a, ?b, ?c))"),
+        ("rydnv.branchl", "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], (Util.sign(?a, ?b, ?c) | 1 = 2)"),
+        ("rydnv.branchr", "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], (1 = 2 | Util.sign(?a, ?b, ?c))"),
         (
             "rydnv.branchlocal",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], (?x <=> ?a & Util.sign(?x, ?b, ?c)) | 1 = 2",
+            "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], (?x <=> ?a & Util.sign(?x, ?b, ?c)) | 1 = 2",
         ),
-        ("rydnv.branchgoal", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)"),
-        ("rydnv.dbranchl", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], (WeakOrd.compare(?a, ?b, ?c) | 1 = 2)"),
-        ("rydnv.dbranchr", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], (1 = 2 | WeakOrd.compare(?a, ?b, ?c))"),
+        ("rydnv.branchgoal", "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)"),
+        ("rydnv.dbranchl", "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], (WeakOrd.compare(?a, ?b, ?c) | 1 = 2)"),
+        ("rydnv.dbranchr", "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], (1 = 2 | WeakOrd.compare(?a, ?b, ?c))"),
         (
             "rydnv.dbranchlocal",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], (?x <=> ?a & WeakOrd.compare(?x, ?b, ?c)) | 1 = 2",
+            "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], (?x <=> ?a & WeakOrd.compare(?x, ?b, ?c)) | 1 = 2",
         ),
-        ("rydnv.dbranchgoal", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)"),
+        ("rydnv.dbranchgoal", "  rule r[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)"),
     ] {
         assert_eq!(
             cited_counts(ns, rule, "r"),
@@ -610,7 +610,7 @@ fn a_goal_on_a_defined_operation_beside_its_clauses_is_the_relations() {
     ] {
         let errs = crate::common::load_errors_of(&format!(
             "namespace test.{ns}\n  import anthill.prelude.{{Int64}}\n{decl}\n  \
-             rule {clause} :- true\n  rule asked(?n) :- {goal}\nend\n"
+             rule {clause} :- true\n  rule asked(?n: Int64) :- {goal}\nend\n"
         ));
         assert!(
             errs.len() == 1 && errs[0].contains(&format!("{functor}` can match (1 positional), {got}")),
@@ -632,7 +632,7 @@ fn a_law_in_its_specs_own_sort_is_its_clauses_condition() {
         "namespace test.rydnv.ownlaw\n{spec}    rule heavy(?a: T) :- gte(w(?a), 3)\n  end\nend\n"
     ));
     let errs = crate::common::load_errors_of(&format!(
-        "namespace test.rydnv.nslaw\n{spec}  end\n  rule heavy(?a) :- gte(Spec.w(?a), 3)\nend\n"
+        "namespace test.rydnv.nslaw\n{spec}  end\n  rule heavy[A](?a: A) :- gte(Spec.w(?a), 3)\nend\n"
     ));
     assert!(
         errs.len() == 1 && errs[0].contains("nothing provides `test.rydnv.nslaw.Spec`"),
@@ -649,7 +649,7 @@ fn a_call_in_a_goal_list_is_its_clauses_condition() {
     assert_eq!(
         cited_counts(
             "rydnv.goallist",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], (Util.sign(?a, ?b, ?c), 1 = 1)",
+            "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], (Util.sign(?a, ?b, ?c), 1 = 1)",
             "r"
         ),
         [(1, Some(4)), (1, Some(-4)), (1, Some(-1))]
@@ -668,13 +668,13 @@ fn a_call_in_a_negand_a_quantifier_or_a_consequent_reads_its_condition_there() {
     for (tag, call) in [("s", "Util.sign"), ("d", "WeakOrd.compare")] {
         let negated = cited_counts(
             &format!("rydnv.{tag}negand"),
-            &format!("  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], not({call}(?a, ?b, 4)), ?c <=> 1"),
+            &format!("  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], not({call}(?a, ?b, 4)), ?c <=> 1"),
             "r",
         );
         assert_eq!(negated.map(|(n, _)| n), [0, 1, 1], "the negation of {call}");
         let quantified = cited_counts(
             &format!("rydnv.{tag}quantified"),
-            &format!("  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> 4, (forall ?z in [1]: {call}(?a, ?b, ?c))"),
+            &format!("  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> 4, (forall ?z in [1]: {call}(?a, ?b, ?c))"),
             "r",
         );
         assert_eq!(quantified.map(|(n, _)| n), [1, 0, 0], "the quantifier over {call}");
@@ -682,7 +682,7 @@ fn a_call_in_a_negand_a_quantifier_or_a_consequent_reads_its_condition_there() {
             &format!("rydnv.{tag}consequent"),
             &format!(
                 "  rule hyp(?z) :- false
-           rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> 4, (forall(?z), hyp(?z) -: {call}(?a, ?b, ?c))"
+           rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> 4, (forall(?z), hyp(?z) -: {call}(?a, ?b, ?c))"
             ),
             "r",
         );
@@ -722,35 +722,35 @@ const FORM_DECLS: &str = "  import anthill.prelude.Option.{some, none}\n  \
 #[test]
 fn a_call_under_a_form_is_its_clauses_condition() {
     for (ns, rule) in [
-        ("rydnv.sgoal", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)"),
-        ("rydnv.slet", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (let s = Util.sign(?a, ?b)\n    s)"),
-        ("rydnv.sif", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (if true then Util.sign(?a, ?b) else 0)"),
+        ("rydnv.sgoal", "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], Util.sign(?a, ?b, ?c)"),
+        ("rydnv.slet", "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> (let s = Util.sign(?a, ?b)\n    s)"),
+        ("rydnv.sif", "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> (if true then Util.sign(?a, ?b) else 0)"),
         (
             "rydnv.scond",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (if Int64.lt(Util.sign(?a, ?b), 0) then -4 else 4)",
+            "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> (if Int64.lt(Util.sign(?a, ?b), 0) then -4 else 4)",
         ),
         (
             "rydnv.smatch",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (match true\n    case true -> Util.sign(?a, ?b)\n    case false -> 0)",
+            "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> (match true\n    case true -> Util.sign(?a, ?b)\n    case false -> 0)",
         ),
         (
             "rydnv.slambda",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> Apply.app(lambda (u: Int64) -> Util.sign(?a, ?b), 0)",
+            "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> Apply.app(lambda (u: Int64) -> Util.sign(?a, ?b), 0)",
         ),
-        ("rydnv.ssimp", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> Tw.tw(?a, ?b)"),
-        ("rydnv.dgoal", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)"),
-        ("rydnv.dlet", "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (let s = WeakOrd.compare(?a, ?b)\n    s)"),
+        ("rydnv.ssimp", "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> Tw.tw(?a, ?b)"),
+        ("rydnv.dgoal", "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)"),
+        ("rydnv.dlet", "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> (let s = WeakOrd.compare(?a, ?b)\n    s)"),
         (
             "rydnv.dif",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (if true then WeakOrd.compare(?a, ?b) else 0)",
+            "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> (if true then WeakOrd.compare(?a, ?b) else 0)",
         ),
         (
             "rydnv.dmatch",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (match true\n    case true -> WeakOrd.compare(?a, ?b)\n    case false -> 0)",
+            "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> (match true\n    case true -> WeakOrd.compare(?a, ?b)\n    case false -> 0)",
         ),
         (
             "rydnv.dlambda",
-            "  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> Apply.app(lambda (u: Int64) -> WeakOrd.compare(?a, ?b), 0)",
+            "  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], ?c <=> Apply.app(lambda (u: Int64) -> WeakOrd.compare(?a, ?b), 0)",
         ),
     ] {
         let want = if ns == "rydnv.scond" {
@@ -806,7 +806,7 @@ fn a_call_in_a_branch_not_taken_costs_its_clause_nothing() {
 /// there is refused, as before, and so is a spec operation on the lambda's parameter where the
 /// clause declares nothing for it (WI-20261105-CBRD2; the user, 2026-11-20): it was dispatched by
 /// the value, `Int64`'s own -1 under every citation, `Descending`'s and `Ascending`'s included.
-/// Declared, `rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], …`, each citation's dictionary
+/// Declared, `rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], …`, each citation's dictionary
 /// answers: `Descending`'s 4, `Ascending`'s -4, `Int64`'s own -1. FAILS with the binder test
 /// (`names_a_binder`) answering no: the refused spellings load; and with the spec operation's
 /// refusal backed out (`apply.rs`, the open carrier no clause supplies): the lambda's spelling
@@ -858,7 +858,7 @@ fn a_call_naming_a_forms_own_binder_keeps_its_class() {
     let declared = cited_counts(
         "rydnv.binderspecd",
         &format!(
-            "{FORM_DECLS}  rule r[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], \
+            "{FORM_DECLS}  rule r[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], \
              ?c <=> Apply.appAt(lambda (u) -> WeakOrd.compare(u, ?b), ?a)"
         ),
         "r",

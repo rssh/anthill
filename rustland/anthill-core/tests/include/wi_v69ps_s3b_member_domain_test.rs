@@ -70,7 +70,7 @@ const WRITTEN: &str = "namespace s3b.member.domain
   import anthill.reflect.{SortDomain}
   sort Pick
     sort T = ?
-    rule pick(?x)
+    rule pick(?x: T)
   end
   sort Letter
     entity a
@@ -92,12 +92,12 @@ const WRITTEN: &str = "namespace s3b.member.domain
       rule pick(?x: Crate[T]) :- true
     end
   end
-  rule letterBoxes(?x) :- Pick[Box[Letter]].pick(?x)
-  rule boolBoxes(?x) :- Pick[Box[Bool]].pick(?x)
-  rule letterCrates(?x) :- Pick[Crate[Letter]].pick(?x)
+  rule letterBoxes(?x: Box[Letter]) :- Pick[Box[Letter]].pick(?x)
+  rule boolBoxes(?x: Box[Bool]) :- Pick[Box[Bool]].pick(?x)
+  rule letterCrates(?x: Crate[Letter]) :- Pick[Crate[Letter]].pick(?x)
   rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
-  rule viaRequirement(?x) :- picks[A = Box[Letter]](?x)
-  rule byName(?x) :- Box[T = Letter].pick(?x)
+  rule viaRequirement(?x: Box[Letter]) :- picks[A = Box[Letter]](?x)
+  rule byName(?x: Box[Letter]) :- Box[T = Letter].pick(?x)
 end
 ";
 
@@ -107,7 +107,7 @@ const BAG: &str = "namespace s3b.member.bag
   import anthill.reflect.{SortDomain}
   sort Pick
     sort T = ?
-    rule pick(?x)
+    rule pick(?x: T)
   end
   sort Letter
     entity a
@@ -122,7 +122,7 @@ const BAG: &str = "namespace s3b.member.bag
       rule pick(?x: Bag[T]) :- Pick[T].pick(?y), ?x <=> bag(v: ?y)
     end
   end
-  rule letterBags(?x) :- Pick[Bag[Letter]].pick(?x)
+  rule letterBags(?x: Bag[Letter]) :- Pick[Bag[Letter]].pick(?x)
 end
 ";
 
@@ -134,7 +134,7 @@ const GOAL: &str = "namespace s3b.member.goal
   import anthill.reflect.{SortDomain}
   sort Pick
     sort T = ?
-    rule pick(?x)
+    rule pick(?x: T)
   end
   sort Letter
     entity a
@@ -148,7 +148,7 @@ const GOAL: &str = "namespace s3b.member.goal
   end
   sort Bin[T]
     entity bin(v: T)
-    rule pick(?x) :- SortDomain[T = T], Wrap[T = T].el(?y), ?x <=> bin(v: ?y)
+    rule pick(?x: Bin[T]) :- SortDomain[T = T], Wrap[T = T].el(?y), ?x <=> bin(v: ?y)
     provides Pick[T = Bin[T = T]] :- SortDomain[T = T]
   end
   sort Jar[T]
@@ -156,9 +156,9 @@ const GOAL: &str = "namespace s3b.member.goal
     rule pick(?x: Jar[T]) :- SortDomain[T = Option[T = T]], ?x <=> nojar
     provides Pick[T = Jar[T = T]] :- SortDomain[T = T], SortDomain[T = Option[T = T]]
   end
-  rule letterBins(?x) :- Pick[Bin[Letter]].pick(?x)
-  rule letterJars(?x) :- Pick[Jar[Letter]].pick(?x)
-  rule binsByName(?x) :- Bin[T = Letter].pick(?x)
+  rule letterBins(?x: Bin[Letter]) :- Pick[Bin[Letter]].pick(?x)
+  rule letterJars(?x: Jar[Letter]) :- Pick[Jar[Letter]].pick(?x)
+  rule binsByName(?x: Bin[Letter]) :- Bin[T = Letter].pick(?x)
 end
 ";
 
@@ -200,7 +200,7 @@ const SORT_LEVEL: &str = "namespace s3b.member.sortlevel
   import anthill.reflect.{SortDomain}
   sort Pick
     sort T = ?
-    rule pick(?x)
+    rule pick(?x: T)
   end
   sort Letter
     entity a
@@ -224,8 +224,8 @@ const SORT_LEVEL: &str = "namespace s3b.member.sortlevel
       rule pick(?x: Can[T]) :- true
     end
   end
-  rule letterTins(?x) :- Pick[Tin[Letter]].pick(?x)
-  rule letterCans(?x) :- Pick[Can[Letter]].pick(?x)
+  rule letterTins(?x: Tin[Letter]) :- Pick[Tin[Letter]].pick(?x)
+  rule letterCans(?x: Can[Letter]) :- Pick[Can[Letter]].pick(?x)
 end
 ";
 
@@ -266,7 +266,7 @@ fn refused_program(body: &str) -> String {
   import anthill.reflect.{{SortDomain}}
   sort Pick
     sort T = ?
-    rule pick(?x)
+    rule pick(?x: T)
   end
   sort Letter
     entity a
@@ -282,7 +282,7 @@ fn refused_program(body: &str) -> String {
     entity nobox
     entity box(v: T)
 {body}  end
-  rule q(?x) :- Pick[Box[Letter]].pick(?x)
+  rule q(?x: Box[Letter]) :- Pick[Box[Letter]].pick(?x)
 end
 "
     )
@@ -302,30 +302,36 @@ fn a_column_at_a_parameter_needs_the_condition() {
         assert!(
             errors.len() == 1
                 && errors[0].contains("its column `?x` is typed at `Box`'s parameter `T`")
-                && errors[0].contains("write `:- SortDomain[T = T]` on the provision"),
+                && errors[0].contains("write `:- SortDomainFill[T = T]` on the provision"),
             "{body}: one error naming the condition to write, got {errors:#?}"
         );
     }
 }
 
-/// A TYPE VARIABLE OF THE RULE'S OWN: worked out from the body (`Box[T = ?]`), on a line and in a
-/// conditional block whose rule reads its condition; and written (`pick[U]`). Refused at load
-/// with the condition written: a call through `Pick` fixes `Box`'s `T` and no other type. FAILS
-/// under [V]: the first program loads (the test stops there).
+/// A TYPE VARIABLE OF THE RULE'S OWN, written (`pick[U]`), is refused at load with the condition
+/// written: a call through `Pick` fixes `Box`'s `T` and no other type. FAILS under [V]: the
+/// program loads.
+///
+/// THE CONTROL: a column that writes no type has none (proposal 060), whatever its body gives it,
+/// on a line and in a conditional block. Both loads were refused until WI-20261221-KRBX3.
 #[test]
 fn a_column_with_a_type_variable_of_its_own_is_refused() {
-    for body in [
-        "    rule pick(?x) :- ?x <=> nobox\n    provides Pick[T = Box[T = T]] :- SortDomain[T = T]\n",
-        "    rule pick[U](?x: Box[T = U]) :- ?x <=> nobox\n    provides Pick[T = Box[T = T]] :- SortDomain[T = T]\n",
-        "    provides Pick[T = Box[T = T]] :- Pick[T = T], SortDomain[T = T] where\n      rule pick(?x) :- Pick[T].pick(?y), ?x <=> box(v: ?y)\n    end\n",
+    let body = "    rule pick[U](?x: Box[T = U]) :- ?x <=> nobox\n    provides Pick[T = Box[T = T]] :- SortDomain[T = T]\n";
+    let errors = load_errors_of(&refused_program(body));
+    assert!(
+        errors.len() == 1
+            && errors[0].contains("has a type variable of `pick`'s own")
+            && errors[0].contains("as `?x: Box[T]`"),
+        "one error naming the type to write, got {errors:#?}"
+    );
+    for (body, answer) in [
+        ("    rule pick(?x) :- ?x <=> nobox\n    provides Pick[T = Box[T = T]] :- SortDomain[T = T]\n", "nobox"),
+        (
+            "    provides Pick[T = Box[T = T]] :- Pick[T = T], SortDomain[T = T] where\n      rule pick(?x) :- Pick[T].pick(?y), ?x <=> box(v: ?y)\n    end\n",
+            "box(v: b)",
+        ),
     ] {
-        let errors = load_errors_of(&refused_program(body));
-        assert!(
-            errors.len() == 1
-                && errors[0].contains("has a type variable of `pick`'s own")
-                && errors[0].contains("as `?x: Box[T]`"),
-            "{body}: one error naming the type to write, got {errors:#?}"
-        );
+        assert_eq!(definite(&refused_program(body), "s3b.member.refused.q"), [answer], "{body}");
     }
 }
 
@@ -340,7 +346,7 @@ fn a_column_with_a_type_variable_of_its_own_is_refused() {
 fn a_goals_domain_needs_the_condition() {
     for (body, at) in [
         (
-            "    rule pick(?x) :- SortDomain[T = T], Wrap[T = T].el(?y), ?x <=> box(v: ?y)\n    provides Pick[T = Box[T = T]]\n",
+            "    rule pick(?x: Box[T]) :- SortDomain[T = T], Wrap[T = T].el(?y), ?x <=> box(v: ?y)\n    provides Pick[T = Box[T = T]]\n",
             "T",
         ),
         (
@@ -353,7 +359,132 @@ fn a_goals_domain_needs_the_condition() {
             errors.len() == 1
                 && errors[0].contains(&format!("a goal of it needs the `SortDomain` at `{at}`"))
                 && errors[0].contains(&format!("write `:- SortDomain[T = {at}]` on the provision")),
-            "{body}: one error naming the condition to write, got {errors:#?}"
+            "{body}: one error, naming the condition to write, got {errors:#?}"
         );
+    }
+}
+
+/// A PROVIDER'S RULE WRITES A COLUMN'S TYPE only where the declaration of the spec's rule writes
+/// one (user, 2027-01-01). A goal on the rule reads the declaration. So with no type there, `seven`
+/// passed `7` on, and nothing tested it at `Can`: the query answered `7`. Refused at load, on a
+/// line and in a block, and for `fill`, which the library declares with no type. Fails with
+/// `typing::unproved_values::refuse_undeclared_column_types` out: the three load.
+///
+/// CONTROLS: with the type in both, `seven` is refused at its own goal, and a typed `any` lists the
+/// values; with the type in neither, the program loads.
+#[test]
+fn a_column_type_is_written_in_the_declaration_first() {
+    let program = |declared: &str, can: &str, rest: &str| {
+        format!(
+            "namespace s3b.member.declared
+  import anthill.reflect.{{SortDomainFill}}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pick[T]
+    rule pick({declared})
+  end
+  sort Can
+    entity can(v: Colour)
+    {can}
+  end
+  fact src(7)
+  {rest}
+end
+"
+        )
+    };
+    let block = "provides Pick[Can] where\n      rule pick(?x: Can) :- true\n    end";
+    let line = "rule pick(?x: Can) :- true\n    provides Pick[Can]";
+    let fill = "provides SortDomainFill[Can] where\n      rule fill(?x: Can) :- ?x <=> can(red)\n    end";
+    let seven = "rule seven(?x) :- src(?x), Pick[Can].pick(?x)";
+    for (can, spec) in [(block, "Pick"), (line, "Pick"), (fill, "SortDomainFill")] {
+        let errors = load_errors_of(&program("?x", can, if spec == "Pick" { seven } else { "" }));
+        assert!(
+            errors.len() == 1
+                && errors[0].contains("writes the type `Can` for its column `?x`")
+                && errors[0].contains(&format!("and `{spec}` declares")),
+            "{can}: one error naming the declaration, got {errors:#?}"
+        );
+    }
+    for can in [block, line] {
+        let errors = load_errors_of(&program("?x: T", can, seven));
+        assert!(
+            errors.len() == 1 && errors[0].contains("whose type is proven, a `Can`") && errors[0].contains("comes from the rule's own head"),
+            "{can}: refused at the goal of `seven`, got {errors:#?}"
+        );
+        let any = program("?x: T", can, "rule any(?x: Can) :- Pick[Can].pick(?x)");
+        assert_eq!(definite(&any, "s3b.member.declared.any"), ["can(v: red)", "can(v: green)"], "{can}");
+    }
+    let neither = "provides Pick[Can] where\n      rule pick(?x) :- ?x <=> can(red)\n    end";
+    let any = program("?x", neither, "rule any(?x) :- Pick[Can].pick(?x)");
+    assert_eq!(definite(&any, "s3b.member.declared.any"), ["can(v: red)"]);
+}
+
+/// ... AND THE RULE HAS THE TYPES OF ITS DECLARATION (user, 2027-01-01). A type that it leaves out
+/// is the declared one, so a value that comes from an untyped goal is tested at it; another type is
+/// refused. Without the first (`write_declared_column_types`) the query `any` answered `7`, and
+/// over `Box[E]` no requirement was asked; without the second (`is_the_declared_type`) the three
+/// programs of `other` loaded. CONTROL: the declared type written again gives the same answers.
+#[test]
+fn a_providers_rule_has_the_types_of_its_declaration() {
+    let program = |sort: &str, of: &str| {
+        format!(
+            "namespace s3b.member.types
+  import anthill.prelude.{{Int64, List}}
+  import anthill.reflect.{{SortDomain}}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Pick[T]
+    rule pick(?x: T, ?l: List[T])
+  end
+  rule isRed(?c: Colour) :- ?c <=> red
+  fact raw(can(red))
+  fact raw(7)
+  sort Can
+    entity can(v: Colour)
+  end
+  {sort}
+  rule any(?x: {of}) :- Pick[{of}].pick(?x, ?)
+end
+"
+        )
+    };
+    let can = |rule: &str| {
+        let sort = format!("sort P\n    provides Pick[Can] where\n      rule {rule}\n    end\n  end");
+        program(&sort, "Can")
+    };
+    let boxed = |condition: &str, rule: &str| {
+        let sort = format!(
+            "sort Box[E]\n    entity box(v: E)\n    provides Pick[Box[E]]{condition} where\n      \
+             rule {rule}\n    end\n  end\n  fact part(box(?))\n  fact part(red)"
+        );
+        program(&sort, "Box[Colour]")
+    };
+    let given = " :- SortDomain[E]";
+    for head in ["pick(?x, ?l)", "pick(?x: Can, ?l)", "pick(?x, ?l: List[Can])", "pick(?x: Can, ?l: List[Can])"] {
+        let any = can(&format!("{head} :- raw(?x), ?l <=> [?x]"));
+        assert_eq!(definite(&any, "s3b.member.types.any"), ["can(v: red)"], "{head}");
+    }
+    for head in ["pick(?x, ?l)", "pick(?x: Box[E], ?l: List[Box[E]])"] {
+        let any = boxed(given, &format!("{head} :- SortDomain[E], part(?x), ?l <=> []"));
+        assert_eq!(definite(&any, "s3b.member.types.any"), ["box(v: red)", "box(v: green)"], "{head}");
+        let errors = load_errors_of(&boxed("", &format!("{head} :- part(?x), ?l <=> []")));
+        assert!(
+            !errors.is_empty() && errors.iter().all(|e| e.contains("SortDomain")),
+            "{head}: a value is tested at `E`, got {errors:#?}"
+        );
+    }
+    let other = [
+        (can("pick(?x: Colour, ?l) :- isRed(?x), ?l <=> []"), "expected Can, got Colour"),
+        (can("pick(?x, ?l: List[Colour]) :- ?x <=> can(red), ?l <=> []"), "expected List[T = Can], got List[T = Colour]"),
+        (boxed(given, "pick(?x: Box[Int64], ?l) :- ?x <=> box(1), ?l <=> []"), "got Box[E = Int64]"),
+    ];
+    for (text, says) in other {
+        let errors = load_errors_of(&text);
+        assert!(errors.iter().any(|e| e.contains(says)), "{text}: {says}, got {errors:#?}");
     }
 }

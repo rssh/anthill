@@ -5,7 +5,7 @@
 -- Query them via: anthill query '<goal>' -p stdlib/anthill -p rustland/anthill-todo/anthill/
 
 namespace anthill.stage0.workflow
-  import anthill.prelude.{List, Option}
+  import anthill.prelude.{List, Option, String}
   -- WI-909: the constructors left the implicit tier — see the twin note in
   -- `examples/github-todo/rules.anthill`.
   import anthill.prelude.List.{cons, nil}
@@ -18,9 +18,9 @@ namespace anthill.stage0.workflow
   -- A dependency is satisfied if Delivered or Verified. An item's state is the
   -- `status` of its last change (WI-K63ZV) — the rest of that record is who and
   -- when, which nothing here asks about.
-  rule dep_satisfied(?dep)
+  rule dep_satisfied(?dep: String)
     :- WorkItem(id: ?dep, last_status_change: StatusChange(status: Delivered))
-  rule dep_satisfied(?dep)
+  rule dep_satisfied(?dep: String)
     :- WorkItem(id: ?dep, last_status_change: StatusChange(status: Verified))
 
   -- A work item has all dependencies satisfied if:
@@ -28,21 +28,22 @@ namespace anthill.stage0.workflow
   --      omitted entirely (stored as none() since WI-716; reads as "no
   --      deps", the same normalization the CLI applies) — or
   --   2. All items in depends_on are Delivered or Verified.
-  rule all_deps_satisfied(?wi)
+  rule all_deps_satisfied(?wi: String)
     :- WorkItem(id: ?wi, depends_on: none())
 
-  rule all_deps_satisfied(?wi)
+  rule all_deps_satisfied(?wi: String)
     :- WorkItem(id: ?wi, depends_on: nil())
 
-  rule all_deps_satisfied(?wi)
+  rule all_deps_satisfied(?wi: String)
     :- WorkItem(id: ?wi, depends_on: cons(head: ?dep, tail: ?rest)),
        dep_satisfied(?dep),
        all_deps_satisfied_rest(?rest)
 
-  rule all_deps_satisfied_rest(nil()) :- true
+  rule all_deps_satisfied_rest(?deps: List[String]) :- ?deps <=> nil()
 
-  rule all_deps_satisfied_rest(cons(head: ?dep, tail: ?rest))
-    :- dep_satisfied(?dep),
+  rule all_deps_satisfied_rest(?deps: List[String])
+    :- ?deps <=> cons(?dep, ?rest),
+       dep_satisfied(?dep),
        all_deps_satisfied_rest(?rest)
 
   -- An item has at least one unmet dependency (status-AGNOSTIC): it exists
@@ -51,7 +52,7 @@ namespace anthill.stage0.workflow
   -- id-set) — status-agnostic, so a blocked item shows under its OWN group
   -- (Open, Claimed, …), not only Open. `blocked` below is the Open-only
   -- specialisation; both are convenience predicates for `anthill query`. WI-711.
-  rule has_unmet_deps(?id)
+  rule has_unmet_deps(?id: String)
     :- WorkItem(id: ?id), not(all_deps_satisfied(?id))
 
   -- ================================================================
@@ -61,29 +62,29 @@ namespace anthill.stage0.workflow
   -- A description slot viewed for listing: a present description unwraps
   -- to its term; an omitted one (stored as none() since WI-716) surfaces
   -- as none() so the item is still listed rather than dropped (WI-717).
-  rule description_view(some(?d), ?d) :- true
-  rule description_view(none(), none()) :- true
+  rule description_view(?v: Option[String], ?desc) :- ?v <=> some(?desc)
+  rule description_view(?v: Option[String], none()) :- ?v <=> none()
 
   -- Find all open work items
-  rule open_item(?id, ?desc)
+  rule open_item(?id: String, ?desc)
     :- WorkItem(id: ?id, last_status_change: StatusChange(status: Open), description: ?d),
        description_view(?d, ?desc)
 
   -- Find all work items ready to be claimed
   -- (Open + all dependencies satisfied)
-  rule claimable(?id, ?desc)
+  rule claimable(?id: String, ?desc)
     :- WorkItem(id: ?id, last_status_change: StatusChange(status: Open), description: ?d),
        description_view(?d, ?desc),
        all_deps_satisfied(?id)
 
   -- Find blocked work items (Open + at least one unmet dependency).
-  rule blocked(?id, ?desc)
+  rule blocked(?id: String, ?desc)
     :- WorkItem(id: ?id, last_status_change: StatusChange(status: Open), description: ?d),
        description_view(?d, ?desc),
        has_unmet_deps(?id)
 
   -- Find delivered items awaiting review
-  rule needs_review(?id, ?desc)
+  rule needs_review(?id: String, ?desc)
     :- WorkItem(id: ?id, last_status_change: StatusChange(status: Delivered), description: ?d),
        description_view(?d, ?desc)
 

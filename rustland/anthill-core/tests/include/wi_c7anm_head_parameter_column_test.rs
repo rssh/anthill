@@ -130,23 +130,27 @@ namespace test.c7anm
   rule untyped(x, ?d) :- seedr(?d)
 
   rule p_gfree_red(?d)  :- gfree(red(), ?d)
-  rule p_gfree_blue(?d) :- gfree(blue(), ?d)
   rule p_gsig_red(?d)   :- gsig(red(), ?d)
-  rule p_gsig_blue(?d)  :- gsig(blue(), ?d)
 
   rule p_hfree_red(?d)  :- hfree(?d, red())
-  rule p_hfree_blue(?d) :- hfree(?d, blue())
   rule p_hsig_red(?d)   :- hsig(?d, red())
-  rule p_hsig_blue(?d)  :- hsig(?d, blue())
 
-  rule p_tri_middle(?m) :- tri(blue(), ?m, blue())
+  rule p_tri_middle(?m: Red) :- tri(blue(), ?m, blue())
   rule p_tri_first(?a)  :- tri(?a, red(), blue())
 
-  rule p_lone(?x)       :- lone(?x)
+  rule p_lone(?x: Red)       :- lone(?x)
   rule p_untyped_named(?d) :- untyped(x, ?d)
   rule p_untyped_wrong(?d) :- untyped(?d, blue())
 end
 "#;
+
+/// The goal passes `blue()` at `column`, which is typed `Red`.
+#[track_caller]
+fn blue_is_refused(goal: &str, column: &str) {
+    let src = SRC.replace("  rule p_lone", &format!("  rule p_blue(?d) :- {goal}\n  rule p_lone"));
+    let says = format!("type mismatch in {column} (rule-column): expected Red, got Blue");
+    crate::common::assert_refused_naming(&crate::common::load_errors_of(&src), &[&says], goal);
+}
 
 #[test]
 fn a_parameter_holds_its_written_column() {
@@ -158,11 +162,10 @@ fn a_parameter_holds_its_written_column() {
     // `?d` the caller passed. So `g(red(), ?z)` decides and leaves `?z` free…
     assert_eq!(column(&mut kb, "test.c7anm.p_gfree_red"), ["unbound"]);
     assert_eq!(column(&mut kb, "test.c7anm.p_gsig_red"), ["unbound"]);
-    // …and `g(blue(), ?z)` is REFUSED — `blue()` is not a `Red`, and column 0 is where
-    // the bound is. The refusal is half the claim: a `?z = red` answer here is exactly
-    // the defect.
-    assert!(column(&mut kb, "test.c7anm.p_gfree_blue").is_empty());
-    assert!(column(&mut kb, "test.c7anm.p_gsig_blue").is_empty());
+    // …and `g(blue(), ?z)` is REFUSED AT LOAD (proposal 060 §3) — `blue()` is not a `Red`, and
+    // column 0 is where the bound is. The refusal is half the claim: it names the column.
+    blue_is_refused("gfree(blue(), ?d)", "gfree._1");
+    blue_is_refused("gsig(blue(), ?d)", "gsig._1");
 }
 
 #[test]
@@ -174,8 +177,8 @@ fn a_parameter_written_last_keeps_its_column() {
     let mut kb = crate::common::load_kb_with(SRC);
     assert_eq!(column(&mut kb, "test.c7anm.p_hfree_red"), ["unbound"]);
     assert_eq!(column(&mut kb, "test.c7anm.p_hsig_red"), ["unbound"]);
-    assert!(column(&mut kb, "test.c7anm.p_hfree_blue").is_empty());
-    assert!(column(&mut kb, "test.c7anm.p_hsig_blue").is_empty());
+    blue_is_refused("hfree(?d, blue())", "hfree._2");
+    blue_is_refused("hsig(?d, blue())", "hsig._2");
 }
 
 #[test]
@@ -209,7 +212,7 @@ namespace test.c7anm.mixed
   fact seedb(blue())
 
   rule mixed(from: ?a, x: Red) :- seedr(x), seedb(?a)
-  rule p_mixed(?x) :- mixed(from: blue(), ?x)
+  rule p_mixed(?x: Red) :- mixed(from: blue(), ?x)
 end
 "#;
 
@@ -328,10 +331,10 @@ namespace test.c7anm.multi
   rule twin: aa(x: Red, ?d), bb(?d, x: Red) :- seedr(x), seedb(?d)
   rule sig:  cc(?x: Red, ?e), dd(?e, ?x: Red) :- seedr(?x), seedb(?e)
 
-  rule p_aa_first(?p)  :- aa(?p, blue())
-  rule p_bb_last(?p)   :- bb(blue(), ?p)
-  rule p_cc_first(?p)  :- cc(?p, blue())
-  rule p_dd_last(?p)   :- dd(blue(), ?p)
+  rule p_aa_first(?p: Red)  :- aa(?p, blue())
+  rule p_bb_last(?p: Red)   :- bb(blue(), ?p)
+  rule p_cc_first(?p: Red)  :- cc(?p, blue())
+  rule p_dd_last(?p: Red)   :- dd(blue(), ?p)
 end
 "#;
 

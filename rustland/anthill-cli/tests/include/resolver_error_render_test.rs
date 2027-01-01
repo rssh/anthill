@@ -64,8 +64,8 @@ fn an_unorderable_comparison_in_a_query_is_refused_where_it_is_read() {
     assert!(!out.stdout.contains("residual"), "nothing ran;\nstdout:\n{}", out.stdout);
 }
 
-/// The same comparison written in a clause is refused at load, the column `tag` gives `?x`
-/// against the `Int64` the comparison's literal asks (068-implementation §6.2, decision 3).
+/// The same comparison written in a clause is refused at load: the fact `tag` writes no type,
+/// so an operation does not take its value (proposal 060 §3).
 #[test]
 fn the_comparison_written_in_a_clause_is_refused_at_load() {
     let kb = fixtures_dir("resolve_errors").join("kb.anthill");
@@ -76,7 +76,7 @@ fn the_comparison_written_in_a_clause_is_refused_at_load() {
     let path = crate::common::write_temp("resolve_errors_written.anthill", &written);
     let out = anthill(&["load", path.to_str().unwrap()]);
     assert!(
-        out.has_diagnostic("error:", "type mismatch in tag._1 (rule-column): expected String, got Int64"),
+        out.has_diagnostic("error:", "type mismatch in gt.a (op-arg): expected a value whose type is proven, a `Int64`, got the value of `?x`, which comes from `tag`"),
         "stderr:\n{}",
         out.stderr
     );

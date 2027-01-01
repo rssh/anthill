@@ -404,7 +404,7 @@ namespace test.wi1075head
     entity q(row: Int64)
   end
   fact q(row: 1)
-  rule ..nosuchtop(?x) :- q(row: ?x)
+  rule ..nosuchtop(?x: Int64) :- q(row: ?x)
 end
 "#;
     let errs = try_load_kb_with(MARKED).err().unwrap_or_else(|| {

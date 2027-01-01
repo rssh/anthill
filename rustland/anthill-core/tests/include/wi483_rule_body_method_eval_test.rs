@@ -111,7 +111,7 @@ fn make_box(kb: &mut KnowledgeBase, box_qn: &str, v: i64) -> anthill_core::kb::t
 #[test]
 fn rule_body_method_call_folds_and_evaluates() {
     // `peek(b: Box) = ?b.value` is foldable (a single field access). The rule
-    // `peeks(?b, ?v) :- holder(b: ?b), eq(?v, ?b.peek())` dispatches `?b.peek()`
+    // `peeks(?b: Box, ?v: anthill.prelude.Int64) :- holder(b: ?b), eq(?v, ?b.peek())` dispatches `?b.peek()`
     // to `peek(?b)`, which folds to `field_access(?b, value)` and (WI-482)
     // evaluates: `peeks(box(value:5), 5)` succeeds, `…(…, 99)` fails.
     let src = r#"
@@ -124,7 +124,7 @@ fn rule_body_method_call_folds_and_evaluates() {
           sort Holder
             entity holder(b: Box)
           end
-          rule peeks(?b, ?v)
+          rule peeks(?b: Box, ?v: anthill.prelude.Int64)
             :- holder(b: ?b), eq(?v, ?b.peek())
           fact holder(b: box(value: 5))
         end
@@ -180,9 +180,9 @@ fn rule_body_complex_method_call_runs_via_bridge_not_loud() {
           sort Holder
             entity holder(b: Box)
           end
-          rule eq_bumped(?b, ?v)
+          rule eq_bumped(?b: Box, ?v: anthill.prelude.Int64)
             :- holder(b: ?b), eq(?v, ?b.bump())
-          rule ne_bumped(?b, ?v)
+          rule ne_bumped(?b: Box, ?v: anthill.prelude.Int64)
             :- holder(b: ?b), neq(?v, ?b.bump())
           fact holder(b: box(value: 5))
         end

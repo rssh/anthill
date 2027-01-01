@@ -275,7 +275,7 @@ fn a_construction_is_held_at_what_its_fields_fix() {
     // `is_entity_of` holds of itself.
     let ok = source(
         "t70kok",
-        &format!("{BOX}  fact holds(b: Box.box(v: Public))\n  rule r(?b) :- holds(b: ?b)"),
+        &format!("{BOX}  fact holds(b: Box.box(v: Public))\n  rule r(?b: Box[TrustLevel]) :- holds(b: ?b)"),
     );
     let mut kb = load_kb_with(&ok);
     let got = query_unary(&mut kb, "test.t70kok.r");

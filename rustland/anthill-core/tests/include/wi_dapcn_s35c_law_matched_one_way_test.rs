@@ -44,7 +44,7 @@ namespace s35co.free
   operation byName(x: Int64) -> Int64 = g(x, 7)
   operation sizeByName(xs: List[T = Int64]) -> Int64 = size(xs)
 
-  rule r(?r, ?q) :- ?r <=> g(?q, 7)
+  rule r(?r, ?q: Int64) :- ?r <=> g(?q, 7)
 "#;
 
 /// The interpreter over `BASE` and `extra`. A load error fails the row, naming it.

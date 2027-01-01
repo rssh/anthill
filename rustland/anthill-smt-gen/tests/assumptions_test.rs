@@ -13,6 +13,7 @@ use anthill_smt_gen::{emit_satisfiability_check_with, ProofConfig};
 fn build_kb() -> anthill_core::kb::KnowledgeBase {
     let source = r#"
         namespace test.smt_gen.assumptions
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float, Int64}
           import anthill.prelude.Ord.{lt}
 
@@ -20,9 +21,9 @@ fn build_kb() -> anthill_core::kb::KnowledgeBase {
           entity DistanceBounds(d_min: Float, d_max: Float)
           fact DistanceBounds(d_min: 1.0, d_max: 10.0)
 
-          rule violation(?w)
+          rule violation(?w: Float)
             :- DistanceBounds(d_min: ?d_min, d_max: ?_),
-               lt(?d, ?d_min),
+               SortDomainFill[Float].fill(?d), lt(?d, ?d_min),
                ?w = ?d
         end
     "#;

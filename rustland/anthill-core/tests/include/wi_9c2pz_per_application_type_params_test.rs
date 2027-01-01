@@ -98,7 +98,7 @@ namespace test.wi9c2pz.two
   import anthill.prelude.List.{length}
   import anthill.prelude.PartialEq.{eq}
 
-  rule twoeq(?x, ?n) :- eq(?x, "a"), eq(?n, 1)
+  rule twoeq(?x: String, ?n: Int64) :- eq(?x, "a"), eq(?n, 1)
 
   operation matchedRows() -> Int64 effects Error =
     let r = twoeq("a", 1)
@@ -118,7 +118,7 @@ namespace test.wi9c2pz.twoswap
   import anthill.prelude.List.{length}
   import anthill.prelude.PartialEq.{eq}
 
-  rule twoeq(?x, ?n) :- eq(?x, "a"), eq(?n, 1)
+  rule twoeq(?x: String, ?n: Int64) :- eq(?x, "a"), eq(?n, 1)
 
   operation swapped() -> Int64 effects Error =
     let r = twoeq(1, "a")
@@ -190,8 +190,8 @@ namespace test.wi9c2pz.propstr
   -- a rule subgoal BINDS at run time, which is what lets `eq` (a test, never a
   -- binder — kernel-language.md §5) filter rather than generate; it types its
   -- variable at `name`'s `String` column too
-  rule name(?n) :- parent(of: ?n, is: ?)
-  rule linked(?x, ?y) :- name(?x), name(?y), eq(?x, ?y), parent(of: ?x, is: ?)
+  rule name(?n: String) :- parent(of: ?n, is: ?)
+  rule linked(?x: String, ?y: String) :- name(?x), name(?y), eq(?x, ?y), parent(of: ?x, is: ?)
 
   operation rows() -> List[(x: String, y: String)] effects Error =
     let q = linked
@@ -211,8 +211,8 @@ namespace test.wi9c2pz.propint
   end
   fact parent(of: "root", is: "top")
 
-  rule name(?n) :- parent(of: ?n, is: ?)
-  rule linked(?x, ?y) :- name(?x), name(?y), eq(?x, ?y), parent(of: ?x, is: ?)
+  rule name(?n: String) :- parent(of: ?n, is: ?)
+  rule linked(?x: String, ?y: String) :- name(?x), name(?y), eq(?x, ?y), parent(of: ?x, is: ?)
 
   -- ONLY the `y` column differs: `x` is `String` through `parent.of` either way, so a
   -- refusal here can come from nothing but the type `?y` inherits through `eq`
@@ -295,9 +295,9 @@ namespace test.wi9c2pz.proplub
   end
   fact parent(of: "root", is: "top")
 
-  rule name(?n) :- parent(of: ?n, is: ?)
-  rule linked(?x, ?y) :- name(?x), name(?y), eq(?x, ?y), parent(of: ?x, is: ?)
-  rule linked(?x, ?y) :- scored(who: ?x, pts: ?y)
+  rule name(?n: String) :- parent(of: ?n, is: ?)
+  rule linked(?x: String, ?y: String) :- name(?x), name(?y), eq(?x, ?y), parent(of: ?x, is: ?)
+  rule linked(?x: String, ?y: Int64) :- scored(who: ?x, pts: ?y)
 
   operation rows() -> List[(x: String, y: String)] effects Error =
     let q = linked
@@ -345,7 +345,7 @@ namespace test.wi9c2pz.ch
   import anthill.prelude.PartialOrd.{gt}
   import anthill.prelude.PartialEq.{eq}
 
-  rule chain[A](?x: A, ?y, ?z) :- anthill.reflect.SortDomain[A], PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
+  rule chain[A](?x: A, ?y: A, ?z: A) :- anthill.reflect.SortDomain[A], PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
 
   operation rows() -> Int64 effects Error =
     let r = chain(2, 2, 1)
@@ -362,7 +362,7 @@ namespace test.wi9c2pz.chainbad
   import anthill.prelude.PartialOrd.{gt}
   import anthill.prelude.PartialEq.{eq}
 
-  rule chain[A](?x: A, ?y, ?z) :- anthill.reflect.SortDomain[A], PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
+  rule chain[A](?x: A, ?y: A, ?z: A) :- anthill.reflect.SortDomain[A], PartialOrd[T = A], eq(?x, ?y), gt(?y, ?z)
 
   operation rows() -> Int64 effects Error =
     let r = chain(2, 2, "x")
@@ -428,7 +428,7 @@ namespace test.wi9c2pz.mistyped
   sort S
     entity row(a: Int64, s: String)
   end
-  rule bad(?a, ?s) :- row(a: ?a, s: ?s), eq(?a, ?s)
+  rule bad(?a: Int64, ?s: String) :- row(a: ?a, s: ?s), eq(?a, ?s)
 end
 "#;
 
@@ -440,7 +440,7 @@ namespace test.wi9c2pz.mislit
   sort S
     entity holder(n: Int64, f: Float)
   end
-  rule bad(?n, ?f) :- holder(n: ?n, f: ?f), eq(?f, 0)
+  rule bad(?n: Int64, ?f: Float) :- holder(n: ?n, f: ?f), eq(?f, 0)
 end
 "#;
 
@@ -453,7 +453,7 @@ namespace test.wi9c2pz.mislitfirst
   sort S
     entity scored(who: String, pts: Int64)
   end
-  rule bad(?x) :- eq(?x, "s"), scored(who: ?, pts: ?x)
+  rule bad(?x: Int64) :- eq(?x, "s"), scored(who: ?, pts: ?x)
 end
 "#;
 
@@ -464,7 +464,7 @@ namespace test.wi9c2pz.declared
   sort S
     entity parent(of: String, is: String)
     entity scored(who: String, pts: Int64)
-    rule bad(?x) :- parent(of: ?x, is: ?), scored(who: ?, pts: ?x)
+    rule bad(?x: String) :- parent(of: ?x, is: ?), scored(who: ?, pts: ?x)
   end
 end
 "#;

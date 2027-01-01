@@ -219,10 +219,15 @@ fn a_value_of_another_sort_is_in_no_derived_domain() {
         let goal = crate::common::query_pattern_term(&mut kb, pattern);
         kb.resolve_typed(&goal, &ResolveConfig::default()).iter().any(|s| s.is_definite())
     };
-    assert!(!holds("p074s5.dom.allBase(p074s5.dom.Narrow.narrow(3))"), "another sort at `Base`");
-    assert!(!holds("p074s5.dom.wideStr(p074s5.dom.Narrow.narrow(3))"), "another sort at `Wide`");
     assert!(holds("p074s5.dom.wideStr(p074s5.dom.Wide.wide(\"a\"))"), "a `Wide` at its instance");
     assert!(holds("p074s5.dom.allBase(p074s5.dom.Base.base)"), "`Base`'s own");
+    // A value of another sort is refused where the query is read (proposal 060 §3).
+    for (query, says) in [
+        ("p074s5.dom.allBase(p074s5.dom.Narrow.narrow(3))", "allBase._1 (rule-column): expected Base, got Narrow"),
+        ("p074s5.dom.wideStr(p074s5.dom.Narrow.narrow(3))", "wideStr._1 (rule-column): expected Wide"),
+    ] {
+        crate::common::assert_refused_naming(&crate::common::query_pattern_refusals(&mut kb, query), &[says], query);
+    }
     // A `Wide` at another instance is refused where the query is read, as in a clause (077 S3.5c
     // item 6, decided with the user 2026-12-07); before, the query typed, and held nothing.
     crate::common::assert_refused_naming(

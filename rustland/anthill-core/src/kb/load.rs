@@ -999,6 +999,12 @@ pub enum LoadError {
         message: String,
         span: Option<Span>,
     },
+    /// Proposal 060 §4 — a goal does not say which rules of its relation it calls
+    /// ([`crate::kb::typing::TypeError::RuleNotChosen`], whose message this is).
+    RuleNotChosen {
+        message: String,
+        span: Option<Span>,
+    },
     /// Proposal 062 — an instance of a sort at which a goal the sort declares over its
     /// parameters does not hold, or cannot be decided (`Text[Int64]` under `requires
     /// is_entity_of(Trust, TrustLevel)`). Load-blocking: a type whose substitution
@@ -2808,8 +2814,8 @@ pub enum LoadError {
         span: Span,
     },
     /// PROPOSAL 061 — a DECLARATION stores no clause, so a citation label, a
-    /// description block, a `@[…]` tag, a `[t]` type-variable introducer or a typed
-    /// column `?x: T` on it has nothing to attach to. Refused rather than dropped: a
+    /// description block, a `@[…]` tag, a `[t]` type-variable introducer or, outside a sort, a
+    /// typed column `?x: T` on it has nothing to attach to. Refused rather than dropped: a
     /// label would define a `Rule` symbol that `using` finds nothing under, and each of
     /// the others has exactly one reader that a body-less rule never reaches. The full
     /// list, with each one's reason, is [`Loader::declaration_clause_carrier`].
@@ -2951,20 +2957,6 @@ pub enum LoadError {
         /// The refused item's kind — `"fact"` or `"rule"`.
         kind: &'static str,
         /// The owned functor's qualified name.
-        functor: String,
-        span: Span,
-    },
-    /// 077 S3b step 2 (user, 2026-12-10, "Only the type tests") — a `fact` or a `rule` whose
-    /// head is one of the kernel's type tests, `anthill.kernel.domain` or
-    /// `anthill.kernel.__domain_guard`, which no program writes. A clause of one passed values
-    /// the test refutes: over `fact anthill.kernel.domain("a", Int64)`, `SortDomain[T =
-    /// Int64].check("a")` held (MEASURED 2026-12-10, `Loader::refuse_if_head_is_a_type_test`).
-    /// Every other builtin is additive with a program's clauses (kernel-language §5.3,
-    /// WI-899), and is not refused.
-    ClauseOfTypeTest {
-        /// The refused item's kind — `"fact"` or `"rule"`.
-        kind: &'static str,
-        /// The test's qualified name.
         functor: String,
         span: Span,
     },
@@ -3214,6 +3206,17 @@ pub enum LoadError {
         member: String,
         span: Span,
     },
+    /// WI-20261105-MP9C8 — a dot in a clause's goal whose receiver nothing in the clause gives
+    /// a type: `?a.id` over an untyped head variable, or over a quantifier's variable that
+    /// ranges over one. Nothing decides it when the goal runs, and left standing it was
+    /// compared and bound as the text it is. The repair is a written type.
+    DotOnUntypedReceiver {
+        /// The receiver as written (`?a`).
+        receiver: String,
+        /// The member the dot names (`id`).
+        member: String,
+        span: Option<Span>,
+    },
     /// Proposal 073 §6.2 — a goal of a query that cannot be passed a requirement its callee's
     /// clauses take: one the query leaves open, which no caller can pass, or one no provision
     /// builds at the query's types. A query is typed where it is read, and nothing is read
@@ -3459,6 +3462,16 @@ fn query_dot_on_variable_detail(receiver: &str, member: &str) -> String {
         "the dot `{receiver}.{member}` cannot be dispatched in a query: a dot is decided by \
          its receiver's type, and a query's variable has none; write the operation's \
          qualified call, `S.{member}({receiver}, …)`"
+    )
+}
+
+/// The one wording of [`LoadError::DotOnUntypedReceiver`], shared by its renderings and the
+/// typer's.
+pub(crate) fn dot_on_untyped_receiver_detail(receiver: &str, member: &str) -> String {
+    format!(
+        "the dot `{receiver}.{member}` cannot be read: a dot is decided by the type of its \
+         receiver, and nothing gives `{receiver}` a type. Write one: `?x: T` on a variable of \
+         the rule's head, or on the head of the rule that the value comes from"
     )
 }
 
@@ -3793,7 +3806,6 @@ impl LoadError {
             | LoadError::SelfTypeMisuse { span, .. }
             | LoadError::TypeParamShadowsSlot { span, .. }
             | LoadError::FunctorOwnedByExtent { span, .. }
-            | LoadError::ClauseOfTypeTest { span, .. }
             | LoadError::ClauseOfLoaderRecord { span, .. }
             | LoadError::ClauseHeadNamesNoRelation { span, .. }
             | LoadError::EquationSubjectNamesNoFunction { span, .. }
@@ -3841,6 +3853,7 @@ impl LoadError {
             | LoadError::GoalIsANamedTuple { span }
             | LoadError::DeclarationCarriesClauseText { span, .. } => Some(*span),
             LoadError::TypeMismatch { span, .. }
+            | LoadError::DotOnUntypedReceiver { span, .. }
             | LoadError::IncompleteConstruction { span, .. }
             | LoadError::NamespaceHasNoValue { span, .. }
             | LoadError::DottedNameNamesNothing { span, .. }
@@ -3850,6 +3863,7 @@ impl LoadError {
             | LoadError::KeyEqNotJudged { span, .. }
             | LoadError::SortGoalUnmet { span, .. }
             | LoadError::UnfixedRelationColumn { span, .. }
+            | LoadError::RuleNotChosen { span, .. }
             | LoadError::WrittenEffectRowLabel { span, .. }
             | LoadError::BindingOfAnotherKind { span, .. }
             | LoadError::UnselectedInstance { span, .. }
@@ -4387,7 +4401,9 @@ impl LoadError {
             } => {
                 sort_goal_unmet_message(sort, goal, bindings, reason)
             }
-            LoadError::UnfixedRelationColumn { message, .. } => message.clone(),
+            LoadError::UnfixedRelationColumn { message, .. } | LoadError::RuleNotChosen { message, .. } => {
+                message.clone()
+            }
             LoadError::WrittenEffectRowLabel {
                 spec,
                 param,
@@ -4804,13 +4820,6 @@ impl LoadError {
                     functor
                 )
             }
-            LoadError::ClauseOfTypeTest {
-                kind,
-                functor,
-                ..
-            } => {
-                clause_of_type_test_message(kind, functor)
-            }
             LoadError::ClauseOfLoaderRecord {
                 kind,
                 functor,
@@ -4940,6 +4949,11 @@ impl LoadError {
                 actual,
                 ..
             } => query_goal_refused_detail(goal, expected, actual),
+            LoadError::DotOnUntypedReceiver {
+                receiver,
+                member,
+                ..
+            } => dot_on_untyped_receiver_detail(receiver, member),
             LoadError::CallTypeArgsNotSupportedHere {
                 callee,
                 position,
@@ -16323,14 +16337,6 @@ fn clause_head_names_no_relation_message(kind: &str, named: NotARelation, name: 
     format!("this {kind}'s head {why}. Give the relation a name of its own.")
 }
 
-/// The text of [`LoadError::ClauseOfTypeTest`], said once for both renderings.
-fn clause_of_type_test_message(kind: &str, functor: &str) -> String {
-    format!(
-        "a {kind} whose head is `{functor}` is refused: `{functor}` is the kernel's type test, \
-         which a program does not write, and a clause of it would pass a value the test refutes"
-    )
-}
-
 /// Kernel-language §5.1 — the clause a relation is the loader's record of, which is how a program
 /// writes it, when `functor` is one of the loader's records a program does not write; `None` for
 /// any other relation. The two that record a provision, at every clause; the others only where the
@@ -17820,8 +17826,7 @@ fn load_phase_inner(
     // primitive's. HERE, after every file's sorts are loaded, because a field type that
     // names a parameterised sort bare must be repaired against THAT sort's parameter list,
     // which a forward reference does not have at its use site. ABOVE the `run_typer`
-    // gate: the typer's `install_typed_head_domain_goals` reads the `SortDomain` table to
-    // decide what each typed head generates, and the partial load path must leave the
+    // gate: the typer reads the `SortDomain` table, and the partial load path must leave the
     // same KB behind.
     all_errors.extend(derive_sort_domains(kb));
     // 077 S3b, the `SortDomain` step — a sort's `SortDomain` made at the call is laid out from
@@ -17847,8 +17852,7 @@ fn load_phase_inner(
     // conversion site `domain_params_of` is still empty, and the expansion silently
     // did nothing (measured: `?w: List` stayed `Ref(List)` right through). BELOW the
     // derivation because that pass is what fills the table, and ABOVE the typer because
-    // `install_typed_head_domain_goals` reads the expanded bound to decide whether a head
-    // gets a generator at all.
+    // it reads the expanded bound.
     all_errors.extend(expand_rule_head_bound_type_params(kb));
     mark!("expand_rule_head_bound_type_params");
     // Proposal 077.1 §5 — the same for the operations of this load, for the same reason HERE:
@@ -18313,6 +18317,7 @@ fn load_phase_inner(
     // resolved.
     let phase_first_source = kb.last_load.first_source;
     all_errors.extend(check_one_arity_per_name(kb, phase_first_rule, phase_first_source));
+    all_errors.extend(check_typed_declarations(kb));
     mark!("check_one_arity_per_name");
     all_errors.extend(check_one_parameter_list_per_relation(kb, phase_first_rule));
     mark!("check_one_parameter_list_per_relation");
@@ -21378,9 +21383,9 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 // domain's `check`, but the name is the member's (§8.7): say so.
                 let arity = own(kb, "check").and_then(|c| kb.established_arity(c));
                 let why = match arity {
-                    Some(n) if n != 1 => format!(
+                    Some(n) if n != 3 => format!(
                         "and `{sort_qn}` writes a rule `check` that takes {n} argument(s): `check` is \
-                         `SortDomain`'s member, which takes one — rename the sort's rule"
+                         `SortDomain`'s member, which takes three — rename the sort's rule"
                     ),
                     _ => format!(
                         "and `{sort_qn}` writes its own `check`: a domain's `fill` and `check` are \
@@ -21520,17 +21525,23 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         // provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where … end`.
         let mut block: Option<super::fill_derive::WrittenDomain> = None;
         if let Some(fill) = block_sym {
-            let not_one_ary = [Some(fill), block_check].into_iter().flatten().flat_map(|rel| kb.rules_by_functor(rel)).find(|&rid| {
-                !matches!(
-                    kb.rule_head_value(rid).head(kb),
-                    ViewHead::Functor {
-                        pos_arity: 1,
-                        named_arity: 0,
-                        ..
-                    }
-                )
-            });
-            let refusal = if let Some(rid) = not_one_ary {
+            // `fill(?x)`, and `check(?x, ?rest, ?open)` (proposal 077.1).
+            let other_arity = [(Some(fill), 1), (block_check, 3)]
+                .into_iter()
+                .filter_map(|(rel, columns)| rel.map(|rel| (rel, columns)))
+                .flat_map(|(rel, columns)| kb.rules_by_functor(rel).into_iter().map(move |rid| (rid, columns)))
+                .find(|&(rid, columns)| {
+                    !matches!(
+                        kb.rule_head_value(rid).head(kb),
+                        ViewHead::Functor {
+                            pos_arity,
+                            named_arity: 0,
+                            ..
+                        } if pos_arity == columns
+                    )
+                })
+                .map(|(rid, _)| rid);
+            let refusal = if let Some(rid) = other_arity {
                 let at = kb
                     .rule_head_span(rid)
                     .map(|span| format!(" (at {})", render_decl_site(kb, span)))
@@ -21540,11 +21551,19 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 } else {
                     "fill"
                 };
-                Some(format!(
-                    "`{sort_qn}`'s {written_what}: its `{member}`{at} takes one argument, the \
-                     value it {} — `{member}(red)`, `{member}(?x)`",
-                    if member == "check" { "checks" } else { "fills" },
-                ))
+                Some(match member {
+                    "check" => format!(
+                        "`{sort_qn}`'s `SortDomain`: its `check`{at} takes three arguments, the \
+                         value it checks and two lists, `check(?x, ?rest, ?open)`: `?open` is \
+                         `?rest` with each part of `?x` that has no value in front of it. A rule \
+                         whose value has no such part writes one variable for both — \
+                         `check(red, ?rest, ?rest)`"
+                    ),
+                    _ => format!(
+                        "`{sort_qn}`'s {written_what}: its `fill`{at} takes one argument, the \
+                         value it fills — `fill(red)`, `fill(?x)`"
+                    ),
+                })
             } else {
                 // Over the declaration's parameters, as the layout reads them back
                 // ([`written_domain_conditions`]; `DomainJob`'s doc).
@@ -21723,7 +21742,7 @@ fn clause_has_its_rules(kb: &KnowledgeBase, clause: &crate::kb::WrittenProvidesC
 /// end`), and a sort with a field whose type has no test (`entity slot(c: Colour, h: Handle)`).
 /// The line stands as a provision, so the sort would provide a `SortDomain` that no rule answers.
 /// MEASURED before: over `sort Base provides SortDomain[Base] end`, `rule ch(?x) :-
-/// SortDomain[Base].check(?x)` loaded, and its goal could not be evaluated. Where the load makes
+/// SortDomain[Base].check(?x, [], ?)` loaded, and its goal could not be evaluated. Where the load makes
 /// the `check`, the line says what the load does, and stays.
 ///
 /// Asked after the second pass, which decides who has a `check`, of the sorts of which the first
@@ -21933,6 +21952,12 @@ fn refuse_block(
 /// (`Loader::emit_provision_member`). Asked of a `SortDomain` block where it is admitted
 /// (`Loader::block_refusal`), and of another spec's at the drain ([`file_block_members`]).
 fn not_a_member(spec: &str, name: &str) -> String {
+    if spec == "SortDomain" && ["narrow", "narrowAndFill", "fillEach"].contains(&name) {
+        return format!(
+            "`{name}` of `SortDomain` is the same for every type, and a type does not write its own: a \
+             `SortDomain` block writes the sort's `check`"
+        );
+    }
     format!(
         "`{spec}` declares no rule `{name}`. A provision's block holds that spec's own members \
          (proposal 066); write a helper outside it, in the sort's body. A goal that reads the \
@@ -22417,7 +22442,7 @@ fn record_value(kb: &mut KnowledgeBase, (functor, fields): (Symbol, Vec<(Symbol,
 /// frame.
 ///
 /// ONE PASS OVER THE RULES WITH BOUNDS, which is the population `install_rule_type_bounds`
-/// wrote and `install_typed_head_domain_goals` reads — so a rule with no bound is not
+/// wrote — so a rule with no bound is not
 /// touched and a rule whose bounds write every parameter (`?x: List[T = Int64]`) expands to
 /// itself and is not touched either. Both are the corpus before this ticket, which is what
 /// keeps this pass a no-op for it.
@@ -22442,8 +22467,7 @@ fn record_value(kb: &mut KnowledgeBase, (functor, fields): (Symbol, Vec<(Symbol,
 fn expand_rule_head_bound_type_params(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     let mut errors = Vec::new();
     // The typed-head sweep's provenance stamp, for the already-generated test below: ANY
-    // goal it generated — the conformance check, a `fill` call, an `apply_domain` and its
-    // read (WI-20260925-SHED7) — was built from the bound as it stood.
+    // goal it generated was built from the bound as it stood.
     let generated = crate::kb::typing::typed_head_domain_pass(kb);
     for rid in kb.live_rule_ids() {
         let bounds = kb.rule_type_bounds(rid).to_vec();
@@ -22519,10 +22543,10 @@ fn expand_rule_head_bound_type_params(kb: &mut KnowledgeBase) -> Vec<LoadError> 
         //
         // THE COUPLING (`/code-review`): this sweep walks EVERY live rule, including ones a
         // previous `load_phase_inner` already typed, while
-        // `typing::install_typed_head_domain_goals` is idempotent by provenance and will
+        // `typing::take_fills_of_head_type_variables` is idempotent by provenance and will
         // not regenerate. So if a bound only became expandable in a LATER batch, the stored
         // bound would be rewritten while the already-spliced body goal kept the OLD term —
-        // the conformance goal then checking a different type from the one the bound
+        // the goal then reading a different type from the one the bound
         // records, with nothing said.
         //
         // IT SHOULD BE UNREACHABLE, which is why it is an error and not a repair: a bound
@@ -22623,17 +22647,8 @@ fn head_is_equational(kb: &KnowledgeBase, head: TermId) -> bool {
 /// that does not exist. This is that expansion's rule twin — WI-582's `[T]` introducer,
 /// without having to write it.
 ///
-/// AND IT IS ONLY SAFE BECAUSE THE OTHER TWO HALVES LANDED WITH IT. WI-743 declined to
-/// invent a variable here, and the reason it gave was correct AT THE TIME: an unbound `?T`
-/// in its type-keyed `domain_member(?x, ?T)` (retired by WI-20260925-SHED7, whose `fill`
-/// never enumerates a type) unified with the head of every derived clause, so the goal
-/// stops asking "is `?x` in this type" and starts enumerating TYPES — measured at 20 rows
-/// for `rule nest(?w: List[T = List]) :- ?w <=> [[a()]]`, a clause that can have at most
-/// one answer. What removes that reason is the (in, out) read
-/// (`typing::pin_bound_from_value`): with the value bound, the type is READ off it in one
-/// step instead of guessed, so the variable is an output and not a choice point. Backing
-/// that read out while keeping this expansion is the control, and it reddens `nest` to
-/// exactly the 20 rows WI-743 recorded.
+/// THE VARIABLE IS GIVEN BY THE GOAL that calls the rule: the load takes it from the type of the
+/// goal's argument, and refuses a goal that fixes none (kernel-language §5.3). No type is listed.
 ///
 /// PER OCCURRENCE, not per sort: two `List`s in one bound are two independent element
 /// types unless the author ties them, which is what writing `?t` twice is FOR. The fresh
@@ -24253,6 +24268,38 @@ pub(crate) fn render_decl_site(kb: &KnowledgeBase, site: SourceSpan) -> String {
 /// does; reading the term store panicked on one.
 fn clause_head_arity(kb: &KnowledgeBase, rid: super::RuleId) -> Option<(Symbol, usize)> {
     super::head_functor_and_arity(kb, kb.rule_head_value(rid))
+}
+
+/// A rule that a sort declares with the types of its columns ([`KnowledgeBase::declared_columns`])
+/// has no clause of its own: the sort's providers answer it, and a goal on it is typed by the
+/// declaration. A clause beside the declaration would be typed by its own head, and nothing would
+/// hold it to the types declared, so the two together are refused.
+fn check_typed_declarations(kb: &KnowledgeBase) -> Vec<LoadError> {
+    let mut both: Vec<Symbol> = kb
+        .declared_columns
+        .keys()
+        .copied()
+        .filter(|&f| !kb.rules_by_functor(f).is_empty())
+        .collect();
+    both.sort_by_key(|s| s.to_bits());
+    both.into_iter()
+        .map(|f| {
+            let at = kb
+                .predicate_declarations_of(f)
+                .first()
+                .map(|d| format!(" ({})", render_decl_site(kb, d.site)))
+                .unwrap_or_default();
+            LoadError::Other {
+                message: format!(
+                    "the declaration of the rule `{}`{at} writes the type of a column, and the rule \
+                     has clauses beside it: the types a declaration writes are read where the \
+                     providers of its sort answer the rule. Write the types in the head of each \
+                     clause, and leave them out of the declaration",
+                    kb.qualified_name_of(f),
+                ),
+            }
+        })
+        .collect()
 }
 
 /// WI-20260821-6WVJB — ONE NAME, ONE ARITY: the clauses of a predicate, and the clauses
@@ -26566,7 +26613,7 @@ pub fn convert_query_terms(
     // is passed the one its own types build here, and one it leaves open is refused, as a rule
     // body's goal is. Nothing reads a value for it when the goal runs.
     let routed = super::typing::route_query_goals(kb, &goals);
-    routed.map(|typed| super::TypedQuery::from_typing(typed.into_iter().map(Value::Node).collect())).map_err(|refused| {
+    routed.map(|typed| super::TypedQuery::of_query(typed.into_iter().map(Value::Node).collect(), goals.len())).map_err(|refused| {
         refused
             .iter()
             .map(|(e, source)| match query_goal_refusal(e) {
@@ -26589,6 +26636,13 @@ pub fn convert_query_terms(
                 None => match (source, e.to_load_error(kb)) {
                     (Some(source), other) if !own.contains(source) => other.located_in_kb_source(kb, *source),
                     (_, LoadError::UnfixedRelationColumn { message, span }) => LoadError::UnfixedRelationColumn {
+                        message,
+                        span: span
+                            .filter(|s| s.end > s.start)
+                            .or_else(|| spans.first().copied()),
+                    }
+                    .located_in(parsed),
+                    (_, LoadError::RuleNotChosen { message, span }) => LoadError::RuleNotChosen {
                         message,
                         span: span
                             .filter(|s| s.end > s.start)
@@ -26755,11 +26809,9 @@ fn typed_variable_name(parsed: &ParsedFile, var: ParseTermId) -> String {
     }
 }
 
-/// `occ` with the goals its pattern's typed variables declare (proposal 010.1 §3.1): for each
-/// `?x: T`, the goals a typed rule head's bound adds (`typing::typed_query_variable_goals`), the
-/// first in front of the pattern and the rest after it, joined into the one goal the pattern
-/// stands for.
-fn with_typed_variable_goals(
+/// `occ` with the mark of each of its pattern's typed variables `?x: T` in front of it (proposal
+/// 010.1 §3.1; `typing::typed_query_variable_mark`).
+fn with_typed_variable_marks(
     kb: &mut KnowledgeBase,
     parsed: &ParsedFile,
     scope: ScopeId,
@@ -26768,8 +26820,7 @@ fn with_typed_variable_goals(
     typed: Vec<(ParseTermId, Option<TypeExpr>)>,
 ) -> Result<Rc<NodeOccurrence>, Vec<LoadError>> {
     let mut errors = Vec::new();
-    let mut before = Vec::new();
-    let mut after = Vec::new();
+    let mut marks = Vec::new();
     // A variable's type is declared once, as a rule head's bound is: the same type written
     // again adds nothing, another is refused.
     let mut declared: Vec<(VarId, TermId)> = Vec::new();
@@ -26813,11 +26864,8 @@ fn with_typed_variable_goals(
             }
             None => declared.push((vid, bound)),
         }
-        match super::typing::typed_query_variable_goals(kb, vid, bound, &occ) {
-            Ok((first, rest)) => {
-                before.push(first);
-                after.extend(rest);
-            }
+        match super::typing::typed_query_variable_mark(kb, vid, bound, &occ) {
+            Ok(mark) => marks.push(mark),
             Err(message) => errors.push(LoadError::Other { message }),
         }
     }
@@ -26831,11 +26879,7 @@ fn with_typed_variable_goals(
                 .to_string(),
         }]);
     };
-    let goals: Vec<Rc<NodeOccurrence>> =
-        before.into_iter().chain(std::iter::once(occ)).chain(after).collect();
-    let mut rest = goals.into_iter().rev();
-    let last = rest.next().expect("the pattern is a goal");
-    Ok(rest.fold(last, |conj, g| {
+    Ok(marks.into_iter().rev().fold(occ, |conj, g| {
         expr_node(Expr::Apply {
             recv_type: None,
             functor: push_and,
@@ -27974,7 +28018,7 @@ fn convert_query_term_expecting(
     if typed.is_empty() {
         return occ;
     }
-    match with_typed_variable_goals(kb, parsed, scope, var_map, Rc::clone(&occ), typed) {
+    match with_typed_variable_marks(kb, parsed, scope, var_map, Rc::clone(&occ), typed) {
         Ok(wrapped) => wrapped,
         Err(refused) => {
             errors.extend(refused);
@@ -28936,12 +28980,24 @@ fn query_nullary_call(op: Symbol, paren_less: bool) -> Rc<NodeOccurrence> {
     )
 }
 
+/// An operation's name written in a query, alone or as a dotted chain: a nullary one's call, and any
+/// other's reference.
+fn query_operation_name(kb: &KnowledgeBase, op: Symbol) -> Rc<NodeOccurrence> {
+    if super::op_info::is_nullary_operation(kb, op) {
+        query_nullary_call(op, true)
+    } else {
+        expr_node(Expr::Ref(op))
+    }
+}
+
 /// An operation named without parentheses where `functor`'s parameter expects a function is
 /// that function (§5.4), as in a rule body, where the typer reads it so: its name, which the
 /// call applies. A nullary one written alone is built as its call; one written as a dotted
 /// chain (`S.twice`, WI-20261030-4BXDW) is the operation `dotted_op` names for the argument
 /// at that index, the positional ones first, asked only where `written_dotted` says a chain
-/// may be written. A query has no typer, so the parameter's declared type decides.
+/// may be written. A query has no typer, so the parameter's declared type decides. A relation
+/// declares no parameter: its column is a data slot, which keeps the chain (§6.7), and the types that
+/// its rules write there decide.
 fn query_function_value_arguments(
     kb: &mut KnowledgeBase,
     functor: Symbol,
@@ -28963,6 +29019,21 @@ fn query_function_value_arguments(
         .and_then(|r| r.signature.as_ref())
         .map(|s| s.params.clone())
     else {
+        let (pos_len, named) = (pos_args.len(), named_args.iter().map(|(k, _)| *k).collect::<Vec<_>>());
+        let args = pos_args.iter_mut().chain(named_args.iter_mut().map(|(_, a)| a));
+        for (i, arg) in args.enumerate() {
+            let Some(op) = written_dotted.then(|| dotted_op(kb, i)).flatten() else { continue };
+            let key = match named.get(i.wrapping_sub(pos_len)) {
+                Some(label) => super::typing::SlotKey::Named(*label),
+                None => super::typing::SlotKey::Pos(i),
+            };
+            let takes_it = super::typing::written_column_types(kb, functor, key)
+                .iter()
+                .any(|ty| super::typing::operation_name_is_function_value(kb, op, ty));
+            if takes_it {
+                *arg = query_operation_name(kb, op);
+            }
+        }
         return;
     };
     let ranks = super::typing::positional_param_indices(kb, &params, pos_args.len(), named_args);
@@ -29005,11 +29076,7 @@ fn query_function_value_arguments(
             // arguments, and only the resolver reduces a chain, so `idv(S.seven)` passed it on —
             // and any other operation's name, which `idv(twice)` binds where `idv(S.twice)`
             // bound the chain.
-            *arg = if super::op_info::is_nullary_operation(kb, op) {
-                query_nullary_call(op, true)
-            } else {
-                expr_node(Expr::Ref(op))
-            };
+            *arg = query_operation_name(kb, op);
         }
     }
 }
@@ -31320,7 +31387,8 @@ struct Loader<'a> {
     in_goal_own_bracket: bool,
     // 077 S3.4 (060.1 §8.25): are we lowering the receiver bracket of a goal in a rule body — an
     // entity goal's (`Holder[E = T].holder(h: ?w)`), or, since 077 S3b, a goal of a sort's rule
-    // (`Wrap[T = B].el(?x)`)? The rule's type parameters are read there as the clause's own,
+    // (`Wrap[T = B].el(?x)`), or the goal's own bracket, where a guard bounds the parameter
+    // (`tag[T](?)`)? The rule's type parameters are read there as the clause's own,
     // guarded or not ([`Loader::goal_receiver_bracket_var`]), and each one read joins the
     // clause's frame ([`Loader::goal_receiver_bracket_vars`]).
     in_goal_receiver_bracket: bool,
@@ -32514,7 +32582,7 @@ impl<'a> Loader<'a> {
     /// leaving the doors unchecked would be false. The two are one design, not two.
     /// Whether the RESULTING bound can then be DECIDED is a separate question about bound
     /// SHAPES that this substitution does not touch, and it is owned by
-    /// `typing::type_bound_verdict` — MEASURED there with concrete types and no
+    /// `typing::type_bound_verdict_view` — MEASURED there with concrete types and no
     /// introducer anywhere. A substituted variable in a bound behaves exactly as a
     /// concrete type written in the same place; that is the claim this file makes, and
     /// the verdict rule itself is stated where it lives rather than restated here.
@@ -39619,41 +39687,19 @@ impl<'a> Loader<'a> {
         self.kb.alias_head(sym)
     }
 
-    /// A rule-body goal's bracket (060.1 §2), built as a call's is — except an entry whose
-    /// value is a type parameter the clause's own head introduces and a guard bounds
-    /// (`cmp[A = A](…)` in `rule outer[A](…) :- WeakOrd[T = A]`), which no reader binds:
-    /// refused, naming the spelling that passes the clause's requirement, an argument of the
-    /// goal typed at it. One no guard bounds is the clause's own type parameter, read as an
-    /// operation body reads its own `T` in a call's bracket (§9 item 2): `tag[T = T](?)` cites
-    /// `tag` at the clause's `T`, held rigid there as the clause's head columns hold it.
-    /// MEASURED before this: it was refused with the guarded parameter's reason, and the goal
-    /// then refused again as fixing nothing, naming the bracket to write.
+    /// A rule-body goal's bracket (060.1 §2), built as a call's is. A type parameter that the
+    /// clause's own head introduces is read there, at any depth of the entry, as an operation body
+    /// reads its own `T` in a call's bracket (§9 item 2): `tag[T](?)` cites `tag` at the clause's
+    /// `T`. One that no guard bounds is the rule's own variable ([`Self::rule_head_bound_var`]);
+    /// one that a guard bounds is the guard's carrier, which joins the clause's frame with the
+    /// guard's dictionary, as in a receiver bracket ([`Self::goal_receiver_bracket_var`]).
     fn goal_call_type_args(&mut self, parse_id: ParseTermId) -> Vec<(Option<Symbol>, crate::eval::value::Value)> {
-        let own = self.read_parse_call_type_args(parse_id).and_then(|bindings| {
-            bindings.iter().find_map(|b| match &b.bound {
-                crate::parse::ir::TypeExpr::Simple(n) if n.segments.len() == 1 => {
-                    let name = self.parsed.symbols.local_name(n.segments[0]).to_owned();
-                    matches!(self.rule_head_tvar(&name), Some(RuleTvar::Bounded(_))).then_some(name)
-                }
-                _ => None,
-            })
-        });
-        let Some(name) = own else {
-            let saved = std::mem::replace(&mut self.in_goal_own_bracket, true);
-            let args = self.build_call_type_args(parse_id);
-            self.in_goal_own_bracket = saved;
-            return args;
-        };
-        self.consumed_call_type_args.insert(parse_id);
-        self.errors.push(LoadError::InvalidTypeArgument {
-            detail: format!(
-                "the clause's own type parameter `{name}` written in a goal's bracket is not read: \
-                 a goal passes its callee the clause's requirement at `{name}` through its \
-                 arguments typed at it — drop the entry, and type the argument (`?x: {name}`)"
-            ),
-            span: Some(self.parsed.terms.span(parse_id)),
-        });
-        Vec::new()
+        let own = std::mem::replace(&mut self.in_goal_own_bracket, true);
+        let receiver = std::mem::replace(&mut self.in_goal_receiver_bracket, true);
+        let args = self.build_call_type_args(parse_id);
+        self.in_goal_own_bracket = own;
+        self.in_goal_receiver_bracket = receiver;
+        args
     }
 
     fn build_call_type_args(
@@ -49588,47 +49634,6 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// 077 S3b step 2 — refuse a `fact` or a `rule` whose head is one of the kernel's type tests
-    /// ([`LoadError::ClauseOfTypeTest`]), and return `true` so the caller stores no clause. A
-    /// program does not write the tests (`typing::refuse_written_type_test`), and a clause of one
-    /// passed values the test refutes: over `fact anthill.kernel.domain("a", Int64)`, written in a
-    /// namespace of the program's or in `namespace anthill.kernel` reopened, `SortDomain[T =
-    /// Int64].check("a")` held (MEASURED 2026-12-10). A relation of the program's own that is
-    /// merely named `domain` is in the program's namespace, and is no test.
-    ///
-    /// Only the type tests (user, 2026-12-10, "Only the type tests"): every other builtin is
-    /// additive with a program's clauses (kernel-language §5.3, WI-899), so `rule
-    /// push_choice(left(3), right(3)) :- true` adds the answer `3` to the builtin's. Every load is
-    /// held to it, the library's own included, which writes no clause of a test. An equation is
-    /// none either: its head is its connective.
-    fn refuse_if_head_is_a_type_test(
-        &mut self,
-        head: TermId,
-        parse_head: ParseTermId,
-        kind: &'static str,
-    ) -> bool {
-        let Some(functor) = self.kb.head_functor(head) else {
-            return false;
-        };
-        if !matches!(
-            self.kb.builtin_of(functor),
-            Some(
-                crate::kb::resolve::BuiltinTag::TypeDomain
-                    | crate::kb::resolve::BuiltinTag::TypeDomainGuard
-            )
-        ) {
-            return false;
-        }
-        let span = self.parsed.terms.span(parse_head);
-        let functor = self.kb.qualified_name_of(functor).to_string();
-        self.errors.push(LoadError::ClauseOfTypeTest {
-            kind,
-            functor,
-            span,
-        });
-        true
-    }
-
     /// Kernel-language §5.1 — refuse a clause whose head is one of the loader's records of a
     /// clause ([`LoadError::ClauseOfLoaderRecord`]), and return `true` so the caller stores no
     /// clause. The two relations that record a provision, as a `fact` or a `rule`: only the
@@ -49907,7 +49912,6 @@ impl<'a> Loader<'a> {
         // resident source fact for it is refused (single owner).
         if self.reported_ambiguity_since(reported)
             || self.refuse_if_extent_owned(term, "fact", self.parsed.terms.span(f.term))
-            || self.refuse_if_head_is_a_type_test(term, f.term, "fact")
             || self.refuse_if_head_is_a_loader_record(term, f.term, "fact", true)
             || self.refuse_if_head_names_no_relation(term, f.term, "fact", false)
         {
@@ -50620,7 +50624,7 @@ impl<'a> Loader<'a> {
     /// Asked of the PARSE layer, because the declaration path returns before any head
     /// conversion: `rule_head_type_bounds`, the converter's answer to the second
     /// question, is never filled for a rule that stores no clause.
-    fn declaration_clause_carrier(&mut self, r: &Rule) -> Option<&'static str> {
+    fn declaration_clause_carrier(&mut self, r: &Rule, domain: Symbol) -> Option<&'static str> {
         if r.label.is_some() {
             return Some("A citation label on it has nothing to cite.");
         }
@@ -50658,8 +50662,16 @@ impl<'a> Loader<'a> {
         // nothing — the "accepted and ignored" case this refusal's own doc says must not
         // exist. The second question is asked of the CONVERTER'S OWN CLASSIFIER rather
         // than restated here, so the two readers cannot drift apart again.
+        //
+        // IN A SORT IT IS THE COLUMN'S TYPE (proposal 061; proposal 077.1's `check`): the rule is
+        // answered by the sort's providers, and a goal on it is typed by the declaration
+        // ([`Self::declared_column_types`]). One that has clauses beside it is refused with them
+        // ([`check_typed_declarations`]).
         let carries = head_carries_typed_column(&self.parsed.symbols, &self.parsed.terms, head)
             || self.classify_rule_head_params(head).is_some();
+        if carries && self.kb.has_kind(domain, SymbolKind::Sort) {
+            return None;
+        }
         carries.then_some(
             "A typed column `?x: T` has exactly one enforcer, a rewrite's typed-pattern \
              bound (WI-903), or — on a relational CLAUSE — the generated `domain(?x, T)` \
@@ -50668,6 +50680,48 @@ impl<'a> Loader<'a> {
              applies. The declaration reading, where the annotation is the column's type \
              with nothing to enforce it, is undelivered.",
         )
+    }
+
+    /// The types the declaration `head`, a rule of a sort, writes for its columns, by position
+    /// ([`KnowledgeBase::declared_columns`]): read as a clause's head is, with the types it writes
+    /// taken off its variables. `Err` where a type is written at a variable that is no column — in
+    /// a pattern, `rule named(cons(?n: String, ?))` —, which nothing would hold a goal to.
+    fn declared_column_types(&mut self, head: ParseTermId) -> Result<Vec<(usize, TermId)>, &'static str> {
+        self.rule_head_type_bounds.clear();
+        self.rule_head_projections.clear();
+        self.rule_head_columns = self.parse_head_column_names(head);
+        self.in_rule_head = true;
+        let converted = match self.convert_rule_head_with_params(head) {
+            Some(h) => h,
+            None => self.convert_subject_term(head),
+        };
+        self.in_value_position = false;
+        self.in_rule_head = false;
+        self.clause_head = None;
+        self.rule_head_columns.clear();
+        self.rule_head_projections.clear();
+        let bounds = std::mem::take(&mut self.rule_head_type_bounds);
+        let pos_args = match self.kb.get_term(converted) {
+            Term::Fn { pos_args, .. } => pos_args.clone(),
+            _ => SmallVec::new(),
+        };
+        let mut columns = Vec::new();
+        let is_column = |kb: &KnowledgeBase, v: VarId| {
+            pos_args.iter().any(|arg| matches!(kb.get_term(*arg), Term::Var(Var::Global(c)) if *c == v))
+        };
+        if bounds.iter().any(|(v, _)| !is_column(self.kb, *v)) {
+            return Err("A type in it is written inside a pattern. A declaration writes the types of \
+                        its columns, each at the variable that is the column.");
+        }
+        for (i, arg) in pos_args.iter().enumerate() {
+            let Term::Var(Var::Global(v)) = *self.kb.get_term(*arg) else { continue };
+            let Some((_, bound)) = bounds.iter().find(|(b, _)| *b == v) else { continue };
+            let bound = crate::kb::typing::type_params_as_vars(self.kb, bound);
+            let ty = crate::kb::node_occurrence::value_to_term(self.kb, &bound)
+                .expect("the type a rule head writes is a term");
+            columns.push((i, ty));
+        }
+        Ok(columns)
     }
 
     /// Proposal 077 S2 (WI-20261127-V69PS) — does a rule of a provision's `where` block (`block`,
@@ -50984,7 +51038,7 @@ impl<'a> Loader<'a> {
                 // it is written, including inside a host block. TTHRK now mints an
                 // otherwise-valid declaration there in the target sort's scope; a
                 // declaration carrying clause text remains invalid for its own reason.
-                if let Some(carrier) = self.declaration_clause_carrier(r) {
+                if let Some(carrier) = self.declaration_clause_carrier(r, domain) {
                     self.errors.push(LoadError::DeclarationCarriesClauseText {
                         name: rule_introduced_functor_name(
                             r,
@@ -51122,6 +51176,31 @@ impl<'a> Loader<'a> {
                                         self.source_id,
                                         self.parsed.terms.span(*head),
                                     );
+                                    // Declared again, it writes the same types: a goal is held
+                                    // to one row.
+                                    let written = self.declared_column_types(*head).and_then(|columns| {
+                                        match self.kb.declared_columns.get(&sym) {
+                                            Some(before) if !columns.is_empty() && *before != columns => Err(
+                                                "Another declaration of the rule writes other types for \
+                                                 its columns.",
+                                            ),
+                                            _ => Ok(columns),
+                                        }
+                                    });
+                                    match written {
+                                        Ok(columns) if columns.is_empty() => {}
+                                        Ok(columns) => {
+                                            self.kb.declared_columns.insert(sym, columns);
+                                        }
+                                        Err(carrier) => {
+                                            self.errors.push(LoadError::DeclarationCarriesClauseText {
+                                                name: self.kb.local_name_of(sym).to_owned(),
+                                                carrier,
+                                                span: r.span,
+                                            });
+                                            return;
+                                        }
+                                    }
                                     self.kb.record_predicate_declaration(
                                         sym,
                                         crate::kb::PredicateDeclaration { arity, site },
@@ -51507,7 +51586,6 @@ impl<'a> Loader<'a> {
                     // (single owner) — refuse any head owned by a mounted source.
                     if self.reported_ambiguity_since(reported)
                         || self.refuse_if_extent_owned(head, "rule", self.parsed.terms.span(*tid))
-                        || self.refuse_if_head_is_a_type_test(head, *tid, "rule")
                         // A provision record, whatever the body; a requirement record only
                         // where the clause is stored as a fact, known once the body is
                         // folded (below).
@@ -51594,7 +51672,12 @@ impl<'a> Loader<'a> {
                 }
                 // WI-618: a keyword-less `pattern -> body` lambda typo in a
                 // body goal would otherwise ride as inert arrow-term data.
+                let errors = self.errors.len();
                 self.check_bare_arrow_typo(tid, "a rule body", &arrow_bound);
+                // The names under that arrow are its binders, so nothing else is said of the goal.
+                if self.errors.len() > errors {
+                    continue;
+                }
                 // WI-1046: a top-level body atom IS a goal. The flag rides the walk
                 // from here down, turning off at every DATA slot, so the boolean
                 // routing is decided by position and not by what happens to be
@@ -51909,22 +51992,12 @@ impl<'a> Loader<'a> {
                         // neither reader exists — the WI-582 refusal, unchanged.
                         //
                         // A GUARDED `=` LAW HAS ONE (WI-20261117-V0RPW): a proof from Γ
-                        // takes it as a premise and runs its body as goals, so the typer
-                        // prepends its bounds' `domain(?x, T)` goals there, as it does a
-                        // relational head's (`typing::install_typed_head_domain_goals`).
+                        // takes it as a premise and runs its body as goals.
                         Some(TypedPatternRefusal::NotARewrite)
                     } else {
-                        // WI-742 (proposal 060 §2): a RELATIONAL head. The bound is
-                        // installed and the typer compiles it into a prepended
-                        // `domain(?x, T)` goal (`typing::install_typed_head_domain_goals`),
-                        // so it has a reader.
-                        //
-                        // INCLUDING A BODY-LESS ONE. `rule p(?x: T) :- true` folds to an
-                        // empty body (§6.1) and is a CLAUSE — MEASURED, it answers
-                        // `p(5)` where the bare declaration `rule p(?x)` does not, the
-                        // latter never reaching an assert at all. So the guard has a
-                        // clause to guard, and `prepend_generated_body_goals` makes it
-                        // bodied again.
+                        // A RELATIONAL head: each goal on it is typed at the bound (proposal
+                        // 060, "The rule"). `rule p(?x: T) :- true` folds to an empty body
+                        // (§6.1) and is a clause as well.
                         None
                     };
                     if let Some(reason) = refusal {

@@ -87,7 +87,7 @@ fn answer(ns: &str, spec_op: &str, tail: &str) -> Option<i64> {
 
 /// The call whose slot nothing can fill, in both spellings.
 const CALL: &str = "  operation viaop(x: Plain) -> Int64 requires Desc[T = Plain] = Desc.describe(x)\n  \
-     rule answer(?r) :- viaop(plain(), ?r)\n";
+     rule answer(?r: Int64) :- viaop(plain(), ?r)\n";
 
 /// THE ACCEPTANCE — the DEFAULTED spelling, which used to answer the spec's default.
 ///
@@ -134,7 +134,7 @@ fn a_providing_carrier_still_answers() {
             "test.nr6fj.ok",
             DEFAULTED,
             "  operation viaop(x: Rich) -> Int64 requires Desc[T = Rich] = Desc.describe(x)\n  \
-             rule answer(?r) :- viaop(rich(), ?r)\n",
+             rule answer(?r: Int64) :- viaop(rich(), ?r)\n",
         ),
         Some(7),
     );
@@ -152,7 +152,7 @@ fn a_type_variable_carrier_is_not_this_passs_business() {
             "test.nr6fj.tv",
             DEFAULTED,
             "  operation viaop[T](x: T) -> Int64 requires Desc[T = T] = Desc.describe(x)\n  \
-             rule answer(?r) :- viaop(rich(), ?r)\n",
+             rule answer(?r: Int64) :- viaop(rich(), ?r)\n",
         ),
         Some(7),
     );
@@ -174,7 +174,7 @@ fn a_declaration_that_is_never_called_still_loads() {
         "test.nr6fj.decl",
         DEFAULTED,
         "  operation viaop(x: Plain) -> Int64 requires Desc[T = Plain] = Desc.describe(x)\n  \
-         rule answer(?r) :- viaop(rich(), ?r)\n",
+         rule answer(?r: Int64) :- viaop(rich(), ?r)\n",
     );
     // `viaop` is declared over `Plain` and never called at it — the clause calls it at
     // `Rich`, whose own provision fills nothing of `Plain`'s slot. The DECLARATION alone
@@ -222,7 +222,7 @@ fn giving_the_carrier_a_provision_makes_the_same_program_answer() {
   end
 
   operation viaop(x: Plain) -> Int64 requires Desc[T = Plain] = Desc.describe(x)
-  rule answer(?r) :- viaop(plain(), ?r)
+  rule answer(?r: Int64) :- viaop(plain(), ?r)
 end
 "#
     );

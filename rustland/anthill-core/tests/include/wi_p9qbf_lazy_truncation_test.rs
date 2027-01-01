@@ -55,9 +55,9 @@ namespace test.p9qbf
   rule Reach(from: ?a, to: ?b) :- Link(from: ?a, to: ?b)
   rule Reach(from: ?a, to: ?c) :- Link(from: ?a, to: ?b), Reach(from: ?b, to: ?c)
 
-  rule deep(?x) :- Deep(x: ?x)
-  rule some1(?x) :- Some1(x: ?x)
-  rule reach(?a, ?b) :- Reach(from: ?a, to: ?b)
+  rule deep(?x: Int64) :- Deep(x: ?x)
+  rule some1(?x: Int64) :- Some1(x: ?x)
+  rule reach(?a: Int64, ?b: Int64) :- Reach(from: ?a, to: ?b)
 
   operation executeDeep() -> Int64 effects Error[ResolveStreamFailure] =
     match splitFirst(execute(kb(), pattern_query(term: as_term(Deep(x: fresh_var[Int64]("x"))))))

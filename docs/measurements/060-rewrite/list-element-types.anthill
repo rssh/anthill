@@ -1,0 +1,8 @@
+namespace lists
+  import anthill.prelude.{List, Bool, Int64, String, Option}
+  rule l(?l: List[Int64], ?k) :- ?k <=> "ints"
+  rule l(?l: List[String], ?k) :- ?k <=> "strings"
+  rule viaInts(?l: List[Int64], ?k) :- l(?l, ?k)
+  rule ofOne(?k) :- l([1], ?k)
+  rule ofNil(?k) :- l([], ?k)
+end

@@ -46,6 +46,7 @@ use smallvec::SmallVec;
 const SRC: &str = r#"
 namespace k4jgc
   import anthill.prelude.{Int64, String, Bool, WeakOrd, PartialEq, Eq, List}
+  import anthill.reflect.SortDomainFill
 
   -- A spec nothing provides: its calls no implementation will ever run (068 §2). `Set` was
   -- this until WI-20260926-QCJ0B gave it `HashSet`.
@@ -67,6 +68,12 @@ namespace k4jgc
         case red() -> 1
         case green() -> 2
   end
+  -- `SortDomainFill[Int64].fill(?n)` gives `?n` a type and no value: `Int64` lists no values
+  operation code(n: Int64) -> Int64 =
+    match n
+      case 1 -> 1
+      case _ -> 2
+  rule isC(?c: C) :- true
   sort Box
     entity box(v: Int64)
   end
@@ -96,10 +103,10 @@ namespace k4jgc
   rule notArgument(1) :- not(p(n: C.tag(red())))
 
   -- a call that cannot run yet
-  rule pending(?v) :- ?v <=> box(v: C.tag(?c))
-  rule pendingThenBound(?v) :- ?v <=> box(v: C.tag(?c)), ?c <=> red()
-  rule withinOneGoal(?v) :- pair(a: ?c, b: box(v: C.tag(?c))) <=> pair(a: red(), b: ?v)
-  rule reflexive(1) :- box(v: C.tag(?c)) <=> box(v: C.tag(?c))
+  rule pending(?v: Box) :- SortDomainFill[Int64].fill(?n), ?v <=> box(v: code(?n))
+  rule pendingThenBound(?v: Box) :- SortDomainFill[Int64].fill(?n), ?v <=> box(v: code(?n)), ?n <=> 1
+  rule withinOneGoal(?v: Box) :- isC(?c), pair(a: ?c, b: box(v: C.tag(?c))) <=> pair(a: red(), b: ?v)
+  rule reflexive(?n: Int64) :- box(v: code(?n)) <=> box(v: code(?n))
 
   -- a call no implementation will ever run
   rule noImpl(1) :- Bag.both(Bag.add(Bag[T = Int64].empty(), 1), Bag.add(Bag[T = Int64].empty(), 2)) = Bag.add(Bag[T = Int64].empty(), 2)
@@ -111,7 +118,7 @@ namespace k4jgc
   rule below[A](?a: A, ?b: A) :- WeakOrd[T = A], PartialEq.eq(WeakOrd.compare(?a, ?b), -1)
   rule isBelow(1) :- below(1, 5)
   rule notBelow(1) :- not(below(1, 5))
-  rule compareRelation(?r) :- WeakOrd.compare(1, 5, ?r)
+  rule compareRelation(?r: Int64) :- WeakOrd.compare(1, 5, ?r)
   rule compareBound(?r) :- ?r <=> WeakOrd.compare(1, 5)
 
   -- arithmetic (a resolver builtin) in a value slot
@@ -120,9 +127,9 @@ namespace k4jgc
   rule sumArgument(1) :- p(n: 1 + 2)
 
   -- WI-670's open-time refutation: `r` opens with `?x` unbound in `q`
-  rule r(?x) :- anthill.reflect.ground(?x), p(n: Int64.add(?x, 1))
-  rule q(?x) :- r(?x), num(n: ?x)
-  rule q2(?x) :- num(n: ?x), r(?x)
+  rule r(?x: Int64) :- anthill.reflect.ground(?x), p(n: Int64.add(?x, 1))
+  rule q(?x: Int64) :- r(?x), num(n: ?x)
+  rule q2(?x: Int64) :- num(n: ?x), r(?x)
 
   -- review rows: deep data, a call with no value, an equality passed to a relation
   rule divBound(?r) :- ?r <=> Int64.div(1, 0)
@@ -131,15 +138,15 @@ namespace k4jgc
   rule divArgument(1) :- p(n: Int64.div(1, 0))
   rule divRelation(?r) :- Int64.div(1, 0, ?r)
   rule takes(?g) :- anthill.reflect.nonvar(?g)
-  rule goalAsData(1) :- takes(PartialEq.eq(?x, 1))
+  rule goalAsData(1) :- SortDomainFill[Int64].fill(?x), takes(PartialEq.eq(?x, 1))
   fact isTrue(true)
   rule eqAsValue(1) :- ?x <=> 1, isTrue(PartialEq.eq(?x, 1))
 
   -- CONTROLS
-  rule controlVar(?n) :- box(v: ?n) <=> box(v: C.tag(red()))
-  rule controlWhole(?v) :- ?v <=> C.tag(?c)
-  rule controlNarrow(?a) :- List.append(?a, [3]) === [1, 3]
-  rule controlNarrowEq(?a) :- List.append(?a, [3]) = [1, 3]
+  rule controlVar(?n: Int64) :- box(v: ?n) <=> box(v: C.tag(red()))
+  rule controlWhole(?v: Int64) :- SortDomainFill[Int64].fill(?n), ?v <=> code(?n)
+  rule controlNarrow(?a: List[Int64]) :- List.append(?a, [3]) === [1, 3]
+  rule controlNarrowEq(?a: List[Int64]) :- List.append(?a, [3]) = [1, 3]
 end
 "#;
 
@@ -233,17 +240,17 @@ fn a_goal_argument_is_evaluated_before_head_matching() {
 
 // ── a call that cannot run yet: a pending equation, never data (068 §1.2) ──────────────────
 
-/// `?v <=> box(v: C.tag(?c))`: `?c` is never bound, so the answer is CONDITIONAL on the
-/// pending `unify(?t, tag(?c))` — and `?v` holds a variable where the call stood, never the
-/// call. Once `?c <=> red()` follows, the pending equation evaluates: `box(v: 1)`,
-/// definite. Before: `pending` was a DEFINITE `box(v: tag(?_))`, and `pendingThenBound` a
+/// `?v <=> box(v: code(?n))`: `?n` is never bound, so the answer is CONDITIONAL on the
+/// pending `unify(?t, code(?n))` — and `?v` holds a variable where the call stood, never the
+/// call. Once `?n <=> 1` follows, the pending equation evaluates: `box(v: 1)`,
+/// definite. Before, over `C.tag(?c)`: `pending` was a DEFINITE `box(v: tag(?_))`, and `pendingThenBound` a
 /// definite `box(v: tag(red))`.
 #[test]
 fn a_stuck_call_is_a_pending_equation_not_data() {
     let mut kb = kb();
     let pending = rows(&mut kb, "pending");
     assert!(
-        pending.len() == 1 && !pending[0].1 && !pending[0].0.contains("tag"),
+        pending.len() == 1 && !pending[0].1 && !pending[0].0.contains("code"),
         "one conditional row whose value holds no call; got {pending:?}",
     );
     assert_eq!(one_box(&mut kb, "pendingThenBound"), Some(1));
@@ -260,13 +267,19 @@ fn a_binding_in_the_same_unification_evaluates_the_pending_call() {
 
 /// Two IDENTICAL stuck calls share one hole and unify by reflexivity: a pure operation
 /// applied to the same arguments has the same value, whatever it is — so the hole pends
-/// nothing and the answer is definite. FAILS with every hole kept pending: one conditional
-/// row — which is also what it answered before this ticket, `<=>` delaying the whole goal
+/// nothing. FAILS with every hole kept pending: the call
+/// is a condition of the answer — which is also what it answered before this ticket, `<=>` delaying the whole goal
 /// on the call.
 #[test]
 fn identical_stuck_calls_unify_by_reflexivity() {
     let mut kb = kb();
-    assert!(holds(&mut kb, "reflexive"), "{:?}", rows(&mut kb, "reflexive"));
+    // `?n` has no value, which is the answer's one condition: no call is left in it.
+    let goal = crate::common::query_pattern_term(&mut kb, "k4jgc.reflexive(?n)");
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
+    let printer = anthill_core::persistence::print::TermPrinter::new(&kb);
+    let left: Vec<Vec<String>> =
+        sols.iter().map(|s| s.residual.iter().map(|g| printer.print_value(g)).collect()).collect();
+    assert!(left.len() == 1 && left[0].iter().all(|g| !g.contains("code")), "{left:?}");
 }
 
 // ── a call no implementation will ever run (068 §2) ───────────────────────────────────────
@@ -429,5 +442,5 @@ fn control_the_unfold_still_narrows() {
         "`?a = [1]`, definite",
     );
     let eq_rows = rows(&mut kb, "controlNarrowEq");
-    assert!(eq_rows.len() == 1 && !eq_rows[0].1, "one conditional row; got {eq_rows:?}");
+    assert!(!eq_rows.is_empty() && eq_rows.iter().all(|(_, d)| !d), "conditional rows; got {eq_rows:?}");
 }

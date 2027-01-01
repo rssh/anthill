@@ -180,7 +180,7 @@ fn false_ensures_is_failed_not_discharged() {
 
 #[test]
 fn requires_premise_enables_ensures() {
-    // `known(?x) :- eq(?x, 0)` — false for a fresh skolem, so `known(c)` is NOT
+    // `known(?x: anthill.prelude.Int64) :- eq(?x, 0)` — false for a fresh skolem, so `known(c)` is NOT
     // KB-provable. `needs_pre` carries `requires known(x)`, which the pass assumes
     // into Γ; the `ensures known(result)` (result ↦ x) then reads `known(c)`
     // straight from Γ ⇒ discharged. `no_pre` lacks the premise, so the SAME
@@ -190,7 +190,7 @@ fn requires_premise_enables_ensures() {
         r#"
         namespace wi539c.pre
           import anthill.prelude.PartialEq.{eq}
-          rule known(?x) :- eq(?x, 0)
+          rule known(?x: anthill.prelude.Int64) :- eq(?x, 0)
           operation needs_pre(x: Int64) -> Int64
             requires known(x)
             ensures known(result)

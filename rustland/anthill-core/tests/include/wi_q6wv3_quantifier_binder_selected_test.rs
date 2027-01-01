@@ -46,7 +46,7 @@ namespace q6wv3.owners
   fact item(n: 1)
   fact owner(n: 5, o: 7)
   fact pair(of: item(n: 5))
-  rule val(?n) :- item(n: ?n)
+  rule val(?n: Int64) :- item(n: ?n)
   CONSTRAINT
 end
 "#;

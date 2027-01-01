@@ -26,6 +26,7 @@ use anthill_smt_gen::{emit_satisfiability_check, emit_satisfiability_check_with,
 
 const SRC: &str = r#"
 namespace test.wi680
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64, Bool}
   import anthill.prelude.Ord.{gte, lt, lte}
   import anthill.prelude.Bool.{and, or, not, ite}
@@ -33,56 +34,56 @@ namespace test.wi680
   -- Hand-written stand-in for the WI-669 body-derived defining rule:
   -- clamp(x) = if x >= 0 then x else 0, spelled with the `ite` functor
   -- (surface `if` does not parse in a rule body).
-  rule clamp(?x, ?r)
+  rule clamp(?x: Int64, ?r: Int64)
     :- ?r = ite(gte(?x, 0), ?x, 0)
 
   -- TRUE property `clamp(x) >= 0`: the violation `clamp(x) < 0` is unsat.
-  rule clamp_negative(?w)
+  rule clamp_negative(?w: Int64)
     :- clamp(?x, ?r),
        lt(?r, 0),
        ?w = ?r
 
   -- FALSE property `clamp(x) > 0`: the violation `clamp(x) <= 0` is sat
   -- (x < 0 gives clamp(x) = 0 <= 0). Guards against a vacuous lowering.
-  rule clamp_nonpos(?w)
+  rule clamp_nonpos(?w: Int64)
     :- clamp(?x, ?r),
        lte(?r, 0),
        ?w = ?r
 
   -- Structural connective coverage (works without z3): and(_, not(_)).
-  rule band(?x, ?r)
+  rule band(?x: Int64, ?r: Int64)
     :- ?r = ite(and(gte(?x, 0), not(gte(?x, 10))), 1, 0)
 
-  rule band_negative(?w)
+  rule band_negative(?w: Int64)
     :- band(?x, ?r),
        lt(?r, 0),
        ?w = ?r
 
   -- `and` semantics: and(x>=0, x<0) is a CONTRADICTION ⇒ r is always 0.
   -- Violation `r >= 1` is unsat iff `and` is real (sat if it were `or`).
-  rule cand(?x, ?r)
+  rule cand(?x: Int64, ?r: Int64)
     :- ?r = ite(and(gte(?x, 0), lt(?x, 0)), 1, 0)
-  rule cand_ge1(?w)
+  rule cand_ge1(?w: Int64)
     :- cand(?x, ?r), gte(?r, 1), ?w = ?r
 
   -- `or` semantics: or(x>=0, x<0) is a TAUTOLOGY ⇒ r is always 2.
   -- Violation `r <= 1` is unsat iff `or` is real (sat if it were `and`).
-  rule cor(?x, ?r)
+  rule cor(?x: Int64, ?r: Int64)
     :- ?r = ite(or(gte(?x, 0), lt(?x, 0)), 2, 1)
-  rule cor_le1(?w)
+  rule cor_le1(?w: Int64)
     :- cor(?x, ?r), lte(?r, 1), ?w = ?r
 
   -- `not` semantics: r = 1 iff NOT(x>=0), i.e. x < 0.
   -- Violation `x>=0 AND r>=1` is unsat iff `not` is real (sat if it were id).
-  rule cnot(?x, ?r)
+  rule cnot(?x: Int64, ?r: Int64)
     :- ?r = ite(not(gte(?x, 0)), 1, 0)
-  rule cnot_pos(?w)
+  rule cnot_pos(?w: Int64)
     :- cnot(?x, ?r), gte(?x, 0), gte(?r, 1), ?w = ?r
 
   -- Finding-2 case: ?x appears ONLY inside the ite in a FunctionLike result's
   -- define-fun; it must be declared or z3 errors on an unknown constant.
-  rule freevar(?w)
-    :- ?w = ite(gte(?x, 0), ?x, 0)
+  rule freevar(?w: Int64)
+    :- SortDomainFill[Int64].fill(?x), ?w = ite(gte(?x, 0), ?x, 0)
 end
 "#;
 

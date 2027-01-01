@@ -1,0 +1,14 @@
+namespace mixed
+  sort Colour
+    entity red
+    entity green
+  end
+  entity stone(n: String)
+  fact palette(green)
+  fact palette(stone(n: "x"))
+
+  rule u(?x: Colour) :- true
+  rule u(?x) :- palette(?x)
+
+  rule onRed() :- u(red)
+end

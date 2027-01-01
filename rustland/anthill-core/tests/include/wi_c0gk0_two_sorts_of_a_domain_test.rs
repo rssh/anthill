@@ -40,14 +40,14 @@ namespace c0gk0.two
     end
   end
   rule fillColour(?x) :- SortDomainFill[Colour].fill(?x)
-  rule checkColour(?x) :- SortDomain[Colour].check(?x)
+  rule checkColour(?x) :- SortDomain[Colour].check(?x, [], ?)
   rule fillBool(?x) :- SortDomainFill[Bool].fill(?x)
-  rule checkBool(?x) :- SortDomain[Bool].check(?x)
+  rule checkBool(?x) :- SortDomain[Bool].check(?x, [], ?)
   rule anyPair(?p: Pair) :- true
-  rule checkPair(?x) :- SortDomain[Pair].check(?x)
-  rule samePair(?x) :- ?x <=> 1, SortDomain[Pair].check(pair(red, red))
-  rule otherPair(?x) :- ?x <=> 1, SortDomain[Pair].check(pair(red, green))
-  rule redIs(?x) :- ?x <=> 1, SortDomain[Colour].check(red)
+  rule checkPair(?x) :- SortDomain[Pair].check(?x, [], ?)
+  rule samePair(?x) :- ?x <=> 1, SortDomain[Pair].check(pair(red, red), [], ?)
+  rule otherPair(?x) :- ?x <=> 1, SortDomain[Pair].check(pair(red, green), [], ?)
+  rule redIs(?x) :- ?x <=> 1, SortDomain[Colour].check(red, [], ?)
 end
 "#;
 
@@ -110,7 +110,7 @@ fn domain(written: &str) -> String {
 #[test]
 fn a_domain_written_in_part_is_refused_once() {
     let fill = "    provides SortDomainFill[Colour] where\n      rule fill(red) :- true\n    end\n";
-    let check = "    provides SortDomain[Colour] where\n      rule check(red) :- true\n    end\n";
+    let check = "    provides SortDomain[Colour] where\n      rule check(red, ?rest, ?rest) :- true\n    end\n";
     for (written, token) in [
         (check.to_string(), "writes its `check` in a `SortDomain` block, and no `fill`"),
         ("    rule fill(red) :- true\n    provides SortDomain[Colour]\n".to_string(), "provides SortDomainFill["),
@@ -289,15 +289,15 @@ namespace c0gk0.rules
   rule viaDomain[B](?x: B) :- SortDomain[B], fillAt(?x)
   rule ownDomain[B](?x: B) :- SortDomain[B], SortDomainFill.fill(?x)
   rule again[C](?x: C) :- SortDomain[C], viaDomain(?x)
-  rule colours(?x) :- again[C = Colour](?x)
-  rule pairs(?x) :- viaDomain[B = (a: Colour, b: Bool)](?x)
-  rule ownPairs(?x) :- ownDomain[B = (a: Colour, b: Bool)](?x)
+  rule colours(?x: Colour) :- again[C = Colour](?x)
+  rule pairs(?x: (a: Colour, b: Bool)) :- viaDomain[B = (a: Colour, b: Bool)](?x)
+  rule ownPairs(?x: (a: Colour, b: Bool)) :- ownDomain[B = (a: Colour, b: Bool)](?x)
 
   fact mixed(green)
   fact mixed(1)
   rule same[B](?x: B, ?y: B) :- true
-  rule checked[B](?x, ?y: B) :- mixed(?x), Rich[B], SortDomain.check(?x), same(?x, ?y)
-  rule colourOf(?x) :- checked(?x, red)
+  rule checked[B](?x: B, ?y: B) :- mixed(?m), Rich[B], SortDomain.narrowAndFill(?m, ?x), same(?x, ?y)
+  rule colourOf(?x: Colour) :- checked(?x, red)
 
   rule eqAt[A](?x: A, ?y: A) :- PartialEq[A], PartialEq.eq(?x, ?y)
   rule viaOrd[B](?x: B, ?y: B) :- Ord[B], eqAt(?x, ?y)
@@ -317,7 +317,7 @@ end
 /// (`resolve::taken_requirement`, the answers conditional). Of two requirements that each hold it
 /// at one type, either is the goal's: `ownOfTwo` is refused where the goal of the held spec's rule
 /// asks each of them on its own, and `passedOfTwo`, which passes it, is the control. A bare
-/// `SortDomain.check(?x)` proves `?x` at the type of a requirement that holds `SortDomain`, as it
+/// `SortDomain.check(?x, [], ?)` proves `?x` at the type of a requirement that holds `SortDomain`, as it
 /// does under a written one: `checked` is refused, "nothing the clause writes proves `?x` has type
 /// `B`", with the held one not read in `clause_domain_guard`.
 #[test]
@@ -420,13 +420,13 @@ namespace c0gk0.chosen
   sort Pred
     sort T = ?
     requires Tagged[T]
-    rule good(?x: T, ?n) :- Tagged.tag(?x, ?n)
+    rule good(?x: T, ?n: Int64) :- Tagged.tag(?x, ?n)
   end
-  rule direct[B](?x: B, ?n) :- Tagged[B], Pred.good(?x, ?n)
-  rule viaGood[B](?x: B, ?n) :- Big[B], Pred.good(?x, ?n)
-  rule d(?n) :- direct[Tagged = Loud](red, ?n)
-  rule g(?n) :- viaGood[Big = Loud](red, ?n)
-  rule h(?n) :- viaGood[Big = Colour](red, ?n)
+  rule direct[B](?x: B, ?n: Int64) :- Tagged[B], Pred.good(?x, ?n)
+  rule viaGood[B](?x: B, ?n: Int64) :- Big[B], Pred.good(?x, ?n)
+  rule d(?n: Int64) :- direct[Tagged = Loud](red, ?n)
+  rule g(?n: Int64) :- viaGood[Big = Loud](red, ?n)
+  rule h(?n: Int64) :- viaGood[Big = Colour](red, ?n)
 end
 "#;
 
@@ -451,15 +451,15 @@ fn two_names_that_hold_a_calls_requirement_are_refused() {
     let body = CHOSEN.trim_end().strip_suffix("end").expect("the namespace's end");
     for spec in ["Big", "Tagged"] {
         let errs = load_errors_of(&format!(
-            "{body}  rule tied[B](?x: B, ?n) :- require p: {spec}[B], require w: {spec}[B], Pred.good(?x, ?n)\n  \
-             rule t(?n) :- tied[p = Loud, w = Colour](red, ?n)\nend\n"
+            "{body}  rule tied[B](?x: B, ?n: Int64) :- require p: {spec}[B], require w: {spec}[B], Pred.good(?x, ?n)\n  \
+             rule t(?n: Int64) :- tied[p = Loud, w = Colour](red, ?n)\nend\n"
         ));
         assert_eq!(errs.len(), 1, "{spec}: {errs:#?}");
         assert!(errs[0].contains("`p`") && errs[0].contains("`w`"), "{spec}: {errs:#?}");
     }
     let mut kb = load_kb_with(&format!(
-        "{body}  rule one[B](?x: B, ?n) :- require p: Big[B], Pred.good(?x, ?n)\n  \
-         rule t(?n) :- one[p = Loud](red, ?n)\nend\n"
+        "{body}  rule one[B](?x: B, ?n: Int64) :- require p: Big[B], Pred.good(?x, ?n)\n  \
+         rule t(?n: Int64) :- one[p = Loud](red, ?n)\nend\n"
     ));
     assert_eq!(rows(&mut kb, "c0gk0.chosen.t(?n)"), definite(&["9"]));
 }
@@ -473,7 +473,7 @@ fn a_held_check_is_at_the_requirements_type() {
         let errs = load_errors_of(&format!(
             "namespace c0gk0.at\n  import anthill.prelude.{{Bool}}\n  import anthill.reflect.{{SortDomain}}\n  \
              sort Rich\n    sort T = ?\n    requires SortDomain[T]\n    operation rich(x: T) -> Bool\n  end\n  \
-             rule other[X, Y](?x: X, ?y: Y) :- {spec}[Y], SortDomain.check(?x)\nend\n"
+             rule other[X, Y](?x: X, ?y: Y) :- {spec}[Y], SortDomain.check(?x, [], ?)\nend\n"
         ));
         assert_eq!(errs.len(), 1, "{spec}: {errs:#?}");
         assert!(errs[0].contains("expected Y, got X"), "{spec}: {errs:#?}");
@@ -506,8 +506,8 @@ fn a_deeply_nested_type_has_its_domain() {
              provides SortDomainFill[LBox[E]] where\n      rule fill(lbox(?v)) :- SortDomainFill[E].fill(?v)\n    \
              end\n  end\n  rule anyBox(?x: {}) :- true\n  rule open[A](?x: {}, ?a: A) :- SortDomain[A], true\n  \
              rule both(?n) :- open(?x, red), ?n <=> 1\n  \
-             rule isBox(?n) :- SortDomain[{}].check({}), ?n <=> 1\n  \
-             rule isNoBox(?n) :- SortDomain[{}].check({}), ?n <=> 1\nend\n",
+             rule isBox(?n) :- SortDomain[{}].check({}, [], ?), ?n <=> 1\n  \
+             rule isNoBox(?n) :- SortDomain[{}].check({}, [], ?), ?n <=> 1\nend\n",
             ty("Colour"),
             ty("A"),
             ty("Colour"),
@@ -581,9 +581,10 @@ fn a_deeply_nested_type_has_the_providers_of_two_specs() {
 fn a_deeply_nested_type_is_compared_once_a_level() {
     for depth in NESTED {
         let ty = in_boxes(depth, "MBox", ('[', ']'), "A");
+        let at_colour = in_boxes(depth, "MBox", ('[', ']'), "Colour");
         let mut kb = load_kb_with(&format!(
             "namespace c0gk0.same\n  sort Colour\n    entity red\n  end\n  sort MBox[E]\n    entity mbox(v: E)\n  end\n  \
-             rule open[A](?x: {ty}, ?a: A) :- true\n  rule use(?x) :- open(?x, red)\nend\n"
+             rule open[A](?x: {ty}, ?a: A) :- true\n  rule use(?x: {at_colour}) :- open(?x, red)\nend\n"
         ));
         let one = in_boxes(depth, "mbox", ('(', ')'), "red").replace("mbox(", "mbox(v: ");
         assert_eq!(rows(&mut kb, "c0gk0.same.use(?x)"), definite(&[&one]), "{depth} deep");

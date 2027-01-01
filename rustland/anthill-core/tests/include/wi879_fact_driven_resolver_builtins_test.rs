@@ -179,25 +179,25 @@ fn a_carrier_member_gets_its_tag_from_the_binding_block() {
             ""
         };
         assert_eq!(
-            answer(&format!("{pre}{carrier}.gt({a}, {b}, ?r)")),
+            answer(&format!("{pre}?r <=> {carrier}.gt({a}, {b})")),
             "true",
             "`{carrier}.gt` is host-mapped and overrides `PartialOrd.gt`, so the mirror \
              gives it `BuiltinTag::Gt`",
         );
         assert_eq!(
-            answer(&format!("{pre}{carrier}.gt({b}, {a}, ?r)")),
+            answer(&format!("{pre}?r <=> {carrier}.gt({b}, {a})")),
             "false",
             "and it COMPUTES the comparison rather than merely answering",
         );
     }
     assert_eq!(
-        answer("PartialOrd.gt(3, 1, ?r)"),
+        answer("?r <=> PartialOrd.gt(3, 1)"),
         "true",
         "CONTROL, both ways by design: the SPEC-op registrations stay — a bare `gt` \
          written outside a scalar carrier resolves there",
     );
     assert_eq!(
-        answer("PartialOrd.gt(1, 3, ?r)"),
+        answer("?r <=> PartialOrd.gt(1, 3)"),
         "false",
         "CONTROL for the control: the spec op computes too",
     );
@@ -214,26 +214,26 @@ fn a_carrier_member_gets_its_tag_from_the_binding_block() {
 #[test]
 fn the_derived_arithmetic_closes_a_gap_the_array_had() {
     assert_eq!(
-        answer("Float.div(7.0, 2.0, ?r)"),
+        answer("?r <=> Float.div(7.0, 2.0)"),
         "3.5",
         "NEW: `Float.div` had no tag, so this goal answered nothing",
     );
     assert_eq!(
-        answer("BigInt.to_bigint(7, ?a), BigInt.to_bigint(2, ?b), BigInt.div(?a, ?b, ?r)"),
+        answer("BigInt.to_bigint(7, ?a), BigInt.to_bigint(2, ?b), ?r <=> BigInt.div(?a, ?b)"),
         "3",
         "NEW: `BigInt.div` had no tag either",
     );
     assert_eq!(
-        answer("BigInt.to_bigint(7, ?a), BigInt.to_bigint(2, ?b), BigInt.mod(?a, ?b, ?r)"),
+        answer("BigInt.to_bigint(7, ?a), BigInt.to_bigint(2, ?b), ?r <=> BigInt.mod(?a, ?b)"),
         "1",
         "NEW: `BigInt.mod` — `builtin_arith`'s `Mod` has always filled the BigInt slot",
     );
     assert_eq!(
-        answer("Int64.div(7, 2, ?r)"),
+        answer("?r <=> Int64.div(7, 2)"),
         "3",
         "the one the array DID hold, now derived from the same `operation_map` entry",
     );
-    assert_eq!(answer("Int64.mod(7, 2, ?r)"), "1", "likewise");
+    assert_eq!(answer("?r <=> Int64.mod(7, 2)"), "1", "likewise");
 }
 
 /// **THE THREE THINGS THE MIRROR MUST *NOT* TAG**, each a distinct condition of the
@@ -341,7 +341,7 @@ fn a_new_carriers_binding_block_is_enough() {
     {entry}
   end
 
-  rule answer(?r) :- Tick.lt(tick(1), tick(2), ?r)
+  rule answer(?r: Bool) :- Tick.lt(tick(1), tick(2), ?r)
 end
 "#
         )
@@ -352,9 +352,9 @@ end
     };
     assert_eq!(
         rows("operation_map { lt: \"ordered_lt\" }", " @[host_implemented]"),
-        "UNDECIDED",
+        "UNDECIDED, UNDECIDED",
         "the mapping alone routes `Tick.lt` to the resolver's comparison primitive, which \
-         then withholds an answer for two entities — one row, `definite = false`",
+         then withholds an answer for two entities — one conditional row for each value of `?r: Bool`",
     );
     assert_eq!(
         rows("carrier { Tick: \"i64\" }", " = false"),
@@ -381,7 +381,7 @@ fn the_two_engines_now_agree_on_a_string_comparison() {
            import anthill.kernel.{unify}\n\n  \
          operation sgt() -> Bool = PartialOrd.gt(\"b\", \"a\")\n\n  \
          rule from_body(?r) :- unify(?r, sgt())\n  \
-         rule from_goal(?r) :- PartialOrd.gt(\"b\", \"a\", ?r)\nend\n",
+         rule from_goal(?r: Bool) :- PartialOrd.gt(\"b\", \"a\", ?r)\nend\n",
     );
     assert_eq!(
         rows_of(&mut kb, "wi879.eng.from_body"),
@@ -455,8 +455,8 @@ fn a_nan_operand_answers_false_in_the_result_column() {
 /// ticket's first draft asserted it could not — "`PartialOrd.lt(a: T, b: T)` cannot type
 /// it" — and /code-review measured that false: a rule variable bound by a predicate that
 /// declared no argument types had no stamped type, so the typer had nothing to refuse.
-/// Since 068-implementation §6.2's decision 3 the clause typing reads `tag`'s column as
-/// `String`, and that clause is refused at load (the third arm); since a query is typed where it
+/// The fact `tag` writes no type, so the value has none, and an operation takes no such value
+/// (proposal 060 §3): that clause is refused at load (the last arm); since a query is typed where it
 /// is read (proposal 073 §6.2), so is the query (the first arm); and since 077 S3.5c so is the
 /// goal built at run time, typed where it is asked (the second arm). No goal reaches the
 /// resolver's comparison with the pair now.
@@ -495,7 +495,7 @@ fn a_cross_sort_literal_pair_is_refused_at_every_door() {
 
     let written_directly = "namespace wi879.mix2\n  \
                               import anthill.prelude.{Int64, String, Bool, PartialOrd}\n\n  \
-                            rule answer(?r) :- PartialOrd.gt(\"a\", 1, ?r)\nend\n";
+                            rule answer(?r: Bool) :- PartialOrd.gt(\"a\", 1, ?r)\nend\n";
     let errs = crate::common::try_load_kb_with(written_directly)
         .err()
         .unwrap_or_else(|| panic!("the DIRECTLY written mismatch must be a load error"));
@@ -510,7 +510,7 @@ fn a_cross_sort_literal_pair_is_refused_at_every_door() {
     ));
     assert!(
         errs.len() == 1
-            && errs[0].contains("type mismatch in tag._1 (rule-column): expected String, got Int64"),
+            && errs[0].contains("type mismatch in gt.a (op-arg): expected a value whose type is proven, a `Int64`, got the value of `?x`, which comes from `tag`"),
         "the clause that reads `tag` is refused at load: {errs:#?}"
     );
 }
@@ -554,7 +554,7 @@ fn an_eager_constraint_guard_cannot_decide_from_a_comparison_with_no_order() {
   fact has(p(1))
   fact has(p(2))
 
-  constraint no_bigger: no ?x: has(?x) -: PartialOrd.gt(?x, ?x)
+  constraint no_bigger: no ?x: has(?x: Pt) -: PartialOrd.gt(?x, ?x)
 end
 "#;
     let errs = crate::common::try_load_kb_with(src)
@@ -604,7 +604,7 @@ fn own_gt_program() -> String {
     operation gt(a: Point, b: Point) -> Bool = false
   end
 
-  rule answer(?r) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)
+  rule answer(?r: Bool) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)
 end
 "#
     .to_string()

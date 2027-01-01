@@ -297,16 +297,16 @@ fn a_self_providing_carrier_now_answers_where_it_used_to_tie() {
 /// too, naming both providers, where it was one undecided answer.
 #[test]
 fn a_rule_body_tie_is_decided_when_the_goal_runs_on_both_arms() {
-    let clauses = "  rule described[A](?x: A, ?y) :- Desc[A], eq(?y, Holder.probe(?x))\n  \
-                   rule asGoal[A](?x: A, ?y) :- Desc[A], Holder.probe(?x, ?y)\n";
+    let clauses = "  rule described[A](?x: A, ?y: Int64) :- Desc[A], eq(?y, Holder.probe(?x))\n  \
+                   rule asGoal[A](?x: A, ?y: Int64) :- Desc[A], Holder.probe(?x, ?y)\n";
     // The untied arm, through rule goals at `leaf()`.
     let ns = "wi842.vd.rule.untied";
     let mut kb = crate::common::load_kb_with(&program(
         ns,
         "",
         &format!(
-            "{clauses}  rule viaEq(?y) :- described(Leaf.leaf(), ?y)\n  \
-             rule viaGoal(?y) :- asGoal(Leaf.leaf(), ?y)\n"
+            "{clauses}  rule viaEq(?y: Int64) :- described(Leaf.leaf(), ?y)\n  \
+             rule viaGoal(?y: Int64) :- asGoal(Leaf.leaf(), ?y)\n"
         ),
     ));
     assert_eq!(
@@ -330,7 +330,7 @@ fn a_rule_body_tie_is_decided_when_the_goal_runs_on_both_arms() {
         &crate::common::load_errors_of(&program(
             ns,
             TWIG,
-            &format!("{clauses}  rule viaGoal(?y) :- asGoal(Twig.twig(), ?y)\n"),
+            &format!("{clauses}  rule viaGoal(?y: Int64) :- asGoal(Twig.twig(), ?y)\n"),
         )),
         &["viaGoal.body", "two providers answer"],
         "the rule goal at `twig()`",

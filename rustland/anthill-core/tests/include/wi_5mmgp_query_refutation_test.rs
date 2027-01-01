@@ -46,14 +46,15 @@ namespace mmgp
 
   fact col(1)
   fact col(2)
-  rule pos(?x) :- ?x > 0
-  rule big(?x) :- ?x > 5
-  rule good(?x) :- pos(?x), big(?x)
+  rule num(?x: Int64) :- col(?x)
+  rule pos(?x: Int64) :- ?x > 0
+  rule big(?x: Int64) :- ?x > 5
+  rule good(?x: Int64) :- pos(?x), big(?x)
 
-  rule q(?x) :- ?x > 0
-  rule notq(?x) :- !q(?x)
+  rule q(?x: Int64) :- ?x > 0
+  rule notq(?x: Int64) :- !q(?x)
 
-  rule div_ok(?x) :- 10 / ?x > 1
+  rule div_ok(?x: Int64) :- 10 / ?x > 1
 
   -- The language's own refutations, for the control rows.
   rule refute_good1(?p) :- SLDProof.of(!good(1), ?p)
@@ -180,8 +181,10 @@ fn last_arg_of_answer(kb: &mut KnowledgeBase, pattern: &str) -> TermId {
 
 /// (1) A lookup by a PARTIAL entity pattern — `E(id: 2)`, its `status` left out and filled by
 /// the loader with a fresh variable — that matches no element is refuted, down to the lookup's
-/// refutation at `nil`, where no clause's head matches. `SLDProof.of(!g, ?p)` waits on that
-/// variable, and its search ends with the negation unanswered (the control at the end).
+/// refutation at `nil`, where no clause's head matches. What is refuted is the query the load made
+/// of the written goal: `?status` is typed `Status`, so its `fill` stands after the goal (proposal
+/// 060 §1), and no branch reaches it. `SLDProof.of(!g, ?p)` waits on that
+/// variable until the variable has a value (the control at the end).
 ///
 /// FAILS WHEN BACKED OUT [P] (no proof mode: `Undecided(Faulted)`, "not made in proof mode");
 /// passes under [R] by design (one goal reads its own root).
@@ -204,29 +207,35 @@ fn a_partial_entity_pattern_that_matches_nothing_is_refuted_down_to_nil() {
         at(last),
         at("nil"),
     );
+    let asked = format!("has_e({store}, E(id: 2, status: ?status))");
     assert_eq!(
         proof,
         format!(
-            "refuted(goal: has_e({store}, E(id: 2, status: ?status)), steps: [Step(clause: some(value: \
+            "refuted(goal: quoted(term: and({asked}, quoted(term: apply_domain(Dictionary(impl: \
+             Status), ?status)))), steps: [Step(clause: none, failing: {asked}, because: \
+             refuted(goal: {asked}, steps: [Step(clause: some(value: \
              has_e-#), failing: {cells}, because: refuted(goal: {cells}, steps: [Step(clause: \
              some(value: isIn-#), failing: {cell}, because: refuted(goal: {cell}, steps: \
              [Step(clause: some(value: isIn-#), failing: {end}, because: refuted(goal: {end}, \
-             steps: nil))]))]))])"
+             steps: nil))]))]))]))])"
         ),
         "the leaf is the lookup's refutation at nil, where no clause's head matches"
     );
     assert!(!outcome.stats.truncated && !outcome.stats.out_of_fuel, "the search was complete");
     assert!(outcome.stats.steps > 0, "the steps it took are counted");
 
-    // The control: the language's own form waits on the filled variable, so it has no answer.
+    // The control: in a rule body the variable of `!g` gets its values at the end of the body, so the
+    // language's own form has a proof for each `Status`.
     let (q, _) = query(kb, &["mmgp.refute_open2(?p)"]);
     let mut stream = kb
         .execute_typed_logical_query_with(&q, &ExecuteOptions::default())
         .expect("the query types");
-    match stream.next_solution(kb) {
-        Ok(Some(sol)) => assert!(!sol.is_definite(), "`SLDProof.of(!g, ?p)` waits on `g`'s variable"),
-        other => panic!("`SLDProof.of(!g, ?p)` answers conditionally, got {other:?}"),
+    let mut proofs = 0;
+    while let Ok(Some(sol)) = stream.next_solution(kb) {
+        assert!(sol.is_definite(), "a proof at one `Status`");
+        proofs += 1;
     }
+    assert_eq!(proofs, 2, "`open` and `closed`");
 }
 
 /// (2) THE CONTROL: for a GROUND goal the entry gives the term `SLDProof.of(!g, ?p)` binds `?p`
@@ -254,9 +263,9 @@ fn a_ground_goal_is_refuted_as_its_negation_is() {
     }
 }
 
-/// (3) Two goals sharing a variable — `col(?c)` with two answers, `big(?c)` failing for each —
+/// (3) Two goals sharing a variable — `num(?c)` with two answers, `big(?c)` failing for each —
 /// are refuted with a step per branch: on each, the goal the branch failed at, as it was asked
-/// there. The goal is the conjunction `!(col(?c), big(?c))` writes.
+/// there. The goal is the conjunction `!(num(?c), big(?c))` writes, and after it the `fill` of `?c`.
 ///
 /// FAILS WHEN BACKED OUT [P] and [R] (the first goal's record read alone: it never failed, so
 /// `Undecided(Faulted)`, "no failed attempt of the goal").
@@ -264,8 +273,8 @@ fn a_ground_goal_is_refuted_as_its_negation_is() {
 fn two_goals_joined_by_a_variable_are_refuted_with_a_step_per_branch() {
     let mut interp = interp_for(SRC);
     let kb = interp.kb_mut();
-    let outcome = refute(kb, &["mmgp.col(?c)", "mmgp.big(?c)"], &ExecuteOptions::default());
-    let proof = refuted(kb, "col(?c), big(?c)", &outcome);
+    let outcome = refute(kb, &["mmgp.num(?c)", "mmgp.big(?c)"], &ExecuteOptions::default());
+    let proof = refuted(kb, "num(?c), big(?c)", &outcome);
     let step = |n: i64| {
         format!(
             "Step(clause: none, failing: big({n}), because: refuted(goal: big({n}), steps: [Step(clause: \
@@ -276,7 +285,8 @@ fn two_goals_joined_by_a_variable_are_refuted_with_a_step_per_branch() {
     assert_eq!(
         proof,
         format!(
-            "refuted(goal: quoted(term: and(col(?c), big(?c))), steps: [{}, {}])",
+            "refuted(goal: quoted(term: and(num(?c), quoted(term: and(big(?c), quoted(term: \
+             apply_domain(Dictionary(impl: Int64), ?c)))))), steps: [{}, {}])",
             step(1),
             step(2)
         ),
@@ -290,13 +300,13 @@ fn two_goals_joined_by_a_variable_are_refuted_with_a_step_per_branch() {
 fn a_query_with_an_answer_is_answered() {
     let mut interp = interp_for(SRC);
     let kb = interp.kb_mut();
-    let (q, goals) = query(kb, &["mmgp.col(?c)", "mmgp.pos(?c)"]);
+    let (q, goals) = query(kb, &["mmgp.num(?c)", "mmgp.pos(?c)"]);
     let outcome = kb.refute_typed_logical_query_with(&q, &ExecuteOptions::default()).expect("types");
     let Refutation::Answered(sol) = &outcome.verdict else {
-        panic!("`col(?c), pos(?c)` is answered, got {:?}", outcome.verdict);
+        panic!("`num(?c), pos(?c)` is answered, got {:?}", outcome.verdict);
     };
     let first = kb.reify_value(&goals.goals()[0], &sol.subst);
-    assert_eq!(print_value(kb, &first), "col(1)", "the first answer");
+    assert_eq!(print_value(kb, &first), "num(1)", "the first answer");
 }
 
 /// (5) A step budget too small is `Undecided(Limit(Steps))`, naming the caller's budget; a depth
@@ -403,8 +413,8 @@ fn the_refutation_takes_the_steps_and_gives_the_answers_of_the_typed_execute() {
         (vec![&miss], ExecuteOptions::default()),
         (vec![&hit], ExecuteOptions::default()),
         (vec!["mmgp.good(1)"], ExecuteOptions::default()),
-        (vec!["mmgp.col(?c)", "mmgp.big(?c)"], ExecuteOptions::default()),
-        (vec!["mmgp.col(?c)", "mmgp.pos(?c)"], ExecuteOptions::default()),
+        (vec!["mmgp.num(?c)", "mmgp.big(?c)"], ExecuteOptions::default()),
+        (vec!["mmgp.num(?c)", "mmgp.pos(?c)"], ExecuteOptions::default()),
         (vec!["mmgp.notq(?x)"], ExecuteOptions::default()),
         (vec!["mmgp.div_ok(0)"], ExecuteOptions::default()),
         (vec![&miss], small),

@@ -63,6 +63,7 @@ const PROGRAM: &str = r#"namespace s35cq.q
   fact q(5)
   fact both(true, true)
   rule optInt(?x: Option[T = Int64]) :- true
+  rule pInt(?x: Int64) :- p(?x)
 "#;
 
 /// [`PROGRAM`] with `extra` inside its namespace.
@@ -126,7 +127,7 @@ fn a_law_applies_at_the_raw_door() {
 /// … `q(g(5, 7))` holds a call no implementation runs".
 #[test]
 fn a_law_applies_in_a_quantified_constraint() {
-    let constraint = "  constraint qOfG: forall ?x: p(?x) -: q(g(?x, 7))\n";
+    let constraint = "  constraint qOfG: forall ?x: p(?x: Int64) -: q(g(?x, 7))\n";
     let mut kb = load_kb_with(&with(constraint));
     let checks = kb.check_all_guards();
     assert!(matches!(checks.as_slice(), [GuardCheck::Holds]), "it holds: {checks:?}");
@@ -148,29 +149,35 @@ fn an_effectful_call_in_a_query_is_refused() {
     );
 }
 
-/// A GOAL'S ARGUMENT THAT DOES NOT FIT ITS COLUMN IS REFUSED, as in a rule body: `p("a")` puts a
-/// `String` in `p`'s `Int64` column. Before, the query typed, and answered nothing.
+/// A GOAL'S ARGUMENT THAT DOES NOT FIT ITS COLUMN IS REFUSED, as in a rule body: `pInt("a")` puts a
+/// `String` in `pInt`'s `Int64` column. Before, the query typed, and answered nothing. `p` writes no
+/// type for its column, so it has none (proposal 060 §3): `p("a")` is typed, and no fact is at it. That
+/// row FAILS where a goal reads the types that the facts give.
 #[test]
 fn an_argument_that_does_not_fit_its_column_is_refused() {
-    let refused = query_refusals(&["s35cq.q.p(\"a\")"]);
+    let refused = query_refusals(&["s35cq.q.pInt(\"a\")"]);
     assert!(!refused.is_empty(), "the goal is refused");
-    let rule = load_errors_of(&with("  rule viaRuleBad() :- p(\"a\")\n"));
+    let rule = load_errors_of(&with("  rule viaRuleBad() :- pInt(\"a\")\n"));
     for e in &refused {
         assert!(rule.iter().any(|r| r.contains(e.split(": ").last().unwrap_or(e))), "{e} is the rule's refusal too: {rule:?}");
     }
+    assert_eq!(query_refusals(&["s35cq.q.p(\"a\")"]), Vec::<String>::new(), "`p` has no column type");
+    let mut kb = load_kb_with(&with("  rule viaRule() :- p(\"a\")\n"));
+    assert_eq!(pattern_answer_counts(&mut kb, "s35cq.q.p(\"a\")"), (0, 0));
+    assert_eq!(pattern_answer_counts(&mut kb, "s35cq.q.viaRule()"), (0, 0));
 }
 
-/// A COMPARISON OF TWO SIDES AT TYPES THAT DO NOT MEET IS REFUSED, as in a rule body: in `p(?x),
-/// ?x === "a"`, `?x` is at `p`'s `Int64` and the other side is a `String`. Before, the query typed,
+/// A COMPARISON OF TWO SIDES AT TYPES THAT DO NOT MEET IS REFUSED, as in a rule body: in `pInt(?x),
+/// ?x === "a"`, `?x` is at `pInt`'s `Int64` and the other side is a `String`. Before, the query typed,
 /// and answered nothing.
 ///
-/// The rule twin is refused at `===`'s side, the query at `p`'s column: a query reads a
+/// The rule twin is refused at `===`'s side, the query at `pInt`'s column: a query reads a
 /// relation's columns last, as the load stamped them (`stamped_column_type`), where a rule reads
 /// them where it meets the goal. One misfit, read from its two ends.
 #[test]
 fn a_comparison_of_two_sides_at_types_that_do_not_meet_is_refused() {
     let words = "expected Int64, got String";
-    let refused = query_refusals(&["s35cq.q.p(?x)", "?x === \"a\""]);
+    let refused = query_refusals(&["s35cq.q.pInt(?x)", "?x === \"a\""]);
     assert!(refused.iter().any(|e| e.contains(words)), "the query is refused: {refused:?}");
 }
 
@@ -242,7 +249,7 @@ fn control_a_plain_query_answers_either_way() {
 fn control_each_rule_twin_is_refused_either_way() {
     for (rule, words) in [
         ("rule viaEffect(?r) :- stampAt(1, ?r)", "the call `s35cq.q.stampAt`, which performs `Clock`"),
-        ("rule viaSides(?x) :- p(?x), ?x === \"a\"", "expected Int64, got String"),
+        ("rule viaSides(?x) :- pInt(?x), ?x === \"a\"", "expected Int64, got String"),
         ("rule viaBoth(?x) :- both(ti(?x), ts(?x))", "contradictory variable types"),
         (
             "rule viaOpt() :- optInt(some(\"s\"))",

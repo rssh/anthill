@@ -217,7 +217,7 @@ fn the_goals_so_spelled_answer() {
     let mut kb = load_kb_with(&boxed(
         "cr6gdspellg",
         "    operation odd(b: Box) -> Bool\n    rule odd(mk(v: 1), true) :- true\n    rule odd(mk(v: 2), false) :- true",
-        "  operation four() -> Int64\n  rule four(4) :- true\n  rule r(?x) :- four(?x)\n  rule o(?x) :- Box.odd(Box.mk(2), ?x)",
+        "  operation four() -> Int64\n  rule four(4) :- true\n  rule r(?x: Int64) :- four(?x)\n  rule o(?x: Bool) :- Box.odd(Box.mk(2), ?x)",
     ));
     let r = query_unary(&mut kb, "test.cr6gdspellg.r");
     assert!(matches!(r.as_slice(), [(Value::Int(4), true)]), "{r:?}");
@@ -355,7 +355,7 @@ fn a_term_kept_as_data_is_matched_against_a_head() {
     let mut kb = load_kb_with(&boxed(
         "cr6gdterm",
         CLAUSES,
-        "  rule un(Box.open(?b), ?b) :- true\n  rule r(?x) :- un(Box.open(Box.mk(4)), ?b), ?b <=> Box.mk(v: ?x)",
+        "  rule un(Box.open(?b), ?b) :- true\n  rule r(?x: Int64) :- un(Box.open(Box.mk(4)), ?b), ?b <=> Box.mk(v: ?x)",
     ));
     let r = query_unary(&mut kb, "test.cr6gdterm.r");
     assert!(matches!(r.as_slice(), [(Value::Int(4), true)]), "{r:?}");
@@ -420,7 +420,7 @@ fn the_goal_answers_through_the_clauses() {
     let mut kb = load_kb_with(&boxed(
         "cr6gdgoal",
         CLAUSES,
-        "  rule r(?x) :- Box.open(Box.mk(4), ?x)\n  rule held(?x) :- ?x <=> 1, Box.full(Box.mk(4))\n  rule low(?x) :- ?x <=> 1, Box.full(Box.mk(1))",
+        "  rule r(?x: Int64) :- Box.open(Box.mk(4), ?x)\n  rule held(?x) :- ?x <=> 1, Box.full(Box.mk(4))\n  rule low(?x) :- ?x <=> 1, Box.full(Box.mk(1))",
     ));
     let r = query_unary(&mut kb, "test.cr6gdgoal.r");
     assert!(matches!(r.as_slice(), [(Value::Int(4), true)]), "{r:?}");
@@ -436,7 +436,7 @@ fn the_goal_answers_through_the_clauses() {
 fn a_parametric_sorts_goal_answers() {
     let mut kb = load_kb_with(&boxed_in(
         "cr6gdparg",
-        "  rule r(?x) :- Box.open(Box.mk(4), ?x)",
+        "  rule r(?x: Int64) :- Box.open(Box.mk(4), ?x)",
     ));
     let r = query_unary(&mut kb, "test.cr6gdparg.r");
     assert!(matches!(r.as_slice(), [(Value::Int(4), true)]), "{r:?}");
@@ -477,7 +477,7 @@ fn an_equation_beside_the_clauses_defines_the_call() {
     let src = boxed(
         "cr6gdsimp",
         "    operation peek(b: Box) -> Int64 = b.v\n    operation open(b: Box) -> Int64\n    rule open(?b) <=> peek(?b) @[simp]\n    rule open(mk(v: ?v), ?v) :- true",
-        "  operation go() -> Int64 = Box.open(Box.mk(4))\n  rule r(?x) :- Box.open(Box.mk(4), ?x)",
+        "  operation go() -> Int64 = Box.open(Box.mk(4))\n  rule r(?x: Int64) :- Box.open(Box.mk(4), ?x)",
     );
     assert_runs(&src, "test.cr6gdsimp.go", 4);
     let mut kb = load_kb_with(&src);
@@ -516,7 +516,7 @@ fn the_advised_body_runs() {
     let src = boxed(
         "cr6gdbody",
         "    operation open(b: Box) -> Int64 = b.v",
-        "  operation go() -> Int64 = Box.open(Box.mk(4))\n  rule r(?x) :- Box.open(Box.mk(4), ?x)",
+        "  operation go() -> Int64 = Box.open(Box.mk(4))\n  rule r(?x: Int64) :- Box.open(Box.mk(4), ?x)",
     );
     assert_runs(&src, "test.cr6gdbody.go", 4);
     let mut kb = load_kb_with(&src);
@@ -533,7 +533,7 @@ fn the_advised_rule_alone_is_cited_as_a_relation() {
     // In the sort, with nothing declared; and in a namespace, with its columns typed.
     let in_sort = boxed(
         "cr6gdrel",
-        "    rule open(?b, ?v) :- ?b <=> mk(v: ?v)",
+        "    rule open(?b, ?v: Int64) :- ?b <=> mk(v: ?v)",
         "  operation rows() -> Int64 effects {Error} = length(Box.open(Box.mk(4)).takeN(5))\n  operation four() -> Int64 effects {Error} = length(Box.open(Box.mk(4)).where(lambda r -> r.v = 4).takeN(5))\n  operation five() -> Int64 effects {Error} = length(Box.open(Box.mk(4)).where(lambda r -> r.v = 5).takeN(5))",
     );
     assert_runs(&in_sort, "test.cr6gdrel.rows", 1);
@@ -554,7 +554,7 @@ fn the_advised_rule_alone_is_cited_as_a_relation() {
 fn the_advised_predicate_alone_is_cited_as_a_relation() {
     let src = boxed(
         "cr6gdrelp",
-        "    rule full(?b) :- ?b <=> mk(v: ?v), ?v > 3",
+        "    rule full(?b: Box) :- ?b <=> mk(v: ?v), ?v > 3",
         "  operation high() -> Int64 effects {Error} = length(Box.full(Box.mk(4)).takeN(5))\n  operation low() -> Int64 effects {Error} = length(Box.full(Box.mk(1)).takeN(5))",
     );
     assert_runs(&src, "test.cr6gdrelp.high", 1);

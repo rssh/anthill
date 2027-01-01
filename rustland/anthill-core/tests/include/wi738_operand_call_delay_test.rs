@@ -60,20 +60,20 @@ namespace wi738.operand
   fact num(v: 3)
 
   -- THE FALSE POSITIVE: sub(?x,?y) nested under neq.
-  rule not_diag(?x, ?y) :- num(v: ?x), num(v: ?y), neq(sub(?x, ?y), 1)
+  rule not_diag(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y), neq(sub(?x, ?y), 1)
 
   -- THE FALSE NEGATIVE: add(?x,?x) nested under eq.
-  rule doubled(?x, ?y) :- num(v: ?x), eq(?y, add(?x, ?x))
+  rule doubled(?x: Int64, ?y: Int64) :- num(v: ?x), eq(?y, add(?x, ?x))
 
   -- The line the fix must not cross: a DATA constructor is not a call. Its element is typed:
   -- an equality at an instance no type fixes is refused at load.
   rule ctor_same(?x: Int64) :- eq(some(?x), some(?x))
 
   -- A plain comparison on BOUND vars: no call in operand position.
-  rule distinct(?x, ?y) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
+  rule distinct(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
 
   -- The GRAPH form, which a future flattening macro would lower onto.
-  rule sum3(?x, ?y, ?z) :- num(v: ?x), num(v: ?y), add(?x, ?y, ?z)
+  rule sum3(?x: Int64, ?y: Int64, ?z) :- num(v: ?x), num(v: ?y), add(?x, ?y, ?z)
 end
 "#;
 

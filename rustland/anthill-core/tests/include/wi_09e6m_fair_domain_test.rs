@@ -85,10 +85,10 @@ namespace test.f09e6m
     entity shallow(c: Bit)
   end
   rule deeps(?x: Deep) :- true
-  rule first_deep(?x) :- deeps(?x), !
+  rule first_deep(?x: Deep) :- deeps(?x), !
   rule holes(?x: List[T = Tree]) :- ?x <=> [?, ?]
   rule pair(a: Tree, b: Tree) :- true
-  rule pairs_of_trees(?p) :- pair(?a, ?b), ?p <=> (?a, ?b)
+  rule pairs_of_trees(?p: (Tree, Tree)) :- pair(?a, ?b), ?p <=> (?a, ?b)
 end
 "#;
 
@@ -201,7 +201,7 @@ fn the_holes_of_a_bound_value_share_one_round() {
     assert!(distinct(&rows), "{rows:#?}");
     assert_eq!(
         rows[..3],
-        ["[leaf, leaf]", "[node(l: leaf, r: leaf), leaf]", "[leaf, node(l: leaf, r: leaf)]"],
+        ["[leaf, leaf]", "[leaf, node(l: leaf, r: leaf)]", "[node(l: leaf, r: leaf), leaf]"],
         "{rows:#?}"
     );
     assert_eq!(rows[5], "[node(l: leaf, r: leaf), node(l: leaf, r: leaf)]", "{rows:#?}");

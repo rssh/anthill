@@ -620,12 +620,13 @@ fn the_scalar_side_law_addresses_are_live_and_a_dead_one_is_still_loud() {
         } else {
             format!("{name}(?a, ?a)")
         };
+        let column = if nullary { "?a" } else { "?a: Int64" };
         format!(
             r#"
 namespace test.wbzt.lawaddr
   import anthill.prelude.{{Int64, Additive, Multiplicative}}
   import anthill.prelude.algebra.{{Ring}}
-  rule g(?a, ?r) :- ?r <=> {call}
+  rule g({column}, ?r) :- ?r <=> {call}
 end
 "#
         )

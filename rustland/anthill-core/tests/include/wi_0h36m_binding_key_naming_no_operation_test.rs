@@ -79,7 +79,7 @@ fn a_key_naming_a_const_of_the_spec_is_refused_at_load() {
 fn a_key_naming_a_relation_of_the_spec_is_refused_at_load() {
     let src = program(
         "relation",
-        "    rule rel(?x) :- ?x = 1",
+        "    rule rel(?x: anthill.prelude.Int64) :- ?x = 1",
         ", rel = LeafDesc.cc",
     );
     refused_naming(&src, "rel");

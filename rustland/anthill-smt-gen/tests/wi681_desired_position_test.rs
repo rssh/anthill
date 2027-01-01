@@ -25,6 +25,7 @@ use anthill_smt_gen::{emit_satisfiability_check_with, ProofConfig};
 fn build_kb() -> KnowledgeBase {
     let source = r#"
         namespace test.smt_gen.wi681
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float, Int64, Bool}
           import anthill.prelude.Numeric.{add, sub, mul}
           import anthill.prelude.Ord.{lt, gt, gte}
@@ -56,34 +57,34 @@ fn build_kb() -> KnowledgeBase {
                                 roll: 0.0, pitch: 0.0, yaw: 0.0))
           fact follower_offset(Vec3(x: -4.0, y: 0.0, z: 0.0))
 
-          rule distance_sq(?d_sq: Float, ?p1, ?p2)
-            :- ?dx = ?p1.position.x - ?p2.position.x,
-               ?dy = ?p1.position.y - ?p2.position.y,
-               ?dz = ?p1.position.z - ?p2.position.z,
+          rule distance_sq(?d_sq: Float, ?p1: Pose, ?p2: Pose)
+            :- ?dx <=> ?p1.position.x - ?p2.position.x,
+               ?dy <=> ?p1.position.y - ?p2.position.y,
+               ?dz <=> ?p1.position.z - ?p2.position.z,
                ?d_sq = ?dx * ?dx + ?dy * ?dy + ?dz * ?dz
 
-          rule formation(?lp, ?fp)
-            :- leader_pose(?lp),
-               follower_offset(?off),
+          rule placed(?lp: Pose, ?off: Vec3) :- leader_pose(?lp), follower_offset(?off)
+
+          rule formation(?lp: Pose, ?fp: Pose)
+            :- placed(?lp, ?off),
                Geo.desired_position(?lp, ?off, ?target),
                ?fp = Pose(position: ?target, roll: 0.0, pitch: 0.0, yaw: 0.0)
 
-          rule violation_direct(?w)
-            :- leader_pose(?lp),
-               follower_offset(?off),
+          rule violation_direct(?w: Float)
+            :- placed(?lp, ?off),
                Geo.desired_position(?lp, ?off, ?target),
-               ?fp = Pose(position: ?target, roll: 0.0, pitch: 0.0, yaw: 0.0),
+               ?fp <=> Pose(position: ?target, roll: 0.0, pitch: 0.0, yaw: 0.0),
                distance_sq(?d_sq, ?lp, ?fp),
-               ?d * ?d = ?d_sq,
+               SortDomainFill[Float].fill(?d), ?d * ?d = ?d_sq,
                gte(?d, 0.0),
                DistanceBounds(d_min: ?d_min, d_max: ?_),
                lt(?d, ?d_min),
                ?w = ?d
 
-          rule violation_via_helper(?w)
+          rule violation_via_helper(?w: Float)
             :- formation(?lp, ?fp),
                distance_sq(?d_sq, ?lp, ?fp),
-               ?d * ?d = ?d_sq,
+               SortDomainFill[Float].fill(?d), ?d * ?d = ?d_sq,
                gte(?d, 0.0),
                DistanceBounds(d_min: ?d_min, d_max: ?_),
                lt(?d, ?d_min),

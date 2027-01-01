@@ -45,7 +45,7 @@ const MATCH_SRC: &str = r#"
           case red() -> 1
           case green() -> 2
           case blue() -> 3
-      rule code_is(?c, ?v) :- eq(code(?c), ?v)
+      rule code_is(?c: Color, ?v: Int64) :- eq(code(?c), ?v)
     end
 "#;
 
@@ -173,7 +173,7 @@ const REC_SRC: &str = r#"
             match t
               case nil() -> h
               case cons(h2, t2) -> last(t)
-      rule last_is(?xs, ?v) :- eq(last(?xs), ?v)
+      rule last_is(?xs: List[Int64], ?v: Int64) :- eq(last(?xs), ?v)
     end
 "#;
 

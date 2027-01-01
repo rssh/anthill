@@ -275,7 +275,7 @@ namespace c4
   import anthill.prelude.{Int64}
   operation inc(x: Int64) -> Int64 = x + 1
   fact mark(1)
-  rule r(?v) :- mark(?m), inc(41, ?v)
+  rule r(?v: Int64) :- mark(?m), inc(41, ?v)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -311,8 +311,8 @@ namespace c6
   import anthill.prelude.{{PartialOrd}}
   fact tag(1)
   {extra}
-  constraint no_big: no ?x: tag(?x) -: PartialOrd.gt(?x, 1)
-  constraint stated: tag(?n) :- PartialOrd.gt(?n, 100)
+  constraint no_big: no ?x: tag(?x: Int64) -: PartialOrd.gt(?x, 1)
+  constraint stated: tag(?n: Int64) :- PartialOrd.gt(?n, 100)
 end
 "#
         )

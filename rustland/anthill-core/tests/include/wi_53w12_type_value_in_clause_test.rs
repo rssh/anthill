@@ -267,7 +267,7 @@ fn a_type_extractor_construction_is_its_instance() {
              import anthill.prelude.TypeExtractor.{Nothing, TypeVar}\n  \
              entity rec(x: TypeExtractor, n: Int64)\n  entity wrapped(r: rec)\n  \
              fact rec(x: Nothing, n: 1)\n  fact wrapped(r: rec(x: TypeVar(name: Int64), n: 2))\n  \
-             rule r(?n) :- rec(x: Nothing, n: ?n)\n  rule r(?n) :- wrapped(r: rec(x: ?, n: ?n))",
+             rule r(?n: Int64) :- rec(x: Nothing, n: ?n)\n  rule r(?n: Int64) :- wrapped(r: rec(x: ?, n: ?n))",
         ),
         [1, 2]
     );
@@ -282,7 +282,7 @@ fn the_type_columns_take_the_type() {
             "w53typecol",
             "  fact held(t: Box, n: 1)\n  fact held(t: Box[V = Int64], n: 2)\n  \
              fact held(t: red[], n: 3)\n  fact held(t: Leaf[], n: 4)\n  \
-             rule held(t: Box[V = String], n: 5) :- true\n  rule r(?n) :- held(t: ?, n: ?n)",
+             rule held(t: Box[V = String], n: 5) :- true\n  rule r(?n: Int64) :- held(t: ?, n: ?n)",
         ),
         [1, 2, 3, 4, 5]
     );
@@ -290,7 +290,7 @@ fn the_type_columns_take_the_type() {
         ints(
             "w53typecolgoal",
             "  fact held(t: Box[V = Int64], n: 2)\n  fact held(t: Box[V = String], n: 5)\n  \
-             rule r(?n) :- held(t: Box[V = Int64], n: ?n)",
+             rule r(?n: Int64) :- held(t: Box[V = Int64], n: ?n)",
         ),
         [2]
     );
@@ -315,8 +315,8 @@ fn the_type_columns_take_the_type() {
              entity gbox(v: T, n: Int64)\n  end\n  fact rawt(t: Box, n: 1)\n  \
              fact tlisty(xs: [Box, Int64], n: 2)\n  fact opt(o: Box, n: 3)\n  \
              fact gbox(v: Box[V = Int64], n: 4)\n  \
-             rule r(?n) :- rawt(t: Box, n: ?n)\n  rule r(?n) :- tlisty(xs: [Box, Int64], n: ?n)\n  \
-             rule r(?n) :- opt(o: Box, n: ?n)\n  rule r(?n) :- gbox(v: Box[V = Int64], n: ?n)",
+             rule r(?n: Int64) :- rawt(t: Box, n: ?n)\n  rule r(?n: Int64) :- tlisty(xs: [Box, Int64], n: ?n)\n  \
+             rule r(?n: Int64) :- opt(o: Box, n: ?n)\n  rule r(?n: Int64) :- gbox(v: Box[V = Int64], n: ?n)",
         ),
         [1, 2, 3, 4]
     );
@@ -368,7 +368,7 @@ fn a_list_of_types_is_a_list_at_type() {
 fn the_rule_body_goal_was_refused_already() {
     let errs = refusals(
         "w53bodygoal",
-        "  rule r(?n) :- named(s: Box[V = Int64], n: ?n)",
+        "  rule r(?n: Int64) :- named(s: Box[V = Int64], n: ?n)",
     );
     assert!(
         errs.iter()
@@ -389,7 +389,7 @@ fn a_structural_entry_in_a_goal_meets_a_declared_column() {
     ] {
         let body = format!(
             "  fact held(t: Box[V = {entry}], n: 7)\n  fact held(t: Box[V = Bool], n: 8)\n  \
-             rule r(?n) :- held(t: Box[V = {entry}], n: ?n)"
+             rule r(?n: Int64) :- held(t: Box[V = {entry}], n: ?n)"
         );
         assert_eq!(ints(ns, &body), [7], "{ns}");
     }
@@ -617,7 +617,7 @@ fn a_call_and_a_type_keep_their_brackets() {
             "w53brcall",
             &format!(
                 "{CALLABLES}  operation h() -> Int64 = two(1, 2) + idf[A = Int64](3)\n  \
-                 rule r(?n) :- mine(?n, 2)\n  rule r(?n) :- ?n <=> h()"
+                 rule r(?n: Int64) :- mine(?n, 2)\n  rule r(?n: Int64) :- ?n <=> h()"
             ),
         ),
         [1, 6]
@@ -626,7 +626,7 @@ fn a_call_and_a_type_keep_their_brackets() {
         ints(
             "w53brtype",
             "  fact held(t: Box[V = Int64], n: 1)\n  fact held(t: red[], n: 2)\n  \
-             rule r(?n) :- held(t: Box[V = Int64], n: ?n)\n  rule r(?n) :- held(t: red[], n: ?n)",
+             rule r(?n: Int64) :- held(t: Box[V = Int64], n: ?n)\n  rule r(?n: Int64) :- held(t: red[], n: ?n)",
         ),
         [1, 2]
     );

@@ -229,7 +229,7 @@ fn the_rule_body_twin_is_refused_as_before() {
     let src = program(
         "k2",
         false,
-        &format!("{W}  rule r(?r) :- Conv.conv(leaf(v: 1), \"s\", ?r)"),
+        &format!("{W}  rule r(?r: Int64) :- Conv.conv(leaf(v: 1), \"s\", ?r)"),
     );
     assert_no_provision_at_leaf_string(
         "k2",
@@ -255,8 +255,8 @@ const WS: &str = "  sort WS
 fn a_witness_member_answers_only_at_its_provisions_carriers() {
     let calls = "  operation s() -> Int64 = Conv.conv(leaf(v: 1), \"s\")
   operation i() -> Int64 = Conv.conv(leaf(v: 1), 4)
-  rule rs(?r) :- Conv.conv(leaf(v: 1), \"s\", ?r)
-  rule ri(?r) :- Conv.conv(leaf(v: 1), 4, ?r)
+  rule rs(?r: Int64) :- Conv.conv(leaf(v: 1), \"s\", ?r)
+  rule ri(?r: Int64) :- Conv.conv(leaf(v: 1), 4, ?r)
 ";
     let src = program("d1", true, &format!("{W}{WS}{calls}"));
     assert_eq!(
@@ -300,7 +300,7 @@ fn a_carriers_own_member_answers_only_at_its_signatures_carriers() {
   end
   operation s() -> Int64 = Conv.conv(leaf2(v: 1), \"s\")
   operation i() -> Int64 = Conv.conv(leaf2(v: 1), 4)
-  rule rs(?r) :- Conv.conv(leaf2(v: 1), \"s\", ?r)
+  rule rs(?r: Int64) :- Conv.conv(leaf2(v: 1), \"s\", ?r)
 ";
     let src = program("o1", true, leaf_own);
     assert_eq!(

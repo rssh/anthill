@@ -42,7 +42,7 @@ const SRC_BOTH_UNSAT: &str = r#"
 
       -- Ranking function: R(upc) = -upc. Post-armed invariant: -6 ≤ upc < 0.
       -- Boundedness violation: a state where R < 0 (i.e. upc > 0).
-      rule bound_violation(?marker)
+      rule bound_violation(?marker: anthill.prelude.Int64)
         :- State(upc: ?u, upc_next: ?_),
            gte(?u, -6),
            lt(?u, 0),
@@ -53,7 +53,7 @@ const SRC_BOTH_UNSAT: &str = r#"
       -- (i.e. upc_next + upc >= 0 — would imply R does not decrease).
       -- For the bad-step model upc' = upc + 1, this is upc + 1 + upc >= 0,
       -- i.e. 2*upc + 1 >= 0, i.e. upc >= 0 — but upc < 0 in scope.
-      rule decrease_violation(?marker)
+      rule decrease_violation(?marker: anthill.prelude.Int64)
         :- State(upc: ?u, upc_next: ?n),
            gte(?u, -6),
            lt(?u, 0),
@@ -62,7 +62,7 @@ const SRC_BOTH_UNSAT: &str = r#"
            lt(?n, ?u),                 -- which is impossible
            eq(?marker, ?u)
 
-      rule rank_proof(?marker) :- eq(?marker, true)
+      rule rank_proof(?marker: anthill.prelude.Bool) :- eq(?marker, true)
 
       proof rank_proof
         by z3(tactic: ranking(boundedness: bound_violation,
@@ -109,14 +109,14 @@ fn ranking_with_failing_decrease_disproves() {
           fact Cfg(scale: 5)
 
           -- Unsat: bound_ok body asserts gt(s, 999) with s = 5.
-          rule bound_ok(?marker)
+          rule bound_ok(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 999), eq(?marker, ?s)
 
           -- Sat: decrease_bad body asserts gt(s, 0) with s = 5.
-          rule decrease_bad(?marker)
+          rule decrease_bad(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 0), eq(?marker, ?s)
 
-          rule rank_proof_bad(?marker) :- eq(?marker, true)
+          rule rank_proof_bad(?marker: anthill.prelude.Bool) :- eq(?marker, true)
 
           proof rank_proof_bad
             by z3(tactic: ranking(boundedness: bound_ok,

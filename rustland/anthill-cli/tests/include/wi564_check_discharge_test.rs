@@ -30,7 +30,7 @@ fn check_discharges_pending_derivation_proof() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule shines(?b) :- Light(state: ?b)
+          rule shines(?b: anthill.prelude.String) :- Light(state: ?b)
           proof shines by derivation end
         end
     "#;
@@ -66,7 +66,7 @@ fn check_warns_but_completes_on_unverified_proof() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule dark(?x) :- Light(state: ?x), eq(?x, "off")
+          rule dark(?x: anthill.prelude.String) :- Light(state: ?x), eq(?x, "off")
           proof dark by derivation end
         end
     "#;
@@ -99,7 +99,7 @@ fn check_require_proofs_errors_on_unverified_proof() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule dark(?x) :- Light(state: ?x), eq(?x, "off")
+          rule dark(?x: anthill.prelude.String) :- Light(state: ?x), eq(?x, "off")
           proof dark by derivation end
         end
     "#;

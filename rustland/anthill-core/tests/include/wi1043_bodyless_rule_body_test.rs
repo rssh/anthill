@@ -10,7 +10,7 @@
 //! OPERATION sitting in the same program, not from the rule.
 //!
 //! MEASURED before any code changed, every supply shape, one rule body
-//! (`rule answer(?r) :- Desc.describe(leaf(), ?r)`) and its operation-body twin:
+//! (`rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)`) and its operation-body twin:
 //!
 //! | suppliers | rule body | operation body | | after |
 //! |---|---|---|---|---|
@@ -183,9 +183,9 @@ use crate::wi1035_dot_member_supplier_tie_test::body_less;
 
 /// THE CALL SITES. The qualified rule body is this ticket's subject; the operation body
 /// is the face it must agree with, and the dot is the third spelling WI-1035 closed.
-const QUAL_RULE: &str = "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n";
+const QUAL_RULE: &str = "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n";
 const QUAL_OP: &str = "  operation probe() -> Int64 = Desc.describe(leaf())\n";
-const DOT_RULE: &str = "  rule answer(?r) :- leaf().describe(?r)\n";
+const DOT_RULE: &str = "  rule answer(?r: anthill.prelude.Int64) :- leaf().describe(?r)\n";
 
 /// `Leaf` declares its own runnable member and NO provision — so nothing makes it an
 /// instance of `Desc`. Distinct from [`OWN`], which carries `provides Desc[T = Leaf]`.
@@ -538,7 +538,7 @@ fn a_fact_route_supplier_answers_from_a_rule_body() {
 /// and is WOVEN — and a woven call whose dictionary is not bound DELAYS instead (the "open
 /// half" above, closed for that population; pinned by
 /// `wi_p7vp4_rule_body_requirements_test::an_unground_woven_call_delays`). With none, the
-/// clause spelling, `rule answer(?r) :- Desc.describe(?x, ?r)`, is refused at load since
+/// clause spelling, `rule answer(?r: anthill.prelude.Int64) :- Desc.describe(?x, ?r)`, is refused at load since
 /// WI-20261013-RYDNV: its instance is open at a spec nothing provides, in no sort that requires
 /// it, so no condition of the clause could hold. A query is typed where it is read and refused
 /// the same way (WI-20261105-CBRD2). A goal built at run time, which no load typed, still
@@ -552,7 +552,7 @@ fn an_unground_body_less_goal_binds_no_residual() {
     let ns = "test.wi1043.unground";
     // `?x` is never bound by any earlier goal, so the call reaching the goal shape has
     // a free carrier argument — the one thing the WI-938 hook must not decide.
-    let unground_rule = "  rule answer(?r) :- Desc.describe(?x, ?r)\n";
+    let unground_rule = "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(?x, ?r)\n";
     let errs = crate::common::load_errors_of(&body_less(ns, NO_SUPPLIER_LEAF, "", unground_rule));
     assert!(
         errs.len() == 1 && errs[0].contains("nothing provides `test.wi1043.unground.Desc`"),
@@ -594,10 +594,10 @@ fn a_tie_nested_in_an_eq_goal_is_reported_once() {
     let ns = "test.wi1043.nested";
     for (tail, spelling) in [
         (
-            "  rule answer(?r) :- eq(?r, Desc.describe(leaf()))\n",
+            "  rule answer(?r: anthill.prelude.Int64) :- eq(?r, Desc.describe(leaf()))\n",
             "qualified",
         ),
-        ("  rule answer(?r) :- eq(?r, leaf().describe())\n", "dot"),
+        ("  rule answer(?r: anthill.prelude.Int64) :- eq(?r, leaf().describe())\n", "dot"),
     ] {
         let msg = refusal(&body_less(ns, OWN, RIVAL_FACT, tail));
         assert!(
@@ -661,7 +661,7 @@ namespace test.wi1043.boolview
   rule opnd(1)  :- Desc.isGood(leaf()) = true
   -- opened with `?z` unbound: `ground` delays the clause, and WI-670 asks whether the
   -- other conjunct refutes it regardless
-  rule at(?x, ?y) :- anthill.reflect.ground(?x), Desc.isAbove(leaf(), ?y)
+  rule at(?x, ?y: Int64) :- anthill.reflect.ground(?x), Desc.isAbove(leaf(), ?y)
   rule someTrue() :- at(?z, 3)
   rule noneTrue(?r) :- not someTrue(), ?r <=> 1
 end

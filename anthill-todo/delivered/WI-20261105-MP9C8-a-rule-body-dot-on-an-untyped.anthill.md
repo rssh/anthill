@@ -3,9 +3,9 @@
 - id: WI-20261105-MP9C8-a-rule-body-dot-on-an-untyped
 - created: 2026-11-05T17:16:29Z
 
-- status: Open
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-11-05T17:16:29Z
+- status_at: 2026-12-30T17:56:32Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -55,4 +55,16 @@ REVIEWED 2026-12-21 (docs/design/060-068-ticket-review.md §4.3): STILL WRONG TO
 THE REWRITE OF PROPOSAL 060 MAKES THIS REACH FURTHER (my reading, not run; docs/design/060-rewrite.md §2.1, decision 8: a column with no written type has no type). Today a variable often gets a type that the load finds in the body of the rule that gives it. Decision 8 removes those types. So more variables have no type, and a dot on each of them would be left as data, as `?b.peek()` is here. The refusal asked for here is then for a dot on any variable with no type: a head variable, a quantifier's variable over one (the cases of 2026-11-15 and 2026-11-21), and a variable that a goal gives at an untyped column.
 
 WI-20261221-KRBX3 (the build of the new 060) WAITS ON THIS TICKET (agreed with the user 2026-12-21).
+
+### 2026-12-30T17:56:29Z — feedback — claude
+
+DELIVERY, 2026-12-30. The load refuses a dot on a variable that nothing gives a type, in a rule and in a constraint, the variable of a `forall` or a `some` included, with one error at the dot that says to write a type. The rule is in kernel-language §5.3. The prover (`by z3`) accepts a head variable typed at an entity, where the call passes a construction of a sort that admits every value its constructors build; at any other sort it refuses the proof, as before.
+
+WHAT IT REFUSED. Nothing in the library and in the bundle of anthill-todo; one rule of the examples, `position_distance_sq` of lf1, which has its types now (`?p1: Pose, ?p2: Pose`); 13 rules in 12 programs of the tests. The count is in docs/measurements/mp9c8-dot-on-untyped/README.md.
+
+AGAINST THE ACCEPTANCE. The stopgap proposed on 2026-11-21 was not needed: its rows 1-6 are refused at load now, and so is row 7, which was conditional. `Expr.dot_apply(…)` written in a goal is the same dot, and is refused too where its receiver has no type; the library's induction rule on `Expr` loads. A dot in the HEAD of a rule is a pattern, and is not of this ticket.
+
+NOT COVERED: a contract's own variables. In `requires same(?s, p), isOne(?s.id)` the variable `?s` gets no type at load, and a call is accepted though the condition is false; the same happens with no dot at all. It is older and wider than this ticket, and no ticket was found for it: WI-20261229-S2CM9 (each goal of a contract is typed alone) and WI-20261116-3D05F (a `forall` precondition is not checked at the call) are near it.
+
+TESTS. wi_mp9c8_dot_on_untyped_variable_test, whose header names each part switched off and the tests that fail without it, and `a_bound_that_admits_fewer_values_is_not_left_out` of anthill-cli. Reviewed (/code-review): one important finding, a type test the prover left out, fixed. GATE, 2026-12-30: scripts/test.sh 14 171 passed, 0 failed, 26 ignored, with z3 installed; scripts/families.sh ok; scaland testFull 872 tests, 0 failed, 2 skipped; lf1 14 proved. Not committed yet.
 

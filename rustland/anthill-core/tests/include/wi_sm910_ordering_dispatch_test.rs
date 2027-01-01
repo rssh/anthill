@@ -109,10 +109,10 @@ fn point_program(ns: &str, own_gt: bool, tail: &str) -> String {
   operation viaInfix() -> Bool = pt(2, 1) > pt(1, 9)
   rule op(?r) :- unify(?r, viaOp())
   rule infixOp(?r) :- unify(?r, viaInfix())
-  rule goal(?r) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)
+  rule goal(?r: Bool) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)
   rule typed(?r: Bool) :- PartialOrd.gt(pt(2, 1), pt(1, 9), ?r)
-  rule cmpG[A](?a: A, ?b: A, ?r) :- PartialOrd[T = A], PartialOrd.gt(?a, ?b, ?r)
-  rule guarded(?r) :- cmpG(pt(2, 1), pt(1, 9), ?r)
+  rule cmpG[A](?a: A, ?b: A, ?r: Bool) :- PartialOrd[T = A], PartialOrd.gt(?a, ?b, ?r)
+  rule guarded(?r: Bool) :- cmpG(pt(2, 1), pt(1, 9), ?r)
   rule operand(?r) :- unify(?r, PartialOrd.gt(pt(2, 1), pt(1, 9)))
   rule infix(?r) :- unify(?r, pt(2, 1) > pt(1, 9))
 {tail}end
@@ -308,11 +308,11 @@ namespace {ns}
             rules = rules,
         )
     };
-    let rules_met = "  rule shown[A](?a: A, ?r) :- Show[T = A], Pretty[T = A], Show.show(?a, ?r)\n  \
-                     rule goal(?r) :- shown(box(n: 1), ?r)\n  \
+    let rules_met = "  rule shown[A](?a: A, ?r: String) :- Show[T = A], Pretty[T = A], Show.show(?a, ?r)\n  \
+                     rule goal(?r: String) :- shown(box(n: 1), ?r)\n  \
                      rule shownIf[A](?a: A, ?r) :- Show[T = A], Pretty[T = A], ?r <=> (if true then Show.show(?a) else \"no\")\n  \
                      rule goalIf(?r) :- shownIf(box(n: 1), ?r)\n";
-    let rule_unmet = "  rule shown[A](?a: A, ?r) :- Show[T = A], Show.show(?a, ?r)\n";
+    let rule_unmet = "  rule shown[A](?a: A, ?r: String) :- Show[T = A], Show.show(?a, ?r)\n";
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&program("sm910.show.unmet", "", "")),
         &["Pretty", "sm910.show.unmet.viaShow"],
@@ -396,7 +396,7 @@ fn equality_reads_its_result_column() {
   import anthill.prelude.{Int64, Bool, PartialEq}
   rule same(?r) :- PartialEq.eq(3, 4, ?r)
   rule self(?r) :- PartialEq.eq(3, 3, ?r)
-  rule apart(?r) :- PartialEq.neq(3, 4, ?r)
+  rule apart(?r: Bool) :- PartialEq.neq(3, 4, ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);

@@ -678,7 +678,7 @@ pub(crate) fn is_type_variable<V: TermView>(kb: &KnowledgeBase, ty: &V) -> bool 
 ///    parameter for the whole resolution. It is the same exclusion the frame admission
 ///    makes, asked here in the pin's own terms.
 ///
-/// Everything excluded falls through to [`type_bound_verdict`], which suspends on it
+/// Everything excluded falls through to [`type_bound_verdict_view`], which suspends on it
 /// exactly as it did before this ticket.
 pub(super) fn bindable_type_var<V: TermView>(kb: &KnowledgeBase, ty: &V) -> Option<VarId> {
     match type_head(kb, ty) {

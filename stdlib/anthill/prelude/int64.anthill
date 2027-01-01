@@ -21,7 +21,7 @@ sort anthill.prelude.Int64
     rule fill(?x) :- is_int64(?x)
   end
   provides SortDomain[T = Int64] where
-    rule check(?x) :- is_int64(?x)
+    rule check(?x, ?rest, ?rest) :- is_int64(?x)
   end
 
   -- WI-876: `Int64`'s ORDERING, declared here and backed by the host in
@@ -168,7 +168,7 @@ sort anthill.prelude.Int64
   -- Proposal 025 §Auto-generated induction rules. Used by the Z3
   -- induction tactic (WI-101) to discharge ∀k. lo ≤ k < hi → P(k)
   -- obligations — the lf1 reachability lift's intended driver.
-  rule induction(?P, ?lo, ?hi)
+  rule induction(?P, ?lo: Int64, ?hi: Int64)
     :- ?P(?lo),
        (forall(?n),
           gte(?n, ?lo), lt(?n, ?hi), ?P(?n)

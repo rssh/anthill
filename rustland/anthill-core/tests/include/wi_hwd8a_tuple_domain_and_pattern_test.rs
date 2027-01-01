@@ -247,7 +247,7 @@ fn a_rule_body_boundary_infers_a_tuple_pattern() {
     let program = src(
         ns,
         &format!(
-            "{BOOM}  rule caught(?x) :- Error.reify(lambda () -> boom(), ?x)\n  \
+            "{BOOM}  rule caught(?x) :- ?x <=> Error.reify(lambda () -> boom())\n  \
              operation boomP() -> Int64 effects Error[T = (b: String, a: Int64, c: Bool)] = Error.raise((b: \"y\", a: 2, c: true))\n  \
              operation boomS() -> Int64 effects Error[T = (a: String)] = Error.raise((a: \"s\"))\n  \
              operation boomZ() -> Int64 effects Error[T = (z: Bool)] = Error.raise((z: true))\n  \
@@ -257,9 +257,9 @@ fn a_rule_body_boundary_infers_a_tuple_pattern() {
              if f then boom() else boomS()\n  \
              operation pickZ(f: Bool) -> Int64 effects {{Error[T = (a: Int64, b: String)], Error[T = (z: Bool)]}} =\n    \
              if f then boom() else boomZ()\n  \
-             rule shared(?f, ?x) :- Error.reify(lambda () -> pickP(?f), ?x)\n  \
-             rule clash(?f, ?x) :- Error.reify(lambda () -> pickS(?f), ?x)\n  \
-             rule disjoint(?f, ?x) :- Error.reify(lambda () -> pickZ(?f), ?x)\n"
+             rule shared(?f: Bool, ?x) :- ?x <=> Error.reify(lambda () -> pickP(?f))\n  \
+             rule clash(?f: Bool, ?x) :- ?x <=> Error.reify(lambda () -> pickS(?f))\n  \
+             rule disjoint(?f: Bool, ?x) :- ?x <=> Error.reify(lambda () -> pickZ(?f))\n"
         ),
     );
     let mut kb = load_kb_with(&program);
@@ -292,7 +292,7 @@ fn what_was_refused_as_no_tuple_pattern_answers() {
            operation g[E](x: E) -> Bool requires TypeValue[T = E] = type_admits(TypeValue.type_value[T = (E, Int64)](), TypeValue.type_value[T = (E, Int64)]())
            operation generic() -> Bool = g(true)
            operation boomPair() -> Int64 effects Error[T = (Int64, Int64)] = Error.raise((1, 2))
-           rule caught(?x) :- Error.reify(lambda () -> boomPair(), ?x)
+           rule caught(?x) :- ?x <=> Error.reify(lambda () -> boomPair())
            sort Foo
     requires TypeValue[T = (Int64, Int64)]
     entity foo
@@ -451,7 +451,8 @@ fn a_typed_head_at_a_tuple_enumerates_its_domain() {
 }
 
 /// A bound value is checked by label, as a tuple is read: the same labels in another order, and
-/// a wider tuple, are members; a value whose component is of another sort is not.
+/// a wider tuple, are members; a value whose component is of another sort is refused where the
+/// query is read (proposal 060 §3).
 #[test]
 fn a_bound_tuple_is_checked_by_label() {
     let ns = "test.hwd8a.s2";
@@ -464,7 +465,6 @@ fn a_bound_tuple_is_checked_by_label() {
     let mut kb = load_kb_with(&program);
     for (goal, want) in [
         ("two((COLOUR.red, SIZE.small))", (1, 1)),
-        ("two((COLOUR.red, COLOUR.red))", (0, 0)),
         ("named((s: SIZE.small, c: COLOUR.red))", (1, 1)),
         ("named((c: COLOUR.red, s: SIZE.small, z: 1))", (1, 1)),
         ("permuted(?x)", (1, 1)),
@@ -472,6 +472,12 @@ fn a_bound_tuple_is_checked_by_label() {
         let goal = qualified(ns, goal);
         assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.{goal}")), want, "`{goal}`");
     }
+    let goal = format!("{ns}.{}", qualified(ns, "two((COLOUR.red, COLOUR.red))"));
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, &goal),
+        &["two._1 (rule-column): expected (_1: Colour, _2: Size), got (_1: Colour, _2: Colour)"],
+        &goal,
+    );
 }
 
 /// A typed query variable at a tuple is filled as a typed head is (proposal 010.1 §3.1).

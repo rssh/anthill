@@ -68,7 +68,7 @@
 //!
 //! - AN INFINITE ONE HAS NO CASES (`Int64`, `BigInt`, `Float`, `String`; user, 2026-09-25: every
 //!   type has a `SortDomain`). Its block writes each member over the reflect library's test,
-//!   which holds of a literal of its kind: `rule fill(?x) :- is_int64(?x)`, `rule check(?x) :-
+//!   which holds of a literal of its kind: `rule fill(?x) :- is_int64(?x)`, `rule check(?x, ?rest, ?rest) :-
 //!   is_int64(?x)` (`stdlib/anthill/prelude/int64.anthill`; `resolve::BuiltinTag::IsLiteralOf`).
 //!   So its `fill` gives no value: it leaves `?x` free and decides once something binds it, and
 //!   `List[T = Int64]` fills to skeletons. `fill` IS NOT WRITTEN OVER `check` (user, 2026-12-24;
@@ -93,16 +93,14 @@
 //! channel (`resolve::within_requirements_goal`), handing each read of a clause what the load
 //! laid out for it (`typing::route_member_reads`). Only a clause that reads a condition reads it
 //! (`fill(nil)` is a fact), and its witness is the head's constructor pattern, the value
-//! itself once the head has matched. A read of `SortDomain` that arrives filled is TRUSTED,
-//! not checked: a domain involves no choice among providers, and `fill` itself refuses a value
-//! its dictionary does not describe.
+//! itself once the head has matched. A read of `SortDomain` that arrives filled is not
+//! checked again: a domain involves no choice among providers.
 //!
 //! **A DICTIONARY'S SUB MAY BE A TYPE.** The layout recorded here is what lets the resolver
 //! build a dictionary from a TYPE, one level at a time and only when `fill` reads it
 //! (060 §2.3, decided: a condition is resolved when `fill` reads it, and a read waits while
 //! its type is unpinned — `[]` is a `List[?]`, and its `nil` case never reads the element).
-//! No clause made here hands a type since 077 S4 step 5; a typed column for which no dictionary
-//! was passed or built still does, and a call by name at a type with no domain.
+//! No clause made here hands a type since 077 S4 step 5; a call by name at a type with no domain does.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -600,8 +598,11 @@ struct WrittenFill {
     self_type: TermId,
     /// The `fill` rules as the sort writes them, with no `check`.
     rules: crate::kb::DomainRules,
+    /// What those rules hold of a value's parts.
+    parts: Parts,
     check_unconditional: bool,
-    /// `X` of each goal `SortDomainFill[X].fill(…)` those rules, and the rules they reach, write.
+    /// `X` of each goal `SortDomainFill[X].fill(…)` those rules, and the rules they reach, write or
+    /// are given ([`Parts::given_goals`]).
     filled_at: Vec<TermId>,
 }
 
@@ -688,19 +689,22 @@ pub(crate) fn run(
                 // decided below, once every domain of the load is known.
                 let rules = crate::kb::DomainRules { fill, check: None, written_in };
                 kb.record_written_domain(job.sort, rules);
-                let filled_at = types_filled_by(kb, fill);
+                let parts = Parts::of(kb, &job, fill);
+                let filled_at = types_filled_by(kb, &parts);
                 let self_type = domain_self_type(kb, job.sort, &params);
-                written_fills.push(WrittenFill { job, params, self_type, rules, check_unconditional, filled_at });
+                written_fills.push(WrittenFill { job, params, self_type, rules, parts, check_unconditional, filled_at });
                 continue;
             };
             let of_check = crate::kb::CheckRules { check: check_symbol(kb, job.sort), cases };
             let rules = crate::kb::DomainRules { fill, check: Some(of_check), written_in };
             kb.record_written_domain(job.sort, rules);
-            wait_in_written_check(kb, fill, of_check);
-            // The waiting clause calls the cases by name where the provision has no condition;
-            // where it has one, the clause reaches them through the provider, and is emitted with
-            // the typer's pass over the block ([`emit_written_check_waits`]).
-            if check_unconditional {
+            let own = own_check_at(kb, job.sort, &params);
+            wait_in_written_check(kb, fill, of_check, own);
+            // The waiting clause calls the cases by name where the sort has no type parameter;
+            // where it has one, a case may read the provider, by a condition or where it calls
+            // itself, and the clause is emitted with the typer's pass over the block
+            // ([`emit_written_check_waits`]).
+            if check_unconditional && params.is_empty() {
                 let wait = WaitSyms::resolve(kb);
                 emit_check_wait(kb, &wait, None, of_check, job.domain, Some(job.span), false);
             }
@@ -837,9 +841,10 @@ pub(crate) fn run(
         let rules = crate::kb::DomainRules { check: Some(check), ..w.rules };
         let at = crate::kb::eq_derive::carrier_at_own_params(kb, w.job.sort);
         kb.record_made_check(w.job.sort, at, rules);
-        derive_written_check(kb, w.job.sort, rules, check);
+        let own = own_check_at(kb, w.job.sort, &w.params);
+        derive_written_check(kb, w.job.sort, rules, check, own, Some(&w.parts));
         // As where the sort writes its `check` (above).
-        if w.check_unconditional {
+        if w.check_unconditional && w.params.is_empty() {
             let wait = WaitSyms::resolve(kb);
             emit_check_wait(kb, &wait, None, check, w.job.domain, Some(w.job.span), false);
         }
@@ -858,8 +863,9 @@ pub(crate) fn run(
         // and once for `check`'s cases. The waiting clause calls the cases by name where the
         // sort has no condition; where it has one, the clause reaches them through the provider,
         // and is emitted with the typer's pass over the block ([`emit_written_check_waits`]).
-        derive_written_check(kb, c.job.sort, rules, check);
-        if !conditional {
+        let own = own_check_at(kb, c.job.sort, &c.params);
+        derive_written_check(kb, c.job.sort, rules, check, own, None);
+        if !conditional && c.params.is_empty() {
             let wait = WaitSyms::resolve(kb);
             emit_check_wait(kb, &wait, None, check, c.job.domain, Some(c.job.span), false);
         }
@@ -942,9 +948,8 @@ fn internal_symbol(kb: &mut KnowledgeBase, sort: Symbol, name: &str, shown: &str
 /// Proposal 077 §1 and stage S4: "A primitive's provision is written in the stdlib's source, not
 /// in Rust". Nothing here knows a primitive type's values, nor a test of them, so a KB whose
 /// `Int64` writes no domain — one that never loaded the library's `int64.anthill` — has no
-/// `SortDomain[T = Int64]`, said with its reason ([`KnowledgeBase::sort_domain_decline_reason`]),
-/// and a column typed `Int64` there keeps the conformance check alone, as a column at any type
-/// with no domain does (`typing::install_typed_head_domain_goals`). Until S4 this pass made the
+/// `SortDomain[T = Int64]`, said with its reason ([`KnowledgeBase::sort_domain_decline_reason`]).
+/// Until S4 this pass made the
 /// five: `Bool`'s two clauses from a table of its literals (step 2), and for each of the other
 /// four the kernel's type test as its `fill`, `Int64.__fill(?x) :- anthill.kernel.domain(?x,
 /// Int64)` (step 3).
@@ -1399,8 +1404,8 @@ impl Domains {
                     if !self.provides(kb, t, DomainMember::Check, reader) {
                         let shown = crate::kb::typing::type_display_name(kb, t);
                         let why = format!(
-                            "its `fill` rules write the goal `SortDomainFill[{shown}].fill`, and \
-                             `{shown}` provides no `SortDomain`, so no `check` is made from them",
+                            "its `fill` rules give a part of a value at `{shown}`, which provides no \
+                             `SortDomain`, so no `check` is made from them",
                         );
                         dropped.push((w.job.sort, why));
                         break;
@@ -1572,14 +1577,21 @@ impl Candidate {
 /// rules they reach that reach `fill` back: the goals a `check` made from `fill` copies to
 /// `SortDomain[X].check(…)` ([`derive_written_check`]). `X` as the clause's own frame holds it: a
 /// type parameter by its variable.
-fn types_filled_by(kb: &mut KnowledgeBase, fill: Symbol) -> Vec<TermId> {
+fn types_filled_by(kb: &mut KnowledgeBase, parts: &Parts) -> Vec<TermId> {
     let member = MemberRename::resolve(kb);
     let mut types = Vec::new();
-    let relations: Vec<Symbol> = std::iter::once(fill).chain(rules_reaching(kb, fill)).collect();
+    let relations: Vec<Symbol> = std::iter::once(parts.fill).chain(parts.reaching.iter().copied()).collect();
     let clauses: Vec<crate::kb::RuleId> = relations.into_iter().flat_map(|r| kb.rules_by_functor(r)).collect();
     for rid in clauses {
         // De Bruijn slot `i` is the frame's variable counted from its end (`copy_clause`).
         let slots: Vec<VarId> = kb.rule_globals(rid).iter().rev().copied().collect();
+        if let Some(value) = parts.value_of(kb, rid, &slots) {
+            let body: Vec<_> = kb.rule_body_nodes(rid).to_vec();
+            let body: Vec<_> =
+                body.iter().map(|n| crate::kb::node_occurrence::open_debruijn_node(kb, n, &slots)).collect();
+            let given = parts.given(kb, value, &body, &body);
+            types.extend(given.into_iter().map(|(_, _, ty)| ty));
+        }
         let mut nodes: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
         while let Some(node) = nodes.pop() {
             let Some(expr) = node.as_expr() else { continue };
@@ -1602,6 +1614,288 @@ fn types_filled_by(kb: &mut KnowledgeBase, fill: Symbol) -> Vec<TermId> {
         }
     }
     types
+}
+
+/// THE PARTS OF THE VALUES THAT A SORT'S WRITTEN `fill` RULES GIVE. A rule may hold a part that no
+/// goal of it gives a value: over `sort Bx  entity bx(v: Hue)`, `rule fill(bx(?v)) :- true` is the
+/// rule `fill(bx(?v)) :- SortDomainFill[Hue].fill(?v)` (proposal 060: a rule gives a variable of its
+/// own a value at the variable's type). The typer adds that goal (`typing::add_body_fills`), after the
+/// `check` is copied; the copy is made of the rule with it, so the `check` tests the part, and
+/// puts it in its list where it has no value.
+struct Parts {
+    fill: Symbol,
+    /// The rules that `fill` reaches and that reach it back ([`rules_reaching`]).
+    reaching: Vec<Symbol>,
+    /// Each constructor with its fields: name and type.
+    ctors: Vec<(Symbol, Vec<(Symbol, TermId)>)>,
+}
+
+/// A part with no goal: the goal beside which the part is built, or `None` for one of the rule's head;
+/// the part; its type.
+type GivenPart = (Option<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>>, TermId, TermId);
+
+impl Parts {
+    fn of(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol) -> Self {
+        let ctors = job
+            .ctors
+            .iter()
+            .map(|c| {
+                let fields = c.fields.iter().map(|&(f, t)| (f, crate::kb::typing::dealias_type(kb, t))).collect();
+                (c.ctor, fields)
+            })
+            .collect();
+        Parts { fill: kb.canonical_sym(fill), reaching: rules_reaching(kb, fill), ctors }
+    }
+
+    /// The argument of `rid`'s head, opened with `slots`, where `rid` is a rule of the `fill`.
+    fn value_of(&self, kb: &mut KnowledgeBase, rid: crate::kb::RuleId, slots: &[VarId]) -> Option<TermId> {
+        let head = kb.rule_head_value(rid).clone();
+        if head.head(kb).functor_sym().map(|f| kb.canonical_sym(f)) != Some(self.fill) {
+            return None;
+        }
+        let value = head.pos_arg(kb, 0)?.to_value();
+        let value = crate::kb::node_occurrence::value_to_term(kb, &value).ok()?;
+        Some(kb.term_from_debruijn(value, slots))
+    }
+
+    /// The parts of `value`, the argument of a `fill` rule's head, that no goal of the rule gives a
+    /// value: those of a construction in the head, and of one that a goal of `goals` joins with the
+    /// head's variable. `body` is the rule's whole body.
+    fn given(
+        &self,
+        kb: &mut KnowledgeBase,
+        value: TermId,
+        goals: &[std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>],
+        body: &[std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>],
+    ) -> Vec<GivenPart> {
+        let mut out = Vec::new();
+        let Term::Var(crate::kb::term::Var::Global(column)) = *kb.get_term(value) else {
+            self.parts_of(kb, None, value, body, &mut out);
+            return out;
+        };
+        let mut stack: Vec<_> = goals.iter().rev().cloned().collect();
+        while let Some(goal) = stack.pop() {
+            if let Some((_, left, right)) = joined_goals(kb, &goal) {
+                stack.extend([right, left]);
+                continue;
+            }
+            let Some(crate::kb::node_occurrence::Expr::Apply { functor, pos_args, .. }) = goal.as_expr() else { continue };
+            let unify = kb.builtin_of(*functor) == Some(crate::kb::resolve::BuiltinTag::Unify);
+            let (true, [a, b]) = (unify, pos_args.as_slice()) else { continue };
+            let is_column = |n: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>| {
+                matches!(
+                    n.as_expr(),
+                    Some(crate::kb::node_occurrence::Expr::Var(crate::kb::term::Var::Global(v))) if *v == column
+                )
+            };
+            let built = match (is_column(a), is_column(b)) {
+                (true, false) => b,
+                (false, true) => a,
+                _ => continue,
+            };
+            let built = crate::eval::value::Value::Node(std::rc::Rc::clone(built));
+            if let Ok(built) = crate::kb::node_occurrence::value_to_term(kb, &built) {
+                self.parts_of(kb, Some(&goal), built, body, &mut out);
+            }
+        }
+        out
+    }
+
+    /// The fields of the construction `built` that hold a variable with no goal, added to `out`.
+    fn parts_of(
+        &self,
+        kb: &mut KnowledgeBase,
+        beside: Option<&std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>>,
+        built: TermId,
+        body: &[std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>],
+        out: &mut Vec<GivenPart>,
+    ) {
+        let Term::Fn { functor, pos_args, named_args } = kb.get_term(built).clone() else { return };
+        let Some((_, fields)) = self.ctors.iter().find(|(ctor, _)| kb.canonical_sym(*ctor) == kb.canonical_sym(functor))
+        else {
+            return;
+        };
+        let with_goal = self.with_goal(kb, body);
+        for (i, &(field, ty)) in fields.iter().enumerate() {
+            let named = named_args.iter().find(|(f, _)| *f == field).map(|(_, part)| *part);
+            let Some(part) = named.or_else(|| pos_args.get(i).copied()) else { continue };
+            if kb.collect_vars(&part).iter().all(|v| with_goal.contains(v))
+                || super::load::bare_parameterised_sort_in(kb, ty).is_some()
+            {
+                continue;
+            }
+            out.push((beside.cloned(), part, ty));
+        }
+    }
+
+    /// The variables that the goals `body` give a value or test whatever else holds: by a `fill` goal,
+    /// or by a call of a rule that `fill` reaches, at a column that each rule of it gives one.
+    fn with_goal(
+        &self,
+        kb: &KnowledgeBase,
+        body: &[std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>],
+    ) -> HashSet<VarId> {
+        let fill = kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_FILL);
+        self.filled(kb, body, fill, &mut Vec::new())
+            .into_iter()
+            .filter_map(|v| match v {
+                crate::kb::term::Var::Global(v) => Some(v),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn filled(
+        &self,
+        kb: &KnowledgeBase,
+        goals: &[std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>],
+        fill: Option<Symbol>,
+        asking: &mut Vec<Symbol>,
+    ) -> HashSet<crate::kb::term::Var> {
+        use crate::kb::node_occurrence::Expr;
+        let mut out = HashSet::new();
+        for goal in goals {
+            match joined_goals(kb, goal) {
+                Some((Joined::And, left, right)) => {
+                    out.extend(self.filled(kb, &[left, right], fill, asking));
+                    continue;
+                }
+                Some((Joined::Or, left, right)) => {
+                    let (left, right) = (self.filled(kb, &[left], fill, asking), self.filled(kb, &[right], fill, asking));
+                    out.extend(left.intersection(&right).copied());
+                    continue;
+                }
+                None => {}
+            }
+            let Some(Expr::Apply { functor, pos_args, .. }) = goal.as_expr() else { continue };
+            let var = |i: usize| match pos_args.get(i).and_then(|a| a.as_expr()) {
+                Some(Expr::Var(v)) => Some(*v),
+                _ => None,
+            };
+            let functor = kb.canonical_sym(*functor);
+            if functor == self.fill || fill.is_some_and(|fill| functor == kb.canonical_sym(fill)) {
+                out.extend(var(0));
+                continue;
+            }
+            if !self.reaching.contains(&functor) || asking.contains(&functor) {
+                continue;
+            }
+            asking.push(functor);
+            let mut columns: Option<HashSet<usize>> = None;
+            for rid in kb.rules_by_functor(functor) {
+                let of_rule = self.filled(kb, kb.rule_body_nodes(rid), fill, asking);
+                let head = kb.rule_head_value(rid);
+                let here: HashSet<usize> = (0..pos_args.len())
+                    .filter(|&i| match head.pos_arg(kb, i).map(|a| a.to_value().head(kb)) {
+                        Some(ViewHead::Var(v)) => of_rule.contains(&v),
+                        _ => false,
+                    })
+                    .collect();
+                columns = Some(match columns {
+                    Some(seen) => seen.intersection(&here).copied().collect(),
+                    None => here,
+                });
+            }
+            asking.pop();
+            out.extend(columns.unwrap_or_default().into_iter().filter_map(var));
+        }
+        out
+    }
+
+    /// `goal` with `fill`, the goal of the part `var`, in each side of an `a | b` that gives the part no
+    /// value, where another side of it does. `None` where no side of `goal` gives it one.
+    fn in_sides(
+        &self,
+        kb: &mut KnowledgeBase,
+        goal: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+        var: crate::kb::term::Var,
+        fill: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+        fill_spec: Option<Symbol>,
+    ) -> Option<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> {
+        let (joined, left, right) = joined_goals(kb, goal)?;
+        let mut sides = [left, right];
+        let given = sides.clone().map(|side| self.filled(kb, &[side], fill_spec, &mut Vec::new()).contains(&var));
+        let inside = sides.clone().map(|side| self.in_sides(kb, &side, var, fill, fill_spec));
+        if joined == Joined::And && given != [false, false] || given == [true, true] {
+            return None;
+        }
+        if given == [false, false] && inside.iter().all(Option::is_none) {
+            return None;
+        }
+        for (i, with) in inside.into_iter().enumerate() {
+            match with {
+                _ if given[i] => {}
+                Some(with) => sides[i] = with,
+                None if joined == Joined::Or => {
+                    sides[i] = joined_by_and(kb, std::rc::Rc::clone(&sides[i]), std::rc::Rc::clone(fill), &sides[i]);
+                }
+                None => {}
+            }
+        }
+        Some(crate::kb::simp_rewrite::reassemble(goal, &sides))
+    }
+
+    /// `body`, a `fill` rule's whose head has the argument `value`, with the goal of each part that it
+    /// gives none: beside the goal that builds the part, or, for a part of the head, last. Where one
+    /// side of an `a | b` gives the part a value, the goal is in the other: each part is tested once.
+    fn given_goals(
+        &self,
+        kb: &mut KnowledgeBase,
+        value: TermId,
+        body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>>,
+        span: crate::span::SourceSpan,
+    ) -> Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> {
+        use std::rc::Rc;
+        let given = self.given(kb, value, &body, &body);
+        if given.is_empty() {
+            return body;
+        }
+        let fill_spec = kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_FILL);
+        let mut body = body;
+        let mut last = Vec::new();
+        let mut beside: Vec<(Rc<crate::kb::node_occurrence::NodeOccurrence>, Rc<crate::kb::node_occurrence::NodeOccurrence>)> =
+            Vec::new();
+        for (goal, part, ty) in given {
+            let at = goal.as_ref().map_or(span, |g| g.span);
+            let var = match *kb.get_term(part) {
+                Term::Var(v) => Some(v),
+                _ => None,
+            };
+            let part = crate::kb::node_occurrence::materialize_at(kb, part, at);
+            let fill = crate::kb::typing::written_fill_goal(kb, ty, part, at)
+                .expect("a sort has `fill` rules only where `SortDomainFill` is declared");
+            let in_sides = var.and_then(|v| {
+                let (i, with) = (0..body.len()).find_map(|i| Some((i, self.in_sides(kb, &body[i], v, &fill, fill_spec)?)))?;
+                body[i] = with;
+                Some(())
+            });
+            if in_sides.is_some() {
+                continue;
+            }
+            match goal {
+                None => last.push(fill),
+                Some(goal) => beside.push((goal, fill)),
+            }
+        }
+        fn with_beside(
+            kb: &mut KnowledgeBase,
+            node: &Rc<crate::kb::node_occurrence::NodeOccurrence>,
+            beside: &[(Rc<crate::kb::node_occurrence::NodeOccurrence>, Rc<crate::kb::node_occurrence::NodeOccurrence>)],
+        ) -> Rc<crate::kb::node_occurrence::NodeOccurrence> {
+            if let Some((_, left, right)) = joined_goals(kb, node) {
+                let sides = [with_beside(kb, &left, beside), with_beside(kb, &right, beside)];
+                return match Rc::ptr_eq(&sides[0], &left) && Rc::ptr_eq(&sides[1], &right) {
+                    true => Rc::clone(node),
+                    false => crate::kb::simp_rewrite::reassemble(node, &sides),
+                };
+            }
+            let here = beside.iter().filter(|(goal, _)| Rc::ptr_eq(goal, node));
+            here.fold(Rc::clone(node), |all, (_, fill)| joined_by_and(kb, all, Rc::clone(fill), node))
+        }
+        let mut out: Vec<_> = body.iter().map(|g| with_beside(kb, g, &beside)).collect();
+        out.extend(last);
+        out
+    }
 }
 
 /// What the derivation is spelled with.
@@ -1735,9 +2029,9 @@ fn emit_fill_clauses(kb: &mut KnowledgeBase, c: &Candidate, fill: Symbol, condit
 struct WaitSyms {
     nonvar: Symbol,
     within: Symbol,
-    /// `apply_check`, where it is registered: what a waiting clause that reaches its cases
+    /// `apply_check_open`, where it is registered: what a waiting clause that reaches its cases
     /// through the provider writes.
-    apply_check: Option<Symbol>,
+    apply_check_open: Option<Symbol>,
 }
 
 impl WaitSyms {
@@ -1749,7 +2043,7 @@ impl WaitSyms {
             within: kb
                 .try_resolve_symbol(crate::kb::resolve::WITHIN_REQUIREMENTS)
                 .expect("bootstrap registers the `__within_requirements` marker"),
-            apply_check: kb.try_resolve_symbol(crate::kb::typing::APPLY_CHECK_GOAL),
+            apply_check_open: kb.try_resolve_symbol(crate::kb::typing::APPLY_CHECK_OPEN_GOAL),
         }
     }
 }
@@ -1759,21 +2053,22 @@ impl WaitSyms {
 const NONVAR_GOAL: &str = "anthill.reflect.nonvar";
 
 /// Proposal 077 §9, S3b — emit `entry`'s `check`, the ONE WAITING CLAUSE in front of its cases:
-/// `check(?x) :- nonvar(?x), checkCase(?x)`. It does not run while `?x` is unbound, so `check`
+/// `check(?x, ?rest, ?open) :- nonvar(?x), checkCase(?x, ?rest, ?open)`. It does not run while `?x` is unbound, so `check`
 /// waits where `fill` generates, by the ordinary semantics of a rule (§8.3), and each case waits
 /// on its own open part through its fields' `check`.
 ///
 /// WHERE THE CASES READ THE PROVIDER (`through_the_provider`), the clause reads it too and reaches
-/// them through it, as a goal at `check` does: `check(?x) :- nonvar(?x),
-/// find_dictionary(SortDomain, SortDomain, ?x, out: ?self), apply_check(?self, ?x)`. `?x` has a
-/// value there, so the dispatch runs the cases, each of their reads handed what the load laid out
+/// them through it, as a goal at `check` does: `check(?x, ?rest, ?open) :- nonvar(?x),
+/// find_dictionary(SortDomain, SortDomain, ?x, out: ?self), apply_check_open(?self, ?x, ?rest,
+/// ?open)`. `?x` has a value there, so the dispatch runs the cases, each of their reads handed what the load laid out
 /// for it (`resolve`'s `routed_member_goal`; 077 S4 step 5). Until that step the clause handed
 /// `?self` whole to every read of the cases, in the marker below: right for a case's own read,
 /// and wrong for the read a case's call of a typed rule of its sort takes, which is at a
 /// parameter (`docs/design/077-s4-plan.md` §10.3).
 ///
 /// WHERE NO CASE READS IT, the case goal rides in the marker a citation's dictionaries ride
-/// (`__within_requirements`), handed nothing: `__within_requirements(checkCase(?x), checkCase)`.
+/// (`__within_requirements`), handed nothing: `__within_requirements(checkCase(?x, ?rest, ?open),
+/// checkCase)`.
 /// IN THE MARKER, as a routed goal is: the rule sweep does not type a clause that holds one
 /// (`typing::rules::type_rule_bodies`). The clause is the kernel's, and its `?x` is at the type the
 /// dispatch names, which no typing of the clause could fix: read as a written goal, `checkCase(?x)`
@@ -1793,21 +2088,24 @@ fn emit_check_wait(
 ) {
     let cases = rules.cases;
     let x = fresh_global(kb, "x");
+    // Its two lists are handed to the cases as they are (proposal 077.1).
+    let columns = [x, fresh_global(kb, "rest"), fresh_global(kb, "open")];
     let mut body = vec![pos_fn(kb, wait.nonvar, &[x])];
     if through_the_provider {
         let reads = reads.expect("cases that read a dictionary are derived only where its read resolves");
         let apply_check = wait
-            .apply_check
-            .expect("cases that read a dictionary are derived only where `apply_check` is registered");
+            .apply_check_open
+            .expect("cases that read a dictionary are derived only where `apply_check_open` is registered");
         let self_var = fresh_global(kb, "self");
         body.push(dictionary_read_with(kb, reads, x, self_var));
-        body.push(pos_fn(kb, apply_check, &[self_var, x]));
+        let [x, rest, open] = columns;
+        body.push(pos_fn(kb, apply_check, &[self_var, x, rest, open]));
     } else {
-        let case_goal = pos_fn(kb, cases, &[x]);
+        let case_goal = pos_fn(kb, cases, &columns);
         let relation = kb.alloc(Term::Ref(cases));
         body.push(pos_fn(kb, wait.within, &[case_goal, relation]));
     }
-    let head = pos_fn(kb, rules.check, &[x]);
+    let head = pos_fn(kb, rules.check, &columns);
     let body_nodes = kb.term_body_to_nodes(&body);
     // Labeled by the relation it is the one clause of (`<Sort>.__check`).
     let rid = kb.assert_rule_debruijn_with_nodes(
@@ -1951,6 +2249,8 @@ fn derive_written_check(
     sort: Symbol,
     rules: crate::kb::DomainRules,
     check: crate::kb::CheckRules,
+    own: Option<TermId>,
+    parts: Option<&Parts>,
 ) {
     let mut renames: HashMap<Symbol, Symbol> = HashMap::new();
     renames.insert(kb.canonical_sym(rules.fill), check.check);
@@ -1964,6 +2264,7 @@ fn derive_written_check(
         copies.push((r, twin));
     }
     let member = MemberRename::resolve(kb);
+    let copied = Copied { renames, member, check: check.check, own, lists: true };
     let mut n = 0;
     for (from, to) in copies {
         for rid in kb.rules_by_functor(from) {
@@ -1978,7 +2279,7 @@ fn derive_written_check(
                 Some(ctor) => format!("check-{}", kb.local_name_of(ctor)),
                 None => format!("check-{n}"),
             };
-            copy_clause(kb, rid, to, &renames, member, sort, &label);
+            copy_clause(kb, rid, to, &copied, parts, sort, &label);
         }
     }
 }
@@ -2055,7 +2356,12 @@ fn call_graph(kb: &KnowledgeBase, roots: &[Symbol]) -> HashMap<Symbol, Vec<Symbo
 /// own, and no name outside the block reaches them (kernel-language §8.7). A conditional block's
 /// calls are read through its dictionary after this, as calls of its own member
 /// (`typing::block_members`, `Lowered::Own`).
-fn wait_in_written_check(kb: &mut KnowledgeBase, fill: Symbol, of_check: crate::kb::CheckRules) {
+fn wait_in_written_check(
+    kb: &mut KnowledgeBase,
+    fill: Symbol,
+    of_check: crate::kb::CheckRules,
+    own: Option<TermId>,
+) {
     let check_rel = of_check.check;
     let written = kb.canonical_sym(of_check.cases);
     let graph = call_graph(kb, &[fill, written]);
@@ -2065,11 +2371,17 @@ fn wait_in_written_check(kb: &mut KnowledgeBase, fill: Symbol, of_check: crate::
         .map(|(&r, _)| r)
         .collect();
     callers.sort_by_key(|s| s.to_bits());
-    let renames: HashMap<Symbol, Symbol> = HashMap::from([(written, check_rel)]);
+    let copied = Copied {
+        renames: HashMap::from([(written, check_rel)]),
+        member: MemberRename::NONE,
+        check: check_rel,
+        own,
+        lists: false,
+    };
     for r in callers {
         for rid in kb.rules_by_functor(r) {
             let body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-            let renamed: Vec<_> = body.iter().map(|n| rename_goals(kb, n, &renames, MemberRename::NONE)).collect();
+            let renamed: Vec<_> = body.iter().map(|n| rename_goals(kb, n, &copied)).collect();
             if renamed.iter().zip(&body).any(|(a, b)| !std::rc::Rc::ptr_eq(a, b)) {
                 kb.set_rule_body_nodes(rid, renamed);
             }
@@ -2122,7 +2434,7 @@ impl MemberRename {
 
     /// The type parameter list of a copied `fill` goal, `SortDomainFill[T = X]`, as its `check`
     /// goal writes it: `SortDomain[T = X]`, the same arguments under the other spec (proposal
-    /// 077.1 §7: "`SortDomain[X].check(?v)` for each goal `SortDomainFill[X].fill(?v)`").
+    /// 077.1 §7: "`SortDomain[X].check(?v, [], ?)` for each goal `SortDomainFill[X].fill(?v)`").
     fn check_recv(&self, kb: &mut KnowledgeBase, recv: &crate::eval::value::Value) -> crate::eval::value::Value {
         let check_spec = self.check_spec.expect("a `fill` goal was renamed, so both specs resolve");
         let t = crate::kb::node_occurrence::value_to_term(kb, recv)
@@ -2149,6 +2461,243 @@ impl MemberRename {
     }
 }
 
+/// How the goals of a clause are written over: in a copy of a `fill` clause, or of a rule it
+/// reaches ([`derive_written_check`]), and in a block that writes its `check`
+/// ([`wait_in_written_check`]).
+struct Copied {
+    renames: HashMap<Symbol, Symbol>,
+    member: MemberRename,
+    /// The sort's `check`, the waiting relation.
+    check: Symbol,
+    /// The sort's type, where it has no type parameter ([`own_check_at`]): a call of its `check`
+    /// is written as the goal `SortDomain[own].check(…)`.
+    own: Option<TermId>,
+    /// The renamed goals are `fill` goals, with no lists, and get them ([`thread_lists`]).
+    lists: bool,
+}
+
+/// Proposal 077.1 — THE GOAL gives the task of a part with no value, for it holds the part's
+/// `SortDomain`, so a block's call of its own `check` goes through a provider and not to the
+/// relation by its name. At a sort with no type parameter that is the provider of the sort's type,
+/// which the load builds for a goal at the type; at one with a parameter, the block's own
+/// dictionary (`typing::block_members`, `Lowered::Own`), and `None` here.
+fn own_check_at(kb: &mut KnowledgeBase, sort: Symbol, params: &[DomainParam]) -> Option<TermId> {
+    params.is_empty().then(|| kb.make_sort_ref(sort))
+}
+
+impl Copied {
+    /// Is `node` a goal this derivation renamed, which has no lists yet?
+    fn takes_lists(&self, kb: &KnowledgeBase, node: &crate::kb::node_occurrence::NodeOccurrence) -> bool {
+        let Some(crate::kb::node_occurrence::Expr::Apply { functor, pos_args, .. }) = node.as_expr() else {
+            return false;
+        };
+        let functor = kb.canonical_sym(*functor);
+        let is_check = functor == kb.canonical_sym(self.check)
+            || self.member.check.is_some_and(|check| functor == kb.canonical_sym(check));
+        match is_check {
+            true => pos_args.len() == 1,
+            false => self.renames.values().any(|&twin| kb.canonical_sym(twin) == functor),
+        }
+    }
+
+    /// Does `node`, or a goal joined in it by `&` or `|`, take the lists?
+    fn takes_lists_in(&self, kb: &KnowledgeBase, node: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>) -> bool {
+        match joined_goals(kb, node) {
+            Some((_, left, right)) => self.takes_lists_in(kb, &left) || self.takes_lists_in(kb, &right),
+            None => self.takes_lists(kb, node),
+        }
+    }
+}
+
+/// How two goals are joined.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Joined {
+    And,
+    Or,
+}
+
+/// The two goals of `a & b` or `a | b`.
+fn joined_goals(
+    kb: &KnowledgeBase,
+    node: &crate::kb::node_occurrence::NodeOccurrence,
+) -> Option<(
+    Joined,
+    std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+    std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+)> {
+    let Some(crate::kb::node_occurrence::Expr::Apply { functor, pos_args, .. }) = node.as_expr() else {
+        return None;
+    };
+    let [left, right] = pos_args.as_slice() else { return None };
+    let joined = if kb.is_goal_conjunction(*functor, 2) {
+        Joined::And
+    } else if kb.is_goal_connective(*functor, 2)
+        || kb.builtin_of(*functor) == Some(crate::kb::resolve::BuiltinTag::PushChoice)
+    {
+        Joined::Or
+    } else {
+        return None;
+    };
+    Some((joined, std::rc::Rc::clone(left), std::rc::Rc::clone(right)))
+}
+
+/// Proposal 077.1 — the `check` goals among `goals`, which are proved together, handed the lists:
+/// the first gives `open`, the last takes `rest`, and each takes what the one behind it gives. The
+/// first is the goal of the first of `fields`, the variables of the clause's head, whatever the
+/// order the goals run in: a `fill` the load makes asks a recursive field first. So `open` has the
+/// parts in the order of the fields, and nothing appends:
+///
+/// ```text
+/// rule check(cons(?h, ?t), ?rest, ?open) :- SortDomain[T].check(?h, ?o, ?open), SortDomain[List[T]].check(?t, ?rest, ?o)
+/// ```
+///
+/// Each side of `|` gives the same list, by itself. A `check` in a goal that proves nothing to the
+/// clause but its truth — under `not`, in a quantifier — lists nothing: `check(?v, [], ?)`.
+fn thread_lists(
+    kb: &mut KnowledgeBase,
+    goals: &[std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>],
+    copied: &Copied,
+    fields: &[VarId],
+    rest: TermId,
+    open: TermId,
+) -> Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> {
+    if !copied.lists {
+        return goals.to_vec();
+    }
+    let mut out: Vec<_> = goals.iter().map(std::rc::Rc::clone).collect();
+    let mut taking: Vec<usize> = Vec::new();
+    for (i, goal) in goals.iter().enumerate() {
+        match copied.takes_lists_in(kb, goal) {
+            true => taking.push(i),
+            false => out[i] = test_only(kb, goal, copied),
+        }
+    }
+    // A goal of no variable of the head keeps its place among those, behind the fields'.
+    taking.sort_by_key(|&i| {
+        let mut vars = Vec::new();
+        let mut seen = HashSet::new();
+        crate::kb::node_occurrence::collect_occurrence_global_vars_ordered(kb, &goals[i], &mut vars, &mut seen);
+        fields.iter().position(|f| vars.contains(f)).unwrap_or(fields.len())
+    });
+    let mut gives = open;
+    for (n, &i) in taking.iter().enumerate() {
+        let behind = if n + 1 == taking.len() { rest } else { fresh_global(kb, "open") };
+        out[i] = with_lists(kb, &goals[i], copied, fields, behind, gives);
+        gives = behind;
+    }
+    out
+}
+
+/// `goal`, which takes the lists ([`Copied::takes_lists_in`]), handed them.
+fn with_lists(
+    kb: &mut KnowledgeBase,
+    goal: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+    copied: &Copied,
+    fields: &[VarId],
+    rest: TermId,
+    open: TermId,
+) -> std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence> {
+    match joined_goals(kb, goal) {
+        Some((Joined::And, left, right)) => {
+            let sides = thread_lists(kb, &[left, right], copied, fields, rest, open);
+            crate::kb::simp_rewrite::reassemble(goal, &sides)
+        }
+        Some((Joined::Or, left, right)) => {
+            let sides: Vec<_> = [left, right]
+                .iter()
+                .map(|side| {
+                    if copied.takes_lists_in(kb, side) {
+                        return with_lists(kb, side, copied, fields, rest, open);
+                    }
+                    let side = test_only(kb, side, copied);
+                    let same = kernel_goal(kb, "anthill.kernel.unify", [open, rest], goal);
+                    joined_by_and(kb, side, same, goal)
+                })
+                .collect();
+            crate::kb::simp_rewrite::reassemble(goal, &sides)
+        }
+        None => with_columns(kb, goal, rest, open),
+    }
+}
+
+/// `goal` with each `check` in it, at any depth, one that lists nothing.
+fn test_only(
+    kb: &mut KnowledgeBase,
+    goal: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+    copied: &Copied,
+) -> std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence> {
+    let Some(expr) = goal.as_expr() else {
+        return std::rc::Rc::clone(goal);
+    };
+    let mut children = Vec::new();
+    crate::kb::node_occurrence::for_each_child(expr, |c| children.push(std::rc::Rc::clone(c)));
+    let tested: Vec<_> = children.iter().map(|c| test_only(kb, c, copied)).collect();
+    let goal = match tested.iter().zip(&children).all(|(a, b)| std::rc::Rc::ptr_eq(a, b)) {
+        true => std::rc::Rc::clone(goal),
+        false => crate::kb::simp_rewrite::reassemble(goal, &tested),
+    };
+    if !copied.takes_lists(kb, &goal) {
+        return goal;
+    }
+    let nil = kb.resolve_symbol("anthill.prelude.List.nil");
+    let nil = kb.alloc(Term::Ref(nil));
+    let open = fresh_global(kb, "open");
+    with_columns(kb, &goal, nil, open)
+}
+
+/// The call `goal` with `rest` and `open` as its last two arguments.
+fn with_columns(
+    kb: &mut KnowledgeBase,
+    goal: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+    rest: TermId,
+    open: TermId,
+) -> std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence> {
+    use crate::kb::node_occurrence::Expr;
+    let Some(Expr::Apply { recv_type, functor, pos_args, named_args, type_args }) = goal.as_expr() else {
+        unreachable!("a `check` goal is an application");
+    };
+    let mut pos_args = pos_args.clone();
+    for list in [rest, open] {
+        pos_args.push(crate::kb::node_occurrence::materialize_at(kb, list, goal.span));
+    }
+    goal.rebuilt_expr(Expr::Apply {
+        recv_type: recv_type.clone(),
+        functor: *functor,
+        pos_args,
+        named_args: named_args.clone(),
+        type_args: type_args.clone(),
+    })
+}
+
+/// A goal of the kernel's relation `qn`, at the place of `at`.
+fn kernel_goal(
+    kb: &mut KnowledgeBase,
+    qn: &str,
+    args: [TermId; 2],
+    at: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+) -> std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence> {
+    let functor = kb.resolve_symbol(qn);
+    let goal = pos_fn(kb, functor, &args);
+    crate::kb::node_occurrence::materialize_at(kb, goal, at.span)
+}
+
+/// `left & right`.
+fn joined_by_and(
+    kb: &mut KnowledgeBase,
+    left: std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+    right: std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+    at: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+) -> std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence> {
+    let and = kb.resolve_symbol("anthill.kernel.push_and");
+    at.rebuilt_expr(crate::kb::node_occurrence::Expr::Apply {
+        recv_type: None,
+        functor: and,
+        pos_args: vec![left, right],
+        named_args: Vec::new(),
+        type_args: Vec::new(),
+    })
+}
+
 /// Copy clause `rid` as a clause of `to`: its head's arguments, its written bounds (`?x: Hue`, so
 /// the typed-head pass puts a written domain's guard on the copy as on the clause), its body with
 /// each goal of a relation in `renames` made a goal of its copy, and each `fill` goal of
@@ -2158,8 +2707,8 @@ fn copy_clause(
     kb: &mut KnowledgeBase,
     rid: crate::kb::RuleId,
     to: Symbol,
-    renames: &HashMap<Symbol, Symbol>,
-    member: MemberRename,
+    copied: &Copied,
+    parts: Option<&Parts>,
     sort: Symbol,
     label: &str,
 ) {
@@ -2198,7 +2747,7 @@ fn copy_clause(
         ViewHead::Functor { pos_arity, .. } => (pos_arity, head.named_keys(kb)),
         _ => (0, Vec::new()),
     };
-    let pos_args: SmallVec<[TermId; 4]> = (0..pos_arity)
+    let mut pos_args: SmallVec<[TermId; 4]> = (0..pos_arity)
         .map(|i| {
             let item = head.pos_arg(kb, i).map(|a| a.to_value());
             opened(kb, item)
@@ -2211,19 +2760,33 @@ fn copy_clause(
             (k, opened(kb, item))
         })
         .collect();
+    let body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+    let mut body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> =
+        body.iter().map(|n| crate::kb::node_occurrence::open_debruijn_node(kb, n, &fresh)).collect();
+    if let Some((parts, value)) = parts.and_then(|p| Some((p, p.value_of(kb, rid, &fresh)?))) {
+        let span = kb.rule_head_span(rid).unwrap_or_else(crate::kb::node_occurrence::empty_span);
+        body = parts.given_goals(kb, value, body, span);
+    }
+    let mut body: Vec<_> = body.iter().map(|n| rename_goals(kb, n, copied)).collect();
+    // The two lists (proposal 077.1): the head takes them last, and the body's `check` goals
+    // hand them on. One variable where the body has none: `check(red, ?rest, ?rest)`.
+    let rest = fresh_global(kb, "rest");
+    let open = match body.iter().any(|goal| copied.takes_lists_in(kb, goal)) {
+        true => fresh_global(kb, "open"),
+        false => rest,
+    };
+    // The order of the head's variables, which is that of the constructor's fields.
+    let mut fields: Vec<VarId> = Vec::new();
+    for arg in &pos_args {
+        fields.extend(kb.collect_vars(arg));
+    }
+    body = thread_lists(kb, &body, copied, &fields, rest, open);
+    pos_args.extend([rest, open]);
     let new_head = kb.alloc(Term::Fn {
         functor: to,
         pos_args: pos_args.into_iter().collect(),
         named_args: named_args.into_iter().collect(),
     });
-    let body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-    let body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = body
-        .iter()
-        .map(|n| {
-            let o = crate::kb::node_occurrence::open_debruijn_node(kb, n, &fresh);
-            rename_goals(kb, &o, renames, member)
-        })
-        .collect();
     // The written bounds, opened on the same frame: a bound's own type variables are frame
     // slots (`assert_rule_debruijn_with_bound_vars`), so every slot of the clause's frame is
     // handed to the copy's.
@@ -2261,8 +2824,7 @@ fn copy_clause(
 fn rename_goals(
     kb: &mut KnowledgeBase,
     node: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
-    renames: &HashMap<Symbol, Symbol>,
-    member: MemberRename,
+    copied: &Copied,
 ) -> std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence> {
     use crate::kb::node_occurrence::Expr;
     let Some(expr) = node.as_expr() else {
@@ -2270,7 +2832,7 @@ fn rename_goals(
     };
     let mut children = Vec::new();
     crate::kb::node_occurrence::for_each_child(expr, |c| children.push(std::rc::Rc::clone(c)));
-    let renamed: Vec<_> = children.iter().map(|c| rename_goals(kb, c, renames, member)).collect();
+    let renamed: Vec<_> = children.iter().map(|c| rename_goals(kb, c, copied)).collect();
     let node = if renamed.iter().zip(&children).all(|(a, b)| std::rc::Rc::ptr_eq(a, b)) {
         std::rc::Rc::clone(node)
     } else {
@@ -2286,7 +2848,8 @@ fn rename_goals(
     else {
         return node;
     };
-    let renamed = renames.get(&kb.canonical_sym(*functor)).copied();
+    let member = copied.member;
+    let renamed = copied.renames.get(&kb.canonical_sym(*functor)).copied();
     // A `fill` goal of `SortDomainFill` becomes the `check` goal of `SortDomain`, its type
     // parameter list under the other spec.
     let of_member = match renamed {
@@ -2299,6 +2862,10 @@ fn rename_goals(
         (Some(_), Some(recv)) => Some(member.check_recv(kb, &recv)),
         (_, recv) => recv,
     };
+    if let (true, Some(own)) = (renamed == Some(copied.check), copied.own) {
+        return crate::kb::typing::written_check_goal(kb, own, pos_args, &node)
+            .expect("a sort has a `check` only where `SortDomain` is declared");
+    }
     match renamed.or(of_member) {
         Some(to) => node.rebuilt_expr(Expr::Apply {
             recv_type,
@@ -2339,9 +2906,14 @@ pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
     for (sort, fill, rules) in todo {
         // A provision with a condition: its cases are reached through the provider, which hands
         // each of their reads what the load lays out for it — a read the routing gives a case
-        // after this pass among them (a case's call of a typed rule of its sort).
+        // after this pass among them (a case's call of a typed rule of its sort). And one with no
+        // condition whose case calls the sort's `check`, which it reads its dictionary for.
         let through_the_provider =
-            domain_layout(kb, sort, DomainMember::Check).is_some_and(|layout| !layout.conditions.is_empty());
+            domain_layout(kb, sort, DomainMember::Check).is_some_and(|layout| !layout.conditions.is_empty())
+                || kb
+                    .rules_by_functor(rules.cases)
+                    .into_iter()
+                    .any(|case| crate::kb::typing::reads_its_own_dictionary(kb, case));
         // At the place of the cases it stands in front of. A case is a copy of a `fill` clause,
         // made before the typer ran, so it stays where the load refused the clause it copies
         // (MEASURED: `wi_v69ps_provision_rule_members_test`'s refused `Pair` block). A written
@@ -2405,7 +2977,7 @@ mod tests {
 
     const PROGRAM: &str = "namespace s3b1u\n  import anthill.prelude.{Int64, List}\n  \
                            import anthill.reflect.{SortDomain}\n  \
-                           rule chkL(?x) :- SortDomain[T = List[T = Int64]].check(?x)\nend\n";
+                           rule chkL(?x) :- SortDomain[T = List[T = Int64]].check(?x, [], ?)\nend\n";
 
     /// `(definite, total)` answers of `pattern`, handed to the search as a host hands a value in:
     /// converted with no typing, so no typing refuses it first.
@@ -2430,20 +3002,19 @@ mod tests {
         (sols.iter().filter(|s| s.is_definite()).count(), sols.len())
     }
 
-    const BOUND: &str = "namespace s3b1v\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  sort Pal\n    \
-                         entity pr\n    provides SortDomainFill[Pal] where\n      rule fill(?x: Pal) :- true\n    end\n  end\n  \
-                         rule chkP(?x) :- SortDomain[T = Pal].check(?x)\nend\n";
+    const BOUND: &str = "namespace s3b1v\n  import anthill.prelude.{Bool}\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  sort Pal\n    \
+                         entity pr(v: Bool)\n    provides SortDomainFill[Pal] where\n      rule fill(pr(?v: Bool)) :- true\n    end\n  end\n  \
+                         rule chkP(?x) :- SortDomain[T = Pal].check(?x, [], ?)\nend\n";
 
-    /// 077 S3b — A COPIED CASE KEEPS ITS CLAUSE'S WRITTEN BOUND (`copy_clause`): `Pal`'s `fill`
-    /// holds for a `Pal` by its bound alone, its body for anything. So `5`, a value no typing
-    /// reached, is refuted by the copy's guard, as by the clause's. FAILS under [B] in
-    /// `docs/measurements/077-s3b/s3b1-backouts.py` (the bounds not copied: `5` holds), [A] (no
-    /// case: `pr` is refuted) and [V].
+    /// 077 S3b — A COPIED CASE OF A CLAUSE THAT WRITES A BOUND (`copy_clause`) tests the part that
+    /// has it: `pr(v: 5)`, a value no typing reached, is refuted. FAILS under [A] of
+    /// `docs/measurements/077-s3b/s3b1-backouts.py` (no case: `pr(v: true)` is refuted). Until
+    /// WI-20261221-KRBX3 the bound stood on the whole value, `fill(?x: Pal)`, which is refused now.
     #[test]
     fn a_copied_case_keeps_its_clauses_bound() {
         let mut kb = crate::kb::test_support::load_stdlib(Some(BOUND));
-        assert_eq!(untyped_counts(&mut kb, "s3b1v.chkP(s3b1v.Pal.pr)"), (1, 1));
-        assert_eq!(untyped_counts(&mut kb, "s3b1v.chkP(5)"), (0, 0), "`5` is no `Pal`");
+        assert_eq!(untyped_counts(&mut kb, "s3b1v.chkP(s3b1v.Pal.pr(v: true))"), (1, 1));
+        assert_eq!(untyped_counts(&mut kb, "s3b1v.chkP(s3b1v.Pal.pr(v: 5))"), (0, 0), "`5` is no `Bool`");
     }
 
     /// 077 S3b step 1 — `check` WALKS A VALUE NO TYPING REACHED: a host's `cons(head: 5, tail:

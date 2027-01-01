@@ -75,7 +75,7 @@ namespace s5t
   end
 
   sort Pick[T]
-    rule pick(?x)
+    rule pick(?x: T)
   end
 
   sort MPair[E]
@@ -98,23 +98,25 @@ namespace s5t
     entity pouter(inner: MPair[E], many: List[Colour])
     rule anyInner(?x: MPair[E]) :- true
     provides Pick[POuter[E]] :- SortDomain[E] where
-      rule pick(pouter(?i, ?m)) :- anyInner(?i), SortDomainFill[List[Colour]].fill(?m)
+      rule pick(?p: POuter[E]) :- ?p <=> pouter(?i, ?m), anyInner(?i), SortDomainFill[List[Colour]].fill(?m)
     end
   end
 
   rule anyMO(?x: MOuter[Bool]) :- true
   rule anyWO(?x: WOuter[Bool]) :- true
-  rule pickB(?x) :- Pick[POuter[Bool]].pick(?x)
+  rule pickB(?x: POuter[Bool]) :- Pick[POuter[Bool]].pick(?x)
 
-  rule madeInner(?i) :- anyMO(mouter(?i, []))
-  rule writtenInner(?i) :- anyWO(wouter(?i, []))
+  rule madeInner(?i: MPair[Bool]) :- anyMO(mouter(?i, []))
+  fact part(wouter(?i, []))
+  fact part(7)
+  rule writtenInner(?w: WOuter[Bool]) :- part(?v), SortDomain[WOuter[Bool]].narrowAndFill(?v, ?w)
   rule pickedInner(?i: MPair[Bool]) :- pickB(pouter(?i, []))
 
   fact cand(1, wouter(mpair(true, red), []))
   fact cand(2, wouter(mpair(red, red), []))
   fact cand(3, wouter(mpair(false, green), [red, green]))
   fact cand(4, mouter(mpair(true, red), []))
-  rule isWO(?n) :- cand(?n, ?v), SortDomain[WOuter[Bool]].check(?v)
+  rule isWO(?n) :- cand(?n, ?v), SortDomain[WOuter[Bool]].check(?v, [], ?)
 end
 "#;
 
@@ -142,7 +144,7 @@ namespace {namespace}
   rule anyLB(?x: LBox[Colour]) :- true
   fact cand(1, lbox(red))
   fact cand(2, lbox(7))
-  rule isLB(?n) :- cand(?n, ?v), SortDomain[LBox[Colour]].check(?v)
+  rule isLB(?n) :- cand(?n, ?v), SortDomain[LBox[Colour]].check(?v, [], ?)
 end
 "#
     )
@@ -171,11 +173,13 @@ namespace {namespace}
     end
 {check}  end
 
+  fact chosen(red)
+  fact chosen(true)
   rule anyWB(?x: WBox[Colour]) :- true
   fact cand(1, wbox(red))
   fact cand(2, wbox(green))
   fact cand(3, wbox(7))
-  rule isWB(?n) :- cand(?n, ?v), SortDomain[WBox[Colour]].check(?v)
+  rule isWB(?n) :- cand(?n, ?v), SortDomain[WBox[Colour]].check(?v, [], ?)
 end
 "#
     )
@@ -224,11 +228,11 @@ namespace s5m
   fact cand(8, mlink(red, mlink(green, mstop)))
   fact cand(9, box(3))
 
-  rule isChain(?n) :- cand(?n, ?v), SortDomain[Chain].check(?v)
-  rule isPair(?n) :- cand(?n, ?v), SortDomain[Pair[Bool]].check(?v)
-  rule isOuter(?n) :- cand(?n, ?v), SortDomain[Outer[Bool]].check(?v)
-  rule isMChain(?n) :- cand(?n, ?v), SortDomain[MChain[Bool]].check(?v)
-  rule isBox(?n) :- cand(?n, ?v), SortDomain[Box].check(?v)
+  rule isChain(?n) :- cand(?n, ?v), SortDomain[Chain].check(?v, [], ?)
+  rule isPair(?n) :- cand(?n, ?v), SortDomain[Pair[Bool]].check(?v, [], ?)
+  rule isOuter(?n) :- cand(?n, ?v), SortDomain[Outer[Bool]].check(?v, [], ?)
+  rule isMChain(?n) :- cand(?n, ?v), SortDomain[MChain[Bool]].check(?v, [], ?)
+  rule isBox(?n) :- cand(?n, ?v), SortDomain[Box].check(?v, [], ?)
 
   rule anyPair(?p: Pair[Bool]) :- true
   rule anyChain(?c: Chain) :- true
@@ -310,7 +314,8 @@ fn a_typed_rule_called_from_a_where_block_is_handed_the_parameters_provider() {
     let mut kb = load_kb_with(TYPED_RULE);
     assert_eq!(all(&mut kb, "s5t.pickedInner(?i)"), FOUR_PAIRS, "the control: another spec's block");
     assert_eq!(all(&mut kb, "s5t.madeInner(?i)"), FOUR_PAIRS, "the control: the sort that writes no domain");
-    assert_eq!(all(&mut kb, "s5t.writtenInner(?i)"), FOUR_PAIRS);
+    let written: Vec<String> = FOUR_PAIRS.iter().map(|p| format!("wouter(inner: {p}, many: nil)")).collect();
+    assert_eq!(all(&mut kb, "s5t.writtenInner(?w)"), written);
 }
 
 /// THE `check` COPIED FROM THAT `fill` IS HANDED IT TOO. Of the four candidates, the first and
@@ -335,12 +340,12 @@ fn a_domain_written_on_a_line_reads_its_condition() {
 }
 
 /// A `check` THAT THE BLOCK WRITES READS THE CONDITION TOO: it holds of `wbox(red)` alone, by its
-/// own goal `?v <=> red()`; `fill` gives both colours. Before the step `anyWB(?x)` had no answer
+/// own goal `chosen(?v)`; `fill` gives both colours. Before the step `anyWB(?x)` had no answer
 /// (MEASURED 2026-12-24). FAILS under [W]: `anyWB(?x)` has no answer.
 #[test]
 fn a_check_that_the_block_writes_reads_the_condition() {
     let check = "    provides SortDomain[WBox[E]] :- SortDomain[E] where
-      rule check(wbox(?v)) :- anyE(?v), ?v <=> red()
+      rule check(wbox(?v), ?rest, ?open) :- SortDomain[E].check(?v, ?rest, ?open), chosen(?v)
     end
 ";
     let mut kb = load_kb_with(&in_a_block("s5b3", " :- SortDomain[E]", check));
@@ -348,14 +353,24 @@ fn a_check_that_the_block_writes_reads_the_condition() {
     assert_eq!(all(&mut kb, "s5b3.isWB(?n)"), ["1"]);
 }
 
-/// WHERE THE PROVISION STATES NO CONDITION, THE RULE IS REFUSED AT LOAD, ONCE, NAMING THE
-/// CONDITION TO WRITE — on a line and in a block. The same rule of another spec's block was
-/// refused so before the step; a domain's loaded, and every answer was "not decided" (MEASURED
-/// 2026-12-24). ONE line: the `check` copied from the `fill`, and the clause in front of the
-/// cases, hold the same goal and are not judged again. FAILS under [J]: three lines.
+/// WHERE THE `fill` REQUIRES A `SortDomain` AND THE PROVISION STATES NO CONDITION, THE RULE IS
+/// REFUSED AT LOAD, ONCE, NAMING THE CONDITION TO WRITE — on a line and in a block. The same rule
+/// of another spec's block was refused so before the step; a domain's loaded, and every answer was
+/// "not decided" (MEASURED 2026-12-24). ONE line: the `check` copied from the `fill`, and the
+/// clause in front of the cases, hold the same goal and are not judged again. FAILS under [J]:
+/// three lines.
+///
+/// THE CONTROL: with no such requirement the `fill` needs `SortDomainFill[E]` alone, for the typed
+/// column of `anyE`, and the compiler writes that condition (kernel-language §5.3). It was refused
+/// too until WI-20261221-KRBX3, a rule with a typed column taking a `SortDomain`.
 #[test]
 fn with_no_condition_to_read_the_rule_is_refused_once_naming_it() {
+    let mut kb = load_kb_with(&on_a_line("s5l2", ""));
+    assert_eq!(all(&mut kb, "s5l2.anyLB(?x)"), ["lbox(v: red)", "lbox(v: green)"]);
+    let mut kb = load_kb_with(&in_a_block("s5b2", "", ""));
+    assert_eq!(all(&mut kb, "s5b2.anyWB(?x)"), ["wbox(v: red)", "wbox(v: green)"]);
     for (source, sort) in [(on_a_line("s5l2", ""), "LBox"), (in_a_block("s5b2", "", ""), "WBox")] {
+        let source = source.replace(":- anyE(?v)", ":- SortDomain[E], anyE(?v)");
         let errs = load_errors_of(&source);
         assert_eq!(errs.len(), 1, "{sort}: one fault, one refusal: {errs:#?}");
         assert_refused_naming(
@@ -412,7 +427,7 @@ fn field_goals_of_the_compilers_rules(kb: &KnowledgeBase) -> Vec<(String, String
         }
         for goal in kb.rule_body_nodes(rid) {
             let text = printer.print_occurrence(goal);
-            if !(text.starts_with("apply_domain(") || text.starts_with("apply_check(")) {
+            if !["apply_domain(", "apply_check(", "apply_check_open("].iter().any(|goal| text.starts_with(goal)) {
                 continue;
             }
             let argument = first_argument(&text);
@@ -445,6 +460,9 @@ fn no_rule_that_the_compiler_makes_hands_a_type() {
     for kind in [Handed::BuiltAtLoad, Handed::APart, Handed::Own] {
         let n = goals.iter().filter(|(_, _, h)| *h == kind).count();
         assert!(n > 0, "the control: a goal handed {kind:?} is among the {} read", goals.len());
+    }
+    for rule in ["__fill(", "checkCase("] {
+        assert!(goals.iter().any(|(head, _, _)| head.starts_with(rule)), "the control: a goal of a `{rule}…)` rule is read");
     }
     let of_box: Vec<&str> = goals
         .iter()
@@ -564,7 +582,7 @@ namespace s5w
   end
 
   rule open(?x) :- true
-  fact cand(1, box(red, true))
+  fact cand(box(red, true), 1)
 end
 "#;
 
@@ -592,11 +610,11 @@ fn answers_and_errors(kb: &mut KnowledgeBase, pattern: &str) -> (Vec<(String, bo
 fn in_a_load_without_the_typer_a_made_rule_is_said_to_be_unread() {
     let mut typed = load_kb_with(NO_TYPER);
     assert_eq!(all(&mut typed, "s5w.open(?b: s5w.Box)").len(), 4);
-    assert_eq!(all(&mut typed, "s5w.cand(?n, ?v: s5w.Box)"), ["box(c: red, n: true)"]);
+    assert_eq!(all(&mut typed, "s5w.cand(?v: s5w.Box, 1)"), ["box(c: red, n: true)"]);
 
     let mut kb = crate::common::try_load_kb_untyped_with(NO_TYPER).expect("the load without the typer goes through");
     assert_eq!(all(&mut kb, "s5w.open(?b: s5w.Colour)"), ["red", "green"]);
-    for pattern in ["s5w.open(?b: s5w.Box)", "s5w.cand(?n, ?v: s5w.Box)"] {
+    for pattern in ["s5w.open(?b: s5w.Box)", "s5w.cand(?v: s5w.Box, 1)"] {
         let (rows, errors) = answers_and_errors(&mut kb, pattern);
         assert!(rows.iter().all(|(_, definite)| !definite), "{pattern}: no definite answer: {rows:?}");
         assert!(
@@ -622,8 +640,8 @@ namespace s5a
   fact cand(2, [1, 2])
   fact cand(3, red)
   fact cand(4, some([red]))
-  rule isList(?n) :- cand(?n, ?v), SortDomain[List].check(?v)
-  rule isOptionalList(?n) :- cand(?n, ?v), SortDomain[Option[List]].check(?v)
+  rule isList(?n) :- cand(?n, ?v), SortDomain[List].check(?v, [], ?)
+  rule isOptionalList(?n) :- cand(?n, ?v), SortDomain[Option[List]].check(?v, [], ?)
   rule anyList(?l) :- SortDomainFill[List].fill(?l)
 end
 "#;

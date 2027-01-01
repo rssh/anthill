@@ -255,7 +255,7 @@ fn a_receiver_bracket_on_a_reflect_form_is_refused() {
   import anthill.reflect.{Expr}
   import anthill.reflect.Expr.{proof_stmt}
 
-  rule probe(?v) :- eq(?v, Expr[T = Int64].proof_stmt(target: ?x))
+  rule probe(?v: Int64) :- eq(?v, Expr[T = Int64].proof_stmt(target: ?x))
 end
 "#;
     let errs = crate::common::load_errors_of(src);
@@ -284,7 +284,7 @@ fn a_receiver_bracket_on_a_call_named_like_a_form_reads_as_its_twins() {
     operation @(x: Bx) -> Int64 = 1
   end
 
-  rule probe(?v) :- eq(?v, Bx[T = Int64].@(bx()))
+  rule probe(?v: Int64) :- eq(?v, Bx[T = Int64].@(bx()))
 end
 "#
         .replace('@', name);
@@ -337,7 +337,7 @@ const WRAPPED: &str = r#"namespace test.wi753.wrapped
   operation pair2(a: Int64, b: Int64) -> Int64 = a + b
   entity bo(v: Option[T = Int64])
 
-  rule probe(?x) :- ?x = bo(v: pair2(sq(1), sq(1)))
+  rule probe(?x: bo) :- ?x = bo(v: pair2(sq(1), sq(1)))
 end
 "#;
 

@@ -21,7 +21,7 @@ sort anthill.prelude.BigInt
     rule fill(?x) :- is_bigint(?x)
   end
   provides SortDomain[T = BigInt] where
-    rule check(?x) :- is_bigint(?x)
+    rule check(?x, ?rest, ?rest) :- is_bigint(?x)
   end
 
   -- WI-876: `BigInt`'s ORDERING, declared here and backed by the host in

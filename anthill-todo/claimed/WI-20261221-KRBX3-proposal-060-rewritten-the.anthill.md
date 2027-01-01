@@ -3,9 +3,9 @@
 - id: WI-20261221-KRBX3-proposal-060-rewritten-the
 - created: 2026-12-21T08:29:58Z
 
-- status: Open
+- status: Claimed
 - status_agent: claude
-- status_at: 2026-12-21T08:29:58Z
+- status_at: 2026-12-30T17:59:35Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -109,4 +109,12 @@ NOT DECIDED, FOR THE BUILD (from WI-20261127-V69PS, stage S5, 2026-12-26): what 
 ### 2026-12-28T00:29:42Z — feedback — claude
 
 NOTE (2026-12-28, with the user). THE NOTE OF 2026-12-26 ON THIS TICKET CHANGES WITH PROPOSAL 077.1 (docs/proposals/077.1-fill-for-every-type-check-where-a-value-can-be-tested.md, each section approved by the user on 2026-12-27). Conclusion 2: what a rule takes for each of its type parameters is a `SortDomainFill`, a requirement that the compiler adds with nothing written; it is still by the rule head, in one pass, with no call graph. Conclusion 3 holds of the `fill` only: a rule that tests a value at its type parameter `E` writes the requirement `SortDomain[E]`, as `rule fromRaw[E](?x: E) :- SortDomain[E], raw(?x)` does (077.1 §4); the compiler adding that line is a later proposal (077.1 §10). Conclusion 4: the `fill` goal of its example reads `SortDomainFill[MPair[E]]`, put together at the goal in the same way. PROPOSAL 060 IS CORRECTED FOR IT, each correction approved by the user on 2026-12-27: the `fill` goals that the translation adds read `SortDomainFill`; `narrow[A]` has the requirement `SortDomain[A]`, and a test at a type that provides no `SortDomain` is refused at load ("The rule", item 1; §3); an entry of `?open` holds the `SortDomain` of its part, as before; item 5 and §8 say what a type with no check means. The chapter docs/design/060-translation.md has a note at its head and is not rewritten.
+
+### 2026-12-30T16:14:01Z — feedback — claude
+
+NOTE, 2026-12-30. WI-20261225-C0GK0 (proposal 077.1, five stages) is delivered. Three parts of it are built in the stages of this ticket (docs/design/077.1-build-plan.md, section 5). S3.1: `narrow[A]` has the requirement `SortDomain[A]`, and a `narrow` goal at a type that provides none is refused at load; with it `check` gets three parameters, `check(?x, ?rest, ?open)` (docs/design/077.1-check-and-open.md), where today's build has `check(?x)`. S3.2: for a sort that writes its `fill` rules by hand, the load checks each constructor call of the sort against them (077.1 §7). S4: a rule runs no test of a value that a goal passes, so nothing asks, while the program runs, whether a type has a domain: the goal `__has_domain` goes, and no goal passes the type itself. The sentences of kernel-language §5.3 and §8.7 that change with S4 are named in the same section of the build plan.
+
+### 2026-12-30T18:39:39Z — feedback — claude
+
+NOTE, 2026-12-30. S1 is done; the counts are in docs/measurements/060-rewrite/s1-count/README.md. The new rules would refuse 10 of 43 rules of the standard library, 60 of 85 rules of the examples and of anthill-todo, and rules in 2 053 of the 4 327 tests that load a rule (469 files). Most are repaired by a type in a rule head, and today's load finds that type at every such place in the library and the examples and at 3 106 of 3 548 places in the tests. A new variable passed to an operation (19 rules of lf1, about 240 tests) is repaired by `<=>` in place of `=`, or by a typed variable of the rule head; tried on a copy of lf1, its 14 proofs pass. The choice of a rule at load refuses nothing in the library and the examples, and touches about 28 tests. Queries were not counted. THE PLAN, revised on the counts: S2 as it stands; then a NEW STEP between S2 and S3.2, in which the library, the examples and the tests write the missing types and nothing is refused yet, so every test has the same verdict before and after; then S3 and the rest as they stand. The user, asked whether to write this step into the ticket and begin S2: "yes".
 

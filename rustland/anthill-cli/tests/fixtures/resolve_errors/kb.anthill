@@ -8,5 +8,6 @@ namespace cli.mix
   fact tag("a")
 
   fact num(7)
-  rule ok(?r) :- num(?x), PartialOrd.gt(?x, 1), unify(?r, 5)
+  rule number(?x: Int64) :- num(?x)
+  rule ok(?r) :- number(?x), PartialOrd.gt(?x, 1), unify(?r, 5)
 end

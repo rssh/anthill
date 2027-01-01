@@ -176,9 +176,9 @@ fn a_carriers_own_member_runs_in_every_route() {
                 operation lamRel[A](a: A, b: A) -> Bool requires Rel[T = A] =\n    \
                   apply2(lambda (x: A, y: A) -> Rel.rel(x, y), a, b)\n  \
                 operation byLambda() -> Bool = lamRel(pt(2), pt(1))\n  \
-                rule goal(?r) :- Rel.rel(pt(2), pt(1), ?r)\n  \
-                rule relR[A](?a: A, ?b: A, ?r) :- Rel[T = A], Rel.rel(?a, ?b, ?r)\n  \
-                rule byRule(?r) :- relR(pt(2), pt(1), ?r)\n";
+                rule goal(?r: Bool) :- Rel.rel(pt(2), pt(1), ?r)\n  \
+                rule relR[A](?a: A, ?b: A, ?r: Bool) :- Rel[T = A], Rel.rel(?a, ?b, ?r)\n  \
+                rule byRule(?r: Bool) :- relR(pt(2), pt(1), ?r)\n";
     let src = cmp_program("wi_r4g9v.own", "operation above(a: Pt, b: Pt) -> Bool = false", tail);
     for entry in ["byRel", "byCmp", "direct", "byLambda"] {
         answers_bool(&src, &format!("wi_r4g9v.own.{entry}"), false);
@@ -243,9 +243,9 @@ namespace wi_r4g9v.ownreq
   operation viaRel[A](a: A, b: A) -> Bool requires Rel[T = A], Sized[T = A] = Rel.rel(a, b)
   operation byRel() -> Bool = viaRel(pt(2), pt(1))
   operation direct() -> Bool = Rel.rel(pt(2), pt(1))
-  rule goal(?r) :- Rel.rel(pt(2), pt(1), ?r)
-  rule relR[A](?a: A, ?b: A, ?r) :- Rel[T = A], Sized[T = A], Rel.rel(?a, ?b, ?r)
-  rule byRule(?r) :- relR(pt(2), pt(1), ?r)
+  rule goal(?r: Bool) :- Rel.rel(pt(2), pt(1), ?r)
+  rule relR[A](?a: A, ?b: A, ?r: Bool) :- Rel[T = A], Sized[T = A], Rel.rel(?a, ?b, ?r)
+  rule byRule(?r: Bool) :- relR(pt(2), pt(1), ?r)
 end
 "#;
     for entry in ["byRel", "direct"] {

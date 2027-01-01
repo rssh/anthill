@@ -25,8 +25,8 @@
 //!  * [R] a rule-body goal's bracket not routed — its witness rows read `Int64`'s own, and the
 //!    refusals its routing raises load;
 //!  * [M] the bracket left on the goal its marker wraps — the goal matches no clause;
-//!  * [O] no refusal of the clause's own type parameter in a goal's bracket — an unresolved
-//!    name instead;
+//!  * [O] the clause's own type parameter, where a guard bounds it, not read in a goal's bracket
+//!    (`goal_call_type_args` sets `in_goal_own_bracket` alone) — "unresolved name 'T'";
 //!  * [S] a second guard at one parameter refused, as before §8.5 — its row's load fails;
 //!  * [Q] two guards of one instance both covering a call refused — `p2` refused;
 //!  * [K] one bracket slot per spec, however many guards state it — the bracket on `p2` loads;
@@ -54,8 +54,8 @@ const ORD_PRELUDE: &str = r#"
     operation compare(a: Int64, b: Int64) -> Int64 = sub(b, a)
   end
 
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
-  rule plain(?a, ?b, ?c) :- ?c <=> Int64.sub(?a, ?b)
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule plain(?a: Int64, ?b: Int64, ?c) :- ?c <=> Int64.sub(?a, ?b)
 "#;
 
 const EFFECTS: &str = "effects {Error, Error[EmptyStream]}";
@@ -190,7 +190,7 @@ fn a_bracket_entry_the_rule_does_not_declare_or_admit_is_refused() {
 #[test]
 fn a_bracket_on_a_paren_less_reference_is_refused() {
     let ns = "j9ssg.bare";
-    let rules = "  rule cmpS[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n";
+    let rules = "  rule cmpS[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n";
     let said = "`cmpS[…]` is a bracket on an operation or a relation, which binds its type parameters and \
                 is read only before a call's arguments, `cmpS[…](…)` — `cmpS[…]()` where none is written";
     for (case, body) in [
@@ -274,7 +274,7 @@ fn two_names_at_a_citation_name_the_bracket_that_chooses() {
     assert_one_refusal(&errs, "write `cmp[WeakOrd = up](…)` or `cmp[WeakOrd = down](…)`", "a declaring rule");
     let errs = crate::common::load_errors_of(&program(
         ns,
-        &format!("  rule needy(?a, ?b, ?c) :- WeakOrd.compare(?a, ?b, ?c)\n{}", two("needy")),
+        &format!("  rule needy(?a, ?b, ?c: anthill.prelude.Int64) :- WeakOrd.compare(?a, ?b, ?c)\n{}", two("needy")),
     ));
     assert_one_refusal(
         &errs,
@@ -292,7 +292,7 @@ fn two_names_at_a_citation_name_the_bracket_that_chooses() {
 fn a_bracket_reaches_the_declared_rule_a_goal_calls() {
     let ns = "j9ssg.outer";
     let rules = format!(
-        "  rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n  \
+        "  rule outer[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n  \
          operation two[A](x: A, y: A) -> Int64 {EFFECTS}\n    \
          requires up: WeakOrd[T = A], down: WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = outer[WeakOrd = down](x, y).head.c\n  \
          operation one[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = outer(x, y).head.c\n"
@@ -403,7 +403,7 @@ fn a_relation_has_one_parameter_list() {
 fn an_introducer_no_column_names_is_refused() {
     let errs = crate::common::load_errors_of(&program(
         "j9ssg.unused",
-        "  rule p[A](?x, ?c) :- WeakOrd[T = A], WeakOrd.compare(?x, ?x, ?c)\n",
+        "  rule p[A](?x: Int64, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?x, ?x, ?c)\n",
     ));
     assert_one_refusal(&errs, "rule type-variable `A` is the type of no head column", "unused introducer");
 }
@@ -419,13 +419,13 @@ fn an_introducer_no_column_names_is_refused() {
 #[test]
 fn a_rule_body_goals_bracket_binds_what_the_rule_declares() {
     let ns = "j9ssg.goal";
-    let rules = "  rule ints(?c) :- cmp[A = Int64](1, 5, ?c)\n  \
-                 rule desc(?c) :- cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)\n  \
-                 rule witnessOnly(?c) :- cmp[WeakOrd = Descending](1, 5, ?c)\n  \
-                 rule plainGoal(?c) :- cmp(1, 5, ?c)\n  \
-                 rule neg(?c) :- ?c <=> 4, not(cmp[WeakOrd = Descending](1, 5, ?c))\n  \
-                 rule negOwn(?c) :- ?c <=> 4, not(cmp[A = Int64](1, 5, ?c))\n  \
-                 rule alt(?c) :- cmp[A = Int64](1, 5, ?c) | cmp[WeakOrd = Descending](1, 5, ?c)\n";
+    let rules = "  rule ints(?c: anthill.prelude.Int64) :- cmp[A = Int64](1, 5, ?c)\n  \
+                 rule desc(?c: anthill.prelude.Int64) :- cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)\n  \
+                 rule witnessOnly(?c: anthill.prelude.Int64) :- cmp[WeakOrd = Descending](1, 5, ?c)\n  \
+                 rule plainGoal(?c: anthill.prelude.Int64) :- cmp(1, 5, ?c)\n  \
+                 rule neg(?c: anthill.prelude.Int64) :- ?c <=> 4, not(cmp[WeakOrd = Descending](1, 5, ?c))\n  \
+                 rule negOwn(?c: anthill.prelude.Int64) :- ?c <=> 4, not(cmp[A = Int64](1, 5, ?c))\n  \
+                 rule alt(?c: anthill.prelude.Int64) :- cmp[A = Int64](1, 5, ?c) | cmp[WeakOrd = Descending](1, 5, ?c)\n";
     let got = answers(
         ns,
         rules,
@@ -475,16 +475,66 @@ fn a_rule_body_goals_bracket_is_refused_where_nothing_reads_it() {
     let ns = "j9ssg.goalrefused";
     for (rule, text) in [
         ("rule g(?c) :- plain[A = Int64](1, 5, ?c)", "a callee with no type-parameter list"),
-        ("rule g(?c) :- cmp[B = Int64](1, 5, ?c)", "unknown type-param 'B'"),
+        ("rule g(?c: anthill.prelude.Int64) :- cmp[B = Int64](1, 5, ?c)", "unknown type-param 'B'"),
         ("rule g(?c) :- cmp[A = Int64](\"a\", \"b\", ?c)", "type mismatch in cmp._1 (rule-column): expected Int64, got String"),
-        ("rule g(?c) :- cmp[WeakOrd = Descending](\"a\", \"b\", ?c)", "but not at the bindings this call"),
+        ("rule g(?c: anthill.prelude.Int64) :- cmp[WeakOrd = Descending](\"a\", \"b\", ?c)", "but not at the bindings this call"),
         ("rule g(?r) :- ?r <=> cmp[A = Int64](1, 5)", "is read where the relation is a goal, and is not here"),
-        (
-            "rule g[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp[A = A](?a, ?b, ?c)",
-            "the clause's own type parameter `A` written in a goal's bracket is not read",
-        ),
     ] {
         let errs = crate::common::load_errors_of(&program(ns, &format!("  {rule}\n")));
+        assert_one_refusal(&errs, text, rule);
+    }
+}
+
+/// A rule-body goal's bracket names the clause's own type parameter where a guard bounds it, as
+/// it does where none does (kernel-language §5.3): the goal is at the clause's `T`, and takes the
+/// clause's requirement there. `hasAny` has no argument at `T` to give, so the bracket alone says
+/// it. `counted` has `T` in no column. What does not fit the clause's `T` is refused as ever.
+/// FAILS under [O], each goal with the bracket: "unresolved name 'T'". `hasThis`, with no bracket,
+/// passes either way: the control.
+#[test]
+fn a_rule_body_goals_bracket_names_the_clauses_guarded_parameter() {
+    let prelude = r#"
+  import anthill.prelude.{Int64, String, Bool, Error, WeakOrd}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+  end
+  fact holder(h: wrap(1))
+  fact holder(h: wrap(red))
+  rule tag[T](?x: Wrap[T]) :- SortDomain[T], holder(h: ?x)
+  rule cmpUp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[A], WeakOrd.compare(?a, ?b, ?c)
+"#;
+    let ns = "j9ssg.ownparam";
+    let src = |rules: &str| format!("namespace {ns}\n{prelude}{rules}\nend\n");
+    let mut interp = crate::common::interp_for(&src(
+        r#"
+  rule hasAny[T](?w: Wrap[T]) :- SortDomain[T], tag[T](?)
+  rule hasArg[T](?w: Wrap[T]) :- SortDomain[T], tag[T](?w)
+  rule hasThis[T](?w: Wrap[T]) :- SortDomain[T], tag(?w)
+  rule counted[T](?n: Int64) :- SortDomain[T], tag[T](?), ?n <=> 7
+  rule cmpOwn[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[A], cmpUp[A](?a, ?b, ?c)
+  operation any() -> Int64 effects {Error} = hasAny[Colour]().takeN(5).length()
+  operation anyS() -> Int64 effects {Error} = hasAny[String]().takeN(5).length()
+  operation arg() -> Int64 effects {Error} = hasArg[Colour]().takeN(5).length()
+  operation this() -> Int64 effects {Error} = hasThis[Colour]().takeN(5).length()
+  operation cnt() -> Int64 effects {Error} = counted[Colour]().head.n
+  operation cntS() -> Int64 effects {Error} = counted[String]().takeN(5).length()
+  operation own() -> Int64 effects {Error} = cmpOwn(1, 5).head.c
+"#,
+    ));
+    for (op, want) in [("any", 2), ("anyS", 0), ("arg", 1), ("this", 1), ("cnt", 7), ("cntS", 0), ("own", -1)] {
+        assert_eq!(int(&mut interp, ns, op), want, "{op}");
+    }
+    for (rule, text) in [
+        ("rule bad[T](?w: Wrap[T], ?c: Wrap[Colour]) :- SortDomain[T], tag[T](?c)", "expected Wrap[T = T], got Wrap[T = Colour]"),
+        ("rule bad[T, U](?w: Wrap[T], ?u: Wrap[U]) :- SortDomain[T], SortDomain[U], tag[U](?w)", "expected T, got U"),
+        ("rule bad[T](?w: Wrap[T]) :- tag[T](?w)", "a requirement of `SortDomain` the clause declares"),
+    ] {
+        let errs = crate::common::load_errors_of(&src(&format!("  {rule}\n")));
         assert_one_refusal(&errs, text, rule);
     }
 }
@@ -501,9 +551,9 @@ fn a_rule_body_goals_bracket_is_refused_where_nothing_reads_it() {
 fn several_requirements_at_one_parameter_are_an_operations() {
     let ns = "j9ssg.several";
     let rules = format!(
-        "  rule p[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Eq[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+        "  rule p[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], Eq[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
          rule same[A](?a: A, ?b: A) :- WeakOrd[T = A], Eq[T = A], Eq.eq(?a, ?b, true)\n  \
-         rule p2[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule p2[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
          operation both[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], Eq[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          p(x, y).head.c\n  \
          operation one[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = p2(x, y).head.c\n"
@@ -554,9 +604,9 @@ fn several_requirements_at_one_parameter_are_an_operations() {
 fn require_with_the_keyword_is_the_guard() {
     let ns = "j9ssg.require";
     let rules = format!(
-        "  rule rc[A](?a: A, ?b: A, ?c) :- require WeakOrd[A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         rule rcNamed[A](?a: A, ?b: A, ?c) :- require WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         rule rcTwo[A](?a: A, ?b: A, ?c) :- require WeakOrd[T = A], require Eq[T = A],\n      \
+        "  rule rc[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require WeakOrd[A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule rcNamed[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+         rule rcTwo[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require WeakOrd[T = A], require Eq[T = A],\n      \
          WeakOrd.compare(?a, ?b, ?c)\n  \
          operation via[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = rc(x, y).head.c\n"
     );
@@ -573,7 +623,7 @@ fn require_with_the_keyword_is_the_guard() {
     expect(&got, &[("viaDesc", 4), ("viaAsc", -4), ("named", 4), ("two", 4)]);
     for (rule, text) in [
         (
-            "rule g(?a, ?b, ?c) :- require WeakOrd[T = Int64], WeakOrd.compare(?a, ?b, ?c)",
+            "rule g(?a: Int64, ?b: Int64, ?c: anthill.prelude.Int64) :- require WeakOrd[T = Int64], WeakOrd.compare(?a, ?b, ?c)",
             "and this one names none",
         ),
         ("rule h(?x) :- require(?x)", "and this one names none"),
@@ -610,10 +660,10 @@ fn a_requirement_under_a_name_is_called_and_bound_by_it() {
     let ns = "j9ssg.named";
     let rules = format!(
         "  import anthill.prelude.Numeric.{{add, mul}}\n  \
-         rule cmpN[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)\n  \
+         rule cmpN[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)\n  \
          rule both[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], require down: WeakOrd[T = A],\n      \
          up.compare(?a, ?b, ?u), down.compare(?a, ?b, ?d), ?c <=> add(mul(?u, 100), ?d)\n  \
-         rule one[A](?a: A, ?b: A, ?c, ?d) :- require up: WeakOrd[T = A], WeakOrd[T = A],\n      \
+         rule one[A](?a: A, ?b: A, ?c: anthill.prelude.Int64, ?d: anthill.prelude.Int64) :- require up: WeakOrd[T = A], WeakOrd[T = A],\n      \
          up.compare(?a, ?b, ?c), WeakOrd.compare(?a, ?b, ?d)\n  \
          rule inValue[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], ?c <=> up.compare(?a, ?b)\n  \
          rule inNot[A](?a: A, ?b: A) :- require up: WeakOrd[T = A], not(up.compare(?a, ?b, 0))\n  \
@@ -654,23 +704,23 @@ fn a_requirement_under_a_name_is_called_and_bound_by_it() {
     );
     for (decl, text) in [
         (
-            "rule g[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], require down: WeakOrd[T = A],\n      \
+            "rule g[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require up: WeakOrd[T = A], require down: WeakOrd[T = A],\n      \
              WeakOrd.compare(?a, ?b, ?c)",
             "write `up.compare(…)` or `down.compare(…)`",
         ),
         (
-            "rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-             rule g[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], require down: WeakOrd[T = A],\n      \
+            "rule cmp[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
+             rule g[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require up: WeakOrd[T = A], require down: WeakOrd[T = A],\n      \
              cmp(?a, ?b, ?c)",
             "the goal needs a requirement two of the clause's hold, `up` and `down`",
         ),
         (
-            "rule g[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], require up: WeakOrd[T = A],\n      \
+            "rule g[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require up: WeakOrd[T = A], require up: WeakOrd[T = A],\n      \
              up.compare(?a, ?b, ?c)",
             "two requirements are written under the name `up`",
         ),
         (
-            "rule g[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], require down: WeakOrd[T = A],\n      \
+            "rule g[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require up: WeakOrd[T = A], require down: WeakOrd[T = A],\n      \
              WeakOrd[T = A], up.compare(?a, ?b, ?c)",
             "an unnamed requirement stands beside 2 named ones",
         ),
@@ -680,11 +730,11 @@ fn a_requirement_under_a_name_is_called_and_bound_by_it() {
         ),
         (
             "sort up\n    operation compare(a: Int64, b: Int64, c: Int64) -> Bool = true\n  end\n  \
-             rule g[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)",
+             rule g[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)",
             "the requirement name `up`",
         ),
         (
-            "rule g[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)\n  \
+            "rule g[A](?a: A, ?b: A, ?c: anthill.prelude.Int64) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)\n  \
              operation t() -> Int64 effects {Error, Error[EmptyStream]} = g[WeakOrd = Descending](1, 5).head.c",
             "unknown type-param 'WeakOrd'",
         ),
@@ -822,7 +872,7 @@ end
 }
 
 /// A GUARD HOLDS ITS SPEC'S `requires` CHAIN (§1, as an operation's `requires` line does):
-/// `rule woven[C](?ls: C, ?n) :- FiniteCollection[C = C], size(?ls, ?n)` supplies the
+/// `rule woven[C](?ls: C, ?n: Int64) :- FiniteCollection[C = C], size(?ls, ?n)` supplies the
 /// `Iterable[…]` that `FiniteCollection` itself requires, so each `Box`'s length answers —
 /// under `not`, in a branch of `|`, reached through `<=>`, two guards at two parameters, an
 /// effect row written as an element (`E = {}`), and cited from an operation body.
@@ -854,22 +904,22 @@ end
         )
     };
     let mut kb = crate::common::load_kb_with(&program(
-        "  rule woven[C](?ls: C, ?n) :- FiniteCollection[C = C], size(?ls, ?n)
-  rule wovenE[C](?ls: C, ?n) :- FiniteCollection[C = C, E = {}], size(?ls, ?n)
+        "  rule woven[C](?ls: C, ?n: Int64) :- FiniteCollection[C = C], size(?ls, ?n)
+  rule wovenE[C](?ls: C, ?n: Int64) :- FiniteCollection[C = C, E = {}], size(?ls, ?n)
   rule neg[C](?ls: C) :- FiniteCollection[C = C], not(size(?ls, 0))
-  rule br[C](?ls: C, ?n) :- FiniteCollection[C = C], (size(?ls, ?n) | ?n <=> 9)
-  rule via[C](?ls: C, ?n) :- FiniteCollection[C = C], ?l <=> ?ls, size(?l, ?n)
-  rule two[C, D](?a: C, ?b: D, ?n, ?m) :- FiniteCollection[C = C], FiniteCollection[C = D], \
+  rule br[C](?ls: C, ?n: Int64) :- FiniteCollection[C = C], (size(?ls, ?n) | ?n <=> 9)
+  rule via[C](?ls: C, ?n: Int64) :- FiniteCollection[C = C], ?l <=> ?ls, size(?l, ?n)
+  rule two[C, D](?a: C, ?b: D, ?n: Int64, ?m: Int64) :- FiniteCollection[C = C], FiniteCollection[C = D], \
          size(?a, ?n), size(?b, ?m)
-  rule emp[C](?ls: C, ?b) :- FiniteCollection[C = C], isEmpty(?ls, ?b)
-  rule a_woven(?n) :- Box(items: ?ls), woven(?ls, ?n)
-  rule a_wovenE(?n) :- Box(items: ?ls), wovenE(?ls, ?n)
-  rule a_neg(?k) :- Box(items: ?ls), neg(?ls), size(?ls, ?k)
-  rule a_br(?n) :- br([\"a\", \"b\"], ?n)
-  rule a_via(?n) :- Box(items: ?ls), via(?ls, ?n)
-  rule a_two_n(?n) :- two([\"a\"], [\"b\", \"c\", \"d\"], ?n, ?m)
-  rule a_two_m(?m) :- two([\"a\"], [\"b\", \"c\", \"d\"], ?n, ?m)
-  rule a_emp(?k) :- Box(items: ?ls), emp(?ls, true), size(?ls, ?k)
+  rule emp[C](?ls: C, ?b: Bool) :- FiniteCollection[C = C], isEmpty(?ls, ?b)
+  rule a_woven(?n: Int64) :- Box(items: ?ls), woven(?ls, ?n)
+  rule a_wovenE(?n: Int64) :- Box(items: ?ls), wovenE(?ls, ?n)
+  rule a_neg(?k: Int64) :- Box(items: ?ls), neg(?ls), size(?ls, ?k)
+  rule a_br(?n: Int64) :- br([\"a\", \"b\"], ?n)
+  rule a_via(?n: Int64) :- Box(items: ?ls), via(?ls, ?n)
+  rule a_two_n(?n: Int64) :- two([\"a\"], [\"b\", \"c\", \"d\"], ?n, ?m)
+  rule a_two_m(?m: Int64) :- two([\"a\"], [\"b\", \"c\", \"d\"], ?n, ?m)
+  rule a_emp(?k: Int64) :- Box(items: ?ls), emp(?ls, true), size(?ls, ?k)
   sort U
     operation cited() -> Int64 effects {Error, Error[EmptyStream]} = \
       woven([\"a\", \"b\", \"c\"]).head.n
@@ -897,7 +947,7 @@ end
     }
     // Cited from an operation body, the clause answers as from a goal.
     let mut interp = crate::common::interp_for(&program(
-        "  rule woven[C](?ls: C, ?n) :- FiniteCollection[C = C], size(?ls, ?n)
+        "  rule woven[C](?ls: C, ?n: Int64) :- FiniteCollection[C = C], size(?ls, ?n)
   sort U
     operation cited() -> Int64 effects {Error, Error[EmptyStream]} = \
       woven([\"a\", \"b\", \"c\"]).head.n
@@ -909,12 +959,12 @@ end
     }
     for (decl, why) in [
         (
-            "  rule other[C, D](?ls: C, ?ms: D, ?n) :- FiniteCollection[C = C], WeakOrd[T = D], \
+            "  rule other[C, D](?ls: C, ?ms: D, ?n: Int64) :- FiniteCollection[C = C], WeakOrd[T = D], \
              size(?ms, ?n)",
             "a call at `D` is not held by a guard at `C`",
         ),
         (
-            "  rule untyped[C](?ls: C, ?z, ?n) :- FiniteCollection[C = C], size(?z, ?n)",
+            "  rule untyped[C](?ls: C, ?z, ?n: Int64) :- FiniteCollection[C = C], size(?z, ?n)",
             "a call at an argument nothing types is not held by a guard at `C`",
         ),
     ] {

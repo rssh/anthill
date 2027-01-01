@@ -365,6 +365,7 @@ pub(super) fn type_check_sorts_collect(
     let outer_elaborated = std::mem::replace(&mut kb.rules_elaborated, false);
     let citations_mark = kb.pending_citation_routes.len();
     let refusals_mark = kb.citation_refusals.len();
+    let written_mark = kb.written_values.len();
     // The run's contracts, typed ahead of the sweep that reads them: a rule body's call of an
     // operation is refuted at its precondition's typed conjuncts.
     type_contracts_ahead(kb, &run_ops, &region_sorts);
@@ -430,6 +431,19 @@ pub(super) fn type_check_sorts_collect(
     }
     // A bracket the loader refused was the load's: its bodies are typed.
     kb.refused_bracket_sites.clear();
+
+    // Proposal 060 §8 — the `check` of each value that the program writes, once every rule is
+    // elaborated and every body typed.
+    let constant_syms: Vec<Symbol> = constants.iter().map(|c| c.symbol).collect();
+    note_body_values(kb, &run_ops, &constant_syms);
+    note_head_values(kb);
+    let narrower = narrower_body_values(kb, &run_ops, &constant_syms);
+    let said: Vec<_> =
+        errors.iter().zip(&sources).filter_map(|(e, s)| Some(((*s)?, e.span(kb)?))).collect();
+    for (err, src) in settle_written_values(kb, written_mark, &said).into_iter().chain(narrower) {
+        errors.push(err);
+        sources.push(src);
+    }
 
     // 077 S3.5c — each quantified constraint's goals, typed as one query once the rules and the
     // bodies are: its goals read the columns their typing stamped.
@@ -502,6 +516,10 @@ fn elaborate_rules(
     // parallel on ENTRY. Repairing it inside the callee gave this one pass a second
     // convention.
     sources.resize(errors.len(), None);
+    // A goal of a spec's rule that writes no type, at the type it is at: the typing below holds
+    // its values to it.
+    write_member_goal_types(kb);
+    unproved_values::write_declared_column_types(kb);
     type_rule_bodies(kb, RuleBodies::NotSealed, errors, sources);
     if oracle {
         oracle_type_sealed_rules(kb);
@@ -515,12 +533,12 @@ fn elaborate_rules(
     // would slip the functor walk.
     errors.extend(check_simp_effectful_ops(kb));
 
-    // WI-742 (proposal 060 §2): compile every `?x: T` on a RELATIONAL head into a
-    // prepended `domain(?x, T)` body goal; after `type_rule_bodies`, so the bodies it
-    // extends are settled and `collect_rule_var_types` has already read the body the
-    // AUTHOR wrote — the generated goal must not feed the inference whose output it
-    // exists to enforce.
-    install_typed_head_domain_goals(kb);
+    for (error, source) in unproved_values::refuse_undeclared_column_types(kb) {
+        errors.push(error);
+        sources.push(source);
+    }
+
+    take_fills_of_head_type_variables(kb);
 
     // Proposal 077.1 §5: a `SortDomain` goal that leaves a type argument out, at the type its
     // clause gives its value — before every pass below that reads such a goal's bracket.
@@ -543,11 +561,17 @@ fn elaborate_rules(
     // of their dictionaries, each covered call woven through its own.
     // Each refusal located at its call (proposal 077 S2c gave the pass a refusal of its own).
     let installed = install_rule_provider_dictionaries(kb);
+    // A goal of a spec's rule at a parameter of the clause's own sort, through the requirement
+    // that the sort states: after the ones the clause writes, before the refusal below.
+    let own_parameter = lower_parameter_member_goals(kb);
     // Proposal 077 S2c: a rule member goal no requirement covers reaches nothing — refused, now
     // that the guards' pass above has woven the covered ones (`block_members`).
     let uncovered = refuse_uncovered_member_goals(kb);
+    // Proposal 077.1 — a `check` whose list nothing reads only tests: the last of the passes that
+    // lower a `check` ran above (`block_members`).
+    drop_unread_lists(kb);
     sources.resize(errors.len(), None);
-    for (err, src) in left_out.into_iter().chain(concrete).chain(installed).chain(uncovered) {
+    for (err, src) in left_out.into_iter().chain(concrete).chain(installed).chain(own_parameter).chain(uncovered) {
         errors.push(err);
         sources.push(src);
     }
@@ -617,6 +641,8 @@ fn elaborate_rules(
         errors.push(err);
         sources.push(src);
     }
+    let judged = std::mem::take(errors).into_iter().zip(std::mem::take(sources)).collect();
+    (*errors, *sources) = leave_unproved_to_refused_goals(kb, judged).into_iter().unzip();
 }
 
 /// A constant with a written value, and that value as the KB holds it.
@@ -1742,6 +1768,20 @@ fn check_value_against_type(
     let is_name = matches!(kb.get_term(value), Term::Ref(_));
     if reflect_slot_admits(kb, declared_type, is_name) {
         return None;
+    }
+    // A name that nothing declares, as in a rule (`undeclared_name_at`).
+    if let Term::Ident(name) = kb.get_term(value) {
+        let name = *name;
+        if reflect_slot_admits(kb, declared_type, true) || is_type_variable(kb, declared_type) {
+            return None;
+        }
+        return Some(TypeError::Other {
+            site: TypeError::here(),
+            span,
+            context: TypeErrorContext::EntityField { entity: entity_sym, field: field_sym },
+            expected: declared_type_display(kb, declared_type),
+            actual: undeclared_name_said(kb, name),
+        });
     }
     if is_type_written_as_data(kb, &TermIdView(value)) {
         return check_type_value_against_field(

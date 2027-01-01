@@ -90,12 +90,12 @@ namespace test.wi731
   fact pet(owner: 1, name: "cat")
   fact pet(owner: 2, name: "dog")
 
-  rule person_row(?id, ?name, ?age) :- person(id: ?id, name: ?name, age: ?age)
-  rule pet_row(?owner, ?name) :- pet(owner: ?owner, name: ?name)
+  rule person_row(?id: Int64, ?name: String, ?age: Int64) :- person(id: ?id, name: ?name, age: ?age)
+  rule pet_row(?owner: Int64, ?name: String) :- pet(owner: ?owner, name: ?name)
 
   -- A relation whose `name` column is an Int64, so a foreign source can share person_row's
   -- column NAME while differing in TYPE — the half of the provenance hole a type CAN close.
-  rule tag_row(?id, ?name) :- person(id: ?id, name: ?, age: ?name)
+  rule tag_row(?id: Int64, ?name: Int64) :- person(id: ?id, name: ?, age: ?name)
 
   -- A MEMBERSHIP relation: zero columns, so every rename source names nothing.
   rule anyone() :- person(id: ?, name: ?, age: ?)

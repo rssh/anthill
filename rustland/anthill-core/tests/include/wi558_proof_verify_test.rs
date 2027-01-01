@@ -73,7 +73,7 @@ fn top_level_by_derivation_is_discharged_with_real_witness() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule shines(?b) :- Light(state: ?b)
+          rule shines(?b: anthill.prelude.String) :- Light(state: ?b)
           proof shines by derivation end
         end
         "#,
@@ -119,7 +119,7 @@ fn top_level_by_derivation_that_does_not_derive_is_failed_not_discharged() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule dark(?x) :- Light(state: ?x), eq(?x, "off")
+          rule dark(?x: anthill.prelude.String) :- Light(state: ?x), eq(?x, "off")
           proof dark by derivation end
         end
         "#,
@@ -152,7 +152,7 @@ fn tier_b_by_z3_is_left_pending_not_silently_discharged() {
           entity Light(state: String)
           fact Light(state: "bright")
 
-          rule shines(?b) :- Light(state: ?b)
+          rule shines(?b: anthill.prelude.String) :- Light(state: ?b)
           proof shines by z3 end
         end
         "#,

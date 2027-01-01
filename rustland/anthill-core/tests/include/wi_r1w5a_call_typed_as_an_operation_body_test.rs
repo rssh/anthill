@@ -94,7 +94,7 @@ fn an_equation_defines_a_call_in_a_value_slot() {
 /// The goal `dbl(2, ?x)` is `?x <=> dbl(2)`, and answers 4. It answered nothing, silently.
 #[test]
 fn the_goal_with_a_result_column_runs_the_equation() {
-    let src = ns("goal", &format!("{DBL}  rule r(?x) :- dbl(2, ?x)"));
+    let src = ns("goal", &format!("{DBL}  rule r(?x: Int64) :- dbl(2, ?x)"));
     assert_eq!(sole_int(&src, "test.r1w5a.goal.r"), 4);
 }
 
@@ -265,7 +265,7 @@ fn a_spine_at_a_declaring_slot_is_checked_as_the_literal() {
 fn a_type_in_a_calls_argument_is_its_type_value() {
     let src = ns(
         "path",
-        "  import anthill.prelude.Type\n  sort Outer\n    sort Inner\n      operation deep() -> Int64 = 21\n    end\n  end\n  import test.r1w5a.path.Outer.Inner\n  operation which(t: Type) -> Int64 = if t = Inner then 21 else 0\n  sort H\n    operation keep(t: Type) -> Int64 = which(t)\n  end\n  rule direct(?x) :- ?x <=> which(Outer.Inner)\n  rule goalForm(?x) :- which(Outer.Inner, ?x)\n  rule written(?x) :- ?x <=> H.keep(Outer.Inner)\n  rule dotted(?x) :- ?x <=> (H).keep(Outer.Inner)\n  operation twin() -> Int64 = which(Outer.Inner)\n  fact holds(Outer.Inner)\n  rule matched(?x) :- holds(Inner), ?x <=> 1",
+        "  import anthill.prelude.Type\n  sort Outer\n    sort Inner\n      operation deep() -> Int64 = 21\n    end\n  end\n  import test.r1w5a.path.Outer.Inner\n  operation which(t: Type) -> Int64 = if t = Inner then 21 else 0\n  sort H\n    operation keep(t: Type) -> Int64 = which(t)\n  end\n  rule direct(?x) :- ?x <=> which(Outer.Inner)\n  rule goalForm(?x: Int64) :- which(Outer.Inner, ?x)\n  rule written(?x) :- ?x <=> H.keep(Outer.Inner)\n  rule dotted(?x) :- ?x <=> (H).keep(Outer.Inner)\n  operation twin() -> Int64 = which(Outer.Inner)\n  fact holds(Outer.Inner)\n  rule matched(?x) :- holds(Inner), ?x <=> 1",
     );
     for rule in ["direct", "written", "dotted"] {
         assert_eq!(sole_int(&src, &format!("test.r1w5a.path.{rule}")), 21, "{rule}");

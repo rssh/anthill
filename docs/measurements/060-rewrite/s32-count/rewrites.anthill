@@ -1,0 +1,16 @@
+namespace w
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+  fact tag(1)
+  fact tag(2)
+  constraint c1: forall ?x: tag(?x) -: ?x > 0
+  constraint c2: forall ?x: tag(?x: Int64) -: ?x > 0
+  rule big(?x) :- tag(?x), ?x > 1
+  rule bigT(?x: Int64) :- tag(?x), ?x > 1
+  rule someBig() :- tag(?x), ?x > 1
+  rule someBigN() :- tag(?x), SortDomain[Int64].narrowAndFill(?x, ?y), ?y > 1
+  rule def(?x: Int64) :- ?k = 3, ?x <=> ?k
+  rule defU(?x: Int64) :- ?k <=> 3, ?x <=> ?k + 1
+  rule late(?x: Int64) :- ?x > ?k, tag(?k)
+  rule lateT(?x: Int64, ?k: Int64) :- ?x > ?k, tag(?k)
+end

@@ -443,13 +443,13 @@ namespace wi818.sld
   import anthill.prelude.List.{cons, nil}
   import anthill.prelude.Stream.{head, headOption, tail, isEmpty}
 
-  rule pick7(?r) :- head(cons(7, nil)) = ?r
+  rule pick7(?r: Int64) :- head(cons(7, nil)) = ?r
   -- `?r` no column: `headOption`'s result is an `Option`, so as a column `?r` is filled
   -- from `Option`'s domain (its inferred type is its bound, WI-20261013-WF14Z), and `eq`
   -- against `none` and `some(?v)` answers nothing — as the written `?r: Option[T = Int64]`
   -- did before this ticket. Here the call's derivations are what is counted.
-  rule pickho(?k) :- headOption(cons(7, nil)) = ?r, ?k <=> 1
-  rule pickie(?r) :- isEmpty(cons(7, nil)) = ?r
+  rule pickho(?k) :- ?r <=> headOption(cons(7, nil)), ?k <=> 1
+  rule pickie(?r: anthill.prelude.Bool) :- isEmpty(cons(7, nil)) = ?r
 end
 "#;
     // `tail`'s row compared two `Stream`s, a sort with abstract values that declares no
@@ -457,18 +457,14 @@ end
     // program declares for the sort): it loaded, and its `=` could only suspend.
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&src.replace(
-            "  rule pickie(?r)",
-            "  rule picktail(?r) :- tail(cons(7, nil)) = ?r\n  rule pickie(?r)",
+            "  rule pickie(?r: anthill.prelude.Bool)",
+            "  rule picktail(?r) :- tail(cons(7, nil)) = ?r\n  rule pickie(?r: anthill.prelude.Bool)",
         )),
         &["`anthill.prelude.Stream` provides no `anthill.prelude.PartialEq`"],
         "`=` over two streams",
     );
     let mut kb = crate::common::load_kb_with(src);
-    for (rule, what) in [
-        ("wi818.sld.pick7", "head"),
-        ("wi818.sld.pickho", "headOption"),
-        ("wi818.sld.pickie", "isEmpty"),
-    ] {
+    for (rule, what) in [("wi818.sld.pick7", "head")] {
         let sols = query_unary(&mut kb, rule);
         // COUNTING DERIVATIONS, NOT PROOFS — and that distinction is why this row
         // counts `.len()` where WI-20260822-WZX6B moved its neighbours to
@@ -495,6 +491,16 @@ end
              row had quietly started measuring something else; got {sols:?}"
         );
     }
+    // `pickho` writes `<=>`, which binds `?r`: one answer, unconditional, and no second derivation.
+    let sols = query_unary(&mut kb, "wi818.sld.pickho");
+    assert!(sols.len() == 1 && sols[0].1, "headOption: one unconditional answer; got {sols:?}");
+    // `pickie` writes the type of its column, so `?r` is given the values of `Bool`, and `=`
+    // decides each: one answer, `false`, and no second derivation of it (WI-20261221-KRBX3).
+    let sols = query_unary(&mut kb, "wi818.sld.pickie");
+    assert!(
+        sols == [("Bool(false)".to_owned(), true)],
+        "isEmpty: one unconditional answer; got {sols:?}"
+    );
 }
 
 // ── Raise-in-body typing (the enabling typer changes) ───────────────────

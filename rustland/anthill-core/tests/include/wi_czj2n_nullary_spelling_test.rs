@@ -306,7 +306,7 @@ namespace zzczj.fb
   import anthill.prelude.{Int64, String}
   entity account(id: Int64, name: String)
   fact account
-  rule found(1) :- account(id: 5, name: ?)
+  rule found(1) :- account(id: 5, name: \"b\")
 end
 ";
     let mut kb = crate::common::load_kb_with(BARE_FACT);

@@ -160,7 +160,7 @@ fn a_block_of_another_spec_reads_the_requirement_as_before() {
     entity lbox(v: E)
     rule anyE(?x: E) :- true
     provides Pick[LBox[E]] where
-      rule pick(lbox(?v)) :- anyE(?v)
+      rule pick(lbox(?v: E)) :- anyE(?v)
     end
   end
   rule viaPick(?x) :- Pick[LBox[Colour]].pick(?x)
@@ -231,7 +231,7 @@ fn a_bound_value_is_tested_at_the_column() {
 #[test]
 fn a_provider_built_from_a_type_holds_the_parameters_provider() {
     let rest = "  rule anyBoxOf[A](?x: LBox[A]) :- SortDomain[A], true
-  rule viaGeneric(?x) :- anyBoxOf[Colour](?x)
+  rule viaGeneric(?x: LBox[Colour]) :- anyBoxOf[Colour](?x)
   rule nested(?x: LBox[LBox[Colour]]) :- true
   rule listed(?l: List[LBox[Colour]]) :- true
   rule free(?x) :- true
@@ -274,7 +274,7 @@ fn the_type_is_read_back_off_the_provider() {
   sort Sel[A]
     rule at(?n: String) :- SortDomain[A], FH[E = (A) -> Colour].fh(n: ?n)
   end
-  rule fnCol(?n) :- Sel[LBox[Colour]].at(?n)
+  rule fnCol(?n: anthill.prelude.String) :- Sel[LBox[Colour]].at(?n)
 ";
     assert_eq!(answers(&boxes(BARE, rest), "slr.fnCol(?n)"), ["\"unbox\""]);
 }
@@ -417,9 +417,15 @@ fn two_parameters_each_from_its_own_place() {
 /// A PARAMETER WITH NEITHER A REQUIREMENT NOR A CONDITION is refused at load as before, naming
 /// the line to write, and the parameter with the requirement is not: one refusal, at `B`. It
 /// passes under [L] and [B]. FAILS under [P] alone: a second refusal, at `A`.
+///
+/// The `fill` requires both domains. THE CONTROL: with no such requirement it needs the
+/// `SortDomainFill` of each parameter alone, whose condition the compiler writes
+/// (kernel-language §5.3), and the block loads and gives the four pairs.
 #[test]
 fn a_parameter_with_neither_is_refused_as_before() {
     let source = two("    requires SortDomain[A]\n", "provides SortDomainFill[Two[A, B]]", "");
+    assert_eq!(answers(&source, "slr.pairs.anyTwo(?x)"), FOUR_PAIRS);
+    let source = source.replace(":- anyA(?a)", ":- SortDomain[A], SortDomain[B], anyA(?a)");
     let errors = load_errors_of(&source);
     assert!(
         errors.len() == 1 && errors[0].contains("write `:- SortDomain[T = B]` on the provision"),

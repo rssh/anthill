@@ -1,9 +1,6 @@
 namespace anthill.reflect.typing
   import anthill.prelude.{List, Bool}
-  -- WI-909: `list_contains` below matches `cons(...)` in a rule-HEAD ARGUMENT, and the
-  -- implicit tier that used to answer that bare name is gone. A head argument has no
-  -- backstop — WI-1034 covers a body GOAL and WI-1058 a body TERM, neither reaches
-  -- here — so without this import the rule loads clean and silently matches nothing.
+  -- `list_contains` below matches `cons(...)`.
   import anthill.prelude.List.{cons}
   -- `provides_when` / `provides_when_at_slot` match a condition's `slot` field.
   import anthill.prelude.Option.{some, none}
@@ -20,9 +17,9 @@ namespace anthill.reflect.typing
   -- Helper: cons-list membership
   -- ================================================================
 
-  rule list_contains(?x, cons(head: ?x, tail: ?)) :- true
-  rule list_contains(?x, cons(head: ?, tail: ?rest))
-    :- list_contains(?x, ?rest)
+  rule list_contains[T](?x: T, ?l: List[T]) :- ?l <=> cons(?x, ?)
+  rule list_contains[T](?x: T, ?l: List[T])
+    :- ?l <=> cons(?, ?rest), list_contains(?x, ?rest)
 
   -- ================================================================
   -- extract_sort_ref: extract sort symbol from instantiation term
@@ -104,7 +101,7 @@ namespace anthill.reflect.typing
 
   -- provides_when_at_slot: `A` provides `S_inst` only where the provider a type binds at
   -- its named requirement slot `Slot` provides `C_inst`.
-  rule provides_when_at_slot(?A, ?S_inst, ?Slot, ?C_inst)
+  rule provides_when_at_slot(?A, ?S_inst, ?Slot: Symbol, ?C_inst)
     :- ProvidesConditionInfo(sort_ref: ?A, provided: ?S_inst, condition: ?C_inst, slot: some(?Slot))
 
   -- ================================================================
@@ -250,7 +247,7 @@ namespace anthill.reflect.typing
 
   -- Uses partial named-arg expansion: only name + requires needed,
   -- the other SortInfo fields are auto-filled with fresh vars.
-  rule sort_requires(?sort, ?spec)
+  rule sort_requires(?sort: Symbol, ?spec: Term)
     :- SortInfo(name: ?sort, requires: ?reqs),
        list_contains(?spec, ?reqs)
 
@@ -258,7 +255,7 @@ namespace anthill.reflect.typing
   -- sort_has_param: query sort's type parameters
   -- ================================================================
 
-  rule sort_has_param(?sort, ?param)
+  rule sort_has_param(?sort: Symbol, ?param: Symbol)
     :- SortInfo(name: ?sort, parameters: ?params),
        list_contains(?param, ?params)
 
@@ -310,19 +307,19 @@ namespace anthill.reflect.typing
   -- `check_variance` query these instead of the entities directly so the
   -- inference layer can plug in later without touching the consumer side.
 
-  rule effective_covariant(?S, ?P) :- Covariant(sort: ?S, param: ?P)
-  rule effective_contravariant(?S, ?P) :- Contravariant(sort: ?S, param: ?P)
+  rule effective_covariant(?S: Symbol, ?P: Symbol) :- Covariant(sort: ?S, param: ?P)
+  rule effective_contravariant(?S: Symbol, ?P: Symbol) :- Contravariant(sort: ?S, param: ?P)
 
   -- Covariant arm: actual <: expected.
-  rule check_variance(?S, ?P, ?V1, ?V2)
+  rule check_variance(?S: Symbol, ?P: Symbol, ?V1, ?V2)
     :- effective_covariant(?S, ?P), type_compatible(?V1, ?V2)
 
   -- Contravariant arm: expected <: actual (flipped).
-  rule check_variance(?S, ?P, ?V1, ?V2)
+  rule check_variance(?S: Symbol, ?P: Symbol, ?V1, ?V2)
     :- effective_contravariant(?S, ?P), type_compatible(?V2, ?V1)
 
   -- Default invariant: both directions, only when no variance is in effect.
-  rule check_variance(?S, ?P, ?V1, ?V2)
+  rule check_variance(?S: Symbol, ?P: Symbol, ?V1, ?V2)
     :- not(effective_covariant(?S, ?P)),
        not(effective_contravariant(?S, ?P)),
        type_compatible(?V1, ?V2),

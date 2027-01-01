@@ -1,7 +1,7 @@
 package anthill.subst
 
 import anthill.intern.TermSymbol
-import anthill.term.{Term, TermId, TermStore, VarId}
+import anthill.term.{Term, TermId, TermStore, Var, VarId}
 import scala.collection.mutable.HashMap
 
 /** Substitution — maps logic variables to term ids.
@@ -14,6 +14,12 @@ class Substitution(
   val parent: Option[Substitution] = None,
   private var contradiction_ : Boolean = false
 ):
+
+  /** Whether [[bindUnifying]] bound a variable to make two parts of a match equal: only then
+    * may a variable of the head be bound to a part of the head, which
+    * `KnowledgeBase.withFreshVars` must open. */
+  private var headPartsJoined_ : Boolean = false
+  def headPartsJoined: Boolean = headPartsJoined_
 
   /** Look up a variable binding, walking parent chain. */
   def resolve(v: VarId): Option[TermId] =
@@ -50,7 +56,7 @@ class Substitution(
   def bindUnifying(terms: TermStore, v: VarId, term: TermId): Unit =
     bindings.get(v) match
       case Some(existing) =>
-        if TermId.raw(existing) != TermId.raw(term) && !unifyMatch(terms, existing, term) then
+        if TermId.raw(existing) != TermId.raw(term) && !unifyMatch(terms, existing, term, Nil) then
           contradiction_ = true
       case None =>
         bindings(v) = term
@@ -65,35 +71,46 @@ class Substitution(
     else bind(v, term)
 
   /** WI-637 — the structural unifier behind [[bindUnifying]] (rustland
-    * `KnowledgeBase::unify_match_values`). NO reduction and NO delay: the
+    * `KnowledgeBase::unify_head_match`). NO reduction and NO delay: the
     * discrim match is structural (an unreduced op-call is concrete structure
     * here, exactly as the tree indexed it). A flex (`Var.Global`) var binds into
-    * THIS substitution (occurs-checked, chased through it); a `Var.DeBruijn`
-    * (stored rule-head) or `Var.Rigid` var is REFLEXIVE-ONLY — it binds nothing,
-    * so it unifies only with the identical var (caught by the fast path) and a
-    * distinct rigid var, or a rigid var vs any concrete, fails. This is what
-    * keeps a nonlinear QUERY var over two DISTINCT head vars
-    * (`pair(from: ?n, to: ?n)` against head `pair(from: ?x, to: ?y)`) a
-    * contradiction — `?x`/`?y` are DeBruijn, so unifying them fails rather than
-    * silently linking `?x := ?y` (which `withFreshVars` would then drop, an
-    * unsound extra solution). Returns `false` on mismatch or occurs violation,
-    * in which case `this` may hold partial bindings — [[bindUnifying]] flags the
-    * whole substitution contradictory and every consumer drops it. */
-  private def unifyMatch(terms: TermStore, aId: TermId, bId: TermId): Boolean =
-    val a = chase(terms, aId)
-    val b = chase(terms, bId)
+    * THIS substitution (occurs-checked, chased through it), and so does a
+    * `Var.DeBruijn`, a variable of the stored head, under its synthetic id: a QUERY
+    * var repeated over two DISTINCT head vars (`pair(from: ?n, to: ?n)` against head
+    * `pair(from: ?x, to: ?y)`) makes `?x` and `?y` one variable, and `withFreshVars`
+    * opens what each was bound to. A `Var.Rigid` var is REFLEXIVE-ONLY. Returns
+    * `false` on mismatch or occurs violation, in which case `this` may hold partial
+    * bindings — [[bindUnifying]] flags the whole substitution contradictory and every
+    * consumer drops it.
+    *
+    * `above` holds the variables whose bindings the walk stands inside. A first bind is
+    * not occurs-checked, so the bindings may hold a cycle (`p(s(?q), ?q, …)` against
+    * `p(?v, ?v, …)`); a variable met again inside its own binding is that cycle, and no
+    * finite term is both sides. */
+  private def unifyMatch(terms: TermStore, aId: TermId, bId: TermId, above: List[VarId]): Boolean =
+    val (a, metA) = chase(terms, aId)
+    val (b, metB) = chase(terms, bId)
+    def bindTo(v: Var, to: TermId): Boolean =
+      if occursIn(terms, v.varId, to, above) then false
+      else
+        bindings(v.varId) = to
+        headPartsJoined_ = true
+        true
     // Hash-consed fast path: structural equality IS `TermId` identity, so a
     // ground-vs-ground re-bind (or `?v` vs `?v`) degrades to the old check.
     if TermId.raw(a) == TermId.raw(b) then true
+    else if (metA ++ metB).exists(above.contains) then false
     else
+      val inside = metA ++ metB ++ above
       (terms.get(a), terms.get(b)) match
-        // Only a flex Global var binds; a DeBruijn/Rigid var is reflexive-only.
-        case (Term.Var(va), _) if va.isGlobal =>
-          if occursIn(terms, va.varId, b) then false else { bindings(va.varId) = b; true }
-        case (_, Term.Var(vb)) if vb.isGlobal =>
-          if occursIn(terms, vb.varId, a) then false else { bindings(vb.varId) = a; true }
-        // A non-Global var on either side (identity already ruled out): a rigid
-        // var vs a distinct var or any concrete has no unifier here.
+        // Of a query's variable and a head's, the query's is bound, so that an answer
+        // links it to the clause's.
+        case (Term.Var(va), _) if va.isGlobal => bindTo(va, b)
+        case (_, Term.Var(vb)) if vb.isGlobal => bindTo(vb, a)
+        case (Term.Var(va: Var.DeBruijn), _)  => bindTo(va, b)
+        case (_, Term.Var(vb: Var.DeBruijn))  => bindTo(vb, a)
+        // A rigid var on either side (identity already ruled out): it has no
+        // unifier with a distinct var or any concrete.
         case (Term.Var(_), _) | (_, Term.Var(_)) => false
         case (Term.Const(la), Term.Const(lb)) => la == lb
         case (Term.Ref(sa), Term.Ref(sb))     => TermSymbol.raw(sa) == TermSymbol.raw(sb)
@@ -107,7 +124,7 @@ class Substitution(
             var ok = true
             var i = 0
             while ok && i < fa.posArgs.length do
-              ok = unifyMatch(terms, fa.posArgs(i), fb.posArgs(i))
+              ok = unifyMatch(terms, fa.posArgs(i), fb.posArgs(i), inside)
               i += 1
             // Named args compared pairwise by position, mirroring `Term.Fn`
             // structural equality (scaland builds them in source order, not
@@ -116,7 +133,7 @@ class Substitution(
             while ok && i < fa.namedArgs.length do
               val (sa, ta) = fa.namedArgs(i)
               val (sb, tb) = fb.namedArgs(i)
-              ok = TermSymbol.raw(sa) == TermSymbol.raw(sb) && unifyMatch(terms, ta, tb)
+              ok = TermSymbol.raw(sa) == TermSymbol.raw(sb) && unifyMatch(terms, ta, tb, inside)
               i += 1
             ok
         // Head-kind mismatch (incl. Const-vs-Ref etc.) has no shared structure.
@@ -124,28 +141,38 @@ class Substitution(
 
   /** Resolve a term's head var through this substitution (no structural
     * descent) — the local peer of [[KnowledgeBase.walk]] used by [[unifyMatch]]
-    * / [[occursIn]] so they read bindings produced earlier in the same fold. */
-  private def chase(terms: TermStore, id: TermId): TermId =
+    * so it reads bindings produced earlier in the same fold — with the variables
+    * it went through. */
+  private def chase(terms: TermStore, id: TermId): (TermId, List[VarId]) =
     var cur = id
+    var met = List.empty[VarId]
     var continue = true
     while continue do
       terms.get(cur) match
         case Term.Var(v) =>
           resolve(v.varId) match
-            case Some(bound) if TermId.raw(bound) != TermId.raw(cur) => cur = bound
+            case Some(bound) if TermId.raw(bound) != TermId.raw(cur) =>
+              met = v.varId :: met
+              cur = bound
             case _ => continue = false
         case _ => continue = false
-    cur
+    (cur, met)
 
   /** Occurs check for [[unifyMatch]]: does `v` appear (chased) anywhere in the
-    * term rooted at `id`? Guards `?q = box(v: ?q)`-style cyclic binds. */
-  private def occursIn(terms: TermStore, v: VarId, id: TermId): Boolean =
-    terms.get(chase(terms, id)) match
-      case Term.Var(w) => w.varId.id == v.id
-      case fn: Term.Fn[TermId] =>
-        fn.posArgs.exists(occursIn(terms, v, _)) ||
-          fn.namedArgs.exists((_, t) => occursIn(terms, v, t))
-      case _ => false
+    * term rooted at `id`? Guards `?q = box(v: ?q)`-style cyclic binds. A variable met
+    * inside its own binding (`above`, as [[unifyMatch]] has it) is a cycle, answered as an
+    * occurrence. */
+  private def occursIn(terms: TermStore, v: VarId, id: TermId, above: List[VarId]): Boolean =
+    val (end, met) = chase(terms, id)
+    if met.exists(above.contains) then true
+    else
+      val inside = met ++ above
+      terms.get(end) match
+        case Term.Var(w) => w.varId == v || inside.contains(w.varId)
+        case fn: Term.Fn[TermId] =>
+          fn.posArgs.exists(occursIn(terms, v, _, inside)) ||
+            fn.namedArgs.exists((_, t) => occursIn(terms, v, t, inside))
+        case _ => false
 
   /** Whether this substitution contains a contradiction. */
   def isContradiction: Boolean = contradiction_
@@ -175,7 +202,9 @@ class Substitution(
 
   /** Create a shallow copy of this substitution. */
   def snapshot(): Substitution =
-    new Substitution(bindings.clone(), parent, contradiction_)
+    val copy = new Substitution(bindings.clone(), parent, contradiction_)
+    copy.headPartsJoined_ = headPartsJoined_
+    copy
 
 object Substitution:
   def apply(): Substitution = new Substitution()

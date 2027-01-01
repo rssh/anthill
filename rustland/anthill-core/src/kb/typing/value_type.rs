@@ -1027,6 +1027,19 @@ fn value_type_term_d(
         {
             type_type_value(kb)
         }
+        // A call in a clause's source is of what its operation gives, where that names no type
+        // parameter: `some(idE(?x))` over `operation idE(x: E) -> E` is an `Option` of a type that
+        // is not known here.
+        ViewHead::Functor { functor, .. }
+            if sort_headed == SortHeaded::WrittenType
+                && kb.has_kind(functor, crate::intern::SymbolKind::Operation)
+                && !kb.is_entity_constructor(functor)
+                && !reads_as_a_reference(kb, v, functor) =>
+        {
+            let result = crate::kb::op_info::lookup_operation_info(kb, functor).map(|op| op.return_type.clone());
+            let closed = result.filter(|ty| type_vars_of(kb, ty).is_empty() && !value_contains_projection(kb, ty));
+            closed.unwrap_or_else(|| fresh_type_var(kb))
+        }
         ViewHead::Functor {
             functor,
             pos_arity,
@@ -1107,6 +1120,13 @@ fn reference_value_type(
         None => return None,
     };
     Some(operation_reference_type(kb, op).unwrap_or_else(|| fresh_type_var(kb)))
+}
+
+/// Is `v`, headed by the operation `functor`, its name with no arguments, where the operation takes
+/// some: a reference ([`reference_value_type`]), and no call?
+fn reads_as_a_reference(kb: &KnowledgeBase, v: &Value, functor: Symbol) -> bool {
+    let bare = matches!(v.head(kb), ViewHead::Functor { pos_arity: 0, named_arity: 0, .. });
+    bare && !super::eta::operation_is_nullary(kb, functor)
 }
 
 /// The type of operation `op`'s reference: the arrow the typer types the reference at
@@ -1879,8 +1899,7 @@ pub(crate) const REQUIREMENT_SLOT_LABEL: &str = "slot";
 /// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — the label that makes a `SortDomain` read a
 /// typed column's PARAMETER read: `find_dictionary(SortDomain[T = ?#p], SortDomain, ?#p, out:
 /// ?#d, domain_param: true)` is the clause's `SortDomain` at its type parameter `?#p`, which a
-/// citation passes and the column's own dictionary is built from at load
-/// ([`super::install_typed_head_domain_goals`]). Present on no read an author writes.
+/// citation passes and the clause's own `fill` goals at it run with. Present on no read an author writes.
 pub(crate) const REQUIREMENT_DOMAIN_PARAM_LABEL: &str = "domain_param";
 
 /// Proposal 077 S3b.6b+ — the label of a rule's IMPLICIT `SortDomain` read:
@@ -3067,55 +3086,16 @@ pub(crate) enum TypeBoundVerdict {
     /// It used to mean "or the bound is not nominal" as well, which is a much wider
     /// set and the wrong one: an arrow or a tuple is a fully determined type that
     /// [`types_compatible`] has an arm for, so withholding on it left rows the guard
-    /// exists to reject standing as conditional answers. See [`type_bound_verdict`].
+    /// exists to reject standing as conditional answers. See [`type_bound_verdict_view`].
     Blocked,
 }
 
-/// [`TypeBoundVerdict`] for one `(value, declared bound)` pair.
+/// WI-743 — [`TypeBoundVerdict`] for one `(value, declared bound)` pair, the bound read through the
+/// view, whatever carrier it has.
 ///
-/// The carried type is [`value_type_term`] (WI-578) — the value's full stored
-/// type term, never collapsed to a head symbol. Conformance is the ordinary
-/// [`types_compatible`], which is subsort for a nominal sort bound and explicit obligations
-/// for a spec bound; both read load-built relations, so this performs no typing
-/// operation in the staging sense (proposal 060's rule).
-///
-/// WI-20260908-PW9A0 — `domain` RESTRICTS, so the only thing that withholds a verdict
-/// is an under-determined SIDE, never a merely non-nominal one. Both guards used to ask
-/// `sort_functor_of_view(..).is_none()`, inherited from WI-582 where this returned
-/// `bool` for a rewrite and both were `return false` — "don't fire", the safe answer for
-/// anything undecided, which loses nothing in a rewrite. WI-742 relabelled them
-/// `Suspend` without re-deriving them, and as a GOAL verdict that is a different and
-/// stronger claim. MEASURED on a ground fixture with nothing undetermined anywhere: a
-/// clause `g(?a: (Int64) -> Int64, ?b)` over two rows of concrete lists returned BOTH as
-/// conditional answers — value bound, its type known, the bound known, and no verdict —
-/// where the arrow arm of [`types_compatible`] refutes both outright. The `named_tuple`
-/// arm is the same story, and its holding direction now works too: a `(x: Int64)` bound
-/// keeps a `(x: 1)` row, drops a `(x: true)` one, and drops a list.
-///
-/// BOTH SIDES, not just the bound. Narrowing only the bound would fix the refutations
-/// and leave the one case that should HOLD still suspended: the value side's guard
-/// demands a nominal CARRIED type, so an actual function value against an arrow bound
-/// would never be admitted.
-pub(crate) fn type_bound_verdict(
-    kb: &mut KnowledgeBase,
-    subst: &Substitution,
-    value: &Value,
-    bound_tid: TermId,
-) -> TypeBoundVerdict {
-    type_bound_verdict_view(kb, subst, value, &Value::term(bound_tid))
-}
-
-/// WI-743 — [`type_bound_verdict`] over a bound READ THROUGH THE VIEW rather than
-/// handed in as a `TermId`.
-///
-/// The `TermId` front is right for WI-742's generated guard, whose bound IS an interned
-/// term the loader resolved and the typer spliced. It is wrong for a type that arrives
-/// as an ordinary GOAL ARGUMENT — a source-written `domain(?x, T)`, or (WI-743's case,
-/// retired by WI-20260925-SHED7) a type bound by unifying the caller's `List[T = String]`
-/// against a derived clause's `List[T = ?T]` — which rides whatever carrier produced it.
-/// MEASURED: demanding `Value::Term` there reported a malformed-goal Error on
-/// `rule text(?w: List[T = String]) :- ?w <=> ["ab"]` — the element type arrived as a
-/// `Value::Node` occurrence and the row came back conditional instead of definite.
+/// The value's type is [`value_type_term`] (WI-578), its full stored type and never a head symbol
+/// alone, and conformance is the ordinary [`types_compatible`]. Only a side with an open variable
+/// gets no verdict (WI-20260908-PW9A0): an arrow or a tuple is a determined type.
 ///
 /// `Value` AND NOT A GENERIC `TermView`, which is what an earlier draft took and what
 /// `/code-review` caught: making it generic forced [`type_is_undetermined`] generic too,
@@ -3174,7 +3154,7 @@ pub(crate) fn type_bound_verdict_view(
 /// OUTPUT, because a value's type is FUNCTIONALLY DETERMINED by the value
 /// ([`value_type_term`], WI-578).
 ///
-/// WHY THIS EXISTS. A bound like `List[T = ?t]` reaches [`type_bound_verdict`] with a
+/// WHY THIS EXISTS. A bound like `List[T = ?t]` reaches [`type_bound_verdict_view`] with a
 /// free `?t`, and that predicate's whole rule (WI-067, WI-20260908-PW9A0) is that an
 /// open variable never gets a verdict — so it SUSPENDS, for good, whatever the value is.
 /// MEASURED on b43d9670: `my_rule([1, 2], ?r)` answered `?r = [1, 2]` as a CONDITIONAL,
@@ -3196,11 +3176,11 @@ pub(crate) fn type_bound_verdict_view(
 /// ([`typed_pattern_bounds_hold`]). The (in, out) reading above is this function's.
 pub(crate) enum TypeBoundPin {
     /// The bound mentions no type variable — this reading does not apply, and the
-    /// ordinary [`type_bound_verdict`] owns the pair.
+    /// ordinary [`type_bound_verdict_view`] owns the pair.
     NotApplicable,
     /// The value is of the bound at the instance `pin` names. 077 S3.5e — the resolver's two
-    /// readers take it as a VERDICT, the value of the bound at some instance, and keep of the
-    /// pin only its joins ([`KnowledgeBase::type_variable_joins`]): no type read off a value is
+    /// readers take it as a VERDICT, the value of the bound at some instance, and keep none
+    /// of the pin: no type read off a value is
     /// bound, and two columns of one head are tied by the type their citation passed (S3.5a).
     /// The rewriter binds it where the value is one the typer stamped
     /// ([`typed_pattern_bounds_hold`]).
@@ -3225,59 +3205,6 @@ pub(crate) fn pin_bound_from_value(
     value: &Value,
     bound: &Value,
 ) -> TypeBoundPin {
-    pin_bound(kb, subst, value, bound, false)
-}
-
-/// WI-20260925-SHED7 — [`pin_bound_from_value`] for a value whose type is only PARTLY
-/// determined: `[]` is a `List[?]`, `[?h]` too (proposal 060 §2.3, decided with the user).
-///
-/// The one difference is the gate. The value's type must have a HEAD — a value whose own
-/// type is a variable still pins nothing and suspends — but its ARGUMENTS may be unknown,
-/// and each unknown becomes a FRESH LOGIC VARIABLE in the pin rather than the reflect
-/// `TypeVar` placeholder [`value_type_term`] writes for it. That is the whole point: the
-/// placeholder is a wildcard no later binding can reach, while the variable is what a
-/// second column pinned — `same(?a: T, ?b: T)` over `([?h], [red()])` read `T` as
-/// `List[T = ?e]` off `?a` and `?b` bound `?e := Colour`, which resumed `?h`'s waiting
-/// element fill. Since 077 S3.5e the reader keeps only the joins, and `T` is the type the
-/// citation passed (S3.5a): `List[T = Colour]`, typed off `[red()]` where the query is typed.
-///
-/// Read by the typed-head `apply_domain` only. The conformance builtin keeps the closed
-/// reading, where an open argument is a suspension, because it decides a VERDICT; this one
-/// feeds a `fill`, and a `fill` that never reads the open argument (`[]`'s `nil` case) has a
-/// definite answer.
-pub(crate) fn pin_bound_from_value_open(
-    kb: &mut KnowledgeBase,
-    subst: &Substitution,
-    value: &Value,
-    bound: &Value,
-) -> TypeBoundPin {
-    pin_bound(kb, subst, value, bound, true)
-}
-
-/// The one body of [`pin_bound_from_value`] (`open: false`) and
-/// [`pin_bound_from_value_open`] (`open: true`), which differ in how they read the value's
-/// type — and, for the open reading, a bound σ has already pinned.
-///
-/// The bound is an actual type expression. Provider requirements belong to its
-/// carrier variables and are checked explicitly, including nested occurrences;
-/// no nominal spec is reinterpreted as its providers for this comparison.
-fn pin_bound(
-    kb: &mut KnowledgeBase,
-    subst: &Substitution,
-    value: &Value,
-    bound: &Value,
-    open: bool,
-) -> TypeBoundPin {
-    pin_bound_as_a_bound(kb, subst, value, bound, open)
-}
-
-fn pin_bound_as_a_bound(
-    kb: &mut KnowledgeBase,
-    subst: &Substitution,
-    value: &Value,
-    bound: &Value,
-    open: bool,
-) -> TypeBoundPin {
     if !type_mentions_flex_var(kb, bound) {
         return TypeBoundPin::NotApplicable;
     }
@@ -3286,39 +3213,14 @@ fn pin_bound_as_a_bound(
     // binds `?t := Int64` into the caller's σ, and the `?res` goal must then read `?t`
     // as `Int64` and REFUTE a `["a"]` — not re-bind it to `String`.
     let bound = walk_type_deep_value(kb, subst, bound);
-    let ty = if open {
-        // PINNED ALREADY — by the guard in front of the body, or by a tie's other column:
-        // nothing is left to read off the value, so the conformance is asked of its CLOSED
-        // type, which interns nothing (an unknown part is the one `?_` placeholder,
-        // compatible with anything), and the pin is empty. The common case: a typed head
-        // with a variable in its bound whose value the guard could type.
-        if !type_mentions_flex_var(kb, &bound) {
-            let ty = value_type_term(kb, subst, value);
-            return if types_compatible(kb, &mut Substitution::new(), &ty, &bound) {
-                TypeBoundPin::Pinned {
-                    pin: Substitution::new(),
-                }
-            } else {
-                TypeBoundPin::Refuted
-            };
-        }
-        // A PART THE VALUE DOES NOT CARRY IS THE BOUND'S. `err(error: 5)` says nothing of
-        // `Result`'s `T`, so its open type is `Result[T = ?t, E = Int64]`, and against the
-        // bound `Result[T = Int64, E = ?e]` the unknown `?t` met `Int64` as a type of its own
-        // and the check refused the value — a typed head over a value its bound admits
-        // answered nothing.
-        value_type_open_with_unknowns(kb, subst, value)
-            .map(|(ty, unknowns)| read_unknowns_from_bound(kb, &ty, &bound, &unknowns))
-    } else {
-        // THE VALUE'S OWN TYPE MUST BE DETERMINED, and this is the same question
-        // [`type_bound_verdict_view`] asks of it — an under-determined input cannot pin an
-        // output. Without it a value whose carried type is itself a variable would unify the
-        // bound with a variable and call that a decision.
-        Some(value_type_term(kb, subst, value)).filter(|ty| !type_is_undetermined(kb, ty))
-    };
-    let Some(ty) = ty else {
+    // THE VALUE'S OWN TYPE MUST BE DETERMINED, and this is the same question
+    // [`type_bound_verdict_view`] asks of it — an under-determined input cannot pin an
+    // output. Without it a value whose carried type is itself a variable would unify the
+    // bound with a variable and call that a decision.
+    let ty = value_type_term(kb, subst, value);
+    if type_is_undetermined(kb, &ty) {
         return TypeBoundPin::Blocked;
-    };
+    }
     // A carrier of the bound with provider requirements has them checked against the value's
     // type ([`carrier_requirements_hold`]), except one whose dictionary the clause was handed:
     // σ says which, so the pin reads through it there. Nowhere else, which keeps the common
@@ -3353,121 +3255,20 @@ pub(crate) fn value_type_open(
     Some(open_type_placeholders(kb, &ty))
 }
 
-/// [`value_type_open`], and the fresh variables it put where the value's type is not known.
-fn value_type_open_with_unknowns(
-    kb: &mut KnowledgeBase,
-    subst: &Substitution,
-    value: &Value,
-) -> Option<(Value, Vec<VarId>)> {
-    let ty = value_type_term(kb, subst, value);
-    if !type_head_is_decidable(kb, &ty) {
-        return None;
-    }
-    let unknowns = std::cell::RefCell::new(Vec::new());
-    let opened = match &ty {
-        Value::Term { id, .. } => Value::term(open_term_placeholders(kb, *id, &unknowns)),
-        other => other.clone(),
-    };
-    Some((opened, unknowns.into_inner()))
-}
-
-/// `ty` with each of its `unknowns` that stands opposite a part of `bound` with no variable in
-/// it replaced by that part ([`pin_bound_as_a_bound`]). The bound is read through the view: it
-/// is walked through the run's σ, so a part of it may be a value a query bound (a closure in a
-/// value-in-type slot), which stands where it stood.
-fn read_unknowns_from_bound(
-    kb: &mut KnowledgeBase,
-    ty: &Value,
-    bound: &Value,
-    unknowns: &[VarId],
-) -> Value {
-    if unknowns.is_empty() {
-        return ty.clone();
-    }
-    // Unknowns are opened on a term only ([`value_type_open_with_unknowns`]), so a type that
-    // has some is one.
-    let Value::Term { id: t, .. } = ty else {
-        unreachable!("a type with unknowns opened in it is a term: {ty:?}")
-    };
-    fn walk(kb: &mut KnowledgeBase, t: TermId, b: &Value, unknowns: &[VarId]) -> Value {
-        match kb.get_term(t).clone() {
-            Term::Var(Var::Global(v))
-                if unknowns.contains(&v) && !type_mentions_flex_var(kb, b) =>
-            {
-                b.clone()
-            }
-            Term::Fn {
-                functor,
-                pos_args,
-                named_args,
-            } => {
-                let ViewHead::Functor {
-                    functor: bf,
-                    pos_arity,
-                    ..
-                } = b.head(kb)
-                else {
-                    return Value::term(t);
-                };
-                if functor != bf || pos_args.len() != pos_arity {
-                    return Value::term(t);
-                }
-                let pos: Vec<(TermId, Option<Value>)> = pos_args
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &a)| (a, b.pos_arg(kb, i).map(|x| view_item_value(&x))))
-                    .collect();
-                let named: Vec<(Symbol, TermId, Option<Value>)> = named_args
-                    .iter()
-                    .map(|&(k, a)| (k, a, b.named_arg(kb, k).map(|x| view_item_value(&x))))
-                    .collect();
-                let mut changed = false;
-                let mut read = |kb: &mut KnowledgeBase, a: TermId, x: Option<Value>| match x {
-                    Some(x) => {
-                        let r = walk(kb, a, &x, unknowns);
-                        changed |= !matches!(r, Value::Term { id, .. } if id == a);
-                        r
-                    }
-                    None => Value::term(a),
-                };
-                let pos: Vec<Value> = pos.into_iter().map(|(a, x)| read(kb, a, x)).collect();
-                let named: Vec<(Symbol, Value)> =
-                    named.into_iter().map(|(k, a, x)| (k, read(kb, a, x))).collect();
-                if changed {
-                    kb.fn_value(functor, pos, named)
-                } else {
-                    Value::term(t)
-                }
-            }
-            _ => Value::term(t),
-        }
-    }
-    walk(kb, *t, bound, unknowns)
-}
-
 /// `ty` with every reflect `TypeVar` placeholder — [`value_type_term`]'s "not known" — replaced
-/// by a fresh logic variable a later pin can bind. See [`pin_bound_from_value_open`].
+/// by a fresh logic variable a later pin can bind.
 pub(super) fn open_type_placeholders(kb: &mut KnowledgeBase, ty: &Value) -> Value {
     match ty {
-        Value::Term { id, .. } => Value::term(open_term_placeholders(
-            kb,
-            *id,
-            &std::cell::RefCell::new(Vec::new()),
-        )),
+        Value::Term { id, .. } => Value::term(open_term_placeholders(kb, *id)),
         other => other.clone(),
     }
 }
 
-fn open_term_placeholders(
-    kb: &mut KnowledgeBase,
-    t: TermId,
-    unknowns: &std::cell::RefCell<Vec<VarId>>,
-) -> TermId {
+fn open_term_placeholders(kb: &mut KnowledgeBase, t: TermId) -> TermId {
     rewrite_term_leaves(kb, t, &|kb, t| {
         matches!(type_head(kb, &Value::term(t)), TypeHead::TypeVar(_)).then(|| {
             let name = kb.intern("T");
             let vid = kb.fresh_var(name);
-            unknowns.borrow_mut().push(vid);
             kb.alloc(Term::Var(Var::Global(vid)))
         })
     })
@@ -3488,7 +3289,7 @@ fn open_term_placeholders(
 /// carrier from the other side and answered it with a DELAY; this reads it instead.)
 ///
 /// So the variable test here is [`type_head`]'s own `FlexVar`, which is carrier-neutral by
-/// construction — the same reader `view_has_type_variable` uses for the same shape — and
+/// construction — and
 /// widening `resolved_var` is deliberately NOT the repair: that predicate answers for
 /// every unifier in the typer, and an `Expr::Var` is a VALUE variable everywhere except a
 /// type position. Here the position is a type by construction.
@@ -3602,7 +3403,7 @@ pub(super) fn pin_type_vars(
 }
 
 /// WI-20260908-PW9A0 — is this type a VARIABLE, the one thing
-/// [`type_bound_verdict`] must withhold judgment on?
+/// [`type_bound_verdict_view`] must withhold judgment on?
 ///
 /// The predicate borrows [`types_compatible`]'s own: its `type_var` arm is a WILDCARD
 /// returning `true`, so a variable on either side makes the relation say "compatible"

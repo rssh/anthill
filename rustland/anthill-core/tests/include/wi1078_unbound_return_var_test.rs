@@ -522,7 +522,7 @@ fn an_eliminated_projection_is_not_a_candidate() {
         \x20 import anthill.prelude.{Int64}\n\
         \x20 sort S\n\
         \x20   entity se(v: Int64)\n\
-        \x20   rule q(?x) :- se(v: ?x)\n\
+        \x20   rule q(?x: Int64) :- se(v: ?x)\n\
         \x20 end\n\
         \x20 fact se(v: 1)\n\
         end\n";
@@ -530,8 +530,8 @@ fn an_eliminated_projection_is_not_a_candidate() {
         \x20 import anthill.prelude.{Int64, List, Error}\n\
         \x20 sort S2\n\
         \x20   entity s2e(w: Int64)\n\
-        \x20   rule other(?x) :- s2e(w: ?x)\n\
-        \x20   rule q2(?x) :- S.q(?x), other(?x)\n\
+        \x20   rule other(?x: Int64) :- s2e(w: ?x)\n\
+        \x20   rule q2(?x: Int64) :- S.q(?x), other(?x)\n\
         \x20 end\n\
         \x20 fact s2e(w: 1)\n\
         \x20 operation rows() -> List[(x: Int64)] effects Error =\n\

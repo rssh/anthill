@@ -279,7 +279,7 @@ fn a_guard_naming_a_declared_predicate_decides_the_call() {
         ("import anthill.prelude.PartialEq.{eq}", "eq(d, 0)"),
         ("import anthill.prelude.PartialEq.{eq}", "(eq(d, 0) | eq(d, 5))"),
         ("", "anthill.prelude.PartialEq.eq(d, 0)"),
-        ("import anthill.prelude.PartialEq.{eq}\n  rule small(?x) :- eq(?x, 0)", "small(d)"),
+        ("import anthill.prelude.PartialEq.{eq}\n  rule small(?x: Int64) :- eq(?x, 0)", "small(d)"),
         ("fact zeroish(0)", "zeroish(d)"),
     ] {
         let program = |arg: i64| {
@@ -317,7 +317,7 @@ end
 namespace test.x5sb4.d
   import anthill.prelude.{Int64}
   import anthill.prelude.PartialEq.{eq}
-  rule tiny(?x) :- eq(?x, 0)
+  rule tiny(?x: Int64) :- eq(?x, 0)
 end
 "#;
     let mut interp = interp_for_files(&[&caller(1), defining]);
@@ -402,10 +402,10 @@ const STAMPER: &str = r#"
 fn a_rule_variable_leaves_the_guard_undecided() {
     let program = |item: &str| with_safe(&format!("{STAMPER}  {item}"));
     for item in [
-        "rule r(?s, ?b) :- ?s <=> stampIf(?b)",
-        "rule r(?c, ?b, ?s) :- ?c <=> pad(1), ?s <=> Stamper.stamp(?c, ?b)",
-        "rule r(?c, ?b, ?s) :- ?c <=> pad(1), ?s <=> ?c.stamp(?b)",
-        "rule r(?c, ?s) :- ?c <=> pad(1), ?s <=> ?c.stamp(true)",
+        "rule r(?s, ?b: Bool) :- ?s <=> stampIf(?b)",
+        "rule r(?c: Pad, ?b: Bool, ?s) :- ?c <=> pad(1), ?s <=> Stamper.stamp(?c, ?b)",
+        "rule r(?c: Pad, ?b, ?s) :- ?c <=> pad(1), ?s <=> ?c.stamp(?b)",
+        "rule r(?c: Pad, ?s) :- ?c <=> pad(1), ?s <=> ?c.stamp(true)",
     ] {
         assert_refused_naming(
             &load_errors_of(&program(item)),
@@ -414,9 +414,9 @@ fn a_rule_variable_leaves_the_guard_undecided() {
         );
     }
     for item in [
-        "rule r(?c, ?s) :- ?c <=> pad(1), ?s <=> Stamper.stamp(?c, false)",
-        "rule r(?c, ?s) :- ?c <=> pad(1), ?s <=> ?c.stamp(false)",
-        "rule r(?x, ?y) :- ?y <=> onlyZero(?x)",
+        "rule r(?c: Pad, ?s) :- ?c <=> pad(1), ?s <=> Stamper.stamp(?c, false)",
+        "rule r(?c: Pad, ?s) :- ?c <=> pad(1), ?s <=> ?c.stamp(false)",
+        "rule r(?x: Int64, ?y) :- ?y <=> onlyZero(?x)",
         "rule r(?y) :- ?y <=> onlyZero(0)",
     ] {
         let errs = load_errors_of(&program(item));
@@ -454,7 +454,7 @@ namespace test.x5sb4.f
   namespace Pad
     provides Stamper[C = Pad]
   end
-  rule r(?c, ?b, ?s) :- ?c <=> pad(1), ?s <=> {call}
+  rule r(?c: Pad, ?b: Bool, ?s) :- ?c <=> pad(1), ?s <=> {call}
 end
 "#
         )

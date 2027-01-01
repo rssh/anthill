@@ -39,12 +39,12 @@ namespace test.wi749
   sort Person
     entity person(name: String, age: Int64)
     -- EMPTY: no fact has age 999.
-    rule rows(?name, ?age) :- person(name: ?name, age: 999)
+    rule rows(?name: String, ?age) :- person(name: ?name, age: 999)
   end
   fact person(name: "alice", age: 30)
 
   -- NON-EMPTY.
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   -- the let-bound spellings (WI-714 citation + WI-280 dot field): the references.
   operation letBoundBare() -> Bool effects Error =
@@ -113,7 +113,7 @@ namespace test.wi749schema
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule names(?name) :- person(name: ?name, age: ?)
+  rule names(?name: String) :- person(name: ?name, age: ?)
 
   operation probe() -> Int64 effects Error =
     names.splitFirst
@@ -144,7 +144,7 @@ namespace test.wi749dispatch
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation bad() -> Int64 effects Error =
     person_row.size
@@ -178,7 +178,7 @@ namespace test.wi749ns.data
   end
   fact person(name: "alice", age: 30)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 end
 "#;
     const USE: &str = r#"
@@ -237,7 +237,7 @@ namespace test.wi749dotted1
   end
   fact q(row: 1)
 
-  rule a.b: r2(?x) :- q(row: ?x)
+  rule a.b: r2(?x: Int64) :- q(row: ?x)
 
   operation cite() -> Bool effects Error =
     let r = a.b
@@ -253,8 +253,8 @@ namespace test.wi749dotted2
   end
   fact q(row: 1)
 
-  rule a: r1(?x) :- q(row: ?x)
-  rule a.b: r2(?x) :- q(row: ?x)
+  rule a: r1(?x: Int64) :- q(row: ?x)
+  rule a.b: r2(?x: Int64) :- q(row: ?x)
 
   operation cite() -> Bool effects Error =
     let r = a.b
@@ -292,7 +292,7 @@ namespace test.wi749shadow
   fact q(row: 1)
 
   -- a rule whose LABEL spells exactly the local field access below.
-  rule p.x: rx(?n) :- q(row: ?n)
+  rule p.x: rx(?n: Int64) :- q(row: ?n)
 
   operation shadowed() -> Int64 effects Error =
     let p = box(x: 7)
@@ -326,7 +326,7 @@ namespace test.wi749loud1
   import anthill.prelude.{Int64, Bool}
   sort Queen
     entity queen(row: Int64)
-    rule find(?row) :- queen(row: ?row)
+    rule find(?row: Int64) :- queen(row: ?row)
   end
   fact queen(row: 1)
   operation bad() -> Bool effects Error =
@@ -338,7 +338,7 @@ namespace test.wi749loud2
   import anthill.prelude.{Int64, Bool}
   sort Queen
     entity queen(row: Int64)
-    rule find(?row) :- queen(row: ?row)
+    rule find(?row: Int64) :- queen(row: ?row)
   end
   fact queen(row: 1)
   operation bad() -> Bool effects Error =
@@ -378,7 +378,7 @@ namespace test.wi749named
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation bad() -> Bool effects Error =
     field_access(person_row, isEmpty, extra: nosuchthing(1, 2, 3))
@@ -469,7 +469,7 @@ namespace test.wi749chainbad
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation bad() -> Bool effects Error =
     person_row.isEmpty.nosuchmember

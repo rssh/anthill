@@ -283,8 +283,8 @@ namespace test.reify
   -- The generic boundary reached through a RULE BODY: `catchIt`'s `requires TypeValue[T = P]`
   -- is filled at the rule's call, `P` being the payload of the thunk's row.
   -- `viaPlainRule` is the same call at a concrete payload.
-  rule viaGenericRule(?r) :- catchIt(lambda () -> mayFail(0 - 1), ?r)
-  rule viaPlainRule(?r) :- caught(?r)
+  rule viaGenericRule(?r: anthill.prelude.Result[Boom, anthill.prelude.Int64]) :- catchIt(lambda () -> mayFail(0 - 1), ?r)
+  rule viaPlainRule(?r: anthill.prelude.Result[Boom, anthill.prelude.Int64]) :- caught(?r)
 
   -- SUBSUMPTION AT THE BOUNDARY. `Narrow` refines `Wide`, and `Error`'s payload is
   -- declared `Covariant`, so a body raising `Error[Narrow]` conforms to a boundary

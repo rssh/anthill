@@ -22,7 +22,7 @@
 //! WHICH TESTS FAIL WHEN THE CHANGE IS BACKED OUT — MEASURED 2026-12-20 with temporary switches,
 //! one at a time, over this file; each test names the switches that fail it:
 //!  * [N] a fact is filed under its type as it stands, its arrows' binders and labels included
-//!    (`typing::canonical_fact_key` does not spell it);
+//!    (`typing::stored_head_types` does not spell it);
 //!  * [P] a positional parameter list keeps its labels `_1.._n` (`positional_labels_wildcarded`);
 //!  * [F] a `Function[A, B, E]` is spelled as it stands, not as the arrow it is
 //!    (`key_function_type` reads an arrow alone);
@@ -93,11 +93,11 @@ fn found(src: &str, qn: &str) -> Vec<String> {
 #[test]
 fn a_function_fact_is_found_at_its_function_type() {
     let src = program(
-        "  rule atFn(?t) :- FH[E = (Int64) -> Int64].fholder(h: ?t)
-  rule atNamed(?t) :- FH[E = (x: Int64) -> Int64].fholder(h: ?t)
-  rule atError(?t) :- FH[E = (Int64) -> Int64 @ {Error}].fholder(h: ?t)
-  rule atStr(?t) :- FH[E = (String) -> String].fholder(h: ?t)
-  rule atInt(?t) :- FH[E = Int64].fholder(h: ?t)",
+        "  rule atFn(?t: (Int64) -> Int64) :- FH[E = (Int64) -> Int64].fholder(h: ?t)
+  rule atNamed(?t: (x: Int64) -> Int64) :- FH[E = (x: Int64) -> Int64].fholder(h: ?t)
+  rule atError(?t: (Int64) -> Int64 @ {Error}) :- FH[E = (Int64) -> Int64 @ {Error}].fholder(h: ?t)
+  rule atStr(?t: (String) -> String) :- FH[E = (String) -> String].fholder(h: ?t)
+  rule atInt(?t: Int64) :- FH[E = Int64].fholder(h: ?t)",
     );
     assert_eq!(found(&src, "s3b6c.keys.atFn"), ["inc", "dbl"]);
     assert_eq!(found(&src, "s3b6c.keys.atNamed"), ["inc", "dbl"]);
@@ -115,9 +115,9 @@ fn a_function_fact_is_found_at_its_function_type() {
 #[test]
 fn a_parameter_list_meets_another_by_label_or_by_position() {
     let src = program(
-        "  rule atTwo(?t) :- FH[E = (Int64, Int64) -> Int64].fholder(h: ?t)
-  rule atAB(?t) :- FH[E = (a: Int64, b: Int64) -> Int64].fholder(h: ?t)
-  rule atPQ(?t) :- FH[E = (p: Int64, q: Int64) -> Int64].fholder(h: ?t)",
+        "  rule atTwo(?t: (Int64, Int64) -> Int64) :- FH[E = (Int64, Int64) -> Int64].fholder(h: ?t)
+  rule atAB(?t: (a: Int64, b: Int64) -> Int64) :- FH[E = (a: Int64, b: Int64) -> Int64].fholder(h: ?t)
+  rule atPQ(?t: (p: Int64, q: Int64) -> Int64) :- FH[E = (p: Int64, q: Int64) -> Int64].fholder(h: ?t)",
     );
     assert_eq!(found(&src, "s3b6c.keys.atTwo"), ["add", "plus", "pairSum"]);
     assert_eq!(found(&src, "s3b6c.keys.atAB"), ["add", "pairSum"]);
@@ -148,7 +148,7 @@ fn a_type_parameter_names_the_function_type_when_the_goal_runs() {
   rule atGuardError(?t: (Int64) -> Int64 @ {Error}) :- goR[A = (Int64) -> Int64 @ {Error}](?t)
   rule atGuardTwo(?t: (Int64, Int64) -> Int64) :- goR[A = (Int64, Int64) -> Int64](?t)
   rule atGuardPQ(?t: (p: Int64, q: Int64) -> Int64) :- goR[A = (p: Int64, q: Int64) -> Int64](?t)
-  rule atGuardInt(?t) :- goR[A = Int64](?t)",
+  rule atGuardInt(?t: Int64) :- goR[A = Int64](?t)",
     );
     assert_eq!(found(&src, "s3b6c.keys.atColumnPure"), ["inc", "dbl"]);
     assert_eq!(found(&src, "s3b6c.keys.atColumnAB"), ["add", "pairSum"]);
@@ -176,19 +176,19 @@ fn an_inner_arrow_does_not_name_an_outer_parameter() {
   end
   operation two(k: Cell[V = Int64]) -> Unit effects {Error, Modify[k]} = Cell.set(k, 5)
   fact fholder(h: two)
-  rule atEM(?t) :- FH[E = (c: Cell[V = Int64]) -> Unit @ {Error, Modify[c]}].fholder(h: ?t)
-  rule atME(?t) :- FH[E = (c: Cell[V = Int64]) -> Unit @ {Modify[c], Error}].fholder(h: ?t)
+  rule atEM(?t: (c: Cell[V = Int64]) -> Unit @ {Error, Modify[c]}) :- FH[E = (c: Cell[V = Int64]) -> Unit @ {Error, Modify[c]}].fholder(h: ?t)
+  rule atME(?t: (c: Cell[V = Int64]) -> Unit @ {Modify[c], Error}) :- FH[E = (c: Cell[V = Int64]) -> Unit @ {Modify[c], Error}].fholder(h: ?t)
   operation mkW(k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[k]} = lambda (u: Cell[V = Int64]) -> Cell.set(k, 5)
   operation mkU(k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[u]} = lambda (u: Cell[V = Int64]) -> Cell.set(u, 5)
   operation setK(k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit effects {Modify[k]} = Cell.set(k, 5)
   fact fholder(h: mkW)
   fact fholder(h: mkU)
   fact fholder(h: setK)
-  rule atW(?t) :- FH[E = (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[k]}].fholder(h: ?t)
-  rule atU(?t) :- FH[E = (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[u]}].fholder(h: ?t)
-  rule atKJ(?t) :- FH[E = (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[k]}].fholder(h: ?t)
-  rule atXY(?t) :- FH[E = (x: Cell[V = Int64], y: Cell[V = Int64]) -> Unit @ {Modify[x]}].fholder(h: ?t)
-  rule atKJj(?t) :- FH[E = (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[j]}].fholder(h: ?t)
+  rule atW(?t: (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[k]}) :- FH[E = (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[k]}].fholder(h: ?t)
+  rule atU(?t: (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[u]}) :- FH[E = (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[u]}].fholder(h: ?t)
+  rule atKJ(?t: (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[k]}) :- FH[E = (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[k]}].fholder(h: ?t)
+  rule atXY(?t: (x: Cell[V = Int64], y: Cell[V = Int64]) -> Unit @ {Modify[x]}) :- FH[E = (x: Cell[V = Int64], y: Cell[V = Int64]) -> Unit @ {Modify[x]}].fholder(h: ?t)
+  rule atKJj(?t: (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[j]}) :- FH[E = (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[j]}].fholder(h: ?t)
 end
 ";
     assert_eq!(found(src, "s3b6c.keys.atW"), ["mkW"]);
@@ -215,11 +215,11 @@ fn a_tuple_a_type_parameter_names_selects_its_own_facts() {
   fact pholder(h: (1, \"x\"))
   fact pholder(h: (a: 1, b: 2))
   fact pholder(h: 5)
-  rule goR[A](?t) :- SortDomain[T = A], P[T = A].pholder(h: ?t)
-  rule atGuardPair(?t) :- goR[A = (Int64, Int64)](?t)
-  rule atGuardAB(?t) :- goR[A = (a: Int64, b: Int64)](?t)
-  rule atPair(?t) :- P[T = (Int64, Int64)].pholder(h: ?t)
-  rule atAB(?t) :- P[T = (a: Int64, b: Int64)].pholder(h: ?t)
+  rule goR[A](?t: A) :- SortDomain[T = A], P[T = A].pholder(h: ?t)
+  rule atGuardPair(?t: (Int64, Int64)) :- goR[A = (Int64, Int64)](?t)
+  rule atGuardAB(?t: (a: Int64, b: Int64)) :- goR[A = (a: Int64, b: Int64)](?t)
+  rule atPair(?t: (Int64, Int64)) :- P[T = (Int64, Int64)].pholder(h: ?t)
+  rule atAB(?t: (a: Int64, b: Int64)) :- P[T = (a: Int64, b: Int64)].pholder(h: ?t)
 end
 ";
     let pair = definite(src, "s3b6c.keys.atPair");

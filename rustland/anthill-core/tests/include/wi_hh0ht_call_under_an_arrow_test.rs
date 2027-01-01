@@ -132,8 +132,8 @@ fn a_call_in_an_arrow_is_typed_as_a_call() {
 #[test]
 fn a_variable_a_call_in_an_arrow_reads_is_typed_by_it() {
     for clause in [
-        "rule r(?x, ?t) :- ?t <=> Int64 -> plus1(?x)\n  rule s(?t) :- r(\"a\", ?t)",
-        "rule r(?x, ?t) :- ?t <=> plus1(?x)\n  rule s(?t) :- r(\"a\", ?t)",
+        "rule r(?x: Int64, ?t) :- ?t <=> Int64 -> plus1(?x)\n  rule s(?t) :- r(\"a\", ?t)",
+        "rule r(?x: Int64, ?t) :- ?t <=> plus1(?x)\n  rule s(?t) :- r(\"a\", ?t)",
     ] {
         assert_refused_naming(
             &load_errors_of(&with(clause)),
@@ -142,7 +142,7 @@ fn a_variable_a_call_in_an_arrow_reads_is_typed_by_it() {
         );
     }
     let mut kb = load_kb_with(&with(
-        "rule r(?x, ?t) :- ?t <=> Int64 -> plus1(?x)\n  rule s(?t) :- r(4, ?t)",
+        "rule r(?x: Int64, ?t) :- ?t <=> Int64 -> plus1(?x)\n  rule s(?t) :- r(4, ?t)",
     ));
     assert_eq!(
         shown_rows(&mut kb, "test.hh0ht.s"),
@@ -170,13 +170,13 @@ fn an_arrow_under_an_equality_is_a_type_value() {
     let mut kb = load_kb_with(&with(
         "rule same(?r) :- (Int64 -> Int64) = (Int64 -> Int64), ?r <=> 1\n  \
          rule other(?r) :- not((Int64 -> Int64) = (Int64 -> String)), ?r <=> 1\n  \
-         rule bound(?t) :- ?t <=> (Int64 -> Int64), ?t = (Int64 -> Int64)\n  \
+         rule bound(?r) :- ?t <=> (Int64 -> Int64), ?t = (Int64 -> Int64), ?r <=> 1\n  \
          rule evaluated(?r) :- (Int64 -> plus1(1)) = (Int64 -> 2), ?r <=> 1",
     ));
     for (relation, value) in [
         ("test.hh0ht.same", "1"),
         ("test.hh0ht.other", "1"),
-        ("test.hh0ht.bound", "arrow(Int64, Int64)"),
+        ("test.hh0ht.bound", "1"),
         ("test.hh0ht.evaluated", "1"),
     ] {
         assert_eq!(
@@ -185,10 +185,10 @@ fn an_arrow_under_an_equality_is_a_type_value() {
             "{relation}"
         );
     }
-    let errors = load_errors_of(&with("rule eff(?t) :- (Int64 -> stamp()) = ?t"));
+    let errors = load_errors_of(&with("rule eff(1) :- (Int64 -> stamp()) = (Int64 -> 1)"));
     assert_refused_naming(&errors, &["the call `test.hh0ht.stamp`", "Clock"], "eff");
     assert_eq!(errors.len(), 1, "refused once: {errors:?}");
-    let errors = load_errors_of(&with("rule ill(?t) :- ?t = (Int64 -> plus1(\"a\"))"));
+    let errors = load_errors_of(&with("rule ill(1) :- (Int64 -> 1) = (Int64 -> plus1(\"a\"))"));
     assert_refused_naming(
         &errors,
         &["plus1.n (op-arg): expected Int64, got String"],

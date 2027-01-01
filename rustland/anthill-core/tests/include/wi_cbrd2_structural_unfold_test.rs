@@ -49,14 +49,14 @@ namespace test.cbrd2.su
         case red() -> 2.5
         case green() -> 1.0
   end
-  rule solveSt(?a) :- append(?a, [3]) === [1, 3]
-  rule solveEq(?a) :- append(?a, [3]) = [1, 3]
-  rule tagged(?c) :- C.tag(?c) = 1
-  rule ones(?c) :- C.isOne(?c)
-  rule floats(?c) :- C.fval(?c) = 2.5
+  rule solveSt(?a: List[Int64]) :- append(?a, [3]) === [1, 3]
+  rule solveEq(?a: List[Int64]) :- append(?a, [3]) = [1, 3]
+  rule tagged(?c: C) :- C.tag(?c) = 1
+  rule ones(?c: C) :- C.isOne(?c)
+  rule floats(?c: C) :- C.fval(?c) = 2.5
   rule floatsG(1) :- C.fval(red()) = 2.5
-  rule column(?c, ?r) :- eq(C.tag(?c), 1, ?r)
-  rule columnSt(?c, ?r) :- anthill.kernel.struct_eq(C.tag(?c), 1, ?r)
+  rule column(?c: C, ?r: Bool) :- eq(C.tag(?c), 1, ?r)
+  rule columnSt(?c: C, ?r: Bool) :- anthill.kernel.struct_eq(C.tag(?c), 1, ?r)
 end
 "#;
 
@@ -79,12 +79,14 @@ fn a_structural_equation_is_solved_by_the_split() {
     );
 }
 
-/// `append(?a, [3]) = [1, 3]` is `List`'s member's and starts no split: one conditional row.
+/// `append(?a, [3]) = [1, 3]` is `List`'s member's and starts no split: it waits for the elements of
+/// `?a`, so each list that `?a` gets (WI-20261221-KRBX3 stage S4) is a conditional row. With the
+/// split the one row is `?a = [1]`, definite.
 #[test]
 fn an_equality_at_a_composite_waits() {
     let mut kb = crate::common::load_kb_with(SRC);
     let (rows, _) = rows_counting(&mut kb, "solveEq");
-    assert!(rows.len() == 1 && !rows[0].1, "one conditional row; got {rows:?}");
+    assert!(!rows.is_empty() && rows.iter().all(|(_, definite)| !definite), "conditional rows; got {rows:?}");
 }
 
 /// A `=` at `Int64` and a `Bool` condition are identity at their scalar, and split: each
@@ -97,13 +99,14 @@ fn an_equality_at_an_identity_scalar_still_splits() {
     }
 }
 
-/// A `=` at `Float` is IEEE's, not identity, and starts no split: one conditional row, where the
-/// ground twin decides.
+/// A `=` at `Float` is IEEE's, not identity, and starts no split: it waits for `?c`, which gets the
+/// values of its type, and holds at `red` as the ground twin does. Before WI-20261221-KRBX3 stage S4
+/// nothing gave `?c` a value: one conditional row.
 #[test]
 fn an_equality_at_float_waits() {
     let mut kb = crate::common::load_kb_with(SRC);
     let (rows, _) = rows_counting(&mut kb, "floats");
-    assert!(rows.len() == 1 && !rows[0].1, "one conditional row; got {rows:?}");
+    assert_eq!(rows, vec![("red".to_string(), true)]);
     let (ground, _) = rows_counting(&mut kb, "floatsG");
     assert_eq!(ground.len(), 1, "the ground twin holds: {ground:?}");
     assert!(ground[0].1, "{ground:?}");
@@ -111,17 +114,17 @@ fn an_equality_at_float_waits() {
 
 /// A three-place equation's third place is its verdict's column. A split takes the equation to
 /// hold, so it would leave that column unbound: `eq(C.tag(?c), 1, ?r)` answered `?c = red, ?r =
-/// ?_`, definite. It is not split, and waits for `?c`.
+/// ?_`, definite. It is not split, and waits for `?c`, which gets the values of its type: the verdict
+/// is `true` at `red` and `false` at `green`.
 #[test]
 fn a_verdict_column_is_never_left_unbound() {
     let mut kb = crate::common::load_kb_with(SRC);
     for rel in ["column", "columnSt"] {
-        let goal = crate::common::query_pattern_term(&mut kb, &format!("test.cbrd2.su.{rel}(?c, ?r)"));
-        let got = kb.resolve_typed(&goal, &Default::default());
-        assert!(
-            got.iter().all(|s| !s.is_definite()),
-            "`{rel}`: no definite answer with the column unbound; got {} definite",
-            got.iter().filter(|s| s.is_definite()).count()
-        );
+        for (query, rows) in [("(?c, ?r)", 2), ("(?c, true)", 1), ("(test.cbrd2.su.C.green, false)", 1)] {
+            let goal = crate::common::query_pattern_term(&mut kb, &format!("test.cbrd2.su.{rel}{query}"));
+            let got = kb.resolve_typed(&goal, &Default::default());
+            assert_eq!(got.len(), rows, "`{rel}{query}`");
+            assert!(got.iter().all(|s| s.is_definite()), "`{rel}{query}`");
+        }
     }
 }

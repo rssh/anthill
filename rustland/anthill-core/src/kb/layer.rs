@@ -161,6 +161,7 @@ kb_scoped_fields!(
     op_decl_sites,
     op_bodies_refused,
     predicate_declarations,
+    declared_columns,
     op_capture_params,
     decl_sites,
     // WI-20261009-4ZRTG — a layer's scan replaces the first and a layer never seals, so
@@ -279,6 +280,7 @@ kb_scoped_fields!(
     unsuppliable_requirements,
     citation_refusals,
     pending_citation_routes,
+    written_values,
     dispatch_rewrites,
     // ── memo caches ────────────────────────────────────────────
     //
@@ -372,6 +374,9 @@ impl KnowledgeBase {
 fn classify_every_field_for_layering(kb: &KnowledgeBase) {
     let KnowledgeBase {
         // ── MONOTONE: the interners ────────────────────────────
+        head_symbols: _,
+        // Each a variable of the KB's own, that no clause and no layer names.
+        untyped_columns: _,
         //
         // A `TermId` minted inside the layer can leave it on a `Solution` the caller
         // keeps. Roll the store back and that id names a slot the free-list has since
@@ -434,7 +439,6 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         // An INTERNED symbol, cached: the interner above never rolls back, so neither does
         // what it minted.
         unrouted_read_sym: _,
-        trusted_read_sym: _,
         // A rigid term per provider parameter, minted once for ranking provisions: the
         // store above never rolls back and the counter never reissues its variable, so a
         // rigid a layer minted stays a type no provision names after the discard.
@@ -503,6 +507,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         op_decl_sites: _,
         op_bodies_refused: _,
         predicate_declarations: _,
+        declared_columns: _,
         op_capture_params: _,
         decl_sites: _,
         scan_type_decls: _,
@@ -608,6 +613,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         unsuppliable_requirements: _,
         citation_refusals: _,
         pending_citation_routes: _,
+        written_values: _,
         dispatch_rewrites: _,
         requires_chain_cache: _,
         requires_tree_cache: _,
@@ -669,6 +675,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         // outside one (`typing::body_readiness`, `typing::route_citation`).
         bodies_in_run: _,
         rules_elaborated: _,
+        check_host_results: _,
     } = kb;
 }
 
@@ -690,7 +697,7 @@ namespace spgbp.layer_demo
 
   fact gadget(id: 7)
 
-  rule wide(?i)
+  rule wide(?i: Int64)
     :- gadget(id: ?i)
 end
 "#;

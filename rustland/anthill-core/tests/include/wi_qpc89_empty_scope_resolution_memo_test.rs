@@ -53,8 +53,8 @@ namespace test.qpc89.reads
       Int64.add(Desc.describe(x), Desc.describe(x))
   end
 
-  rule rd[A](?x: A, ?n) :- Desc[T = A], Desc.describe(?x, ?n)
-  rule tw[A](?x: A, ?n) :- Desc[T = A], Util.twice(?x, ?n)
+  rule rd[A](?x: A, ?n: Int64) :- Desc[T = A], Desc.describe(?x, ?n)
+  rule tw[A](?x: A, ?n: Int64) :- Desc[T = A], Util.twice(?x, ?n)
 end
 "#;
 
@@ -82,7 +82,7 @@ namespace test.qpc89.tie
     operation describe(x: Leaf) -> Int64 = 9
   end
 
-  rule rd[A](?x: A, ?n) :- Desc[T = A], Desc.describe(?x, ?n)
+  rule rd[A](?x: A, ?n: Int64) :- Desc[T = A], Desc.describe(?x, ?n)
 end
 "#;
 
@@ -117,7 +117,7 @@ namespace test.qpc89.cond
     operation describe(x: Box[V = V]) -> Int64 = 5
   end
 
-  rule rd[A](?x: A, ?n) :- Desc[T = A], Desc.describe(?x, ?n)
+  rule rd[A](?x: A, ?n: Int64) :- Desc[T = A], Desc.describe(?x, ?n)
 end
 "#;
 

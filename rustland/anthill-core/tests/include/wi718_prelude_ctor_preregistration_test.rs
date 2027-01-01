@@ -64,8 +64,8 @@ const PROJECT_SRC: &str = r#"
 
       entity Thing(id: String, note: Option[String])
 
-      rule no_note(?id)      :- Thing(id: ?id, note: none())
-      rule has_note(?id, ?n) :- Thing(id: ?id, note: some(?n))
+      rule no_note(?id: anthill.prelude.String)      :- Thing(id: ?id, note: none())
+      rule has_note(?id: anthill.prelude.String, ?n: anthill.prelude.String) :- Thing(id: ?id, note: some(?n))
 
       fact Thing(id: "A", note: some("hi"))
       fact Thing(id: "B")

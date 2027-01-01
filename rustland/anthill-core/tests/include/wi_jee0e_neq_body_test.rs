@@ -172,8 +172,8 @@ fn neq_at_a_carrier_answers_through_its_eq() {
   operation apart() -> Bool = PartialEq.neq(pt(1, 2), pt(2, 2))
   operation sameBang() -> Bool = pt(1, 2) != pt(1, 9)
   operation apartBang() -> Bool = pt(1, 2) != pt(2, 2)
-  rule sameGoal(?r) :- PartialEq.neq(pt(1, 2), pt(1, 9), ?r)
-  rule apartGoal(?r) :- PartialEq.neq(pt(1, 2), pt(2, 2), ?r)
+  rule sameGoal(?r: Bool) :- PartialEq.neq(pt(1, 2), pt(1, 9), ?r)
+  rule apartGoal(?r: Bool) :- PartialEq.neq(pt(1, 2), pt(2, 2), ?r)
   rule sameBangGoal() :- pt(1, 2) != pt(1, 9)
   rule apartBangGoal() :- pt(1, 2) != pt(2, 2)
   rule typedApart(?a: Pt, ?b: Pt) :- ?a != ?b
@@ -219,13 +219,13 @@ fn neq_at_each_primitive_negates_its_eq() {
   operation stringSame() -> Bool = "a" != "a"
   operation boolApart() -> Bool = true != false
   operation bigSame() -> Bool = PartialEq.neq(to_bigint(7), to_bigint(7))
-  rule intApartGoal(?r) :- PartialEq.neq(1, 2, ?r)
-  rule intSameGoal(?r) :- PartialEq.neq(3, 3, ?r)
-  rule floatNanGoal(?r) :- PartialEq.neq(nan, nan, ?r)
-  rule floatZerosGoal(?r) :- PartialEq.neq(neg(0.0), 0.0, ?r)
-  rule stringSameGoal(?r) :- PartialEq.neq("a", "a", ?r)
-  rule boolApartGoal(?r) :- PartialEq.neq(true, false, ?r)
-  rule bigSameGoal(?r) :- PartialEq.neq(to_bigint(7), to_bigint(7), ?r)
+  rule intApartGoal(?r: Bool) :- PartialEq.neq(1, 2, ?r)
+  rule intSameGoal(?r: Bool) :- PartialEq.neq(3, 3, ?r)
+  rule floatNanGoal(?r: Bool) :- PartialEq.neq(nan, nan, ?r)
+  rule floatZerosGoal(?r: Bool) :- PartialEq.neq(neg(0.0), 0.0, ?r)
+  rule stringSameGoal(?r: Bool) :- PartialEq.neq("a", "a", ?r)
+  rule boolApartGoal(?r: Bool) :- PartialEq.neq(true, false, ?r)
+  rule bigSameGoal(?r: Bool) :- PartialEq.neq(to_bigint(7), to_bigint(7), ?r)
   rule nanBang() :- nan != nan
 "#,
     );
@@ -268,10 +268,10 @@ fn a_generic_caller_hands_neq_its_dictionary() {
   operation ptSame() -> Bool = apartBy(pt(1, 2), pt(1, 9))
   operation ptApart() -> Bool = apartBy(pt(1, 2), pt(2, 9))
   operation intApart() -> Bool = apartBy(1, 2)
-  rule apartR[A](?a: A, ?b: A, ?r) :- PartialEq[T = A], PartialEq.neq(?a, ?b, ?r)
-  rule ptSameGoal(?r) :- apartR(pt(1, 2), pt(1, 9), ?r)
-  rule ptApartGoal(?r) :- apartR(pt(1, 2), pt(2, 9), ?r)
-  rule intApartGoal(?r) :- apartR(1, 2, ?r)
+  rule apartR[A](?a: A, ?b: A, ?r: Bool) :- PartialEq[T = A], PartialEq.neq(?a, ?b, ?r)
+  rule ptSameGoal(?r: Bool) :- apartR(pt(1, 2), pt(1, 9), ?r)
+  rule ptApartGoal(?r: Bool) :- apartR(pt(1, 2), pt(2, 9), ?r)
+  rule intApartGoal(?r: Bool) :- apartR(1, 2, ?r)
 "#,
     );
     let mut interp = interp_for(&src);

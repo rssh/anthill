@@ -29,7 +29,7 @@ fn bodied_referenced_entity_rule_is_refused_even_with_ground_fact() {
 
           entity LinkParameters(mass: Float)
 
-          rule payload_bound(?m)
+          rule payload_bound(?m: Float)
             :- LinkParameters(mass: ?mass),
                ?m = mul(?mass, 2.0)
 

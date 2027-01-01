@@ -114,10 +114,10 @@ end
 /// The rule-body routes to a clock read, each as the clause that writes it and the call its
 /// refusal names.
 const ROUTES: [(&str, &str); 4] = [
-    ("rule viaReify(?r) :- Error.reify(lambda () -> stampOr(1), ?r)", "Error.reify"),
-    ("rule viaHof(?r) :- applyThunk(lambda () -> now(), ?r)", "test.clock.applyThunk"),
+    ("rule viaReify(?r: Result[Boom, String]) :- Error.reify(lambda () -> stampOr(1), ?r)", "Error.reify"),
+    ("rule viaHof(?r: String) :- applyThunk(lambda () -> now(), ?r)", "test.clock.applyThunk"),
     (
-        "rule viaMap(?r) :- List.mapElems(cons(1, nil()), lambda (x) -> now(), ?r)",
+        "rule viaMap(?r: List[String]) :- List.mapElems(cons(1, nil()), lambda (x) -> now(), ?r)",
         "List.mapElems",
     ),
     ("rule inValueSlot(?r) :- ?r <=> plainStamp()", "test.clock.plainStamp"),
@@ -266,7 +266,7 @@ fn a_drain_escaping_a_rule_body_reify_gets_no_boundary_advice() {
          if n < 0 then Error.raise(boom(\"negative\")) else List.length(viaRuntime.takeN(10))\n  \
          operation atBoom(n: Int64) -> Result[E = Boom, T = Int64] effects {Error} =\n    \
          Error.reify[T1 = Boom](lambda () -> countOrBoom(n))\n  \
-         rule viaReifyDrain(?r) :- atBoom(1, ?r)\n",
+         rule viaReifyDrain(?r: Result[Boom, Int64]) :- atBoom(1, ?r)\n",
     );
     let messages = fault_messages(&src, "test.clock.viaReifyDrain(?r)");
     assert!(
@@ -334,10 +334,10 @@ namespace test.clockrefuted
   fact rec(n: 1)
   operation stampAt(n: Int64) -> String effects {Clock} = now()
   rule apply2(?p, ?x, ?r) :- ?p(?x, ?r)
-  rule effectFirst(?n) :- rec(n: ?n), apply2(stampAt, ?n, ?s), ?n > 100
-  rule testFirst(?n) :- rec(n: ?n), ?n > 100, apply2(stampAt, ?n, ?s)
-  rule notEffectFirst(?n) :- rec(n: ?n), not(effectFirst(?n))
-  rule notTestFirst(?n) :- rec(n: ?n), not(testFirst(?n))
+  rule effectFirst(?n: Int64) :- rec(n: ?n), apply2(stampAt, ?n, ?s), ?n > 100
+  rule testFirst(?n: Int64) :- rec(n: ?n), ?n > 100, apply2(stampAt, ?n, ?s)
+  rule notEffectFirst(?n: Int64) :- rec(n: ?n), not(effectFirst(?n))
+  rule notTestFirst(?n: Int64) :- rec(n: ?n), not(testFirst(?n))
   operation countEffectFirst() -> Int64 effects {Error} = List.length(effectFirst.takeN(10))
   operation countTestFirst() -> Int64 effects {Error} = List.length(testFirst.takeN(10))
 end

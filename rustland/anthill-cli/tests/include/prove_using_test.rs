@@ -77,7 +77,7 @@ fn proof_with_using_clause_dispatches_lemma_as_hypothesis() {
             :- gte(?x, 5.0)
 
           rule target_violation: ⊥
-            :- gte(?x, 5.0),
+            :- anthill.reflect.SortDomainFill[anthill.prelude.Float].fill(?x), gte(?x, 5.0),
                lt(?x, 3.0)
 
           proof bound_d

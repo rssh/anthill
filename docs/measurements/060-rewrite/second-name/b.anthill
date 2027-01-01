@@ -1,0 +1,44 @@
+namespace m
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.prelude.List.{nil, cons}
+  import anthill.prelude.Bool.{not}
+  import anthill.reflect.{SortDomain, SortDomainFill}
+
+  -- an untyped rule: `?h` is a second name of the open part
+  rule same(?a, ?b) :- ?a <=> 5, ?b <=> "no"
+  rule same(?a, ?a) :- true
+  rule same(?a, ?b) :- ?a <=> "no", ?b <=> true
+  rule src(?r, ?h) :- ?r <=> [true, ?e], same(?e, ?h)
+  rule src(?r, ?h) :- ?r <=> "junk", ?h <=> 7
+  rule five(?v) :- ?v <=> 5
+  rule five(?v) :- ?v <=> "s"
+
+  operation code(b: Bool) -> Int64 = if b then 1 else 2
+  operation codeM(b: Bool) -> Int64 = match b
+    case true -> 1
+    case false -> 2
+  operation nt(b: Bool) -> Bool = not(b)
+  operation inc(n: Int64) -> Int64 = n + 1
+
+  -- 1: the part gets 5 after the check
+  rule after5(?l) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), five(?h), ?l <=> ?r
+  rule afterT(?l) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?h <=> false, ?l <=> ?r
+  -- 2: nobody gives it a value
+  rule never(?l) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?l <=> ?r
+  -- 3: an operation waits on the part, the value comes later
+  rule use5(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> code(?b), five(?h)
+  rule use5m(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> codeM(?b), five(?h)
+  rule use5n(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> nt(?b), five(?h)
+  rule useT(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), ?r <=> [?, ?b], ?z <=> code(?b), ?h <=> false
+  -- 4: the operation is called through another rule
+  rule inner(?l, ?z) :- ?l <=> [?, ?b], ?z <=> code(?b)
+  rule thru5(?z) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), inner(?r, ?z), five(?h)
+  -- 5: no check at all (control)
+  rule none5(?z) :- src(?r, ?h), ?r <=> [?, ?b], ?z <=> code(?b), five(?h)
+  -- 6: one part at two types
+  rule two(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), SortDomain[Int64].check(?h)
+  rule twoFill(?h) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), SortDomain[Int64].check(?h), SortDomainFill[Bool].fill(?h)
+  -- 7: `fill` for the part, then 5
+  rule fill5(?l) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), SortDomainFill[Bool].fill(?h), five(?h), ?l <=> ?r
+  rule v5fill(?l) :- src(?r, ?h), SortDomain[List[Bool]].check(?r), five(?h), SortDomainFill[Bool].fill(?h), ?l <=> ?r
+end

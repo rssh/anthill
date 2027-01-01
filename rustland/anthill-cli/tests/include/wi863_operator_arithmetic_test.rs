@@ -138,12 +138,13 @@ fn division_by_zero_raises_and_is_no_refutation() {
     }
 }
 
-/// An unbound divisor is undecided, not false: `div(6, ?b, ?r)` DELAYS (a residual
+/// An unbound divisor is undecided, not false: `div(6, ?b, ?r)`, with a `fill` goal that gives `?b`
+/// its type, DELAYS (a residual
 /// `conditional`), it is not refused and does not wrongly report a value. Mirrors
 /// how `add`/`mul` delay on an unbound operand.
 #[test]
 fn an_unbound_divisor_delays() {
-    let out = query("div(6, ?b, ?r)");
+    let out = query("anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?b) & div(6, ?b, ?r)");
     assert_eq!(
         out.code, 0,
         "an unbound divisor must not refuse; stderr:\n{}",

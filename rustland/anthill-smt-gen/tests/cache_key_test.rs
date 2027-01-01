@@ -41,12 +41,12 @@ fn key_for(src: &str) -> String {
 const BASE_SRC: &str = r#"
     namespace test.cache
       import anthill.prelude.PartialEq.{eq}
-      rule proof_a(?r) :- b(?r), c(?r), d(?r)
-      rule b(?r)       :- eq(?r, 1)
-      rule c(?r)       :- eq(?r, 2)
-      rule d(?r)       :- d_a(?r), d_b(?r)
-      rule d_a(?r)     :- eq(?r, 10)
-      rule d_b(?r)     :- eq(?r, 20)
+      rule proof_a(?r: anthill.prelude.Int64) :- b(?r), c(?r), d(?r)
+      rule b(?r: anthill.prelude.Int64)       :- eq(?r, 1)
+      rule c(?r: anthill.prelude.Int64)       :- eq(?r, 2)
+      rule d(?r: anthill.prelude.Int64)       :- d_a(?r), d_b(?r)
+      rule d_a(?r: anthill.prelude.Int64)     :- eq(?r, 10)
+      rule d_b(?r: anthill.prelude.Int64)     :- eq(?r, 20)
     end
 "#;
 
@@ -58,8 +58,8 @@ fn key_stable_under_no_change() {
 #[test]
 fn key_changes_on_direct_dep_body_change() {
     let modified = BASE_SRC.replace(
-        "rule b(?r)       :- eq(?r, 1)",
-        "rule b(?r)       :- eq(?r, 99)",
+        "rule b(?r: anthill.prelude.Int64)       :- eq(?r, 1)",
+        "rule b(?r: anthill.prelude.Int64)       :- eq(?r, 99)",
     );
     assert_ne!(BASE_SRC, modified);
     assert_ne!(key_for(BASE_SRC), key_for(&modified));
@@ -70,8 +70,8 @@ fn key_changes_on_transitive_dep_body_change() {
     // Headline scenario: d_b is two hops from proof_a (proof_a → d → d_b).
     // Without content-hashed transitive walk, this would silently hit cache.
     let modified = BASE_SRC.replace(
-        "rule d_b(?r)     :- eq(?r, 20)",
-        "rule d_b(?r)     :- eq(?r, 21)",
+        "rule d_b(?r: anthill.prelude.Int64)     :- eq(?r, 20)",
+        "rule d_b(?r: anthill.prelude.Int64)     :- eq(?r, 21)",
     );
     assert_ne!(BASE_SRC, modified);
     assert_ne!(key_for(BASE_SRC), key_for(&modified));
@@ -87,12 +87,12 @@ fn key_changes_on_referenced_fact_change() {
 
     // proof_a must reference Cfg for the fact to land in the dep set.
     let with_ref = with_fact.replace(
-        "rule proof_a(?r) :- b(?r), c(?r), d(?r)",
-        "rule proof_a(?r) :- b(?r), c(?r), d(?r), test.cache_facts.Cfg(scale: ?_s)",
+        "rule proof_a(?r: anthill.prelude.Int64) :- b(?r), c(?r), d(?r)",
+        "rule proof_a(?r: anthill.prelude.Int64) :- b(?r), c(?r), d(?r), test.cache_facts.Cfg(scale: ?_s)",
     );
     let mod_with_ref = modified.replace(
-        "rule proof_a(?r) :- b(?r), c(?r), d(?r)",
-        "rule proof_a(?r) :- b(?r), c(?r), d(?r), test.cache_facts.Cfg(scale: ?_s)",
+        "rule proof_a(?r: anthill.prelude.Int64) :- b(?r), c(?r), d(?r)",
+        "rule proof_a(?r: anthill.prelude.Int64) :- b(?r), c(?r), d(?r), test.cache_facts.Cfg(scale: ?_s)",
     );
 
     let kb1 = common::load_kb_with(&with_ref);

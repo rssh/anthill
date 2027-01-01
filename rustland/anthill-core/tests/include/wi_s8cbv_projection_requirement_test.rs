@@ -140,7 +140,7 @@ fn one_definite(got: &[(Value, bool)]) -> Option<i64> {
 }
 
 fn answer(ns: &str, decl: &str, query: &str) -> Option<i64> {
-    let src = fixture(ns, &format!("{decl}  rule answer(?r) :- {query}\n"));
+    let src = fixture(ns, &format!("{decl}  rule answer(?r: Int64) :- {query}\n"));
     let mut kb = crate::common::load_kb_with(&src);
     one_definite(&crate::common::query_unary(
         &mut kb,
@@ -216,7 +216,7 @@ fn without_the_requirement_nothing_can_run_the_call() {
         ("test.s8cbv.none.r", "pick(box(v: red()), ?r)"),
         ("test.s8cbv.none.b", "pick(box(v: blue()), ?r)"),
     ] {
-        let errs = refusal(&fixture(ns, &format!("{NO_REQ}  rule answer(?r) :- {query}\n")));
+        let errs = refusal(&fixture(ns, &format!("{NO_REQ}  rule answer(?r: Int64) :- {query}\n")));
         assert!(
             errs.contains(&format!("a call of `{ns}.Desc.tag` that nothing can run")),
             "got:\n{errs}"
@@ -382,7 +382,7 @@ fn the_same_call_with_the_requirement_at_the_matching_receiver_answers() {
 //
 // Proposal 060.1 §5 removed `require[X]`. A rule declares the requirement at its head's
 // introducer, the element named by the column's type rather than projected off its
-// variable — `anchored[E](p: Box[E = E], ?r) :- require d: Desc[T = E], d.tag(?r)` — and the
+// variable — `anchored[E](p: Box[E = E], ?r: Int64) :- require d: Desc[T = E], d.tag(?r)` — and the
 // element is the citation's to fix, as any type parameter of a clause is: `Red` at
 // `box(v: red())`, `Blue` at `box(v: blue())`. `tag()` takes no argument, so the call names
 // the requirement it reads. The rows below are that spelling, each asserting what its
@@ -397,7 +397,7 @@ fn the_same_call_with_the_requirement_at_the_matching_receiver_answers() {
 /// `d.tag(?r)` is nullary, so nothing in it can value-dispatch, and body-less, so no
 /// default can stand in for the dictionary (file header).
 const PROJ_RULE: &str =
-    "  rule anchored[E](p: Box[E = E], ?r) :- require d: Desc[T = E], d.tag(?r)\n";
+    "  rule anchored[E](p: Box[E = E], ?r: Int64) :- require d: Desc[T = E], d.tag(?r)\n";
 
 /// THE ACCEPTANCE FOR GATE (1): one clause, two call sites, two instances — `7` and `9` reach
 /// `?r` only by dispatching `tag()` through the dictionary at the element the citation fixes.
@@ -422,7 +422,7 @@ fn a_rule_with_no_require_has_no_dictionary_at_all() {
     // (proposal 068 §2) and the clause's one row is UNDECIDED, naming that cause. Every `7` /
     // `9` above therefore arrived through the dictionary rather than through the spec.
     // PASSES EITHER WAY BY DESIGN — it describes the fixture, not gate (1).
-    const NO_REQ: &str = "  rule anchored(p: Box, ?r) :- Desc.tag(?r)\n";
+    const NO_REQ: &str = "  rule anchored(p: Box, ?r: Int64) :- Desc.tag(?r)\n";
     for (ns, query) in [
         ("test.s8cbv.rule.none.r", "anchored(box(v: red()), ?r)"),
         ("test.s8cbv.rule.none.b", "anchored(box(v: blue()), ?r)"),
@@ -441,7 +441,7 @@ fn undecided_causes(
     decl: &str,
     query: &str,
 ) -> Vec<Vec<anthill_core::kb::resolve::UnknownCause>> {
-    let src = fixture(ns, &format!("{decl}  rule answer(?r) :- {query}\n"));
+    let src = fixture(ns, &format!("{decl}  rule answer(?r: Int64) :- {query}\n"));
     let mut kb = crate::common::load_kb_with(&src);
     crate::common::undecided_causes(&mut kb, &format!("{ns}.answer"))
 }
@@ -450,7 +450,7 @@ fn undecided_causes(
 /// [`one_definite`] flattens: `[]` is a goal that FAILED, one INDEFINITE row is a goal
 /// that was BLOCKED and residualized.
 fn rows(ns: &str, decl: &str, query: &str) -> Vec<(Value, bool)> {
-    let src = fixture(ns, &format!("{decl}  rule answer(?r) :- {query}\n"));
+    let src = fixture(ns, &format!("{decl}  rule answer(?r: Int64) :- {query}\n"));
     let mut kb = crate::common::load_kb_with(&src);
     crate::common::query_unary(&mut kb, &format!("{ns}.answer"))
 }
@@ -485,7 +485,7 @@ fn a_member_the_roots_bound_cannot_declare_is_a_LOAD_ERROR() {
 /// It residualized while the guard's read waited for the value (WI-067).
 #[test]
 fn an_unbound_carrier_is_refused() {
-    let src = fixture("test.s8cbv.rule.unbound", &format!("{PROJ_RULE}  rule answer(?r) :- anchored(?any, ?r)\n"));
+    let src = fixture("test.s8cbv.rule.unbound", &format!("{PROJ_RULE}  rule answer(?r: Int64) :- anchored(?any, ?r)\n"));
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&src),
         &["answer.body", "`Desc` at `anchored`'s `E`"],
@@ -530,8 +530,8 @@ fn rows_src(src: &str) -> Vec<(Value, bool)> {
 fn a_projected_bracket_beside_a_witness_call_still_anchors() {
     let got = rows_src(&fixture_with_witness(
         "test.s8cbv.witness.proj",
-        "  rule r[E, Q](p: Box[E = E], ?q: Q, ?res) :- Desc[T = E], Desc[T = Q], Desc.describe(?q, ?res)\n  \
-         rule answer(?r) :- r(box(v: red()), blue(), ?r)\n",
+        "  rule r[E, Q](p: Box[E = E], ?q: Q, ?res: anthill.prelude.Int64) :- Desc[T = E], Desc[T = Q], Desc.describe(?q, ?res)\n  \
+         rule answer(?r: anthill.prelude.Int64) :- r(box(v: red()), blue(), ?r)\n",
     ));
     assert!(matches!(got.as_slice(), [(Value::Int(90), true)]), "expected a DEFINITE 90, got {got:?}");
 }
@@ -543,8 +543,8 @@ fn a_projected_bracket_beside_a_witness_call_still_anchors() {
 fn the_control_a_concrete_bracket_beside_a_witness_call_is_unchanged() {
     let got = rows_src(&fixture_with_witness(
         "test.s8cbv.witness.concrete",
-        "  rule r[Q](p: Box, ?q: Q, ?res) :- Desc[T = Q], Desc.describe(?q, ?res)\n  \
-         rule answer(?r) :- r(box(v: red()), blue(), ?r)\n",
+        "  rule r[Q](p: Box, ?q: Q, ?res: anthill.prelude.Int64) :- Desc[T = Q], Desc.describe(?q, ?res)\n  \
+         rule answer(?r: anthill.prelude.Int64) :- r(box(v: red()), blue(), ?r)\n",
     ));
     assert!(matches!(got.as_slice(), [(Value::Int(90), true)]), "expected a DEFINITE 90, got {got:?}");
 }
@@ -557,7 +557,7 @@ fn a_bogus_member_beside_a_witness_call_is_still_refused() {
     let errs = refusal(&fixture_with_witness(
         "test.s8cbv.witness.bogus",
         "  rule r[E](p: Box[Zork = E], ?q, ?res) :- Desc[T = E], Desc.describe(?q, ?res)\n  \
-         rule answer(?r) :- r(box(v: red()), blue(), ?r)\n",
+         rule answer(?r: anthill.prelude.Int64) :- r(box(v: red()), blue(), ?r)\n",
     ));
     assert!(errs.contains("no type parameter named 'Zork'"), "got:\n{errs}");
 }
@@ -579,10 +579,10 @@ fn two_answers(ns: &str, requires: &str, args: &str) -> (Option<i64>, Option<i64
     let src = fixture(
         ns,
         &format!(
-            "  rule two[E, F](x: Box[E = E], y: Box[E = F], ?r1, ?r2) :- {requires}, \
+            "  rule two[E, F](x: Box[E = E], y: Box[E = F], ?r1: anthill.prelude.Int64, ?r2: anthill.prelude.Int64) :- {requires}, \
              d1.tag(?r1), d2.tag(?r2)\n  \
-             rule first(?r) :- two({args}, ?r, ?)\n  \
-             rule second(?r) :- two({args}, ?, ?r)\n"
+             rule first(?r: anthill.prelude.Int64) :- two({args}, ?r, ?)\n  \
+             rule second(?r: anthill.prelude.Int64) :- two({args}, ?, ?r)\n"
         ),
     );
     let mut kb = crate::common::load_kb_with(&src);
@@ -633,7 +633,7 @@ fn with_the_requires_gone_neither_slot_is_a_dictionary() {
     assert_eq!(
         undecided_causes(
             "test.s8cbv.noreq",
-            "  rule two(x: Box, y: Box, ?r1, ?r2) :- Desc.tag(?r1), Desc.tag(?r2)\n",
+            "  rule two(x: Box, y: Box, ?r1: anthill.prelude.Int64, ?r2: anthill.prelude.Int64) :- Desc.tag(?r1), Desc.tag(?r2)\n",
             "two(box(v: red()), box(v: blue()), ?r, ?)",
         ),
         vec![vec![

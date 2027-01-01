@@ -34,17 +34,17 @@ fn lf1_safety_kb() -> anthill_core::kb::KnowledgeBase {
             sensor_period:       Float
           )
 
-          rule comm_delay_max(?tau)
+          rule comm_delay_max(?tau: Float)
             :- LinkParameters(range_max: ?r,
                               signal_speed: ?c,
                               baud_rate: ?br,
                               byte_size: ?bs,
                               packet_size: ?ps),
                KinematicAssumptions(control_period: ?tc),
-               ?prop  = div(?r, ?c),
-               ?bits  = mul(?ps, ?bs),
-               ?trans = div(?bits, ?br),
-               ?sum1  = add(?prop, ?trans),
+               ?prop  <=> div(?r, ?c),
+               ?bits  <=> mul(?ps, ?bs),
+               ?trans <=> div(?bits, ?br),
+               ?sum1  <=> add(?prop, ?trans),
                ?tau   = add(?sum1, ?tc)
 
           fact LinkParameters(

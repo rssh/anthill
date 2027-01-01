@@ -149,7 +149,7 @@ fn a_free_type_variable_with_no_caller_is_refused() {
         "no domain and no caller",
     );
     let mut kb = crate::common::load_kb_with(&uncited(
-        "  rule anyEl[A](?x: A) :- Wrap.el(?x)\n  rule colours(?x) :- anyEl[A = Colour](?x)\n",
+        "  rule anyEl[A](?x: A) :- Wrap.el(?x)\n  rule colours(?x: Colour) :- anyEl[A = Colour](?x)\n",
     ));
     assert_eq!(
         crate::common::definite_unary(&mut kb, "wi5g28a.s3u.colours").len(),

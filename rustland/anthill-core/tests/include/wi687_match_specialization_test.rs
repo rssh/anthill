@@ -23,6 +23,7 @@ use anthill_core::kb::{KnowledgeBase, RuleId};
 
 const SRC: &str = r#"
 namespace test.wi687
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64, Bool, Option}
   import anthill.prelude.Numeric.{add, sub}
   import anthill.prelude.Ord.{gte}
@@ -46,11 +47,11 @@ namespace test.wi687
   end
 
   -- Obligation goals supplying concrete-constructor arguments.
-  rule ob_pick_some(?w) :- Ops.pick(some(?v), ?b, ?r), ?w = ?r
-  rule ob_pick_none(?w) :- Ops.pick(none, ?b, ?r), ?w = ?r
-  rule ob_pickf_some(?w) :- Ops.pickf(Box(inner: some(?v), base: ?b), ?r), ?w = ?r
+  rule ob_pick_some(?w: Int64) :- SortDomainFill[Int64].fill(?v), SortDomainFill[Int64].fill(?b), Ops.pick(some(?v), ?b, ?r), ?w = ?r
+  rule ob_pick_none(?w: Int64) :- SortDomainFill[Int64].fill(?b), Ops.pick(none, ?b, ?r), ?w = ?r
+  rule ob_pickf_some(?w: Int64) :- SortDomainFill[Int64].fill(?v), SortDomainFill[Int64].fill(?b), Ops.pickf(Box(inner: some(?v), base: ?b), ?r), ?w = ?r
   -- A bare-variable argument: no concrete constructor, so the match can't reduce.
-  rule ob_pick_abstract(?w) :- Ops.pick(?o, ?b, ?r), ?w = ?r
+  rule ob_pick_abstract(?w: Int64) :- SortDomainFill[Option[Int64]].fill(?o), SortDomainFill[Int64].fill(?b), Ops.pick(?o, ?b, ?r), ?w = ?r
 end
 "#;
 

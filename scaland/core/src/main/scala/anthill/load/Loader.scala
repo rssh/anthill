@@ -2066,9 +2066,17 @@ object Loader:
       if rule.label.isDefined then Some("A citation label on it has nothing to cite.")
       else if rule.meta.isDefined then Some("A `@[…]` tag on it has no clause to govern.")
       else rule.heads.headOption.flatMap {
-        case RuleHead.TermHead(t) if headCarriesTypedColumn(fileSym, fileTerms, t) =>
+        // In a SORT it is the column's type (rustland, 2026-12-31): the library declares `rule
+        // check(?x, ?rest: List[SortDomainTask], …)`. The sort's providers answer the rule, and
+        // rustland's typer holds a goal to the type; scaland types no goal, and reads past it as
+        // it does past a clause's typed column. A type that is no column's is refused, as in
+        // rustland: no goal would be held to it.
+        case RuleHead.TermHead(t) if !isSortScope(kb, scope) && headCarriesTypedColumn(fileSym, fileTerms, t) =>
           Some("A typed column `?x: T` has exactly one enforcer, a rewrite's " +
             "typed-pattern bound (WI-903), which a predicate declaration is not.")
+        case RuleHead.TermHead(t) if headTypesNoColumn(fileSym, fileTerms, t) =>
+          Some("A type in it is written inside a pattern. A declaration writes the types of " +
+            "its columns, each at the variable that is the column.")
         case _ => None
       }
     carrier match
@@ -2119,6 +2127,16 @@ object Loader:
                 s"rule adds nothing to it $repair",
                 rule.span)
             }
+            // Declared again, it writes the same types: a goal is held to one row.
+            val columns = rule.heads.headOption.toIndexedSeq.flatMap {
+              case RuleHead.TermHead(t) => declaredColumnTypes(kb, fileSym, fileTerms, t, scope, errors)
+              case _ => IndexedSeq.empty
+            }
+            if columns.nonEmpty && kb.declaredColumns.getOrElseUpdate(sym, columns) != columns then
+              errors += LoadError.Other(
+                s"the body-less rule `$name` DECLARES a predicate and stores no clause. " +
+                  "Another declaration of the rule writes other types for its columns.",
+                rule.span)
 
   /** Does this head carry a `?x: T` ascription in its ARGUMENTS? The parser lowers one
     * to a `typed_var` MARKER node (WI-582), so the question is asked of that shape
@@ -2145,6 +2163,37 @@ object Loader:
             headCarriesTypedColumn(fileSym, fileTerms, a)
         }
       case _ => false
+
+  /** Does this head write a type at a variable that is no column of its own: in a pattern, `rule
+    * named(cons(?n: String, ?))`, or under an argument's name? Rustland's
+    * `Loader::declared_column_types` refuses the same. */
+  private def headTypesNoColumn(
+    fileSym: SymbolTable, fileTerms: SimpleTermStore, head: ParseTermId
+  ): Boolean =
+    fileTerms.get(head) match
+      case fn: Term.Fn[ParseTermId] =>
+        fn.posArgs.exists { a =>
+          !isTypedVarMarker(fileTerms, a, fileSym) && headCarriesTypedColumn(fileSym, fileTerms, a)
+        } || fn.namedArgs.exists { case (_, a) =>
+          isTypedVarMarker(fileTerms, a, fileSym) || headCarriesTypedColumn(fileSym, fileTerms, a)
+        }
+      case _ => false
+
+  /** The types the declaration `head` writes for its columns, by position. */
+  private def declaredColumnTypes(
+    kb: KnowledgeBase, fileSym: SymbolTable, fileTerms: SimpleTermStore, head: ParseTermId,
+    scope: kb.ScopeId, errors: ArrayBuffer[LoadError]
+  ): IndexedSeq[(Int, TermId)] =
+    fileTerms.get(head) match
+      case fn: Term.Fn[ParseTermId] =>
+        fn.posArgs.toIndexedSeq.zipWithIndex.flatMap { case (a, i) =>
+          fileTerms.get(a) match
+            case column: Term.Fn[ParseTermId] if isTypedVarMarker(fileTerms, a, fileSym) =>
+              val (_, ty) = column.namedArgs(0)
+              Some(i -> reallocTerm(kb, fileTerms, fileSym, ty, scope, errors))
+            case _ => None
+        }
+      case _ => IndexedSeq.empty
 
   /** WI-20260821-RDGQC — THE ENUMERATION: every reason a head introduces no name of its
     * own, stated ONCE so that the VERDICT and the author's SENTENCE cannot describe

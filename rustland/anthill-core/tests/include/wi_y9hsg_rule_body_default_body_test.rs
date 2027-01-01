@@ -54,6 +54,7 @@ use anthill_core::eval::value::Value;
 
 const SRC: &str = r#"
 namespace y9hsg
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.Int64.{add}
   import anthill.prelude.List.{length, nil, cons}
   import anthill.prelude.{Int64, List, Error}
@@ -62,10 +63,10 @@ namespace y9hsg
     entity t
     entity f
   end
-  fact neg(t(), f())
-  fact neg(f(), t())
-  rule or2(?a, ?)  :- ?a <=> t()
-  rule or2(?a, ?b) :- ?a <=> f(), ?b <=> t()
+  rule neg(?a: Bit, ?b: Bit) :- ?a <=> t(), ?b <=> f()
+  rule neg(?a: Bit, ?b: Bit) :- ?a <=> f(), ?b <=> t()
+  rule or2(?a: Bit, ?: Bit)  :- ?a <=> t()
+  rule or2(?a: Bit, ?b: Bit) :- ?a <=> f(), ?b <=> t()
 
   sort Pc2
     sort C = ?
@@ -122,15 +123,15 @@ namespace y9hsg
   sort Sat[C]
     requires Pc2[C = C, Element = Bit]
     rule model(vs: C)
-      :- vs <=> Pc2.fromL([?p, ?q, ?r]),
+      :- SortDomainFill[Bit].fill(?p), SortDomainFill[Bit].fill(?q), SortDomainFill[Bit].fill(?r), vs <=> Pc2.fromL([?p, ?q, ?r]),
          neg(?p, ?np), neg(?q, ?nq), neg(?r, ?nr),
          or2(?p, ?nq), or2(?q, ?r), or2(?np, ?nr)
     rule viaDef(vs: C)
-      :- vs <=> Pc2.viaDefault([?p, ?q, ?r]),
+      :- SortDomainFill[Bit].fill(?p), SortDomainFill[Bit].fill(?q), SortDomainFill[Bit].fill(?r), vs <=> Pc2.viaDefault([?p, ?q, ?r]),
          neg(?p, ?np), neg(?q, ?nq), neg(?r, ?nr),
          or2(?p, ?nq), or2(?q, ?r), or2(?np, ?nr)
     rule bracket(vs: C)
-      :- vs <=> Pc2[C = C].fromL([?p, ?q, ?r]),
+      :- SortDomainFill[Bit].fill(?p), SortDomainFill[Bit].fill(?q), SortDomainFill[Bit].fill(?r), vs <=> Pc2[C = C].fromL([?p, ?q, ?r]),
          neg(?p, ?np), neg(?q, ?nq), neg(?r, ?nr),
          or2(?p, ?nq), or2(?q, ?r), or2(?np, ?nr)
   end
@@ -166,7 +167,7 @@ namespace y9hsg
   end
 
   rule rBagTF(?v) :- ?v <=> Pc2[C = Bag[T = Bit]].fromL([t(), f()])
-  rule rBagOpen(?v) :- ?v <=> Pc2[C = Bag[T = Bit]].fromL([?p, ?q]), neg(?p, ?q)
+  rule rBagOpen(?v) :- SortDomainFill[Bit].fill(?p), SortDomainFill[Bit].fill(?q), ?v <=> Pc2[C = Bag[T = Bit]].fromL([?p, ?q]), neg(?p, ?q)
   rule rRevViaDefault(?v) :- ?v <=> Pc2[C = Rev[T = Bit]].viaDefault([t(), f()])
   rule rTallyHT(?v) :- ?v <=> Pc2[C = Tally[T = Coin]].fromL([heads(), tails()])
   rule rMkA(?x) :- ?x <=> Mk[C = A].viaDefault()
@@ -325,7 +326,7 @@ fn the_member_the_provider_writes_and_the_operation_body_answer() {
              case cons(x, rest) -> add(weigh(rest), Weight.weight(x))\n",
         )
         .swap("    operation viaDef() -> Int64 effects {Error} = Sat[C = Bag[T = Bit]].viaDef.takeN(100).length()\n", "")
-        .swap("    rule viaDef(vs: C)\n      :- vs <=> Pc2.viaDefault([?p, ?q, ?r]),\n         neg(?p, ?np), neg(?q, ?nq), neg(?r, ?nr),\n         or2(?p, ?nq), or2(?q, ?r), or2(?np, ?nr)\n", "")
+        .swap("    rule viaDef(vs: C)\n      :- SortDomainFill[Bit].fill(?p), SortDomainFill[Bit].fill(?q), SortDomainFill[Bit].fill(?r), vs <=> Pc2.viaDefault([?p, ?q, ?r]),\n         neg(?p, ?np), neg(?q, ?nq), neg(?r, ?nr),\n         or2(?p, ?nq), or2(?q, ?r), or2(?np, ?nr)\n", "")
         .swap("  rule rRevViaDefault(?v) :- ?v <=> Pc2[C = Rev[T = Bit]].viaDefault([t(), f()])\n", "")
         .swap(
             "    operation revViaDefault() -> Int64 effects {Error} =\n      \

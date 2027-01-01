@@ -16,7 +16,7 @@ sort anthill.prelude.String
     rule fill(?x) :- is_string(?x)
   end
   provides SortDomain[T = String] where
-    rule check(?x) :- is_string(?x)
+    rule check(?x, ?rest, ?rest) :- is_string(?x)
   end
 
   -- WI-876: `String`'s ORDERING (lexicographic by code unit), declared here and

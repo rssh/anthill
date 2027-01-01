@@ -2191,15 +2191,13 @@ end
 
     #[test]
     fn kernel_not_on_ungrounded_goal_flounders() {
-        // Free variable in the query → NAF is unsound → error.
+        // A free variable whose values no `fill` lists → NAF is unsound → error.
         let mut interp = load_stdlib_and_source(
             r#"
 namespace test.not_flounder
-  sort Color
-    entity red
-  end
-  entity Paint(entity: Color)
-  fact Paint(entity: red)
+  import anthill.prelude.Int64
+  entity Paint(entity: Int64)
+  fact Paint(entity: 1)
 end
 "#,
         );

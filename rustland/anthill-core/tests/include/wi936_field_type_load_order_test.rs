@@ -104,7 +104,7 @@ namespace test.wi936.use
   -- `note` is OMITTED: an `Option` field left unsaid is `none()`, never "anything".
   fact terse(QueryBinding(table: "terse", columns: []))
 
-  rule first_column_type(?ty)
+  rule first_column_type(?ty: anthill.prelude.String)
     :- binding(QueryBinding(table: ?,
                             columns: cons(head: ColumnDef(name: "account", sql_type: ?ty),
                                           tail: ?),
@@ -113,21 +113,21 @@ namespace test.wi936.use
   -- CONTROL for the rule above, inside the language: `amount` is the SECOND column,
   -- so matching it at the spine's HEAD must answer nothing. Without it a positive
   -- `first_column_type` would not say the head was matched.
-  rule second_column_at_head(?ty)
+  rule second_column_at_head(?ty: anthill.prelude.String)
     :- binding(QueryBinding(table: ?,
                             columns: cons(head: ColumnDef(name: "amount", sql_type: ?ty),
                                           tail: ?),
                             note: ?))
 
-  rule wrapped_note(?n)
+  rule wrapped_note(?n: anthill.prelude.String)
     :- binding(QueryBinding(table: ?, columns: ?, note: some(?n)))
 
-  rule terse_note_is_present(?t)
+  rule terse_note_is_present(?t: anthill.prelude.String)
     :- terse(QueryBinding(table: ?t, columns: ?, note: some(?)))
 
   -- The fact IS there whichever way `note` was filled — so a zero from the rule
   -- above is about the FILL, not about a missing fact.
-  rule terse_table(?t)
+  rule terse_table(?t: anthill.prelude.String)
     :- terse(QueryBinding(table: ?t, columns: ?, note: ?))
 end
 "#;
@@ -277,10 +277,10 @@ namespace test.wi936.forward
 
   fact holding(Holder(items: [Tag(label: "first"), Tag(label: "second")], mark: "bare"))
 
-  rule first_label(?l)
+  rule first_label(?l: anthill.prelude.String)
     :- holding(Holder(items: cons(head: Tag(label: ?l), tail: ?), mark: ?))
 
-  rule wrapped_mark(?m)
+  rule wrapped_mark(?m: anthill.prelude.String)
     :- holding(Holder(items: ?, mark: some(?m)))
 
   entity Tag(label: String)

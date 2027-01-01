@@ -56,7 +56,7 @@ const MARKER: &str = r#"
     provides Marker[T = Bool]
     operation tag(x: Bool) -> Int64 = 2
   end
-  rule keep[A](?x: A, ?t) :- Marker[A], Marker.tag(?x, ?t)
+  rule keep[A](?x: A, ?t: Int64) :- Marker[A], Marker.tag(?x, ?t)
 "#;
 
 fn src(ns: &str, decls: &str) -> String {
@@ -73,18 +73,18 @@ const HOLDER: &str = r#"
   sort Holder
     sort T = ?
     requires Marker[T = T]
-    rule viaH(?x: T, ?t) :- keep(?x, ?t)
-    rule chain(?x: T, ?t) :- viaH(?x, ?t)
-    rule alt(?x: T, ?t) :- keep(?x, ?t) | ?t <=> 0
+    rule viaH(?x: T, ?t: anthill.prelude.Int64) :- keep(?x, ?t)
+    rule chain(?x: T, ?t: anthill.prelude.Int64) :- viaH(?x, ?t)
+    rule alt(?x: T, ?t: anthill.prelude.Int64) :- keep(?x, ?t) | ?t <=> 0
     rule negd(?x: T, ?t) :- not(keep(?x, 5)), ?t <=> 9
-    rule rec(?x: T, ?n: Int64, ?t) :- (?n = 0, keep(?x, ?t)) | (?n > 0, rec(?x, ?n - 1, ?t))
+    rule rec(?x: T, ?n: Int64, ?t: anthill.prelude.Int64) :- (?n = 0, keep(?x, ?t)) | (?n > 0, rec(?x, ?n - 1, ?t))
   end
-  rule atInt(?t) :- Holder[T = Int64].viaH(1, ?t)
-  rule atBool(?t) :- Holder[T = Bool].viaH(true, ?t)
-  rule chained(?t) :- Holder[T = Bool].chain(true, ?t)
-  rule branched(?t) :- Holder[T = Bool].alt(true, ?t)
+  rule atInt(?t: anthill.prelude.Int64) :- Holder[T = Int64].viaH(1, ?t)
+  rule atBool(?t: anthill.prelude.Int64) :- Holder[T = Bool].viaH(true, ?t)
+  rule chained(?t: anthill.prelude.Int64) :- Holder[T = Bool].chain(true, ?t)
+  rule branched(?t: anthill.prelude.Int64) :- Holder[T = Bool].alt(true, ?t)
   rule negated(?t) :- Holder[T = Int64].negd(1, ?t)
-  rule recursed(?t) :- Holder[T = Int64].rec(1, 2, ?t)
+  rule recursed(?t: anthill.prelude.Int64) :- Holder[T = Int64].rec(1, 2, ?t)
 "#;
 
 /// `Holder[T = Int64].viaH(1, ?t)` is `Int64`'s `tag`, `[T = Bool]` `Bool`'s; so through a goal
@@ -130,23 +130,23 @@ fn elements_the_sort_states_are_handed_on_with_the_carrier() {
     provides Conv[A = Bool, B = Int64]
     operation conv(x: Bool) -> Int64 = 20
   end
-  rule ck2[X, Y](?x: X, ?y: Y, ?r) :- Conv[A = X, B = Y], Conv.conv(?x, ?r)
-  rule ck[X](?x: X, ?r) :- Conv[A = X, B = Int64], Conv.conv(?x, ?r)
+  rule ck2[X, Y](?x: X, ?y: Y, ?r: Y) :- Conv[A = X, B = Y], Conv.conv(?x, ?r)
+  rule ck[X](?x: X, ?r: Int64) :- Conv[A = X, B = Int64], Conv.conv(?x, ?r)
   sort Two
     sort T = ?
     sort U = ?
     requires Conv[A = T, B = U]
-    rule v(?x: T, ?y: U, ?r) :- ck2(?x, ?y, ?r)
-    rule w(?y: U, ?x: T, ?r) :- ck2(?x, ?y, ?r)
+    rule v(?x: T, ?y: U, ?r: U) :- ck2(?x, ?y, ?r)
+    rule w(?y: U, ?x: T, ?r: U) :- ck2(?x, ?y, ?r)
   end
   sort Fixed
     sort T = ?
     requires Conv[A = T, B = Int64]
-    rule v(?x: T, ?r) :- ck(?x, ?r)
+    rule v(?x: T, ?r: Int64) :- ck(?x, ?r)
   end
-  rule two(?r) :- Two[T = Int64, U = Int64].v(1, 5, ?r)
-  rule swapped(?r) :- Two[T = Bool, U = Int64].w(7, true, ?r)
-  rule fixed(?r) :- Fixed[T = Int64].v(1, ?r)
+  rule two(?r: Int64) :- Two[T = Int64, U = Int64].v(1, 5, ?r)
+  rule swapped(?r: Int64) :- Two[T = Bool, U = Int64].w(7, true, ?r)
+  rule fixed(?r: Int64) :- Fixed[T = Int64].v(1, ?r)
 "#,
     );
     for (pattern, want) in [("two(?r)", 11), ("swapped(?r)", 20), ("fixed(?r)", 11)] {
@@ -171,13 +171,13 @@ fn an_element_the_goal_fixes_matches_the_sort_as_written() {
     provides Conv[A = Int64, B = Int64]
     operation conv(x: Int64) -> Int64 = x + 10
   end
-  rule ck2[X, Y](?x: X, ?y: Y, ?r) :- Conv[A = X, B = Y], Conv.conv(?x, ?r)
+  rule ck2[X, Y](?x: X, ?y: Y, ?r: Y) :- Conv[A = X, B = Y], Conv.conv(?x, ?r)
   sort Fixed
     sort T = ?
     requires Conv[A = T, B = Int64]
-    rule v(?x: T, ?r) :- ck2(?x, 5, ?r)
+    rule v(?x: T, ?r: Int64) :- ck2(?x, 5, ?r)
   end
-  rule fixed(?r) :- Fixed[T = Int64].v(1, ?r)
+  rule fixed(?r: Int64) :- Fixed[T = Int64].v(1, ?r)
 "#,
     );
     assert_eq!(answers(&program, ns, "fixed(?r)"), vec![11]);
@@ -199,12 +199,12 @@ fn a_requirement_the_sort_states_under_two_names_is_refused_at_the_goal() {
     provides Mon[T = Int64]
     operation op(x: Int64) -> Int64 = 1
   end
-  rule keepMon[A](?x: A, ?r) :- Mon[A], Mon.op(?x, ?r)
+  rule keepMon[A](?x: A, ?r: anthill.prelude.Int64) :- Mon[A], Mon.op(?x, ?r)
   sort Semi
     sort T = ?
     requires Plus: Mon[T = T]
     requires Times: Mon[T = T]
-    rule s(?x: T, ?r) :- keepMon(?x, ?r)
+    rule s(?x: T, ?r: anthill.prelude.Int64) :- keepMon(?x, ?r)
   end
 "#,
     );
@@ -224,13 +224,13 @@ fn a_specs_own_rule_and_a_requirement_reached_through_another_spec() {
   sort Tagged
     sort T = ?
     operation tagged(x: T) -> Int64
-    rule own(?x: T, ?t) :- keepTagged(?x, ?t)
+    rule own(?x: T, ?t: anthill.prelude.Int64) :- keepTagged(?x, ?t)
   end
   sort IntTagged
     provides Tagged[T = Int64]
     operation tagged(x: Int64) -> Int64 = 1
   end
-  rule keepTagged[A](?x: A, ?t) :- Tagged[A], Tagged.tagged(?x, ?t)
+  rule keepTagged[A](?x: A, ?t: anthill.prelude.Int64) :- Tagged[A], Tagged.tagged(?x, ?t)
   sort Fancy
     sort T = ?
     requires Marker[T = T]
@@ -243,10 +243,10 @@ fn a_specs_own_rule_and_a_requirement_reached_through_another_spec() {
   sort ViaFancy
     sort T = ?
     requires Fancy[T = T]
-    rule v(?x: T, ?t) :- keep(?x, ?t)
+    rule v(?x: T, ?t: anthill.prelude.Int64) :- keep(?x, ?t)
   end
-  rule owned(?t) :- Tagged[T = Int64].own(1, ?t)
-  rule reached(?t) :- ViaFancy[T = Int64].v(1, ?t)
+  rule owned(?t: anthill.prelude.Int64) :- Tagged[T = Int64].own(1, ?t)
+  rule reached(?t: anthill.prelude.Int64) :- ViaFancy[T = Int64].v(1, ?t)
 "#,
     );
     for pattern in ["owned(?t)", "reached(?t)"] {
@@ -275,15 +275,15 @@ fn a_later_load_that_guards_a_callee_again_is_handed_on() {
     sort T = ?
     requires Marker[T = T]
     requires Other[T = T]
-    rule viaH(?x: T, ?t) :- keep(?x, ?t)
+    rule viaH(?x: T, ?t: anthill.prelude.Int64) :- keep(?x, ?t)
   end
-  rule atInt(?t) :- Holder[T = Int64].viaH(1, ?t)
+  rule atInt(?t: anthill.prelude.Int64) :- Holder[T = Int64].viaH(1, ?t)
 "#,
     );
     let mut kb = load_kb_with(&first);
     assert_eq!(pattern_last_ints(&mut kb, &format!("{ns}.atInt(?t)")), vec![1]);
     let later = format!(
-        "namespace {ns}\n  rule keep[A](?x: A, ?t) :- Other[A], Other.other(?x, ?t)\nend\n"
+        "namespace {ns}\n  rule keep[A](?x: A, ?t: anthill.prelude.Int64) :- Other[A], Other.other(?x, ?t)\nend\n"
     );
     expect_loaded(load_in_a_later_call(&mut kb, &later, LoadOptions::default()));
     assert_eq!(pattern_last_ints(&mut kb, &format!("{ns}.atInt(?t)")), vec![1, 5]);
@@ -305,11 +305,11 @@ fn a_guard_the_sort_states_at_another_instance_is_refused() {
     provides Conv[A = Int64, B = Int64]
     operation conv(x: Int64) -> Int64 = x + 10
   end
-  rule ck[X](?x: X, ?r) :- Conv[A = X, B = Int64], Conv.conv(?x, ?r)
+  rule ck[X](?x: X, ?r: Int64) :- Conv[A = X, B = Int64], Conv.conv(?x, ?r)
   sort Other
     sort T = ?
     requires Conv[A = T, B = Bool]
-    rule v(?x: T, ?r) :- ck(?x, ?r)
+    rule v(?x: T, ?r: Int64) :- ck(?x, ?r)
   end
 "#,
     );

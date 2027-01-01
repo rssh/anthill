@@ -2539,7 +2539,7 @@ end
 }
 
 /// … AND A RULE BODY'S CALL, which reaches the requirement through the eval bridge: `rule
-/// answer(?r) :- pick(5, ?r)` over the same `pick`. The bridge read the raw `Int64` too, found
+/// answer(?r: Int64) :- pick(5, ?r)` over the same `pick`. The bridge read the raw `Int64` too, found
 /// no member `T`, and residualized — the goal answered "no solutions" with nothing said, where
 /// the call in an operation body ran (MEASURED: `?r = 7` before a spec's carrier parameter
 /// stopped lending a member). FAILS under ledger part 37.
@@ -2558,7 +2558,7 @@ namespace wi0rp29cb9.recv_rule
     operation tag() -> Int64 = 7
   end
   operation pick(k: Option[T = Int64]) -> Int64 requires Desc[T = k.T] = Desc.tag[T = k.T]()
-  rule answer(?r) :- pick(5, ?r)
+  rule answer(?r: Int64) :- pick(5, ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);

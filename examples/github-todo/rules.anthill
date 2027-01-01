@@ -5,7 +5,7 @@
 -- Query them via: anthill query '<goal>' -p stdlib/anthill -p examples/github-todo/
 
 namespace anthill.stage0.workflow
-  import anthill.prelude.{List, Option}
+  import anthill.prelude.{List, Option, String}
   -- WI-909: the constructors left the implicit tier, so a bare `cons` / `nil` / `some`
   -- / `none` takes a member import like any other name. Importing the SORT does not
   -- bring its members into scope (kernel-language.md §8.6).
@@ -22,21 +22,22 @@ namespace anthill.stage0.workflow
   --      deps") — or
   --   2. All items in the depends_on list are Verified.
 
-  rule all_deps_verified(?wi)
+  rule all_deps_verified(?wi: String)
     :- WorkItem(id: ?wi, depends_on: none())
 
-  rule all_deps_verified(?wi)
+  rule all_deps_verified(?wi: String)
     :- WorkItem(id: ?wi, depends_on: nil())
 
-  rule all_deps_verified(?wi)
+  rule all_deps_verified(?wi: String)
     :- WorkItem(id: ?wi, depends_on: cons(head: ?dep, tail: ?rest)),
        WorkItem(id: ?dep, status: Verified(at: ?)),
        all_deps_verified_rest(?rest)
 
-  rule all_deps_verified_rest(nil()) :- true
+  rule all_deps_verified_rest(?deps: List[String]) :- ?deps <=> nil()
 
-  rule all_deps_verified_rest(cons(head: ?dep, tail: ?rest))
-    :- WorkItem(id: ?dep, status: Verified(at: ?)),
+  rule all_deps_verified_rest(?deps: List[String])
+    :- ?deps <=> cons(?dep, ?rest),
+       WorkItem(id: ?dep, status: Verified(at: ?)),
        all_deps_verified_rest(?rest)
 
   -- ================================================================
@@ -46,30 +47,30 @@ namespace anthill.stage0.workflow
   -- A description slot viewed for listing: a present description unwraps
   -- to its term; an omitted one (stored as none() since WI-716) surfaces
   -- as none() so the item is still listed rather than dropped (WI-717).
-  rule description_view(some(?d), ?d) :- true
-  rule description_view(none(), none()) :- true
+  rule description_view(?v: Option[String], ?desc) :- ?v <=> some(?desc)
+  rule description_view(?v: Option[String], none()) :- ?v <=> none()
 
   -- Find all open work items
-  rule open_item(?id, ?desc)
+  rule open_item(?id: String, ?desc)
     :- WorkItem(id: ?id, status: Open, description: ?d),
        description_view(?d, ?desc)
 
   -- Find all work items ready to be claimed
   -- (Open + all dependencies verified)
-  rule claimable(?id, ?desc)
+  rule claimable(?id: String, ?desc)
     :- WorkItem(id: ?id, status: Open, description: ?d),
        description_view(?d, ?desc),
        all_deps_verified(?id)
 
   -- Find blocked work items
   -- (Open but dependencies NOT all verified)
-  rule blocked(?id, ?desc)
+  rule blocked(?id: String, ?desc)
     :- WorkItem(id: ?id, status: Open, description: ?d),
        description_view(?d, ?desc),
        not(all_deps_verified(?id))
 
   -- Find delivered items awaiting review
-  rule needs_review(?id, ?desc)
+  rule needs_review(?id: String, ?desc)
     :- WorkItem(id: ?id, status: Delivered(agent: ?, at: ?), description: ?d),
        description_view(?d, ?desc)
 

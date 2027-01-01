@@ -23,9 +23,7 @@
 //! constraint over a goal with no answer loaded. The two `a_definite_witness_*` rows and
 //! `a_decided_constraint_*` pass either way, by design: they pin that a dropped branch does not
 //! unmake a verdict a definite answer, or a complete search with nothing dropped, already
-//! decided. `an_unorderable_comparison_was_already_undecidable` passes either way too: a
-//! comparison with no order is a FAULT, which marks the search truncated on its own (WI-879);
-//! it is here because the ticket's acceptance names it.
+//! decided.
 //!
 //! MEASURED, the review fix alone backed out — an undecided `not(P)` with goals after it
 //! dropped and recorded at once, as `Residuals::Drop` drops it: only
@@ -79,7 +77,7 @@ end
 #[test]
 fn a_no_constraint_over_an_undefined_eq_is_undecidable() {
     let msg = undecidable(&undefined_eq(
-        "constraint d: no ?x: col(?x) -: PartialEq.eq(?x, ?x)",
+        "constraint d: no ?x: col(?x: Color) -: PartialEq.eq(?x, ?x)",
         "",
     ));
     assert!(
@@ -94,7 +92,7 @@ fn a_forall_constraint_over_an_undefined_eq_is_undecidable() {
     // The body `eq(red, red)` is asked for one answer for the binding `red`, and its search drops
     // the branch the undefined `eq` leaves undecided.
     undecidable(&undefined_eq(
-        "constraint f: forall ?x: col(?x) -: PartialEq.eq(?x, ?x)",
+        "constraint f: forall ?x: col(?x: Color) -: PartialEq.eq(?x, ?x)",
         "",
     ));
 }
@@ -116,8 +114,8 @@ fn a_branch_a_later_goal_refutes_is_not_left_undecided() {
     ] {
         crate::common::load_kb_with(&undefined_eq(
             &format!(
-                "fact isBlue(blue)\n  rule odd(?x) :- col(?x), not(PartialEq.eq(?x, ?x)), isBlue(?x)\n  \
-                 constraint t: no ?x: col(?x) -: {body}"
+                "fact isBlue(blue)\n  rule odd(?x: Color) :- col(?x), not(PartialEq.eq(?x, ?x)), isBlue(?x)\n  \
+                 constraint t: no ?x: col(?x: Color) -: {body}"
             ),
             "",
         ));
@@ -130,7 +128,7 @@ fn a_branch_a_later_goal_refutes_is_not_left_undecided() {
 fn a_decided_constraint_over_a_defined_eq_is_reported_as_before() {
     // CONTROL (the ticket's): the same program with the `eq` defined. Violated, as at HEAD.
     let errs = crate::common::load_errors_of(&undefined_eq(
-        "constraint d: no ?x: col(?x) -: PartialEq.eq(?x, ?x)",
+        "constraint d: no ?x: col(?x: Color) -: PartialEq.eq(?x, ?x)",
         "    rule eq(?a, ?a) :- true",
     ));
     let joined = errs.join("\n");
@@ -140,7 +138,7 @@ fn a_decided_constraint_over_a_defined_eq_is_reported_as_before() {
     );
     // And a constraint the defined `eq` refutes everywhere still holds: nothing is dropped.
     crate::common::load_kb_with(&undefined_eq(
-        "constraint e: no ?x: col(?x) -: PartialEq.eq(?x, blue)",
+        "constraint e: no ?x: col(?x: Color) -: PartialEq.eq(?x, blue)",
         "    rule eq(?a, ?a) :- true",
     ));
 }
@@ -192,33 +190,42 @@ namespace kdhqq.flounder
   end
   fact num(n: 2)
 
-  constraint f: no ?x: num(n: ?x) -: PartialOrd.gt(?x, ?y)
+  constraint f: no ?x: num(n: ?x) -: anthill.reflect.SortDomainFill[Int64].fill(?y), PartialOrd.gt(?x, ?y)
 end
 "#,
     );
 }
 
+/// A value at `Term` may have no order, so the comparison is refused at load (proposal 060 §3), and
+/// was undecidable before. Narrowed, the constraint is decided: `"a"` is no `Int64`, and `2` is above 1.
 #[test]
-fn an_unorderable_comparison_was_already_undecidable() {
-    // Passes either way, by design — see the module doc.
-    let msg = undecidable(
-        r#"
+fn a_comparison_of_a_value_at_term_is_refused_at_load() {
+    let program = |fact: &str, goals: &str| {
+        format!(
+            r#"
 namespace kdhqq.noorder
-  import anthill.prelude.{Int64, String, Bool, PartialOrd}
-  import anthill.reflect.Term
+  import anthill.prelude.{{Int64, String, Bool, PartialOrd}}
+  import anthill.reflect.{{SortDomain, Term}}
   entity holder(v: Term)
-  fact holder(v: "a")
-  constraint o: no ?x: holder(v: ?x) -: PartialOrd.gt(?x, 1)
+  fact holder(v: {fact})
+  constraint o: no ?x: {goals}
 end
-"#,
-    );
-    assert!(msg.contains("'o'"), "got:\n{msg}");
+"#
+        )
+    };
+    let errors = crate::common::load_errors_of(&program("\"a\"", "holder(v: ?x) -: PartialOrd.gt(?x, 1)"));
+    assert!(errors.len() == 1 && errors[0].contains("comes from the field `holder.v`, which is at `Term`"), "{errors:#?}");
+    let narrowed = "holder(v: ?x), SortDomain[Int64].narrowAndFill(?x, ?y) -: PartialOrd.gt(?y, 1)";
+    assert_eq!(crate::common::load_errors_of(&program("\"a\"", narrowed)), Vec::<String>::new());
+    let errors = crate::common::load_errors_of(&program("2", narrowed));
+    assert!(errors.len() == 1 && errors[0].contains("'o'"), "{errors:#?}");
 }
 
 /// Two clauses for `big`: one decides, one waits on `?y` for ever. Every `num` yields a
 /// dropped branch through the second; `num(n: 2)` is also a DEFINITE answer through the first.
 const MIXED: &str = r#"
 namespace kdhqq.mixed
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64, Bool, PartialOrd}
 
   sort P
@@ -226,8 +233,8 @@ namespace kdhqq.mixed
   end
   fact num(n: 2)
 
-  rule big(?x) :- num(n: ?x), PartialOrd.gt(?x, 1)
-  rule big(?x) :- num(n: ?x), PartialOrd.gt(?x, ?y)
+  rule big(?x: Int64) :- num(n: ?x), PartialOrd.gt(?x, 1)
+  rule big(?x: Int64) :- num(n: ?x), SortDomainFill[Int64].fill(?y), PartialOrd.gt(?x, ?y)
 
   CONSTRAINT
 end
@@ -315,8 +322,8 @@ fn a_forall_whose_condition_leaves_a_shared_variable_open_is_undecidable() {
     // every value of it, which one body answer cannot settle. Universal, never read as
     // existential.
     let msg = undecidable(&owners(
-        "  fact item(n: 1)\n  fact owner(n: 1, o: 7)\n  rule anyTag(?n, ?k) :- item(n: ?n)\n",
-        "constraint c: forall ?x: anyTag(?x, ?k) -: owner(n: ?x, o: ?k)",
+        "  fact item(n: 1)\n  fact own(1, 7)\n  rule anyTag(?n, ?k) :- item(n: ?n)\n",
+        "constraint c: forall ?x: anyTag(?x, ?k) -: own(?x, ?k)",
     ));
     assert!(msg.contains("left open"), "got:\n{msg}");
 }
@@ -327,7 +334,7 @@ fn a_negation_over_an_undefined_eq_is_undecidable() {
     // (its own drop site, recorded under `Residuals::DropAndRecord`) — the `no` constraint
     // counted no witness and held before.
     undecidable(&undefined_eq(
-        "constraint n: no ?x: col(?x) -: not(PartialEq.eq(?x, ?x))",
+        "constraint n: no ?x: col(?x: Color) -: not(PartialEq.eq(?x, ?x))",
         "",
     ));
 }

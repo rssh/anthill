@@ -126,7 +126,7 @@ namespace anthill.realization.platform
   fact file_extension("c", "c")
   fact file_extension("h", "c")
 
-  rule needs_rebuild(?fs: Filesystem, ?input, ?output) :-
+  rule needs_rebuild(?fs: Filesystem, ?input: String, ?output: String) :-
     exists(?fs, ?input),
     exists(?fs, ?output),
     status(?fs, ?input, FileStatus(size: ?, modified: Timestamp(value: ?t_in), is_dir: ?, permissions: ?)),

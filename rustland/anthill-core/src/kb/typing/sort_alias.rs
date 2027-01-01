@@ -719,16 +719,28 @@ pub(crate) fn open_slots_below_the_top(
     ty: &Value,
     minted: &mut Vec<TermId>,
 ) -> Option<Value> {
-    open_slots_at(kb, ty, true, minted)
+    open_slots_at(kb, ty, true, None, minted)
 }
 
 /// Does `ty` leave a type argument out that [`open_slots_below_the_top`] opens where `ty` stands
 /// below the top — `Bag`, `Bag[T = ?]`, `Option[Bag]`?
 pub(super) fn leaves_an_argument_out(kb: &mut KnowledgeBase, ty: &Value) -> bool {
-    open_slots_at(kb, ty, false, &mut Vec::new()).is_some()
+    open_slots_at(kb, ty, false, None, &mut Vec::new()).is_some()
 }
 
-fn open_slots_at(kb: &mut KnowledgeBase, ty: &Value, top: bool, minted: &mut Vec<TermId>) -> Option<Value> {
+/// [`leaves_an_argument_out`] for the type of a field of `own`'s constructor: the sort's own bare
+/// name, `Self`, is the sort at its parameters there, and leaves nothing out (`tail: Self`).
+pub(super) fn field_leaves_an_argument_out(kb: &mut KnowledgeBase, own: Option<Symbol>, ty: &Value) -> bool {
+    open_slots_at(kb, ty, false, own, &mut Vec::new()).is_some()
+}
+
+fn open_slots_at(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+    top: bool,
+    own: Option<Symbol>,
+    minted: &mut Vec<TermId>,
+) -> Option<Value> {
     fn mint(kb: &mut KnowledgeBase, param: Symbol, minted: &mut Vec<TermId>) -> Value {
         let name = kb.mint_unwritten_slot_param_name(param);
         let vid = kb.fresh_var(name);
@@ -738,13 +750,14 @@ fn open_slots_at(kb: &mut KnowledgeBase, ty: &Value, top: bool, minted: &mut Vec
     }
     let (sp, owner) = site_of(ty);
     let (base, written) = match extract_type(kb, ty) {
+        TypeExtractor::SortRef(base) if own.is_some_and(|o| kb.canonical_sort_sym(o) == kb.canonical_sort_sym(base)) => return None,
         TypeExtractor::SortRef(base) => (base, Vec::new()),
         TypeExtractor::Parameterized { base, bindings } => (base, bindings),
         TypeExtractor::NamedTuple(fields) => {
             let mut changed = false;
             let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(fields.len());
             for (k, v) in fields {
-                let opened = open_slots_at(kb, &v, false, minted);
+                let opened = open_slots_at(kb, &v, false, own, minted);
                 changed |= opened.is_some();
                 out.push((k, opened.unwrap_or(v)));
             }
@@ -778,14 +791,17 @@ fn open_slots_at(kb: &mut KnowledgeBase, ty: &Value, top: bool, minted: &mut Vec
                 let (k, v) = rest.remove(i);
                 let anonymous = matches!(
                     v.head(kb),
+                    // The variable of a parameter declared `sort T = ?` has that spelling too, and is the
+                    // parameter.
                     ViewHead::Var(Var::Global(g)) if crate::kb::term::is_anonymous_var_spelling(kb.local_name_of(g.name()))
+                        && kb.type_param_of_canonical_var(g).is_none()
                 );
                 let opened = if kept || of_a_function || sort_param_is_effect_row(kb, base, &short) {
                     None
                 } else if anonymous && !top {
                     Some(mint(kb, param, minted))
                 } else {
-                    open_slots_at(kb, &v, false, minted)
+                    open_slots_at(kb, &v, false, own, minted)
                 };
                 changed |= opened.is_some();
                 out.push((k, opened.unwrap_or(v)));

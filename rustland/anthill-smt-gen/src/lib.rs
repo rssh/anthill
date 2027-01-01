@@ -961,8 +961,8 @@ impl<'kb> Emitter<'kb> {
     /// rest were not — the defect of this ticket at the root of a proof. Measured: `rule
     /// both: gte(?x, 0.0), gte(?x, 5.0) :- gte(?x, 1.0)` proved, its document the first
     /// head's; its LIFT is of every head ([`lift_rule`]), so `gte(?y, 5.0) :- gte(?y,
-    /// 1.0)` proved `using both`; and `rule viol(?w) :- gte(?w, 1.0), lte(?w, 0.0)`
-    /// beside `rule viol(?w) :- gte(?w, 0.0)` proved by its first body.
+    /// 1.0)` proved `using both`; and `rule viol(?w: anthill.prelude.Float) :- gte(?w, 1.0), lte(?w, 0.0)`
+    /// beside `rule viol(?w: anthill.prelude.Float) :- gte(?w, 0.0)` proved by its first body.
     ///
     /// The heads of one rule are conclusions of one body, and their conjunction is what
     /// is owed — but each clause numbers its variables by its OWN head first (measured:
@@ -1041,7 +1041,7 @@ impl<'kb> Emitter<'kb> {
         // WI-20261012-ZZ7PH — the sorts of the clause's variables, before any goal is
         // translated: what the head's bounds say, and what follows from them through
         // the signatures of the operations the clause applies (`sort.rs`).
-        self.seed_bounds(clause)?;
+        let unbuilt = self.seed_bounds(clause)?;
         if clause.shared_arity > 0 {
             self.reading_step = true;
             self.seed_parent_bounds(rule_qn)?;
@@ -1060,6 +1060,7 @@ impl<'kb> Emitter<'kb> {
         for goal in &clause.body_nodes {
             self.process_body_goal(goal, &mut local_bindings)?;
         }
+        self.check_built_bounds(&unbuilt)?;
 
         // Conclusion goals: under the unified encoding the rule head
         // IS the conclusion (Predicate shape) and is routed through
@@ -1193,13 +1194,15 @@ impl<'kb> Emitter<'kb> {
         goal: &Rc<NodeOccurrence>,
         bindings: &mut BTreeMap<String, String>,
     ) -> Result<(), SmtGenError> {
-        // WI-20261012-ZZ7PH — a goal the loader GENERATED for a typed head (the type
-        // test in front of the body, the fill behind it) says what the variable's
-        // bound says, and the bound is read where the clause is opened
-        // (`seed_bounds`): the variable has that sort. Until this every proof whose
-        // rule wrote a bound was refused here — "unhandled body goal functor
-        // 'anthill.kernel.__domain_guard'", for `?x: Float` as for `?a: T`.
+        // WI-20261012-ZZ7PH — a `fill` goal the loader GENERATED for a typed variable
+        // says what the variable's bound says, and the bound is read where the clause is
+        // opened (`seed_bounds`): the variable has that sort.
         if is_typed_head_domain_goal(self.kb, goal) {
+            return Ok(());
+        }
+        // A `fill` goal that the program writes, `SortDomainFill[Float].fill(?w)`: the sort of `?w`,
+        // which `infer_var_sorts` read.
+        if self.scalar_fill(goal).is_some() {
             return Ok(());
         }
         // A requirement's read the inference generated before a goal whose call owes a
@@ -1473,7 +1476,7 @@ impl<'kb> Emitter<'kb> {
                     // that call again: a step beside its base case (`at(?k_next, …) :-
                     // at(?k, …), …`) is a world for each depth there is, and a predicate
                     // of one such clause has no base case to stop at — measured on
-                    // 79a6703f, `rule loop(?x) :- loop(?x), gte(?x, 0.0)` under a proof
+                    // 79a6703f, `rule loop(?x: anthill.prelude.Float) :- loop(?x), gte(?x, 0.0)` under a proof
                     // overflowed the stack and aborted the CLI (exit 134).
                     let site = self.inlining.last().map_or(String::new(), |frame| {
                         format!(", in the body of `{}` (read inlined),", frame.rule)
@@ -2148,9 +2151,13 @@ impl<'kb> Emitter<'kb> {
             .collect();
         let saved_sorts = std::mem::replace(&mut self.var_sorts, callee_sorts);
         let mut local = callee_str;
+        let mut unbuilt = Vec::new();
         let mut err: Option<SmtGenError> = self
             .seed_bounds(clause)
-            .and_then(|()| self.infer_var_sorts(&body_goals))
+            .and_then(|late| {
+                unbuilt = late;
+                self.infer_var_sorts(&body_goals)
+            })
             .err();
         if err.is_none() {
             self.inlining
@@ -2162,6 +2169,7 @@ impl<'kb> Emitter<'kb> {
                 }
             }
             self.inlining.pop();
+            err = err.or_else(|| self.check_built_bounds(&unbuilt).err());
         }
         self.keep_own_variable_sorts(&own);
         self.var_sorts = saved_sorts;
@@ -2495,12 +2503,12 @@ impl<'kb> Emitter<'kb> {
         self.inlining
             .push(InlinedFrame::opened(callee_qn, 1, &local_bindings));
         let walked = (|| {
-            self.seed_bounds(clause)?;
+            let unbuilt = self.seed_bounds(clause)?;
             self.infer_var_sorts(&clause.body_nodes)?;
             for goal in &clause.body_nodes {
                 self.process_body_goal(goal, &mut local_bindings)?;
             }
-            Ok(())
+            self.check_built_bounds(&unbuilt)
         })();
         self.inlining.pop();
         self.keep_own_variable_sorts(&own);

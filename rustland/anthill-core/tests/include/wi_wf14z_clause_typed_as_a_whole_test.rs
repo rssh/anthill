@@ -85,10 +85,10 @@
 //! | a fact's constructions read (`check_fact_constructions`) | `every_construction_is_typed_against_its_fields`, by its fact |
 //! | an equation's head not checked as data, in a clause (`walk_clause`) and in the fact sweep (`is_equation`), each alone | `an_equations_head_is_a_rewrite_pattern` (and the first, `an_equations_stored_side_types_nothing`) |
 //! | the reflect syntax an equation stores typing nothing (`is_reflect_syntax`) | `an_equations_stored_side_types_nothing` — refused, "contradictory variable types" —, `an_equations_head_is_a_rewrite_pattern` |
-//! | a column of no common type of some type (`generalize_columns`) | `a_column_of_no_common_type_is_of_some_type` |
-//! | a variable that only demands a type refused there (`demand_only`) | `a_column_of_no_common_type_is_of_some_type` |
-//! | `domain` read as a test (`constrain_domain_test`) | `a_column_of_no_common_type_is_of_some_type`, by its `domain` case |
-//! | a dot on a value of some type refused (`demands_on_some_type`) | `a_column_of_no_common_type_is_of_some_type`, by its dot |
+//! | a column of no common type of some type (`generalize_columns`) | `a_column_with_no_written_type_has_no_type_at_a_goal` |
+//! | a variable that only demands a type refused there (`demand_only`) | `a_column_with_no_written_type_has_no_type_at_a_goal` |
+//! | `domain` read as a test (`constrain_domain_test`) | `a_column_with_no_written_type_has_no_type_at_a_goal`, by its `domain` case |
+//! | a dot on a value of some type refused (`demands_on_some_type`) | `a_column_with_no_written_type_has_no_type_at_a_goal`, by its dot |
 //! | a parameter of the callee's own type no demand (`constrain_application`) | `a_spec_operations_carrier_takes_a_value_of_some_type` |
 //!
 //! 077 S3b step 2 took the written `domain` goal out of the language: the test that narrows is
@@ -108,7 +108,7 @@
 //!
 //! | backed out | fails |
 //! |---|---|
-//! | a disagreement made a load error (`push_clause_disagreements`) | every refusal row: here `every_construction_is_typed_against_its_fields`, `a_column_of_no_common_type_is_of_some_type`, `a_goal_that_fixes_the_sorts_parameter_is_that_class`, `a_typed_head_admits_a_value_whose_part_its_bound_fixes`; `wi_0rrqp…::a_body_that_fixes_a_sorts_parameter_is_refused`, `…::a_constructor_that_does_not_fit_its_position_is_refused`, `wi_shed7` ×3, `wi1096` ×2, `wi742`, `wi879`, `wi_qmfc5`, `wi_5g28a…::the_tie_refuses_a_mismatched_second_column_where_read (then `the_tie_refutes_a_mismatched_second_column`)`, `wi_80zv8` ×2, `declared_field_type_readers…::a_literal_stays_flat_under_a_set_of_a_type_holding_a_value`; the CLI's `resolver_error_render…::the_comparison_written_in_a_clause_is_refused_at_load` and `wi_zz7ph…::one_operation_at_two_carriers_is_two_functions` |
+//! | a disagreement made a load error (`push_clause_disagreements`) | every refusal row: here `every_construction_is_typed_against_its_fields`, `a_column_with_no_written_type_has_no_type_at_a_goal`, `a_goal_that_fixes_the_sorts_parameter_is_that_class`, `a_typed_head_admits_a_value_whose_part_its_bound_fixes`; `wi_0rrqp…::a_body_that_fixes_a_sorts_parameter_is_refused`, `…::a_constructor_that_does_not_fit_its_position_is_refused`, `wi_shed7` ×3, `wi1096` ×2, `wi742`, `wi879`, `wi_qmfc5`, `wi_5g28a…::the_tie_refuses_a_mismatched_second_column_where_read (then `the_tie_refutes_a_mismatched_second_column`)`, `wi_80zv8` ×2, `declared_field_type_readers…::a_literal_stays_flat_under_a_set_of_a_type_holding_a_value`; the CLI's `resolver_error_render…::the_comparison_written_in_a_clause_is_refused_at_load` and `wi_zz7ph…::one_operation_at_two_carriers_is_two_functions` |
 //! | a refusal an earlier check made at a place that holds it reported once (`refused_already`) | `every_construction_is_typed_against_its_fields`, by its three cases an older check refuses too; with the operation's return left out of it (found by /code-review), `a_calls_result_and_a_dot_that_do_not_fit_are_refused`, by WI-1104's spec call |
 //! | the fact sweep leaving an entity fact's own fields to the entity-fact check (`check_fact_constructions`) | `wi_szkv7_clause_frontier…::a_refused_files_own_clauses_are_left_alone`, `…::the_clauses_are_what_the_hand_driven_form_of_a_load_hands_the_typer`, `wi_szkv7_later_equality…::a_failed_loads_derived_rows_do_not_refuse_its_corrected_retry` |
 //! | a construction read at its position before its fields (`constrain_application`) | `wi_0rrqp…::a_constructor_that_does_not_fit_its_position_is_refused`, `wi_5g28a…::the_tie_refuses_a_mismatched_second_column_where_read (then `the_tie_refutes_a_mismatched_second_column`)`, `wi_80zv8` ×2 — each loaded |
@@ -150,9 +150,9 @@
 //! | a woven call read as its call in the clause walk (`clause_call_parts`) | `a_later_load_reads_a_woven_call_as_its_call` |
 //! | two clauses' types with no join a column of some type (`relation_columns_and_params`) | `a_column_of_some_type_is_an_unknown_at_each_citation`, `wi741…::wi741_a_genuinely_disjoint_pair_is_still_loud`, `wi741…::wi741_a_concretely_typed_clause_still_out_votes`, `wi_9c2pz…::wi9c2pz_the_inherited_type_reaches_the_published_schema`, `wi714…::wi714_disjoint_concrete_column_types_still_reject` — each refused at the citation, "disjoint types for column" |
 //! | a clause's variable of some type making its column one at a citation (`relation_clause_columns`) | `a_column_of_some_type_is_an_unknown_at_each_citation`, by `anyHolds`, which loads |
-//! | the same for a rule goal's column (`clause_goal_columns`) | `a_relation_that_passes_a_column_of_some_type_on_is_of_some_type` |
+//! | the same for a rule goal's column (`clause_goal_columns`) | `a_relation_that_passes_a_value_with_no_type_on_gives_it_none` |
 //! | an argument at a column of some type a filter (`relation_reference_type_applied`) | `a_column_of_some_type_is_an_unknown_at_each_citation`, by `mix("a")` |
-//! | two clause types of different sorts with no join of some type for a rule goal, a variable in either (`generalize_columns`; found by /code-review) | `two_clauses_of_different_sorts_are_of_some_type_for_a_rule_goal_too` |
+//! | two clause types of different sorts with no join of some type for a rule goal, a variable in either (`generalize_columns`; found by /code-review) | `two_rules_that_give_values_of_different_sorts_give_a_goal_no_type` |
 //! | a relation at two arities giving its goals no columns (`relation_goal_columns`; found by the typer oracle) | `a_relation_written_at_two_arities_gives_its_goals_no_columns`, by a second refusal; under `ANTHILL_TYPER_ORACLE=1`, `wi_6wvjb…::a_clause_against_an_earlier_loads_clauses_is_refused` |
 //!
 //! Closing every column whose whole type is a variable, as the nested one is closed, was
@@ -283,9 +283,9 @@ fn a_rule_goal_reads_the_callees_columns() {
     assert_eq!(
         ints(
             "wiwf14z.goal",
-            "  rule gen(?c) :- ?c <=> cnt(n: 4)\n  \
+            "  rule gen(?c: Cnt) :- ?c <=> cnt(n: 4)\n  \
              rule g1(?x) :- gen(?c), ?x <=> ?c.bump()\n  \
-             rule fr(?p: P, ?y) :- ?y <=> ?p.t\n  \
+             rule fr(?p: P, ?y: Int64) :- ?y <=> ?p.t\n  \
              rule useFr(?z) :- fr(P(t: -3), ?y), ?z <=> ?y.abs()\n",
             &["g1", "useFr"],
         ),
@@ -366,8 +366,8 @@ fn a_relation_that_calls_itself_reads_its_own_columns() {
     assert_eq!(
         ints(
             "wiwf14z.rec",
-            "  rule reach(?c) :- ?c <=> cnt(n: 4)\n  \
-             rule reach(?c) :- reach(?d), ?c <=> ?d\n  \
+            "  rule reach(?c: Cnt) :- ?c <=> cnt(n: 4)\n  \
+             rule reach(?c: Cnt) :- reach(?d), ?c <=> ?d\n  \
              rule useReach(?x) :- reach(?c), ?x <=> ?c.bump()\n",
             &["useReach"],
         ),
@@ -378,28 +378,39 @@ fn a_relation_that_calls_itself_reads_its_own_columns() {
 /// A GOAL ON ANOTHER RELATION OF ITS OWN CYCLE READS NOTHING, so the columns of `ev` and
 /// `od` are each read without the other's, whichever is asked first: outside the cycle `ev`'s
 /// column is its base clause's `Cnt`, and `od`'s, which only a goal on `ev` fills, is no type.
-/// STATED LIMIT: `useOd`'s dot is data. Read through the memo alone, which answers nothing for
-/// a relation being typed, each column would depend on which of the two was asked first.
+/// So `od` with no type written is refused, at the goal that passes its column on to `ev`
+/// (WI-20261221-KRBX3), and `od`'s column written with its type is the repair. Read through the memo alone, which answers nothing for a relation being
+/// typed, each column would depend on which of the two was asked first.
 #[test]
 fn a_goal_on_a_relation_of_its_cycle_reads_nothing() {
     let ns = "wiwf14z.cycle";
-    let mut kb = crate::common::load_kb_with(&program(
-        ns,
-        "  rule ev(?c) :- ?c <=> cnt(n: 0)\n  \
-         rule ev(?c) :- od(?d), ?c <=> ?d\n  \
-         rule od(?c) :- ev(?d), ?c <=> ?d\n  \
-         rule useEv(?x) :- ev(?c), ?x <=> ?c.bump()\n  \
-         rule useOd(?x) :- od(?c), ?x <=> ?c.bump()\n",
-    ));
+    let clauses = |od: &str| {
+        program(
+            ns,
+            &format!(
+                "  rule ev(?c: Cnt) :- ?c <=> cnt(n: 0)\n  \
+                 rule ev(?c: Cnt) :- od(?d), ?c <=> ?d\n  \
+                 rule od({od}) :- ev(?d), ?c <=> ?d\n  \
+                 rule useEv(?x) :- ev(?c), ?x <=> ?c.bump()\n"
+            ),
+        )
+    };
+    const USE_OD: &str = "  rule useOd(?x) :- od(?c), ?x <=> ?c.bump()\n";
+    let errors = crate::common::load_errors_of(&clauses("?c"));
+    assert!(
+        errors.len() == 1 && errors[0].contains("type mismatch in ev._1 (rule-column): expected a value whose type is proven, a `Cnt`"),
+        "{errors:?}"
+    );
+    let mut kb = crate::common::load_kb_with(&clauses("?c: Cnt"));
     assert_eq!(
         crate::common::one_definite_int(&mut kb, &format!("{ns}.useEv")),
         Some(1)
     );
-    let shown = crate::common::shown_rows(&mut kb, &format!("{ns}.useOd"));
+    let with_od = |od: &str| clauses(od).replace("  rule useEv", &format!("{USE_OD}  rule useEv"));
+    let mut kb = crate::common::load_kb_with(&with_od("?c: Cnt"));
     assert_eq!(
-        shown,
-        [("cnt(n: 0).bump".to_string(), true)],
-        "the dot stays data"
+        crate::common::one_definite_int(&mut kb, &format!("{ns}.useOd")),
+        Some(1)
     );
 }
 
@@ -419,7 +430,8 @@ fn two_clauses_that_tie_their_columns_differently_are_generalized() {
          fact ob(v: none)\n  \
          rule view(some(?d), ?d) :- true\n  \
          rule view(none, none) :- true\n  \
-         rule desc(?d) :- ob(v: ?o), view(?o, ?d)\n",
+         rule descOf(?o: Option[String], ?d) :- ob(v: ?o), view(?o, ?d)\n  \
+         rule desc(?d) :- descOf(?, ?d)\n",
     ));
     let mut rows: Vec<String> = crate::common::shown_rows(&mut kb, &format!("{ns}.desc"))
         .into_iter()
@@ -559,7 +571,7 @@ fn a_branch_or_a_negation_types_nothing_outside_it() {
     assert_eq!(
         ints(
             "wiwf14z.branch",
-            "  fact pi(1)\n  fact pc(cnt(n: 4))\n  \
+            "  rule pi(?x: Int64) :- ?x <=> 1\n  rule pc(?x: Cnt) :- ?x <=> cnt(n: 4)\n  \
              rule viaOr(?y) :- (pi(?x) | pc(?x)), pc(?x), ?y <=> ?x.bump()\n  \
              rule viaNot(?y) :- not(pi(?x)), pc(?x), ?y <=> ?x.bump()\n",
             &["viaOr", "viaNot"],
@@ -579,8 +591,8 @@ fn a_clause_that_types_a_column_nowhere_says_nothing_of_it() {
             "wiwf14z.ancestry",
             "  entity par(of: Cnt, is: Cnt)\n  \
              fact par(of: cnt(n: 1), is: cnt(n: 2))\n  \
-             rule anc(?c, ?e) :- par(of: ?c, is: ?e)\n  \
-             rule anc(?c, ?e) :- par(of: ?c, is: ?m), anc(?m, ?e)\n  \
+             rule anc(?c: Cnt, ?e: Cnt) :- par(of: ?c, is: ?e)\n  \
+             rule anc(?c: Cnt, ?e: Cnt) :- par(of: ?c, is: ?m), anc(?m, ?e)\n  \
              rule useAnc(?x) :- anc(?a, ?e), ?x <=> ?e.bump()\n",
             &["useAnc"],
         ),
@@ -644,6 +656,29 @@ fn a_column_of_some_type_is_an_unknown_at_each_citation() {
         ));
         assert!(errors.len() == 1 && errors[0].contains(says), "{shape}: {errors:#?}");
     }
+}
+
+/// Where the rules WRITE the two types, a citation with no argument there says no rule, as a goal does
+/// (proposal 060 §4), and an argument chooses one. FAILS with `rules_not_chosen` giving nothing: the
+/// refusal asked for `requires SortDomainFill[T = v]` on the operation, which names nothing.
+#[test]
+fn a_citation_over_rules_of_two_types_says_which() {
+    let ns = "wiwf14z.typed";
+    let decls = "  fact isInt(1)\n  fact isStr(\"a\")\n  \
+                 rule mix(?v: Int64, ?k: Int64) :- isInt(?v), ?k <=> 1\n  \
+                 rule mix(?v: String, ?k: Int64) :- isStr(?v), ?k <=> 2\n";
+    let errors = crate::common::load_errors_of(&program(
+        ns,
+        &format!("{decls}  operation f() -> Int64 effects {{Error, Error[EmptyStream]}} = mix.takeN(5).length()\n"),
+    ));
+    let says = "does not say which rules of `mix` it calls: they write `Int64` and `String` at the column `_1`";
+    assert!(errors.len() == 1 && errors[0].contains(says), "{errors:#?}");
+    let mut interp = crate::common::interp_for(&program(
+        ns,
+        &format!("{decls}  operation f() -> Int64 effects {{Error, Error[EmptyStream]}} = mix(\"a\").head.k\n"),
+    ));
+    let got = interp.call(&format!("{ns}.f"), &anthill_core::eval::HostValue::all(&[])).map(|h| h.value);
+    assert!(matches!(got, Ok(anthill_core::eval::Value::Int(2))), "{got:?}");
 }
 
 /// CONTROL, PASSES EITHER WAY: a column nothing in its clause names is of every type (§5.3),
@@ -716,7 +751,7 @@ fn a_term_slot_types_nothing() {
             "wiwf14z.term",
             "  rule takes(?g) :- anthill.reflect.nonvar(?g)\n  \
              rule viaLit(?r) :- takes(5), ?r <=> 1\n  \
-             rule viaVar(?r) :- takes(?x), ?x <=> -5, ?r <=> Int64.abs(?x)\n",
+             rule viaVar(?r) :- takes(?x), ?x <=> -5, anthill.reflect.SortDomain[Int64].narrowAndFill(?x, ?y), ?r <=> Int64.abs(?y)\n",
             &["viaLit", "viaVar"],
         ),
         [Some(1), Some(5)]
@@ -763,9 +798,9 @@ fn a_requirement_at_a_columns_element_is_declared_at_the_introducer() {
              sort Blue\n    import anthill.prelude.Int64\n    entity blue\n    \
              provides Desc[T = Blue]\n    operation tag() -> Int64 = 9\n  end\n  \
              sort Box\n    sort E = ?\n    entity box(v: E)\n  end\n  \
-             rule anchored[E](p: Box[E = E], ?r) :- require d: Desc[T = E], d.tag(?r)\n  \
-             rule g(?r) :- anchored(box(v: red()), ?r)\n  \
-             rule h(?r) :- anchored(box(v: blue()), ?r)\n",
+             rule anchored[E](p: Box[E = E], ?r: Int64) :- require d: Desc[T = E], d.tag(?r)\n  \
+             rule g(?r: Int64) :- anchored(box(v: red()), ?r)\n  \
+             rule h(?r: Int64) :- anchored(box(v: blue()), ?r)\n",
             &["g", "h"],
         ),
         [Some(7), Some(9)]
@@ -796,15 +831,23 @@ fn a_refused_bound_is_read_as_unwritten() {
 
 /// A BODY THAT FIXES THE SORT'S PARAMETER THROUGH A GOAL is refused naming the parameter, as
 /// through a construction: `bx` answers only `Box2[T = Int64]` values, where `pr` holds at
-/// every `T`. Refused as a rule-goal disagreement before it was told apart.
+/// every `T`. Refused as a rule-goal disagreement before it was told apart. `bx`'s head writes that
+/// type; where it writes none, the value has no type, and `pr` needs the requirement `SortDomain[T]`.
 #[test]
 fn a_goal_that_fixes_the_sorts_parameter_is_that_class() {
-    refused(
-        "wiwf14z.fixedbygoal",
-        "  rule bx(?x) :- ?x <=> NS.Box2.b2(v: 5)\n  \
-         sort Box2[T]\n    entity b2(v: T)\n    rule pr(?x: Box2[T = T]) :- bx(?x)\n  end\n",
-        "type mismatch in Box2.T (sort-parameter): expected T, got Int64",
-    );
+    for (head, says) in [
+        ("?x: NS.Box2[T = Int64]", "type mismatch in Box2.T (sort-parameter): expected T, got Int64"),
+        ("?x", "type mismatch in pr.x (rule-bound): expected the requirement `SortDomain[T]`"),
+    ] {
+        refused(
+            "wiwf14z.fixedbygoal",
+            &format!(
+                "  rule bx({head}) :- ?x <=> NS.Box2.b2(v: 5)\n  \
+                 sort Box2[T]\n    entity b2(v: T)\n    rule pr(?x: Box2[T = T]) :- bx(?x)\n  end\n"
+            ),
+            says,
+        );
+    }
 }
 
 /// A COLLECTION LITERAL IS ITS COLLECTION: `item`'s facts hold the tuples `(x: 1)` and `(x:
@@ -824,10 +867,10 @@ fn a_collection_literal_is_its_collection() {
              rule f(?x: (x: Int64)) :- item(?x)\n  \
              rule pair(?p: (x: Int64)) :- true\n  \
              rule viaBody(?r) :- ?t <=> (x: 1), pair(?t), ?r <=> 1\n  \
-             rule mk((x: ?a)) :- ?a <=> 1\n  \
+             rule mk(?t: (x: Int64)) :- ?t <=> (x: 1)\n  \
              rule viaHead(?r) :- mk(?t), pair(?t), ?r <=> 1\n  \
-             fact one((x: -3))\n  \
-             rule viaDot(?r) :- one(?t), ?r <=> ?t.x.abs()\n",
+             fact one((x: -3))\n  rule oneT(?t: (x: Int64)) :- one(?t)\n  \
+             rule viaDot(?r) :- oneT(?t), ?r <=> ?t.x.abs()\n",
         ));
         (
             crate::common::query_unary(&mut kb, &format!("{ns}.f")).len(),
@@ -848,7 +891,7 @@ fn what_the_some_coercion_binds_is_the_calls() {
         ints(
             "wiwf14z.coercionbinds",
             "  sort Opt2\n    operation pick[A](x: Option[T = A], y: A) -> A = y\n  end\n  \
-             rule viaPick(?a: Int64, ?b, ?r) :- ?c <=> Opt2.pick(?a, ?b), ?r <=> ?b.abs()\n  \
+             rule viaPick(?a: Int64, ?b: Int64, ?r) :- ?c <=> Opt2.pick(?a, ?b), ?r <=> ?b.abs()\n  \
              rule g(?r) :- viaPick(3, -4, ?r)\n",
             &["g"],
         ),
@@ -936,36 +979,33 @@ fn a_construction_that_fits_loads() {
 /// different types is one too. Before, the column was a variable and every demand read the
 /// value at the type it asked for: `ilen` handed back a `String` as an `Int64`.
 #[test]
-fn a_column_of_no_common_type_is_of_some_type() {
+fn a_column_with_no_written_type_has_no_type_at_a_goal() {
     let ns = "wiwf14z.some";
     // (shape, clause, how many rows `g` answers)
     for (shape, clause, rows) in [
         ("read", "  rule g(?r) :- holds(?r)\n", 3),
-        ("narrowed by `check`", "  rule g(?r) :- holds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)\n", 1),
-        ("narrowed by `<=>`", "  rule g(?r) :- holds(?v), ?v <=> pt(x: ?a, y: ?), ?r <=> U.px(?v)\n", 1),
+        ("narrowed by `check`", "  rule g(?r) :- holds(?v), SortDomain[Int64].narrowAndFill(?v, ?w), ?r <=> U.ilen(?w)\n", 1),
         ("narrowed by a head's bound", "  rule n(?v: Int64, ?r) :- holds(?v), ?r <=> U.ilen(?v)\n  rule g(?r) :- n(?v, ?r)\n", 1),
-        ("typed by a later goal", "  fact one(1)\n  rule g(?r) :- holds(?v), one(?v), ?r <=> U.ilen(?v)\n", 1),
+
     ] {
         let mut kb = crate::common::load_kb_with(&program(ns, &format!("{DATA}{clause}")));
         let got = crate::common::query_unary(&mut kb, &format!("{ns}.g")).len();
         assert_eq!(got, rows, "{shape}");
     }
-    let some = "got a value of some type: `holds._1` has no type its clauses share; a test \
-                narrows `v` first — `SortDomain[T = X].check`, `<=>` against a construction or \
-                a literal, a head's bound";
+    let some = "got the value of `?v`, which comes from `holds`, whose column has no written type; narrow \
+                it: `SortDomain[Int64].narrowAndFill(?v, ?y)`, and pass `?y`";
     for (shape, clause, says) in [
         (
             "a call's argument",
             "  rule g(?r) :- holds(?v), ?r <=> U.ilen(?v)\n".to_string(),
-            format!("type mismatch in ilen.n (op-arg): expected Int64, {some}"),
+            format!("type mismatch in ilen.n (op-arg): expected a value whose type is proven, a `Int64`, {some}"),
         ),
         (
             "a dot",
             "  rule g(?r) :- holds(?v), ?r <=> ?v.abs()\n".to_string(),
-            format!(
-                "type mismatch in <dot projection>.abs (dot-projection): expected a receiver \
-                 of a known type, {some}"
-            ),
+            "the dot `?v.abs` cannot be read: a dot is decided by the type of its receiver, and nothing \
+             gives `?v` a type"
+                .to_string(),
         ),
         (
             "two rule clauses",
@@ -973,8 +1013,8 @@ fn a_column_of_no_common_type_is_of_some_type() {
              rule mix(?v) :- isInt(?v)\n  rule mix(?v) :- isStr(?v)\n  \
              rule g(?r) :- mix(?v), ?r <=> U.ilen(?v)\n"
                 .to_string(),
-            format!("type mismatch in ilen.n (op-arg): expected Int64, {some}")
-                .replace("holds._1", "mix._1"),
+            format!("type mismatch in ilen.n (op-arg): expected a value whose type is proven, a `Int64`, {some}")
+                .replace("`holds`", "`mix`"),
         ),
     ] {
         let errors = crate::common::load_errors_of(&program(ns, &format!("{DATA}{clause}")));
@@ -1002,14 +1042,14 @@ fn a_spec_operations_carrier_at_a_value_of_no_one_type_is_refused() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&program(
             ns,
-            &format!("{decls}  rule g(?r) :- item(?x), Desc.describe(?x, ?r)\n"),
+            &format!("{decls}  rule g(?r: Int64) :- item(?x), Desc.describe(?x, ?r)\n"),
         )),
         &["g.body", "a requirement of `Desc`", "no head column of the clause reaches"],
         "a call at a value of no one type",
     );
     let mut kb = crate::common::load_kb_with(&program(
         ns,
-        &format!("{decls}  rule g[A](?x: A, ?r) :- anthill.reflect.SortDomain[A], Desc[A], item(?x), Desc.describe(?x, ?r)\n"),
+        &format!("{decls}  rule g[A](?x: A, ?r: Int64) :- anthill.reflect.SortDomain[A], Desc[A], item(?x), Desc.describe(?x, ?r)\n"),
     ));
     assert_eq!(crate::common::pattern_last_ints(&mut kb, &format!("{ns}.g({ns}.Leaf.leaf(), ?r)")), [7]);
     assert_eq!(crate::common::pattern_last_ints(&mut kb, &format!("{ns}.g({ns}.Other.other(), ?r)")), [9]);
@@ -1068,8 +1108,8 @@ fn a_fields_name_is_a_string_in_every_field_info() {
             "  import anthill.reflect.{FieldInfo, OperationInfo, EntityInfo, KB}\n  \
              entity onlyQ(quokka: Int64)\n  \
              sort Z\n    operation onlyZ(zebra: Int64) -> Int64 = zebra\n  end\n  \
-             rule param(?n) :- OperationInfo(name: ?, params: [FieldInfo(name: ?n, type_name: ?)]), ?n <=> \"zebra\"\n  \
-             rule field(?n) :- EntityInfo(name: ?, fields: [FieldInfo(name: ?n, type_name: ?)]), ?n <=> \"quokka\"\n  \
+             rule param(?n: anthill.prelude.String) :- OperationInfo(name: ?, params: [FieldInfo(name: ?n, type_name: ?)]), ?n <=> \"zebra\"\n  \
+             rule field(?n: anthill.prelude.String) :- EntityInfo(name: ?, fields: [FieldInfo(name: ?n, type_name: ?)]), ?n <=> \"quokka\"\n  \
              rule listed(1) :- KB.fields(KB.kb(), onlyQ[]) <=> [FieldInfo(name: \"quokka\", type_name: ?)]\n",
         ));
         ["param", "field", "listed"].map(|r| {
@@ -1119,7 +1159,7 @@ fn a_refused_loads_clause_does_not_refuse_its_corrected_retry() {
             "namespace {ns}.bad\n  import anthill.prelude.{{Int64, String}}\n  \
              import {ns}.{{pt}}\n  sort U\n    operation slen(s: String) -> Int64 = 1\n  end\n  \
              rule g(?r) :- ?r <=> pt(x: \"s\", y: 2)\n  \
-             rule bad(?r) :- pt(x: ?a, y: 2) <=> ?p, U.slen(?a, ?r)\nend\n"
+             rule bad(?r: Int64) :- pt(x: ?a, y: 2) <=> ?p, U.slen(?a, ?r)\nend\n"
         ),
         Default::default(),
     );
@@ -1139,41 +1179,39 @@ fn a_refused_loads_clause_does_not_refuse_its_corrected_retry() {
 
     let first = "namespace wiwf14z.later\n  import anthill.prelude.{Int64, String}\n  \
                  sort U\n    operation ilen(n: Int64) -> Int64 = n\n  end\n  \
-                 fact holds(1)\n  rule g(?r) :- holds(?v), ?r <=> U.ilen(?v)\nend\n";
+                 fact holds(1)\n  rule held(?v: Int64) :- holds(?v)\n  \
+                 rule g(?r) :- held(?v), ?r <=> U.ilen(?v)\nend\n";
     let mut kb = crate::common::load_kb_with(first);
     let later = load_in_a_later_call(
         &mut kb,
         "namespace wiwf14z.later\n  fact holds(\"a\")\nend\n",
         Default::default(),
     );
-    let errors = rendered_load_errors(later.err().expect("the later fact changes `g`'s column"));
-    assert!(
-        errors.len() == 1 && errors[0].contains("type mismatch in ilen.n (op-arg)"),
-        "{errors:#?}"
-    );
+    // `holds` writes no type, so nothing reads one off its facts (WI-20261221-KRBX3): `held`
+    // writes it, the later fact changes no column, and `"a"` is no answer of `held`.
+    assert!(later.is_ok(), "{:?}", later.err().map(rendered_load_errors));
+    assert_eq!(crate::common::definite_unary(&mut kb, "wiwf14z.later.g").len(), 1);
 }
 
 // ── The citation's side of some type, and a later load (068-implementation §6.8) ────────
 
-/// A RELATION THAT PASSES A COLUMN OF SOME TYPE ON IS OF SOME TYPE THERE TOO: `anyHolds` holds
-/// `holds`'s values, so a demand on a value a goal on it gives is refused until a test
-/// narrows it, as one on `holds` is. Read as a column of every type, `ilen` took the
-/// `String` and the `pt` as `Int64`s. FAILS with that reading backed out (`some` in
-/// `clause_goal_columns`): the refusal, which loads.
+/// A RELATION THAT PASSES A VALUE WITH NO TYPE ON GIVES IT NO TYPE: `anyHolds` holds `holds`'s values,
+/// so a goal on it gives a value that an operation takes only after a test narrows it, as one on
+/// `holds` does. Read as a column of every type, `ilen` took the `String` and the `pt` as `Int64`s.
 #[test]
-fn a_relation_that_passes_a_column_of_some_type_on_is_of_some_type() {
+fn a_relation_that_passes_a_value_with_no_type_on_gives_it_none() {
     let ns = "wiwf14z.passes";
     let passes = "  rule anyHolds(?x) :- holds(?x)\n";
     refused(
         ns,
         &format!("{DATA}{passes}  rule g(?r) :- anyHolds(?v), ?r <=> U.ilen(?v)\n"),
-        "type mismatch in ilen.n (op-arg): expected Int64, got a value of some type: \
-         `anyHolds._1` has no type its clauses share",
+        "type mismatch in ilen.n (op-arg): expected a value whose type is proven, a `Int64`, got the value of \
+         `?v`, which comes from `anyHolds`, whose column has no written type",
     );
     let mut kb = crate::common::load_kb_with(&program(
         ns,
         &format!(
-            "{DATA}{passes}  rule g(?r) :- anyHolds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)\n"
+            "{DATA}{passes}  rule g(?r) :- anyHolds(?v), SortDomain[Int64].narrowAndFill(?v, ?w), ?r <=> U.ilen(?w)\n"
         ),
     ));
     assert_eq!(crate::common::one_definite_int(&mut kb, &format!("{ns}.g")), Some(1));
@@ -1190,7 +1228,7 @@ fn a_relation_that_passes_a_column_of_some_type_on_is_of_some_type() {
 fn a_later_load_reads_a_woven_call_as_its_call() {
     let early = "namespace wiwf14z.early\n  \
                  import anthill.prelude.{Int64, WeakOrd}\n  \
-                 rule sgn[A](?a: A, ?b: A, ?r) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?r)\nend\n";
+                 rule sgn[A](?a: A, ?b: A, ?r: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?r)\nend\n";
     let later = |body: &str| {
         let mut kb = crate::common::load_kb_with(early);
         let src = format!(
@@ -1218,21 +1256,20 @@ fn a_later_load_reads_a_woven_call_as_its_call() {
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiwf14z.late.q"), Some(1));
 }
 
-/// TWO CLAUSES OF DIFFERENT SORTS ARE OF SOME TYPE FOR A RULE GOAL TOO, a variable in either:
-/// `k(?l) :- ?l <=> nil` beside `k(?l) :- isInt(?l)` holds a `List[T = t]` and an `Int64`,
-/// and a demand on a value `k` gives is refused as the citation's read is. Generalized, the
-/// column was a variable of every type and `ilen` took the list as an `Int64`. FAILS with that
-/// reading backed out (`generalize_columns`): the rule goal loads.
+/// TWO RULES THAT GIVE VALUES OF DIFFERENT SORTS GIVE A GOAL NO TYPE: `k(?l) :- ?l <=> nil` beside
+/// `k(?l) :- isInt(?l)` holds a list and an `Int64`, and a goal's value is refused at an operation's
+/// parameter, as its column writes no type. An operation that reads `k`'s rows, `k.head.l`, is refused
+/// at its result: the rows have no one type.
 #[test]
-fn two_clauses_of_different_sorts_are_of_some_type_for_a_rule_goal_too() {
+fn two_rules_that_give_values_of_different_sorts_give_a_goal_no_type() {
     let ns = "wiwf14z.apart";
     let decls = "  fact isInt(1)\n  rule k(?l) :- ?l <=> nil\n  rule k(?l) :- isInt(?l)\n  \
                  sort U\n    operation ilen(n: Int64) -> Int64 = n\n  end\n";
     refused(
         ns,
         &format!("{decls}  rule g(?r) :- k(?v), ?r <=> U.ilen(?v)\n"),
-        "type mismatch in ilen.n (op-arg): expected Int64, got a value of some type: `k._1` \
-         has no type its clauses share",
+        "type mismatch in ilen.n (op-arg): expected a value whose type is proven, a `Int64`, got the value of \
+         `?v`, which comes from `k`, whose column has no written type",
     );
     refused(
         ns,
@@ -1256,7 +1293,7 @@ fn a_relation_written_at_two_arities_gives_its_goals_no_columns() {
         "wiwf14z.arities",
         "  fact r(1)\n  fact r(\"a\", \"b\")\n  \
          sort U\n    operation ilen(n: Int64) -> Int64 = n\n  end\n  \
-         rule g(?y) :- r(?x, ?y), ?z <=> U.ilen(?x)\n",
+         rule g(?y) :- r(?, ?y)\n",
     ));
     assert!(
         errors.len() == 1 && errors[0].contains("is written at more than one arity"),

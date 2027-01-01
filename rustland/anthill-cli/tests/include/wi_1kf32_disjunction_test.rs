@@ -111,8 +111,8 @@ const CASES: &str = r#"
 namespace test.kf32.cases
   import anthill.prelude.PartialOrd.{gte, lte, lt}
 
-  rule commanded_speed(?range, ?v) :- lt(?range, 5.0), ?v = 0.0
-  rule commanded_speed(?range, ?v) :- gte(?range, 5.0), ?v = 2.0
+  rule commanded_speed(?range: anthill.prelude.Float, ?v: anthill.prelude.Float) :- lt(?range, 5.0), ?v = 0.0
+  rule commanded_speed(?range: anthill.prelude.Float, ?v: anthill.prelude.Float) :- gte(?range, 5.0), ?v = 2.0
 
   rule speed_is_bounded: lte(?v, 2.0) :- commanded_speed(?range, ?v)
   proof speed_is_bounded by z3 end
@@ -267,12 +267,12 @@ fn a_recursive_predicate_is_refused_and_not_unfolded() {
 namespace test.kf32.rec
   import anthill.prelude.PartialOrd.{gte}
 
-  rule loop(?x) :- loop(?x), gte(?x, 0.0)
+  rule loop(?x: anthill.prelude.Float) :- loop(?x), gte(?x, 0.0)
   rule claim: gte(?x, 0.0) :- loop(?x)
   proof claim by z3 end
 
-  rule ping(?x) :- pong(?x), gte(?x, 0.0)
-  rule pong(?x) :- ping(?x)
+  rule ping(?x: anthill.prelude.Float) :- pong(?x), gte(?x, 0.0)
+  rule pong(?x: anthill.prelude.Float) :- ping(?x)
   rule mutual: gte(?x, 0.0) :- ping(?x)
   proof mutual by z3 end
 end
@@ -349,18 +349,20 @@ fn a_number_in_a_head_binds_a_free_variable() {
         "number",
         r#"
 namespace test.kf32.number
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.PartialOrd.{lte, lt}
 
-  rule mode(0.0, ?r) :- ?r = 1.0
-  rule mode(1.0, ?r) :- ?r = 2.0
-  rule low: lte(?r, 1.0) :- mode(?k, ?r), lt(?k, 0.5)
+  rule mode(0.0, ?r: anthill.prelude.Float) :- ?r = 1.0
+  rule mode(1.0, ?r: anthill.prelude.Float) :- ?r = 2.0
+  rule moded(?k: anthill.prelude.Float, ?r: anthill.prelude.Float) :- mode(?k, ?r)
+  rule low: lte(?r, 1.0) :- moded(?k, ?r), lt(?k, 0.5)
   proof low by z3 end
 
-  rule only(0.0, ?r) :- ?r = 1.0
+  rule only(0.0, ?r: anthill.prelude.Float) :- ?r = 1.0
   rule one: lte(?r, 1.0) :- only(?k, ?r)
   proof one by z3 end
 
-  rule shifted: lte(?r, 1.0) :- ?k = ?j + 1.0, only(?k, ?r)
+  rule shifted: lte(?r, 1.0) :- SortDomainFill[anthill.prelude.Float].fill(?j), ?k <=> ?j + 1.0, only(?k, ?r)
   proof shifted by z3 end
 end
 "#,
@@ -401,6 +403,7 @@ fn an_entity_premise_is_a_world_for_each_fact_it_admits() {
         "entity",
         r#"
 namespace test.kf32.entity
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
 
@@ -408,7 +411,7 @@ namespace test.kf32.entity
   fact Mode(kind: 1.0, cap2: 5.0)
   fact Mode(kind: 2.0, cap2: -1.0)
 
-  rule by_var: gte(?c, 0.0) :- ?k = 2.0, Mode(kind: ?k, cap2: ?c)
+  rule by_var: gte(?c, 0.0) :- ?k <=> 2.0, Mode(kind: ?k, cap2: ?c)
   proof by_var by z3 end
 
   rule no_row: gte(?c, 0.0) :- Mode(kind: 3.0, cap2: ?c)
@@ -417,7 +420,7 @@ namespace test.kf32.entity
   rule both_fields: lte(?k, 2.0) :- Mode(kind: ?k, cap2: ?c), lte(?c, 0.0)
   proof both_fields by z3 end
 
-  rule computed: gte(?c, 0.0) :- Mode(kind: ?j + 1.0, cap2: ?c)
+  rule computed: gte(?c, 0.0) :- SortDomainFill[Float].fill(?j), Mode(kind: ?j + 1.0, cap2: ?c)
   proof computed by z3 end
 end
 "#,
@@ -505,6 +508,7 @@ fn a_row_whose_field_is_a_variable_is_a_world_where_the_slot_is_free() {
 
 const NAMED: &str = r#"
 namespace test.kf32.named
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
 
@@ -523,19 +527,21 @@ namespace test.kf32.named
   rule ent_early: gte(?c, -1.0) :- lte(?c, 10.0), Lim(cap: ?c)
   proof ent_early by z3 end
 
-  rule mode(0.0, ?r) :- ?r = 1.0
-  rule mode(1.0, ?r) :- ?r = 2.0
-  rule early: lte(?r, 2.0) :- gte(?k, -5.0), mode(?k, ?r)
+  rule mode(0.0, ?r: Float) :- ?r = 1.0
+  rule mode(1.0, ?r: Float) :- ?r = 2.0
+  rule moded(?k: Float, ?r: Float) :- mode(?k, ?r)
+  rule early: lte(?r, 2.0) :- SortDomainFill[Float].fill(?k), gte(?k, -5.0), moded(?k, ?r)
   proof early by z3 end
 
-  rule pick(0.0, ?r) :- ?r = 1.0
-  rule pick(?n, ?r) :- gte(?n, 5.0), ?r = 1.0
-  rule lost: gte(?m, 0.0) :- gte(?m, ?k), pick(?k, ?r)
+  rule pick(0.0, ?r: Float) :- ?r = 1.0
+  rule pick(?n: Float, ?r: Float) :- gte(?n, 5.0), ?r = 1.0
+  rule picked(?k: Float, ?r: Float) :- pick(?k, ?r)
+  rule lost: gte(?m, 0.0) :- SortDomainFill[Float].fill(?k), gte(?m, ?k), picked(?k, ?r)
   proof lost by z3 end
 
   fact start2(0.0)
   fact start2(1.0)
-  rule shift: lte(?j, 0.0) :- ?k = ?j + 1.0, start2(?k)
+  rule shift: lte(?j, 0.0) :- ?k <=> ?j + 1.0, start2(?k)
   proof shift by z3 end
 end
 "#;
@@ -605,8 +611,8 @@ namespace test.kf32.twice
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte}
 
-  rule twice(0, 1, ?r) :- ?r = 1.0
-  rule twice(0, 0, ?r) :- ?r = 2.0
+  rule twice(0, 1, ?r: Float) :- ?r = 1.0
+  rule twice(0, 0, ?r: Float) :- ?r = 2.0
   rule tw: gte(?r, 2.0) :- twice(?k, ?k, ?r)
   proof tw by z3 end
 
@@ -653,14 +659,14 @@ fn what_is_read_inlined_is_read_as_it_is_in_the_proof() {
 namespace test.kf32.inlined
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule span3(?a, ?b, ?c) :- gte(?a, ?b + ?c)
-  rule span(?a, ?b) :- span3(?a, ?b, 0.0)
+  rule span3(?a: anthill.prelude.Float, ?b: anthill.prelude.Float, ?c: anthill.prelude.Float) :- gte(?a, ?b + ?c)
+  rule span(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- span3(?a, ?b, 0.0)
   rule wide: gte(?x, ?y) :- span(?x, ?y)
   proof wide by z3 end
 
-  rule mode(0, ?r) :- ?r = 1.0
-  rule mode(1, ?r) :- ?r = 2.0
-  rule wrap(?k, ?r) :- mode(?k, ?r)
+  rule mode(0, ?r: anthill.prelude.Float) :- ?r = 1.0
+  rule mode(1, ?r: anthill.prelude.Float) :- ?r = 2.0
+  rule wrap(?k, ?r: anthill.prelude.Float) :- mode(?k, ?r)
   rule wrapped: lte(?r, 2.0) :- wrap(?k, ?r)
   proof wrapped by z3 end
 end

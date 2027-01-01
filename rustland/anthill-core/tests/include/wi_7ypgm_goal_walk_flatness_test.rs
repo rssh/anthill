@@ -230,8 +230,9 @@ const FLAT_SRC: &str = r#"
 namespace ypgm_f
   entity Box(v: Int64)
   fact Box(v: 1)
-  rule loose(?x, ?y) :- Box(v: ?x)
-  rule simple(?x) :- Box(v: ?x)
+  rule loose(?x: anthill.prelude.Int64, ?y: anthill.prelude.Int64) :- Box(v: ?x)
+  rule untypedY(?x: anthill.prelude.Int64, ?y) :- Box(v: ?x)
+  rule simple(?x: anthill.prelude.Int64) :- Box(v: ?x)
 end
 "#;
 
@@ -277,7 +278,7 @@ fn the_walk_is_flat_over_an_unbound_link() {
 fn a_bound_link_was_already_flat() {
     let mut kb = load_kb_bare(&[FLAT_SRC]);
     let (x, y) = (var(&mut kb, "x"), var(&mut kb, "y"));
-    let g1 = call(&mut kb, "ypgm_f.loose", &[x, y]);
+    let g1 = call(&mut kb, "ypgm_f.untypedY", &[x, y]);
     let g2 = call(&mut kb, "ypgm_f.simple", &[x]);
 
     assert_eq!(definite(&mut kb, &[g1, g2]).len(), 1);
@@ -301,8 +302,9 @@ fn a_bound_link_was_already_flat() {
 const RESIDUE_SRC: &str = r#"
 namespace ypgm_z
   entity Box(v: Int64)
+  entity Held(t: anthill.reflect.Term)
   fact Box(v: 1)
-  rule loose(?x, ?y) :- Box(v: ?x)
+  rule loose(?x: anthill.prelude.Int64, ?y) :- Box(v: ?x)
   rule takes(?b) :- Box(v: 1)
 end
 "#;
@@ -321,8 +323,8 @@ end
 #[test]
 fn a_head_match_over_an_entity_goal_interns_nothing() {
     let mut kb = load_with_stdlib(RESIDUE_SRC);
-    let box_sym = kb.try_resolve_symbol("ypgm_z.Box").expect("Box resolves");
-    let v_sym = kb.intern("v");
+    let box_sym = kb.try_resolve_symbol("ypgm_z.Held").expect("Held resolves");
+    let v_sym = kb.intern("t");
     let (a, y, x) = (var(&mut kb, "a"), var(&mut kb, "y"), var(&mut kb, "x"));
     let g1 = call(&mut kb, "ypgm_z.loose", &[a, y]);
     let mut na: SmallVec<[(anthill_core::intern::Symbol, TermId); 2]> = SmallVec::new();
@@ -363,7 +365,7 @@ namespace ypgm_r
 
   entity Box(v: Int64)
   fact Box(v: 3)
-  rule box(?v) :- Box(v: ?v)
+  rule box(?v: Int64) :- Box(v: ?v)
 
   operation dbl(n: Int64) -> Int64 = add(n, n)
 end
@@ -435,7 +437,7 @@ namespace ypgm_b
   import anthill.prelude.{Int64, Bool}
   entity Num(v: Int64)
   fact Num(v: 2)
-  rule num(?v) :- Num(v: ?v)
+  rule num(?v: Int64) :- Num(v: ?v)
 end
 "#;
     let mut kb = load_with_stdlib(SRC);
@@ -486,7 +488,9 @@ namespace ypgm_u
   import anthill.prelude.List.{append}
   entity Tail(t: List[T = Int64])
   fact Tail(t: [3])
-  rule tail3(?t) :- Tail(t: ?t)
+  rule tail3(?t: List[Int64]) :- Tail(t: ?t)
+  -- a call takes values alone, so a goal before it types its variable (proposal 060 §3)
+  rule ints(?l: List[Int64]) :- true
 end
 "#;
     let mut kb = load_with_stdlib(SRC);
@@ -520,11 +524,12 @@ end
         .try_resolve_symbol("anthill.kernel.struct_eq")
         .expect("struct_eq");
 
-    // CONTROL: the SAME equation with the tail written literally — σ never touches the
-    // goal, the operand stays a `Value::Term`, and `op_call_as_occ`'s Term arm splits
+    // CONTROL: the SAME equation with the tail written literally — `ints` binds nothing of
+    // the goal, the operand stays a `Value::Term`, and `op_call_as_occ`'s Term arm splits
     // it. This is `push_choice_test::wi668_term_carried_opcall_eq_case_splits`, re-run
     // here so a failure below cannot be blamed on the fixture. Passes either way.
     let a0 = var(&mut kb, "a0");
+    let ints0 = call(&mut kb, "ypgm_u.ints", &[a0]);
     let app0 = call(&mut kb, "anthill.prelude.List.append", &[a0, three_nil]);
     let eq0 = kb.alloc(Term::Fn {
         functor: eq_sym,
@@ -532,7 +537,7 @@ end
         named_args: SmallVec::new(),
     });
     assert_eq!(
-        definite(&mut kb, &[eq0]).len(),
+        definite(&mut kb, &[ints0, eq0]).len(),
         1,
         "CONTROL: the Term-carried operand case-splits (WI-668)",
     );
@@ -546,7 +551,8 @@ end
         pos_args: SmallVec::from_slice(&[app, one_three]),
         named_args: SmallVec::new(),
     });
-    let sols = definite(&mut kb, &[g1, g2]);
+    let ints = call(&mut kb, "ypgm_u.ints", &[a]);
+    let sols = definite(&mut kb, &[g1, ints, g2]);
     assert_eq!(
         sols.len(),
         1,
@@ -598,8 +604,8 @@ fn a_rotated_builtin_reads_the_link_its_sibling_bound() {
         "namespace ypgm_w
   entity Box(v: Int64)
   fact Box(v: 1)
-  rule loose(?x, ?y) :- Box(v: ?x)
-  rule simple(?x) :- Box(v: ?x)
+  rule loose(?x: anthill.prelude.Int64, ?y: anthill.prelude.Int64) :- Box(v: ?x)
+  rule simple(?x: anthill.prelude.Int64) :- Box(v: ?x)
 end
 ",
     );

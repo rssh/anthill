@@ -1051,3 +1051,22 @@ class RuleHeadDeclarationTest extends munit.FunSuite:
     refused("typed column",
       "nest.anthill" -> "namespace sbz.tvn\n  rule pb(f(?x: Foo))\nend")
   }
+
+  test("061: a rule that a sort declares may write the types of its columns") {
+    // BACK-OUT: drop `!isSortScope(kb, scope)` from the declaration's refusal — the sort's rule
+    // is refused, and with it the library's `SortDomain.check`. THE CONTROL is the same line in a
+    // namespace, which is refused either way.
+    val kb = loaded("ts.anthill" ->
+      "namespace sbz.ts\n  sort Named[T]\n    rule named(?v: T)\n  end\nend")
+    assert(kb.hasQualifiedName("sbz.ts.Named.named"), "the sort DECLARES `named`")
+    refused("typed column",
+      "tn.anthill" -> "namespace sbz.tn\n  rule named(?v: Foo)\nend")
+    // A type that is no column's, and a second declaration with other types, as in rustland.
+    // Each back-out alone (`headTypesNoColumn`, the comparison of the columns) fails its line.
+    refused("inside a pattern",
+      "tp.anthill" -> "namespace sbz.tp\n  sort Named[T]\n    rule named(f(?v: T))\n  end\nend")
+    val twice = (second: String) =>
+      s"namespace sbz.tw\n  sort Colour\n    entity red\n  end\n  sort Named[T]\n    rule named(?v: T)\n    rule named(?v: $second)\n  end\nend"
+    refused("writes other types", "tw.anthill" -> twice("Colour"))
+    loaded("tw.anthill" -> twice("T"))
+  }

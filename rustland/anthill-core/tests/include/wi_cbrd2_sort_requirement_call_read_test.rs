@@ -1,9 +1,9 @@
 //! A SORT'S REQUIREMENT REACHES A CLAUSE'S CALL (WI-20261105-CBRD2). A rule of a sort declares
 //! no requirement its sort states (060.1 §8.2); a call in it at the sort's parameter —
-//! `rule direct(?x: T, ?t) :- Marker.tag(?x, ?t)` in `sort Holder` with `requires Marker[T = T]`
+//! `rule direct(?x: T, ?t: anthill.prelude.Int64) :- Marker.tag(?x, ?t)` in `sort Holder` with `requires Marker[T = T]`
 //! — reads that requirement. Two places read it from the value instead:
 //!
-//! * a goal of another clause of the sort, `rule d2(?x: T, ?t) :- direct(?x, ?t)`, passed
+//! * a goal of another clause of the sort, `rule d2(?x: T, ?t: anthill.prelude.Int64) :- direct(?x, ?t)`, passed
 //!   `direct`'s read nothing, and the read found `Marker`'s provider from the value of `?x`:
 //!   `Holder[T = Int64].d2(?x, ?t)` waited on it. The citing clause now reads the requirement
 //!   and passes it, as it does for a guard (`call_read_at_goal`), and where it reads it for a
@@ -77,21 +77,22 @@ namespace test.cbrd2.call.h
   sort Holder
     sort T = ?
     requires Marker[T = T]
-    rule direct(?x: T, ?t) :- Marker.tag(?x, ?t)
+    rule direct(?x: T, ?t: Int64) :- Marker.tag(?x, ?t)
     rule bigOne(?x: T) :- Marker.big(?x)
-    rule d2(?x: T, ?t) :- direct(?x, ?t)
-    rule d3(?x: T, ?t) :- d2(?x, ?t)
+    rule d2(?x: T, ?t: Int64) :- direct(?x, ?t)
+    rule d3(?x: T, ?t: Int64) :- d2(?x, ?t)
     rule dnot(?x: T, ?t) :- not(bigOne(?x)), ?t <=> 9
-    rule dor(?x: T, ?t) :- direct(?x, ?t) | ?t <=> 0
-    rule both(?x: T, ?t) :- direct(?x, ?t), bigOne(?x)
+    rule dor(?x: T, ?t: Int64) :- direct(?x, ?t) | ?t <=> 0
+    rule both(?x: T, ?t: Int64) :- direct(?x, ?t), bigOne(?x)
   end
-  rule atInt(?t) :- Holder[T = Int64].d2(1, ?t)
-  rule atBool(?t) :- Holder[T = Bool].d3(true, ?t)
+  rule atInt(?t: Int64) :- Holder[T = Int64].d2(1, ?t)
+  rule atBool(?t: Int64) :- Holder[T = Bool].d3(true, ?t)
   rule notBig(?t) :- Holder[T = Int64].dnot(1, ?t)
   rule notBig5(?t) :- Holder[T = Int64].dnot(5, ?t)
-  rule branched(?t) :- Holder[T = Bool].dor(true, ?t)
-  rule pooled(?t) :- pool(?x), Holder[T = Int64].both(?x, ?t)
-  rule unbound(?t) :- Holder[T = Int64].d2(?x, ?t)
+  rule branched(?t: Int64) :- Holder[T = Bool].dor(true, ?t)
+  rule given(?x: Int64) :- pool(?x)
+  rule pooled(?t: Int64) :- given(?x), Holder[T = Int64].both(?x, ?t)
+  rule unbound(?t: Int64) :- Holder[T = Int64].d2(?x, ?t)
 end
 "#;
 
@@ -143,19 +144,19 @@ namespace {ns}
     provides Conv[A = Int64, B = Bool]
     operation conv(x: Int64) -> Int64 = 2
   end
-  rule ckA[X](?x: X, ?r) :- Conv[A = X], Conv.conv(?x, ?r)
+  rule ckA[X](?x: X, ?r: Int64) :- Conv[A = X], Conv.conv(?x, ?r)
   sort Two2
     sort T = ?
     sort U = ?
     requires Conv[A = T, B = U]
-    rule direct(?x: T, ?r) :- Conv.conv(?x, ?r)
-    rule viaCall(?x: T, ?r) :- direct(?x, ?r)
-    rule viaGuard(?x: T, ?r) :- ckA(?x, ?r)
+    rule direct(?x: T, ?r: Int64) :- Conv.conv(?x, ?r)
+    rule viaCall(?x: T, ?r: Int64) :- direct(?x, ?r)
+    rule viaGuard(?x: T, ?r: Int64) :- ckA(?x, ?r)
   end
-  rule cDirect(?r) :- Two2[T = Int64, U = Bool].direct(1, ?r)
-  rule cViaCall(?r) :- Two2[T = Int64, U = Bool].viaCall(1, ?r)
-  rule cViaGuard(?r) :- Two2[T = Int64, U = Bool].viaGuard(1, ?r)
-  rule cAtInt(?r) :- Two2[T = Int64, U = Int64].viaCall(1, ?r)
+  rule cDirect(?r: Int64) :- Two2[T = Int64, U = Bool].direct(1, ?r)
+  rule cViaCall(?r: Int64) :- Two2[T = Int64, U = Bool].viaCall(1, ?r)
+  rule cViaGuard(?r: Int64) :- Two2[T = Int64, U = Bool].viaGuard(1, ?r)
+  rule cAtInt(?r: Int64) :- Two2[T = Int64, U = Int64].viaCall(1, ?r)
 end
 "#
     );
@@ -192,21 +193,21 @@ namespace {ns}
     provides Conv[A = Int64, B = Bool]
     operation conv(x: Int64) -> Int64 = 2
   end
-  rule ckA[X](?x: X, ?r) :- Conv[A = X], Conv.conv(?x, ?r)
+  rule ckA[X](?x: X, ?r: Int64) :- Conv[A = X], Conv.conv(?x, ?r)
   sort Both
     sort T = ?
     requires Conv[A = T, B = Int64]
     requires Conv[A = T, B = Bool]
-    rule direct(?x: T, ?r) :- Conv[A = T, B = Bool].conv(?x, ?r)
-    rule viaCall(?x: T, ?r) :- direct(?x, ?r)
+    rule direct(?x: T, ?r: Int64) :- Conv[A = T, B = Bool].conv(?x, ?r)
+    rule viaCall(?x: T, ?r: Int64) :- direct(?x, ?r)
 {extra}
   end
-  rule viaBoth(?r) :- Both[T = Int64].viaCall(1, ?r)
+  rule viaBoth(?r: Int64) :- Both[T = Int64].viaCall(1, ?r)
 end
 "#
         )
     };
-    let errs = load_errors_of(&program("    rule viaGuard(?x: T, ?r) :- ckA(?x, ?r)"));
+    let errs = load_errors_of(&program("    rule viaGuard(?x: T, ?r: Int64) :- ckA(?x, ?r)"));
     assert!(
         errs.len() == 1
             && errs[0].contains("the sort states two the goal fits")

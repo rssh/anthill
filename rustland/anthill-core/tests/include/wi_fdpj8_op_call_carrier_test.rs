@@ -215,22 +215,23 @@ namespace fdpj8
 
   entity Box(w: Int64)
   fact Box(w: 2)
-  rule box(?v) :- Box(w: ?v)
+  rule box(?v: Int64) :- Box(w: ?v)
 
+  rule anyInt(?x: Int64) :- true
   operation dbl(n: Int64) -> Int64 = add(n, n)
   operation tau() -> Int64 = 7
 
   -- THE CONTROL COLUMN: the identical goals written in a rule BODY, which carries
   -- occurrences (WI-246) and answered correctly before this ticket.
-  rule body_neq(?v) :- Box(w: ?v), neq(dbl(?v), 4)
-  rule body_eq(?v)  :- Box(w: ?v), eq(dbl(?v), 4)
-  rule body_lt(?v)  :- Box(w: ?v), lt(dbl(?v), 5)
+  rule body_neq(?v: Int64) :- Box(w: ?v), neq(dbl(?v), 4)
+  rule body_eq(?v: Int64)  :- Box(w: ?v), eq(dbl(?v), 4)
+  rule body_lt(?v: Int64)  :- Box(w: ?v), lt(dbl(?v), 5)
 
   -- The `unify` / `===` faces of the same operand pipeline, on the NODE carrier —
   -- green at HEAD and here, which is what says this ticket widened the CARRIER and
   -- not the DISPATCH (see `a_folding_operand_is_not_new_under_unify_or_struct_eq`).
-  rule node_unify_val(?v)  :- Box(w: ?v), unify(dbl(?v), 4)
-  rule node_streq_val(?v)  :- Box(w: ?v), struct_eq(dbl(?v), 4)
+  rule node_unify_val(?v: Int64)  :- Box(w: ?v), unify(dbl(?v), 4)
+  rule node_streq_val(?v: Int64)  :- Box(w: ?v), struct_eq(dbl(?v), 4)
 end
 "#;
 
@@ -344,9 +345,10 @@ fn an_unreducible_term_carried_op_call_still_delays() {
     let four = kb.alloc(Term::Const(Literal::Int(4)));
     let x = var(&mut kb, "x");
     let dblx = call(&mut kb, "fdpj8.dbl", &[x]);
+    let typed = call(&mut kb, "fdpj8.anyInt", &[x]);
     let g = call(&mut kb, "anthill.prelude.PartialEq.neq", &[dblx, four]);
     assert_eq!(
-        definite(&mut kb, &[g]),
+        definite(&mut kb, &[typed, g]),
         0,
         "`neq(dbl(?x), 4)` with `?x` free must NOT be proved: nothing has decided what \
          `dbl(?x)` is, so no verdict may be committed over it",
@@ -378,11 +380,12 @@ fn an_unreducible_entity_carried_op_call_still_delays() {
     let bind = call(&mut kb, "fdpj8.box", &[v]);
     let inner = call(&mut kb, "anthill.prelude.Int64.add", &[v, y]);
     let d = call(&mut kb, "fdpj8.dbl", &[inner]);
+    let typed = call(&mut kb, "fdpj8.anyInt", &[y]);
     let g = call(&mut kb, "anthill.prelude.PartialEq.neq", &[d, four]);
     assert_eq!(
-        definite(&mut kb, &[bind, g]),
+        definite(&mut kb, &[bind, typed, g]),
         0,
-        "`[box(?v), neq(dbl(add(?v, ?y)), 4)]` must NOT be proved: `?v` is 2 — which \
+        "`[box(?v), anyInt(?y), neq(dbl(add(?v, ?y)), 4)]` must NOT be proved: `?v` is 2 — which \
          is what moves the operand onto the `Entity` carrier — but `?y` is free, so \
          `dbl(add(2, ?y))` is undecided and no verdict may be committed over it",
     );

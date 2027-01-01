@@ -165,7 +165,7 @@ namespace test.wi787rel
     entity Rec(a: Int64, b: Int64)
   end
   fact Rec(a: 3, b: 10)
-  rule pr(?x, ?y) :- Rec(a: ?x, b: ?y)
+  rule pr(?x: Int64, ?y: Int64) :- Rec(a: ?x, b: ?y)
   operation sub2(p: Int64, q: Int64) -> Int64 = p - q
   operation apT[T](f: Function[A = T, B = Int64], t: T) -> Int64 = f(t)
   operation viaOp() -> List[T = Int64] effects Error

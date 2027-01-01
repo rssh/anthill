@@ -24,6 +24,7 @@ use anthill_smt_gen::{emit_satisfiability_check_with, ProofConfig};
 fn build_kb() -> KnowledgeBase {
     let source = r#"
         namespace test.smt_gen.wi687
+  import anthill.reflect.{SortDomainFill}
           import anthill.prelude.{Float, Bool, Option}
           import anthill.prelude.Ord.{lt, gt, gte}
           import anthill.prelude.Numeric.{add}
@@ -41,22 +42,22 @@ fn build_kb() -> KnowledgeBase {
           -- TRUE property `pick(some(x), base) >= base`: violation `< base` unsat.
           -- Unsat needs BOTH ite arms (x>=0: base+x>=base; x<0: base>=base), so it
           -- genuinely exercises the reduced conditional.
-          rule pick_lt_base(?w)
-            :- Ops.pick(some(?x), ?base, ?r),
+          rule pick_lt_base(?w: Float)
+            :- SortDomainFill[Float].fill(?x), SortDomainFill[Float].fill(?base), Ops.pick(some(?x), ?base, ?r),
                lt(?r, ?base),
                ?w = ?r
 
           -- `pick > base` is SAT (x>0 gives base+x > base): confirms the SOME arm
           -- was selected (not none) and the ite is real, not vacuously unsat.
-          rule pick_gt_base(?w)
-            :- Ops.pick(some(?x), ?base, ?r),
+          rule pick_gt_base(?w: Float)
+            :- SortDomainFill[Float].fill(?x), SortDomainFill[Float].fill(?base), Ops.pick(some(?x), ?base, ?r),
                gt(?r, ?base),
                ?w = ?r
 
           -- none arm: pick(none, base) = base, so `pick > base` is unsat — a wrong
           -- some-arm reduction here would instead be sat.
-          rule pick_none_gt_base(?w)
-            :- Ops.pick(none, ?base, ?r),
+          rule pick_none_gt_base(?w: Float)
+            :- SortDomainFill[Float].fill(?base), Ops.pick(none, ?base, ?r),
                gt(?r, ?base),
                ?w = ?r
         end

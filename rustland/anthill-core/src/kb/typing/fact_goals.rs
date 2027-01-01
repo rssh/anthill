@@ -8,9 +8,9 @@
 //! beside `fact pairs(["a"])` joins to some type, and is not parametrized. A goal over such a
 //! relation is at the type its clause fixes, and selects the facts at that type.
 //!
-//! The facts' side: each fact of such a relation is filed in the discrimination tree under its
-//! type ([`file_fact_type_keys`], `discrim::DiscrimKey::TypeStep`), an open slot a variable
-//! there. The goals' side, in the typer: once a clause or a query is typed ([`settle_fact_goals`]),
+//! The facts' side: each fact of such a relation has its columns' types in its head,
+//! `HeadTypes(…)` ([`file_fact_type_keys`], `kb::typed_head`; 060 §6), an open slot a variable
+//! there: `fact holder(h: wrap(1))` has `HeadTypes(Wrap[T = Int64])`. The goals' side, in the typer: once a clause or a query is typed ([`settle_fact_goals`]),
 //! each goal it commits to over such a relation is read at its type:
 //!
 //! * a goal that fixes no type is refused (§8.13, decided), naming what fixes it: the receiver
@@ -26,11 +26,7 @@
 
 use super::*;
 
-/// The functor of a fact key, `__fact_type(s₁, …, sₖ)`: one slot per open slot of the relation,
-/// in the relation's order ([`fact_key_params_of_sort`], [`fact_relation_open_slots`]).
-pub(crate) const FACT_KEY_FUNCTOR: &str = "__fact_type";
-
-/// The nullary name a fact key holds where it selects nothing: a fact open at a slot (§8.17), a
+/// The nullary name a goal's key holds where it selects nothing: a fact open at a slot (§8.17), a
 /// goal at every instance of one (§8.20), a requirement slot.
 pub(crate) const FACT_KEY_ANY: &str = "__any_type";
 
@@ -45,7 +41,8 @@ pub(super) struct EntityFactGoal {
     pub(super) slots: Vec<(Symbol, VarId)>,
 }
 
-/// One goal's type in its clause's own terms: `__fact_type(…)` ([`FACT_KEY_FUNCTOR`]).
+/// The types one goal puts its relation's columns at, in its clause's own terms: `HeadTypes(…)`
+/// (060 §6).
 #[derive(Clone)]
 pub(super) struct FactGoalKey {
     pub(super) goal: Rc<NodeOccurrence>,
@@ -74,35 +71,16 @@ pub(crate) fn fact_key_params_of_sort(kb: &mut KnowledgeBase, sort: Symbol) -> V
         .collect()
 }
 
-/// The open slots of a relation of facts' joined columns: the distinct variables of each column
-/// a clause types, in column order, outside a sort's named requirement slots. Not a column
-/// whose whole type is a variable: no clause types it, and a goal selects nothing by type there
-/// (077 S3.4, default 7). A relation with none is not parametrized.
-pub(crate) fn fact_relation_open_slots(kb: &mut KnowledgeBase, columns: &[(SlotKey, ColumnType)]) -> Vec<VarId> {
-    let mut out: Vec<VarId> = Vec::new();
-    let mut seen: HashSet<u32> = HashSet::new();
-    for (_, column) in columns {
-        let ColumnType::Of(ty) = column else { continue };
-        if resolved_var(kb, ty).is_some() {
-            continue;
-        }
-        type_vars_outside_requirement_slots(kb, ty, &mut out, &mut seen);
-    }
-    out
-}
-
 /// The type a goal over `functor`'s facts is at when `functor` constructs an entity of a sort
 /// with type parameters the key reads: a fresh instance of the sort's own application, the sort,
 /// and the instance's variable for each parameter ([`EntityFactGoal::slots`]). `None` for any
 /// other functor, for a sort with no such parameter, whose facts are not parametrized, and for a
-/// constructor whose clauses are not all facts ([`relation_of_facts`]): one with a rule
-/// (`rule same(l: warm, r: ?r, n: ?n) :- …`) types its columns as a rule does, and one with no
-/// clause has no fact to select.
+/// constructor with no fact ([`entity_with_facts`]), which has none to select.
 pub(super) fn entity_fact_goal_position(
     kb: &mut KnowledgeBase,
     functor: Symbol,
 ) -> Option<(Value, Symbol, Vec<(Symbol, VarId)>)> {
-    if !kb.is_entity_constructor(functor) || !relation_of_facts(kb, functor) {
+    if !entity_with_facts(kb, functor) {
         return None;
     }
     let sort = kb.sort_of_constructor(functor)?;
@@ -215,25 +193,122 @@ pub(crate) fn fact_key_any(kb: &mut KnowledgeBase) -> TermId {
     kb.alloc(Term::Ref(sym))
 }
 
-/// The key `__fact_type(slots…)` ([`FACT_KEY_FUNCTOR`]), its slots as they are: a fact's are
-/// spelled by [`canonical_fact_key`], a goal's by [`goal_fact_key_term`].
-pub(crate) fn fact_key_term(kb: &mut KnowledgeBase, slots: &[TermId]) -> TermId {
-    let functor = kb.intern(FACT_KEY_FUNCTOR);
-    kb.alloc(Term::Fn {
-        functor,
-        pos_args: SmallVec::from_slice(slots),
-        named_args: SmallVec::new(),
-    })
+/// The key of a goal on the facts of `functor`: the types it puts the columns at, its open slots at
+/// `slots` ([`fact_column_types`]), each spelled as a key spells one ([`key_type_unnamed`]).
+fn goal_fact_key_term(kb: &mut KnowledgeBase, functor: Symbol, slots: &[TermId]) -> TermId {
+    let relation = relation_fact_slots(kb, functor);
+    let first = kb
+        .rules_by_functor_iter(functor)
+        .next()
+        .expect("a goal over facts is on a relation that has some");
+    let parts: Vec<Value> = slots.iter().map(|slot| Value::term(*slot)).collect();
+    let columns = fact_column_types(kb, first, &relation, &parts, KeySide::Goal);
+    let types: Vec<TermId> = columns
+        .iter()
+        .map(|column| {
+            let term = crate::kb::node_occurrence::value_to_term(kb, column).expect("a column's type has a term");
+            key_type_unnamed(kb, term, KeySide::Goal)
+        })
+        .collect();
+    kb.head_types_term(&types)
 }
 
-/// A goal's key ([`fact_key_term`]), each function type in a slot spelled as a key spells one
-/// ([`key_type_unnamed`]).
-fn goal_fact_key_term(kb: &mut KnowledgeBase, slots: &[TermId]) -> TermId {
-    let slots: Vec<TermId> = slots
+/// The type that `goal`, over the facts of the entity `functor`, puts each parameter of the entity's
+/// sort at: the types of its key read against the types that the entity declares for its fields. A
+/// parameter that no field names, or that the goal is at every instance of, is left out.
+pub(super) fn entity_params_at_goal(
+    kb: &mut KnowledgeBase,
+    goal: &Rc<NodeOccurrence>,
+    functor: Symbol,
+) -> Vec<(Symbol, Value)> {
+    let relation = relation_fact_slots(kb, functor);
+    let (Some(key), FactSlots::Entity(params)) = (goal.fact_key(), &relation) else { return Vec::new() };
+    let first = kb.rules_by_functor_iter(functor).next().expect("an entity with facts has one");
+    let name = kb.intern("entity_params_at_goal");
+    let slots: Vec<VarId> = params.iter().map(|_| kb.fresh_var(name)).collect();
+    let parts: Vec<Value> = slots.iter().map(|v| Value::Var(Var::Global(*v))).collect();
+    let declared = fact_column_types(kb, first, &relation, &parts, KeySide::Goal);
+    let at: Vec<TermId> = match kb.get_term(key) {
+        Term::Fn { pos_args, .. } => pos_args.to_vec(),
+        _ => Vec::new(),
+    };
+    let mut pins = Substitution::new();
+    for (at, declared) in at.into_iter().zip(&declared) {
+        let mut trial = pins.clone();
+        if pin_type_vars(kb, &mut trial, &Value::term(at), declared) {
+            pins = trial;
+        }
+    }
+    let any = Value::term(fact_key_any(kb));
+    let found = params.iter().zip(&slots).filter_map(|((param, _), slot)| {
+        let at = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(*slot)));
+        let fixed = !matches!(at.head(kb), ViewHead::Var(Var::Global(v)) if slots.contains(&v));
+        (fixed && !matches!((&at, &any), (Value::Term { id: a, .. }, Value::Term { id: b, .. }) if a == b))
+            .then_some((*param, at))
+    });
+    found.collect()
+}
+
+/// The type of each argument of the fact `rid`, or of a goal on its relation, in the order a head
+/// holds them ([`relation_slots`]): the relation's own column types with its open slots at `parts`.
+/// A column the relation gives no type, and a variable of one that is no slot, is a wildcard.
+fn fact_column_types(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    relation: &FactSlots,
+    parts: &[Value],
+    side: KeySide,
+) -> Vec<Value> {
+    let slots = relation_slots(kb, rid);
+    let (columns, open): (Vec<(SlotKey, ColumnType)>, Vec<VarId>) = match relation {
+        FactSlots::None => unreachable!("a relation with no open slot has no fact's type to write"),
+        FactSlots::Entity(params) => {
+            let functor = kb
+                .rule_head_value(rid)
+                .head(kb)
+                .functor_sym()
+                .expect("an entity's fact is headed by its constructor");
+            let fields: Vec<(Symbol, Value)> = kb
+                .entity_field_types(functor)
+                .map(|fields| fields.to_vec())
+                .unwrap_or_default();
+            let of = |kb: &KnowledgeBase, slot: &SlotKey| match slot {
+                SlotKey::Pos(i) => fields.get(*i).map(|(_, ty)| ty.clone()),
+                SlotKey::Named(k) => {
+                    let label = kb.local_name_of(*k);
+                    fields
+                        .iter()
+                        .find(|(field, _)| kb.local_name_of(*field) == label)
+                        .map(|(_, ty)| ty.clone())
+                }
+            };
+            let columns = slots
+                .iter()
+                .filter_map(|slot| Some((*slot, ColumnType::Of(of(kb, slot)?))))
+                .collect();
+            (columns, params.iter().map(|(_, v)| *v).collect())
+        }
+    };
+    assert_eq!(open.len(), parts.len(), "a fact's type has one part for each open slot");
+    // Renamed first: a part may hold the very variable a slot is, a goal's in the sort's own rule.
+    let (columns, renaming) = freshen_columns_renaming(kb, &columns);
+    let mut at = Substitution::new();
+    for (var, copy) in renaming {
+        match open.iter().position(|v| v.raw() == var.raw()) {
+            Some(i) => at.bind_value(kb, copy, parts[i].clone()),
+            None => {
+                let any = key_wildcard(kb, side);
+                at.bind_term(kb, copy, any);
+            }
+        }
+    }
+    slots
         .iter()
-        .map(|slot| key_type_unnamed(kb, *slot, KeySide::Goal))
-        .collect();
-    fact_key_term(kb, &slots)
+        .map(|slot| match columns.iter().find(|(s, _)| s == slot) {
+            Some((_, ColumnType::Of(ty))) => walk_type_deep_value(kb, &at, ty),
+            _ => Value::term(key_wildcard(kb, side)),
+        })
+        .collect()
 }
 
 /// Which key [`key_type_unnamed`] spells: a fact's, filed in the tree, or a goal's, which selects
@@ -449,33 +524,30 @@ fn positional_labels_wildcarded(kb: &mut KnowledgeBase, param: TermId, side: Key
     kb.make_entity_term(tuple_sym, SmallVec::new(), args)
 }
 
-/// 077 S3.4 (060.1 §8.13, §9 item 4) — THE TYPE EACH GOAL OVER A PARAMETRIZED RELATION OF FACTS
-/// IS AT, once the clause is typed: an entity's goal at its sort's parameters
+/// 077 S3.4 (060.1 §8.13, §9 item 4) — THE TYPE EACH GOAL OVER THE FACTS OF AN ENTITY WITH A TYPE
+/// PARAMETER IS AT, once the clause is typed: at its sort's parameters
 /// ([`ClauseConstraints::fact_goals`]), its receiver bracket read here, in the clause's own terms
-/// (`Holder[E = T].holder(h: ?w)`); a bare relation's at its columns' open slots
-/// ([`CitedGoal::fact_slots`]). Each slot is a type the clause fixes, a type parameter of the
+/// (`Holder[E = T].holder(h: ?w)`). A fact of a bare relation writes no type (proposal 060 §2), so a
+/// goal on it selects none by type. Each slot is a type the clause fixes, a type parameter of the
 /// clause, or a value at every instance ([`slot_in_clause_terms`]); the keys are left in
 /// [`ClauseConstraints::fact_keys`].
 ///
 /// A slot nothing fixes is refused, where `refuse` says the clause is held to §9 here: the goal
 /// would select its facts by reading the type off a value when it runs, which §9 withdraws. The
-/// refusal names the receiver bracket for an entity's goal, and an argument's type for a bare
-/// relation's, whose relation has no sort to name. Not a goal already refused for what an
+/// refusal names the receiver bracket. Not a goal already refused for what an
 /// argument writes, as [`refuse_unfixed_relation_goals`] holds its goals.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn settle_fact_goals(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
     st: &mut ClauseConstraints,
-    cited: &[CitedGoal],
     frame: &[VarId],
     rigids: &[(VarId, VarId)],
     refuse: bool,
     disagreements: &mut Vec<ClauseDisagreement>,
 ) {
     let entity_goals = std::mem::take(&mut st.fact_goals);
-    let bare: Vec<&CitedGoal> = cited.iter().filter(|c| !c.fact_slots.is_empty()).collect();
-    if entity_goals.is_empty() && bare.is_empty() {
+    if entity_goals.is_empty() {
         return;
     }
     // The receiver brackets first: what one fixes is fixed for the slots read below.
@@ -526,7 +598,7 @@ pub(super) fn settle_fact_goals(
         match open {
             None => keys.push(FactGoalKey {
                 goal: Rc::clone(&goal.goal),
-                key: goal_fact_key_term(kb, &slots),
+                key: goal_fact_key_term(kb, goal.functor, &slots),
             }),
             Some((param, unfixed)) if refuse && !refused_already(disagreements, st, &goal.goal) => {
                 let own = entity_goal_type(kb, goal);
@@ -541,71 +613,12 @@ pub(super) fn settle_fact_goals(
                     misfit: Misfit::UnfixedFactGoal {
                         ty: own,
                         slot,
-                        bracket: Some((goal.sort, param)),
+                        sort: goal.sort,
                     },
                 });
             }
             Some(_) => {}
         }
-    }
-    for cited_goal in bare {
-        let at = SlotReading {
-            frame,
-            rigids,
-            every: &every,
-            placed: &[],
-        };
-        let mut slots: Vec<TermId> = Vec::with_capacity(cited_goal.fact_slots.len());
-        let mut unfixed: Vec<VarId> = Vec::new();
-        for slot in &cited_goal.fact_slots {
-            let walked = walk_type_deep_value(kb, &st.subst, slot);
-            match slot_in_clause_terms(kb, &walked, &at) {
-                Ok(t) => slots.push(t),
-                Err(open) => unfixed.extend(open),
-            }
-        }
-        if unfixed.is_empty() {
-            keys.push(FactGoalKey {
-                goal: Rc::clone(&cited_goal.goal),
-                key: goal_fact_key_term(kb, &slots),
-            });
-            continue;
-        }
-        if !refuse || refused_already(disagreements, st, &cited_goal.goal) {
-            continue;
-        }
-        // The column named is the first whose type holds a variable nothing fixed.
-        let mut named: Option<(SlotKey, Value)> = None;
-        for (slot, column) in &cited_goal.columns {
-            let ColumnType::Of(ty) = column else { continue };
-            let walked = walk_type_deep_value(kb, &st.subst, ty);
-            let mut vars: Vec<VarId> = Vec::new();
-            type_vars_outside_requirement_slots(kb, &walked, &mut vars, &mut HashSet::new());
-            if vars.iter().any(|v| unfixed.iter().any(|u| u.raw() == v.raw())) {
-                named = Some((*slot, walked));
-                break;
-            }
-        }
-        let Some((slot, ty)) = named else {
-            unreachable!("an open slot of a relation of facts is a variable of one of its columns");
-        };
-        let column = match slot {
-            SlotKey::Pos(i) => kb.intern(&crate::intern::positional_label(i)),
-            SlotKey::Named(k) => k,
-        };
-        let open = open_slot_named(kb, &ty, &unfixed);
-        disagreements.push(ClauseDisagreement {
-            span: Some(cited_goal.goal.span),
-            context: TypeErrorContext::RuleColumn {
-                relation: cited_goal.functor,
-                column,
-            },
-            misfit: Misfit::UnfixedFactGoal {
-                ty,
-                slot: open,
-                bracket: None,
-            },
-        });
     }
     st.fact_keys = keys;
 }
@@ -712,14 +725,12 @@ pub(super) fn stamp_fact_goal_keys(body: &[Rc<NodeOccurrence>], keys: &[FactGoal
 
 /// 077 S3.4 (060.1 §9 item 4; §8.17) — FILE THE FACTS OF EACH PARAMETRIZED RELATION THE LOAD
 /// WROTE A CLAUSE OF UNDER THEIR TYPE: each fact of the relation, of this load or an earlier
-/// one, under the key its own type gives it ([`KnowledgeBase::file_fact_key`]), and every other
-/// clause of it under none. A relation's slots are its own, so the facts of an earlier load are
-/// filed again where a later one changes them: a bare relation's open slots are its joined
-/// columns', and a later fact can open one.
+/// one, with the types its own type gives its columns ([`KnowledgeBase::file_head_types`]), and every other
+/// clause of it under none. The facts with a type are those of an entity whose sort has a type
+/// parameter: a fact of a bare relation writes no type (proposal 060 §2), and has no key.
 ///
-/// A relation with a rule among its clauses is no relation of facts ([`relation_of_facts`]):
-/// each of its clauses is filed with no key, and a goal at any type is matched against every
-/// head, as before.
+/// But a rule's head has the types it writes (proposal 060 §6, [`rule_head_types`]), and where the
+/// rules write different ones a goal chooses among them (§4).
 ///
 /// The relations an earlier load's clause of was filed again, for
 /// [`retype_readers_of_refiled_relations`].
@@ -739,76 +750,118 @@ pub(super) fn file_fact_type_keys(kb: &mut KnowledgeBase, loaded: &Loaded<'_>) -
     for functor in functors {
         let clauses = kb.rules_by_functor(functor);
         let slots = relation_fact_slots(kb, functor);
-        let by_type = !matches!(slots, FactSlots::None);
-        let keys: Vec<(RuleId, Option<TermId>)> = match slots {
-            FactSlots::None => clauses.iter().map(|&rid| (rid, None)).collect(),
+        let (new, earlier): (Vec<RuleId>, Vec<RuleId>) =
+            clauses.iter().partition(|rid| loaded.rules.contains(&rid.index()));
+        let mut filed_again = false;
+        let mut by_type = !matches!(slots, FactSlots::None);
+        let types: Vec<(RuleId, Option<TermId>)> = match &slots {
+            // An entity whose facts are all at one type: its fields' types, in the facts this load's
+            // files write. No goal chooses among them; a fact the loader derives keeps its `?`s.
+            FactSlots::None if is_entity_of_no_parameter(kb, functor) => {
+                let entity = FactSlots::Entity(Vec::new());
+                let mut of_facts = Vec::new();
+                for &rid in &new {
+                    if kb.is_fact(rid) && kb.clause_origin(rid) == crate::kb::ClauseOrigin::Source {
+                        of_facts.push((rid, Some(fact_head_types(kb, rid, &entity, &[]))));
+                    }
+                }
+                of_facts
+            }
+            // The types its rules' heads write (proposal 060 §6).
+            FactSlots::None => match rule_head_types(kb, functor, &clauses) {
+                None => clauses.iter().map(|&rid| (rid, None)).collect(),
+                Some(HeadTypes { of_clauses, differ }) => {
+                    // A goal chooses among them by type: one of an earlier load chose among the
+                    // clauses there were then.
+                    if differ && !new.is_empty() && !earlier.is_empty() {
+                        filed_again = true;
+                        by_type = true;
+                    }
+                    of_clauses
+                }
+            },
             FactSlots::Entity(params) => clauses
                 .iter()
-                .map(|&rid| (rid, Some(entity_fact_key(kb, rid, &params))))
-                .collect(),
-            FactSlots::Bare(columns, open) => clauses
-                .iter()
-                .map(|&rid| (rid, Some(bare_fact_key(kb, rid, &columns, &open))))
+                .map(|&rid| {
+                    let parts = entity_fact_parts(kb, rid, params);
+                    (rid, Some(fact_head_types(kb, rid, &slots, &parts)))
+                })
                 .collect(),
         };
-        let mut filed_again = false;
-        for (rid, key) in keys {
-            let moved = kb.file_fact_key(rid, key);
+        // Was it a relation whose goals select by type before this load: rules of different types,
+        // or facts with a type in their heads?
+        let selected_before = !new.is_empty()
+            && !earlier.is_empty()
+            && (rule_head_types(kb, functor, &earlier).is_some_and(|t| t.differ)
+                || (earlier.iter().all(|&rid| kb.is_fact(rid) && kb.head_writes_a_type(rid))));
+        for (rid, types) in types {
+            let moved = kb.file_head_types(rid, types);
             filed_again |= moved && !loaded.rules.contains(&rid.index());
         }
         if filed_again {
             refiled.push(Refiled {
                 relation: functor,
                 by_type,
+                chosen_by_sealed: by_type && selected_before,
             });
         }
     }
     refiled
 }
 
-/// A relation an earlier load's fact of was filed again ([`file_fact_type_keys`]).
+/// A relation an earlier load's fact of was filed again ([`file_fact_type_keys`]), or one whose
+/// rules a goal chooses among by type (060 §4) that this load added a clause to.
 pub(super) struct Refiled {
     pub(super) relation: Symbol,
     /// Its facts are filed by type now. Not so where the load made it a relation of no type: a
     /// rule among its clauses, or its columns joined to types with no open slot. A goal on such a
     /// relation is matched against every head, whatever key it holds.
     pub(super) by_type: bool,
+    /// Its clauses had types in their heads before this load, and have them now (060 §4). A sealed
+    /// load's goal on it holds the types it was asked at then, and is not typed again: it would
+    /// miss the clause this load added. Not so where the heads have no types now
+    /// ([`Self::by_type`]): the goal reaches every one of them.
+    pub(super) chosen_by_sealed: bool,
 }
 
-/// 077 S3.4 — A LATER LOAD THAT FILES AN EARLIER LOAD'S FACTS AGAIN CHANGES WHAT THE EARLIER
-/// GOALS ON THEM SELECT. A goal's key is written where its clause is typed, at the relation's
-/// slots as they were then ([`settle_fact_goals`]); a fact filed again is under the slots as they
-/// are now ([`file_fact_type_keys`]). A clause of an earlier load no seal holds is typed again at
-/// every load, but not one whose goals ride in their citation markers: the routing put them there
-/// after its typing. So each such clause with a goal on a relation filed again has its markers
-/// taken off, and the rule sweep types it as one load over both would: its goals are read at the
-/// relation's slots as they are now, with the new key or §8.13's refusal, and routed again.
-/// MEASURED before this: `rule kvBoth(?b: List[T = String]) :- kv([1], ?b)` over `fact kv([1],
-/// [])` and `fact kv([1], ["a"])` answered nothing once a later load added `fact kv([], ["b"])`,
-/// which opens `kv`'s first column; one load of the three answers `nil` and `["a"]`.
+/// 077 S3.4 — A LATER LOAD THAT CHANGES HOW A RELATION'S CLAUSES ARE FILED CHANGES WHAT THE EARLIER
+/// GOALS ON IT SELECT ([`Refiled`]): a goal's key is written where its clause is typed. A clause of
+/// an earlier load no seal holds is typed again at every load, but not one whose goals ride in their
+/// citation markers: the routing put them there after its typing. So each such clause with a goal on
+/// a relation filed again has its markers taken off, and the rule sweep types it as one load over
+/// both would.
 ///
 /// A CLAUSE ITS OWN LOAD ELABORATED IS NOT TYPED AGAIN: a body its requirements were woven into
 /// ([`body_was_woven`]), or one holding a value paired with its dictionary
 /// ([`occ_holds_instance_pair`]). The sweep has no case for either form, and the clause as written
-/// is not kept. Such a clause would select the facts by the types they had, so the load is refused
-/// where the relation's facts are filed by type now (user, 2026-12-05), and by every load after
-/// ([`report_stale_fact_selections`]). MEASURED before this:
-/// `rule kwAt[E](?b: List[T = E]) :- SortDomain[T = E], kw([1], ?b)` answered nothing at `E =
-/// String` once a later load added `fact kw([], ["b"])`; one load of all three answers `nil` and
-/// `["a"]`. Where the load made it a relation of no type ([`Refiled::by_type`]), a goal on it is
-/// matched against every head, whatever key it holds, as one load over both matches it: the load
-/// stands. Stricter than one load at a goal under `not`, `|` or a quantifier, which selects at
-/// every type in either: this does not tell such a goal apart.
+/// is not kept. It would select by the types it was asked at, so the load is refused where the
+/// relation is filed by type now (user, 2026-12-05), and by every load after
+/// ([`report_stale_fact_selections`]). Where it is not ([`Refiled::by_type`]), a goal on it is
+/// matched against every head, whatever key it holds: the load stands. Stricter than one load at a
+/// goal under `not`, `|` or a quantifier, which selects at every type in either: this does not tell
+/// such a goal apart.
+///
+/// A fact writes no type, so a later fact of a bare relation files nothing again (060 §3).
 ///
 /// Not a clause of this load, which this run types. Not a refused load's either: that load
 /// reported it, and its corrected retry is not refused over it again
 /// ([`KnowledgeBase::is_clause_of_a_refused_load`]).
 ///
-/// A sealed load's clauses are not here: a later clause that changes how a sealed relation's
-/// columns read is refused ([`clauses_that_change_a_sealed_relation`]).
+/// A sealed load's clauses are not typed again: a later clause that changes how a sealed relation's
+/// columns read is refused ([`clauses_that_change_a_sealed_relation`]), and so is one added to a
+/// relation whose clauses a sealed goal chose among by type ([`Refiled::chosen_by_sealed`]).
 pub(super) fn retype_readers_of_refiled_relations(kb: &mut KnowledgeBase, refiled: &[Refiled], loaded: &Loaded<'_>) {
     if refiled.is_empty() {
         return;
+    }
+    for rid in RuleBodies::SealedOnly.rules(kb) {
+        if kb.is_fact(rid) || !refiled.iter().any(|r| r.chosen_by_sealed) {
+            continue;
+        }
+        let read = relations_read(kb, rid);
+        for r in refiled.iter().filter(|r| r.chosen_by_sealed && read.contains(&r.relation)) {
+            refuse_elaborated_reader(kb, rid, r.relation, loaded);
+        }
     }
     let carrier_reads = kb.register_pass(CARRIER_PROVIDER_DICTIONARY_PASS);
     for rid in RuleBodies::NotSealed.rules(kb) {
@@ -875,11 +928,11 @@ fn refuse_elaborated_reader(
         .rules_by_functor_iter(relation)
         .partition(|rid| loaded.rules.contains(&rid.index()));
     let mut culprit = None;
-    if let Some(before) = relation_columns_over(kb, &earlier) {
+    if let Some(before) = relation_columns_over(kb, &earlier, ColumnsOf::Goal) {
         for &rid in &later {
             let mut one = earlier.clone();
             one.push(rid);
-            let changes = relation_columns_over(kb, &one)
+            let changes = relation_columns_over(kb, &one, ColumnsOf::Goal)
                 .is_some_and(|with| first_column_read_apart(kb, &before, &with).is_some());
             if changes {
                 culprit = Some(rid);
@@ -896,9 +949,9 @@ fn refuse_elaborated_reader(
         None => unreachable!("a clause with a body is headed by its relation"),
     };
     let message = format!(
-        "A fact for '{name}' changes the types its facts are looked up by. '{reader_name}' was \
-         loaded earlier and looks them up by the old types. Its body was built with its \
-         providers at that load, and is not checked again. Load them in one call"
+        "A rule or a fact for '{name}', whose rules write different types at a column, was \
+         added. '{reader_name}' was loaded earlier, and which rules of '{name}' it calls was \
+         chosen then (proposal 060 §4). Its body is not checked again. Load them in one call"
     );
     kb.note_stale_fact_selection(crate::kb::StaleFactSelection {
         reader,
@@ -925,6 +978,14 @@ pub(super) fn report_stale_fact_selections(
     }
 }
 
+/// Is `functor` the constructor of a sort whose type a fact key reads no parameter of?
+fn is_entity_of_no_parameter(kb: &mut KnowledgeBase, functor: Symbol) -> bool {
+    kb.is_entity_constructor(functor)
+        && kb
+            .sort_of_constructor(functor)
+            .is_some_and(|sort| fact_key_params_of_sort(kb, sort).is_empty())
+}
+
 /// What a relation's facts are keyed by ([`file_fact_type_keys`]).
 enum FactSlots {
     /// Not a parametrized relation of facts: no clause of it has a key.
@@ -932,45 +993,51 @@ enum FactSlots {
     /// An entity's constructor, its sort's parameters the key reads
     /// ([`fact_key_params_of_sort`]).
     Entity(Vec<(Symbol, VarId)>),
-    /// A bare relation of facts, its joined columns and their open slots
-    /// ([`fact_relation_open_slots`]).
-    Bare(Rc<Vec<(SlotKey, ColumnType)>>, Vec<VarId>),
+}
+
+/// Is `functor` an entity's constructor with a fact among its clauses? Each fact is of one type, its
+/// value's, and a goal at a type selects it by that, whether or not a rule gives more values of the
+/// entity: a rule's head is filed at the types that it writes, and at every type where it writes
+/// none ([`entity_fact_parts`]).
+fn entity_with_facts(kb: &KnowledgeBase, functor: Symbol) -> bool {
+    kb.is_entity_constructor(functor) && kb.rules_by_functor_iter(functor).any(|rid| kb.is_fact(rid))
 }
 
 fn relation_fact_slots(kb: &mut KnowledgeBase, functor: Symbol) -> FactSlots {
-    if !relation_of_facts(kb, functor) {
+    if !entity_with_facts(kb, functor) {
         return FactSlots::None;
     }
-    if kb.is_entity_constructor(functor) {
-        let Some(sort) = kb.sort_of_constructor(functor) else {
-            return FactSlots::None;
-        };
-        let params = fact_key_params_of_sort(kb, sort);
-        return if params.is_empty() {
-            FactSlots::None
-        } else {
-            FactSlots::Entity(params)
-        };
-    }
-    let Some(columns) = rule_goal_columns_unopened(kb, functor) else {
+    let Some(sort) = kb.sort_of_constructor(functor) else {
         return FactSlots::None;
     };
-    let open = fact_relation_open_slots(kb, &columns);
-    if open.is_empty() {
+    let params = fact_key_params_of_sort(kb, sort);
+    if params.is_empty() {
         FactSlots::None
     } else {
-        FactSlots::Bare(columns, open)
+        FactSlots::Entity(params)
     }
 }
 
 /// An entity fact's key: its type's argument at each parameter the key reads, read off the
 /// value as the head writes it. A parameter its fields do not fix is open there (§8.17).
-fn entity_fact_key(kb: &mut KnowledgeBase, rid: RuleId, params: &[(Symbol, VarId)]) -> TermId {
+fn entity_fact_parts(kb: &mut KnowledgeBase, rid: RuleId, params: &[(Symbol, VarId)]) -> Vec<Value> {
+    let written = kb.rule_type_bounds(rid).to_vec();
+    entity_parts_at(kb, rid, params, &written)
+}
+
+/// [`entity_fact_parts`], the head's variables at `of_vars`, by their place in the clause's frame.
+fn entity_parts_at(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    params: &[(Symbol, VarId)],
+    of_vars: &[(u32, Value)],
+) -> Vec<Value> {
     let head = kb.rule_head_value(rid).clone();
     // A clause's own variable is typed "not known" (`value_type_term`'s reflect placeholder):
     // open there, so a variable, and filed at every instance.
     let ty = written_value_type_term(kb, &Substitution::new(), &head);
     let ty = open_type_placeholders(kb, &ty);
+    let ty = at_the_types_of_vars(kb, rid, &head, ty, of_vars);
     let mut parts: Vec<Value> = Vec::with_capacity(params.len());
     for (param, _) in params {
         let short = short_name_of(kb.local_name_of(*param)).to_owned();
@@ -980,57 +1047,107 @@ fn entity_fact_key(kb: &mut KnowledgeBase, rid: RuleId, params: &[(Symbol, VarId
         };
         parts.push(part);
     }
-    canonical_fact_key(kb, &parts)
+    parts
 }
 
-/// A bare relation's fact's key: the relation's joined columns, renamed afresh, met with the
-/// types of the fact's arguments, read at each open slot.
-fn bare_fact_key(
+/// `ty`, the type of the entity that the head of clause `rid` builds, at what the types of the head's
+/// variables say of it: `rule wrap(?x: Int64) :- …` gives a `Wrap[Int64]`, and so does `rule wrap(v:
+/// some(?x)) :- ?x <=> 3` over `entity wrap(v: Option[E])`.
+fn at_the_types_of_vars(
     kb: &mut KnowledgeBase,
     rid: RuleId,
-    columns: &[(SlotKey, ColumnType)],
-    open: &[VarId],
-) -> TermId {
-    let (columns, renaming) = freshen_columns_renaming(kb, columns);
-    let head = kb.rule_head_value(rid).clone();
+    head: &Value,
+    ty: Value,
+    bounds: &[(u32, Value)],
+) -> Value {
+    let sort = head.head(kb).functor_sym().and_then(|f| kb.sort_of_constructor(f));
+    let (Some(sort), false) = (sort, bounds.is_empty()) else { return ty };
+    let constructor = head.head(kb).functor_sym().expect("its sort was read from it");
+    let fields = kb.entity_field_types(constructor).map(|f| f.to_vec()).unwrap_or_default();
+    let own = Value::term(own_application(kb, sort));
+    let mut inst = ParamInstantiation::new();
+    let (own, _) = instantiate_declared_type(kb, &own, &mut inst);
+    let name = kb.intern("t");
+    let frame = kb.fresh_rule_frame(rid, name);
     let mut subst = Substitution::new();
-    for (slot, column) in &columns {
-        let ColumnType::Of(ty) = column else { continue };
-        let arg = match slot {
-            SlotKey::Pos(i) => head.pos_arg(kb, *i).map(|a| a.to_value()),
-            SlotKey::Named(k) => head.named_arg(kb, *k).map(|a| a.to_value()),
-        };
-        let Some(arg) = arg else { continue };
-        // As an entity's fact's ([`entity_fact_key`]): `description_view(some(?d), ?d) :- true`
-        // is at every instance of `Option`'s `T`, its `?d` typed "not known".
-        let arg_ty = written_value_type_term(kb, &Substitution::new(), &arg);
-        let arg_ty = open_type_placeholders(kb, &arg_ty);
-        let fits = unify_types(kb, &mut subst, ty, &arg_ty) && !subst.is_contradiction();
-        debug_assert!(
-            fits,
-            "a fact's argument fits the column its relation's facts join to: `{}` at `{}`",
-            type_display_name_value(kb, &arg_ty),
-            type_display_name_value(kb, ty),
-        );
+    if !unify_types(kb, &mut subst, &own, &ty) {
+        return ty;
     }
-    let parts: Vec<Value> = open
-        .iter()
-        .map(|v| {
-            let copy = renaming
-                .iter()
-                .find(|(var, _)| var.raw() == v.raw())
-                .map(|(_, copy)| *copy)
-                .expect("an open slot of a relation's columns is renamed with them");
-            walk_type_deep_value(kb, &subst, &Value::Var(Var::Global(copy)))
-        })
-        .collect();
-    canonical_fact_key(kb, &parts)
+    for (slot, _, d) in rule_head_var_slots(kb, rid) {
+        let Some((_, bound)) = bounds.iter().find(|(b, _)| *b == d) else { continue };
+        let field = match slot {
+            SlotKey::Pos(i) => fields.get(i),
+            SlotKey::Named(k) => fields.iter().find(|(f, _)| kb.local_name_of(*f) == kb.local_name_of(k)),
+        };
+        let Some((_, field)) = field.cloned() else { continue };
+        let (field, _) = instantiate_declared_type(kb, &field, &mut inst);
+        let bound = crate::kb::node_occurrence::open_value_type(kb, bound, &frame).0;
+        let mut trial = subst.clone();
+        if unify_types(kb, &mut trial, &field, &bound) && !trial.is_contradiction() {
+            subst = trial;
+        }
+    }
+    // An argument that is no variable: as the clause types it, its variables at their types.
+    let args: Vec<(SlotKey, TermId)> = match kb.fact_head_term(rid).map(|t| kb.get_term(t)) {
+        Some(Term::Fn { pos_args, named_args, .. }) => {
+            let pos = pos_args.iter().enumerate().map(|(i, a)| (SlotKey::Pos(i), *a));
+            pos.chain(named_args.iter().map(|(k, a)| (SlotKey::Named(*k), *a))).collect()
+        }
+        _ => Vec::new(),
+    };
+    for (slot, arg) in args {
+        if matches!(kb.get_term(arg), Term::Var(_)) || debruijn_vars(kb, arg).is_empty() {
+            continue;
+        }
+        let field = match slot {
+            SlotKey::Pos(i) => fields.get(i),
+            SlotKey::Named(k) => fields.iter().find(|(f, _)| kb.local_name_of(*f) == kb.local_name_of(k)),
+        };
+        let Some((_, field)) = field.cloned() else { continue };
+        let (field, _) = instantiate_declared_type(kb, &field, &mut inst);
+        let mut st = ClauseConstraints::new();
+        st.subst = subst.clone();
+        for (d, bound) in bounds {
+            st.var_types.insert(*d, crate::kb::node_occurrence::open_value_type(kb, bound, &frame).0);
+        }
+        collect_term_type_constraints(kb, arg, Some(&field), &mut st);
+        if !st.subst.is_contradiction() && st.found.is_empty() {
+            subst = st.subst;
+        }
+    }
+    walk_type_deep_value(kb, &subst, &own)
 }
 
-/// `__fact_type(parts…)` with each variable of the parts a De Bruijn variable, numbered in the
-/// order they first stand: the key a fact is filed under, one term for one type, so a fact
-/// filed again at the same type is left where it is.
-fn canonical_fact_key(kb: &mut KnowledgeBase, parts: &[Value]) -> TermId {
+/// File the rule `rid`, once it is typed, at the type of the entity that its head builds, where the
+/// entity has facts: `rule wrap(v: ?x) :- ?x <=> 7` gives a `Wrap[Int64]`, and no answer to a goal at
+/// `Wrap[String]`.
+pub(super) fn file_entity_rule(kb: &mut KnowledgeBase, rid: RuleId, var_types: &HashMap<u32, Value>) {
+    let Some(functor) = kb.rule_head_value(rid).head(kb).functor_sym() else { return };
+    if kb.is_fact(rid) || !entity_with_facts(kb, functor) {
+        return;
+    }
+    let slots = relation_fact_slots(kb, functor);
+    if let FactSlots::Entity(params) = &slots {
+        let found: Vec<(u32, Value)> = var_types.iter().map(|(d, ty)| (*d, ty.clone())).collect();
+        let parts = entity_parts_at(kb, rid, params, &found);
+        let types = fact_head_types(kb, rid, &slots, &parts);
+        kb.file_head_types(rid, Some(types));
+    }
+}
+
+/// The types in the head of the fact `rid`, its relation's open slots at `parts`
+/// ([`fact_column_types`], [`stored_head_types`]).
+fn fact_head_types(kb: &mut KnowledgeBase, rid: RuleId, relation: &FactSlots, parts: &[Value]) -> TermId {
+    let columns = fact_column_types(kb, rid, relation, parts, KeySide::Fact);
+    stored_head_types(kb, &columns, &[])
+}
+
+/// `HeadTypes(columns…)` as a stored head holds it: a variable of `frame`, the clause's own opened,
+/// is the De Bruijn variable at its place, and any other the KB's `?`
+/// ([`KnowledgeBase::untyped_column`]), in the order they first stand. So it is one term for one
+/// list of types, and a head filed again at the same types is left where it is.
+pub(super) fn stored_head_types(kb: &mut KnowledgeBase, columns: &[Value], frame: &[VarId]) -> TermId {
+    let parts = columns;
     // Each function type as a key spells one ([`key_type_unnamed`]), before the variables are
     // numbered: a positional parameter list's wildcards are variables, numbered with the rest.
     let parts: Vec<Value> = parts
@@ -1047,18 +1164,25 @@ fn canonical_fact_key(kb: &mut KnowledgeBase, parts: &[Value]) -> TermId {
         crate::kb::node_occurrence::collect_value_type(kb, part, &mut vars, &mut seen);
     }
     let mut sigma = Substitution::new();
-    for (i, v) in vars.iter().enumerate() {
-        let debruijn = kb.alloc(Term::Var(Var::DeBruijn(i as u32)));
-        sigma.bind_term(kb, *v, debruijn);
+    let mut untyped = 0;
+    for v in &vars {
+        let closed = match frame.iter().position(|f| f.raw() == v.raw()) {
+            Some(d) => kb.alloc(Term::Var(Var::DeBruijn(d as u32))),
+            None => {
+                untyped += 1;
+                kb.untyped_column(untyped - 1)
+            }
+        };
+        sigma.bind_term(kb, *v, closed);
     }
-    let slots: Vec<TermId> = parts
+    let types: Vec<TermId> = parts
         .iter()
         .map(|part| {
             let closed = walk_type_deep_value(kb, &sigma, part);
-            crate::kb::node_occurrence::value_to_term(kb, &closed).expect("a fact's type has a term")
+            crate::kb::node_occurrence::value_to_term(kb, &closed).expect("a column's type has a term")
         })
         .collect();
-    fact_key_term(kb, &slots)
+    kb.head_types_term(&types)
 }
 
 /// 077 S3.4 (default 3 of the S3 design) — THE TYPE A `SortDomain` DICTIONARY NAMES, as a goal's

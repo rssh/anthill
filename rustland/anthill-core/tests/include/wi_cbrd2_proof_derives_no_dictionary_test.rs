@@ -55,7 +55,7 @@ namespace {ns}
     entity Bang
     provides Effect[T = Boom]
   end
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
   rule same(?k, ?c) :- ?c <=> ?k
   operation made[A](x: A, y: A) -> Relation[T = (c: Int64), E = {{Error}}]
     requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y)

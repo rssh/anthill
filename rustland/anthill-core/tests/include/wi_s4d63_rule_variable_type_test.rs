@@ -92,7 +92,8 @@ fn a_head_bound_and_a_column_carry_the_slot() {
         r#"  rule atColumn(?s: MySet[T = String, O = ByLength], ?b) :- ?b <=> Bulk.has(?s, "aa")
   rule useCol(?b) :- ?s <=> byLength(), atColumn(?s, ?b)
   rule mk(?s) :- ?s <=> byLength()
-  rule back(?b) :- mk(?s), ?b <=> Bulk.has(?s, "aa")
+  rule made(?s: MySet[T = String, O = ByLength]) :- mk(?s)
+  rule back(?b) :- made(?s), ?b <=> Bulk.has(?s, "aa")
 "#,
     ));
     assert_eq!(answer(&mut kb, "useCol"), "true", "through the bound");
@@ -108,9 +109,10 @@ fn a_head_bound_and_a_column_carry_the_slot() {
 fn a_parameter_that_writes_the_slot_types_the_variable() {
     let mut kb = load_kb_with(&program(
         r#"  operation hasLen(s: MySet[T = String, O = ByLength], x: String) -> Bool = Bulk.has(s, x)
-  rule viaParam(?s, ?b) :- ?b <=> Bulk.has(?s, "aa"), ?a <=> hasLen(?s, "zz")
+  rule viaParam(?s: MySet[String, ByLength], ?b) :- ?b <=> Bulk.has(?s, "aa"), ?a <=> hasLen(?s, "zz")
   rule mk(?s) :- ?s <=> byLength()
-  rule useParam(?b) :- mk(?s), viaParam(?s, ?b)
+  rule made(?s: MySet[T = String, O = ByLength]) :- mk(?s)
+  rule useParam(?b) :- made(?s), viaParam(?s, ?b)
 "#,
     ));
     assert_eq!(answer(&mut kb, "useParam"), "true");

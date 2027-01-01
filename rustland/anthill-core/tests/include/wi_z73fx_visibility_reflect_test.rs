@@ -95,7 +95,7 @@ end
 const SPELLINGS: &str = r#"
 namespace test.z73fx.spell
   import anthill.prelude.Int64
-  import anthill.reflect.{DeclarationMeta, Term, quoted}
+  import anthill.reflect.{DeclarationMeta, Symbol, quoted}
   internal entity a(n: Int64)
   entity b(n: Int64) @[internal]
   entity c(n: Int64)
@@ -107,7 +107,7 @@ namespace test.z73fx.spell
   sort Hidden = Int64 @[internal]
   internal sort Shy = Int64
 
-  entity Subject(key: Int64, name: Term)
+  entity Subject(key: Int64, name: Symbol)
   fact Subject(key: 0, name: quoted(term: a))
   fact Subject(key: 1, name: quoted(term: b))
   fact Subject(key: 2, name: quoted(term: c))

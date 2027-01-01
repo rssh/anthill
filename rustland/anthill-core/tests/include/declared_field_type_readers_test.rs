@@ -125,7 +125,7 @@ fn a_bare_value_is_wrapped_under_an_option_of_a_type_holding_a_value() {
         "dfwrap",
         "  sort Slot\n    entity slot(note: Option[T = Foo[T = Int64, N = 3]])\n  end\n  \
          fact slot(note: foo(v: 7))\n  \
-         rule noted(?n) :- slot(note: some(foo(v: ?n)))",
+         rule noted(?n: Int64) :- slot(note: some(foo(v: ?n)))",
     ));
     assert_eq!(ints(&mut kb, "test.dfwrap.noted"), [7]);
 }
@@ -202,7 +202,7 @@ fn an_absent_option_field_of_a_type_holding_a_value_reads_back_none() {
     let mut kb = load_kb_with(&source(
         "dfabsent",
         "  sort Job\n    entity Job(id: String, note: Option[T = Foo[T = Int64, N = 3]])\n  end\n  \
-         rule unnoted(?i) :- Job(id: ?i, note: none)",
+         rule unnoted(?i: String) :- Job(id: ?i, note: none)",
     ));
     let domain = kb.intern("dfabsent_domain");
     term_ser::load_toml(
@@ -253,7 +253,7 @@ fn a_field_typed_by_an_alias_of_an_option_of_a_list_wraps_and_lowers() {
         "  sort Deps = Option[T = List[T = String]]\n  \
          sort Item\n    entity item(deps: Deps)\n  end\n  \
          fact item(deps: [\"a\", \"b\"])\n  \
-         rule first(?h) :- item(deps: some(cons(?h, ?)))",
+         rule first(?h: String) :- item(deps: some(cons(?h, ?)))",
     ));
     assert_eq!(strings(&mut kb, "test.dfdeps.first"), ["a"]);
 }
@@ -287,7 +287,7 @@ fn a_persisted_name_under_an_alias_of_a_sort_is_that_sorts_variant() {
         "dfvariant",
         "  sort Status\n    entity Open\n    entity Closed\n  end\n  sort St = Status\n  \
          sort Job\n    entity Job(id: String, status: St)\n  end\n  \
-         rule closed(?i) :- Job(id: ?i, status: Closed)",
+         rule closed(?i: String) :- Job(id: ?i, status: Closed)",
     ));
     let domain = kb.intern("dfvariant_domain");
     term_ser::load_toml(

@@ -46,7 +46,7 @@ fn program(ns: &str, literal: &str) -> String {
         "namespace {ns}\n  import anthill.prelude.String\n  \
          sort S\n    entity s(v: String)\n  end\n  \
          fact s(v: {literal})\n  \
-         rule value(?r) :- s(v: ?r)\n\
+         rule value(?r: String) :- s(v: ?r)\n\
          end\n"
     )
 }

@@ -1680,7 +1680,8 @@ impl NodeOccurrence {
     }
 
     /// Proposal 077 S3.4 — record the type this rule-body goal over a relation of facts is at,
-    /// in its clause's terms (`__fact_type(…)`), or clear it. One writer
+    /// in its clause's terms (`HeadTypes(…)`, 060 §6), or the types of the rules that the load chose
+    /// for a goal on rules of different types (060 §4), or clear it. One writer
     /// ([`super::typing::stamp_fact_goal_keys`]). No-op on non-Expr kinds.
     pub fn set_fact_key(&self, key: Option<TermId>) {
         if let NodeKind::Expr { fact_key, .. } = &self.kind {
@@ -1851,7 +1852,7 @@ pub enum NodeKind {
         clause_condition: Cell<Option<super::typing::ClauseCondition>>,
         /// Proposal 077 S3.4 (060.1 §9 item 4, §8.13) — on a rule body's goal over a relation of
         /// FACTS whose type leaves a slot open, the type the goal is at, in the clause's own
-        /// terms: `__fact_type(s₁, …, sₖ)`, a slot each a type, a clause type parameter by its
+        /// terms: `HeadTypes(t₁, …, tₙ)`, a type for each column, a clause type parameter by its
         /// De Bruijn index, or `__any_type` where the goal is at every instance. Written by the
         /// rule typing pass ([`super::typing::stamp_fact_goal_keys`]) once the clause is typed;
         /// read by the routing pass, which puts it in the goal's citation marker with each
@@ -3346,11 +3347,9 @@ pub fn open_debruijn_node(
             .map(|&vid| Expr::Var(Var::Global(vid))),
         // WI-20260911-5G28A — a `Spliced` TERM is a leaf to `for_each_child` (it carries
         // a `Value`, not child occurrences), so the generic recursion below cannot reach
-        // a De Bruijn var inside it. `install_typed_head_domain_goals` splices exactly
-        // such a term — the head's stored type bound, De Bruijn-closed against this
-        // rule's frame since this ticket — so without this arm `domain(?x, List[T = ?t])`
-        // would carry the SAME `?t` into every firing of the rule and one caller's
-        // binding would refute the next caller's.
+        // a De Bruijn var inside it. Without this arm such a term would carry the SAME
+        // variable into every firing of the rule, and one caller's binding would refute
+        // the next caller's.
         //
         // EVERY CARRIER, through the value rewrite the type channels share
         // ([`map_value_type`]): a term, an occurrence, an entity spine. A term opens OFF
@@ -5083,6 +5082,11 @@ pub(super) fn collect_occurrence_global_vars_ordered(
                     vars.push(*vid);
                 }
             }
+            // A spliced value is a leaf to `for_each_child`, and `node_to_debruijn` closes the
+            // variables in it, so they are counted here. The variable that the omitted `T1` of
+            // `AP[]` gets, over `sort AP[T1, T2 = T1]`, stands in the clause in no other place:
+            // uncounted, every use of the clause shared it.
+            Expr::Spliced(v) => collect_value_type(kb, v, vars, seen),
             _ => {
                 for_each_child(expr, |c| {
                     collect_occurrence_global_vars_ordered(kb, c, vars, seen)
@@ -7373,8 +7377,7 @@ pub fn substitute_occurrence(
         // TRANSIENT, NOT INTERNING (WI-20260906-7YPGM), like every other σ-applied goal:
         // the walked form lives for this step. `collect_vars` first so a bound with no
         // variables in it — every bound in the corpus before this ticket — returns `None`
-        // here and rides on as the SAME `Rc`, which is what keeps the `Value::Term`
-        // operand arm of `builtin_type_domain` byte-identical for them.
+        // here and rides on as the SAME `Rc`.
         //
         // EVERY CARRIER (WI-20260925-SHED7): the opener builds a spliced value off the
         // store — an entity spine over variable leaves — so a σ reader that took only the

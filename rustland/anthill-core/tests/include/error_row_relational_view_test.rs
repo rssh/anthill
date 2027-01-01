@@ -28,12 +28,12 @@ namespace errview
   operation boomB(n: Int64) -> Bool effects {Error[T = oops]} = Error.raise(oops(why: n))
 
   rule valueSlot(?r) :- ?r <=> three()
-  rule goalForm(?r) :- three(?r)
+  rule goalForm(?r: Int64) :- three(?r)
   rule notGoalForm(?r) :- not(three(3)), ?r <=> 1
-  rule appliedRow(?r) :- narrow(?r)
+  rule appliedRow(?r: Int64) :- narrow(?r)
   rule boolView(?r) :- isPos(3), ?r <=> 1
   rule notBoolView(?r) :- not(isPos(3)), ?r <=> 1
-  rule raised(?r) :- boom(?r)
+  rule raised(?r: Int64) :- boom(?r)
   rule notRaised(?r) :- not(boom(3)), ?r <=> 1
   rule notRaisedBool(?r) :- not(boomB(3)), ?r <=> 1
 end

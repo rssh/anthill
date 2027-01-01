@@ -200,7 +200,7 @@ namespace k7.point
     entity person(name: String, age: Int64)
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
 {decls}
 end
@@ -265,8 +265,8 @@ fn the_same_dots_without_a_bracket_answer() {
 #[test]
 fn a_rule_terms_dot_refuses_its_bracket() {
     for (decl, callee) in [
-        ("  rule a(?p, ?r) :- ?r <=> ?p.getX[T = Int64]()", "`getX[…](…)`"),
-        ("  rule b(?p, ?r) :- ?p.getX[T = Int64](?r)", "`getX[…](…)`"),
+        ("  rule a(?p: P, ?r) :- ?r <=> ?p.getX[T = Int64]()", "`getX[…](…)`"),
+        ("  rule b(?p: P, ?r) :- ?p.getX[T = Int64](?r)", "`getX[…](…)`"),
         ("  rule c(p: P, ?r) :- ?r <=> p.getX[T = Int64]()", "`p.getX[…](…)`"),
         ("  rule d(?r) :- ?r <=> pt(x: 3, y: 4).getX[T = Int64]()", "`getX[…](…)`"),
         ("  fact ?x.getX[T = Int64](?y)", "`getX[…](…)`"),

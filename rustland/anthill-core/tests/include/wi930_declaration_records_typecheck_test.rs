@@ -154,7 +154,7 @@ const RED: &str = "test.wi930.Colour.red";
 #[test]
 fn a_symbol_field_holds_a_constructor_name() {
     let mut kb = load_kb_with(&holder(
-        "  fact Holder(s: red)\n  rule held_kind(?k) :- Holder(s: ?n), MemberInfo(name: ?n, kind: ?k, parent: ?)",
+        "  fact Holder(s: red)\n  rule held_kind(?k: anthill.reflect.MemberKind) :- Holder(s: ?n), MemberInfo(name: ?n, kind: ?k, parent: ?)",
     ));
     assert_eq!(
         names(&mut kb, "test.wi930.held_kind"),
@@ -168,17 +168,17 @@ fn a_symbol_field_holds_a_constructor_name() {
 #[test]
 fn a_symbol_slot_of_a_clause_holds_a_name_wherever_it_is_written() {
     let arms = [
-        ("rule head", "  rule Holder(s: red) :- r(1)\n  rule got(?n) :- Holder(s: ?n)"),
+        ("rule head", "  rule Holder(s: red) :- r(1)\n  rule got(?n: anthill.reflect.Symbol) :- Holder(s: ?n)"),
         (
             "goal",
-            "  rule got(?k) :- MemberInfo(name: red, kind: ?k, parent: ?)",
+            "  rule got(?k: anthill.reflect.MemberKind) :- MemberInfo(name: red, kind: ?k, parent: ?)",
         ),
         (
             "nested construction",
-            "  fact Outer(h: Holder(s: red))\n  rule got(?n) :- Outer(h: Holder(s: ?n))",
+            "  fact Outer(h: Holder(s: red))\n  rule got(?n: anthill.reflect.Symbol) :- Outer(h: Holder(s: ?n))",
         ),
-        ("List", "  fact L(xs: [red])\n  rule got(?n) :- L(xs: [?n])"),
-        ("Option", "  fact O(x: red)\n  rule got(?n) :- O(x: some(?n))"),
+        ("List", "  fact L(xs: [red])\n  rule got(?n: anthill.reflect.Symbol) :- L(xs: [?n])"),
+        ("Option", "  fact O(x: red)\n  rule got(?n: anthill.reflect.Symbol) :- O(x: some(?n))"),
     ];
     // Every arm's verdict, so a back-out names each arm it breaks.
     let mut failed: Vec<String> = Vec::new();
@@ -349,7 +349,7 @@ namespace test.wi930c
     entity Full(t: Tank)
     operation fill(t: Tank) -> Tank requires Full(t) ensures Full(t) = t
   end
-  rule contracted(?n)
+  rule contracted(?n: anthill.reflect.Symbol)
     :- OperationInfo(name: ?n, requires: cons(head: ?, tail: ?), ensures: cons(head: ?, tail: ?))
 end
 ",
@@ -426,7 +426,7 @@ namespace test.wi930w
   import anthill.reflect.{DescriptionInfo}
   entity Thing
   fact DescriptionInfo(target: Thing, content: \"by hand\", index: 7)
-  rule described(?t) :- DescriptionInfo(target: ?t, content: \"by hand\", index: 7)
+  rule described(?t: anthill.reflect.Symbol) :- DescriptionInfo(target: ?t, content: \"by hand\", index: 7)
 end
 ",
     );

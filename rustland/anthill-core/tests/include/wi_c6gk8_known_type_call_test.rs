@@ -145,7 +145,7 @@ fn list_length_is_decided_at_load() {
 namespace c6gk8.len
   import anthill.prelude.{Int64, List}
   operation len3() -> Int64 = List.length([1, 2, 3])
-  rule len(?n) :- List.length([1, 2, 3], ?n)
+  rule len(?n: Int64) :- List.length([1, 2, 3], ?n)
 end
 "#,
     );
@@ -211,7 +211,7 @@ namespace @NS@
     let x: Car[V = Int64] = car(v: 1, n: 1)
     let y: Car[V = String] = car(v: "s", n: 6)
     Rel.mix(x, y)
-  rule viaRule(?r) :- Rel.mix(car(v: 1, n: 1), car(v: "s", n: 6), ?r)
+  rule viaRule(?r: Int64) :- Rel.mix(car(v: 1, n: 1), car(v: "s", n: 6), ?r)
 end
 "#;
     for (n, a, b) in [
@@ -359,7 +359,7 @@ namespace c6gk8.chain
     operation midGet(b: Self) -> Int64 = match b case box(n) -> n
   end
   operation probe() -> Int64 = Top.get(box(n: 7))
-  rule viaRule(?r) :- Top.get(box(n: 7), ?r)
+  rule viaRule(?r: Int64) :- Top.get(box(n: 7), ?r)
 end
 "#,
     );
@@ -404,7 +404,7 @@ namespace c6gk8.chain2
     operation get(b: Self) -> Int64 = match b case box(n) -> n
   end
   operation probe() -> Int64 = Top.get(box(n: 7))
-  rule viaRule(?r) :- Top.get(box(n: 7), ?r)
+  rule viaRule(?r: Int64) :- Top.get(box(n: 7), ?r)
 end
 "#,
     );
@@ -450,7 +450,7 @@ namespace c6gk8.dflt
     operation get(b: Self) -> Int64 = match b case box(n) -> n
   end
   operation probe() -> Int64 = Top.get(box(n: 7))
-  rule viaGoal(?r) :- Top.get(box(n: 7), ?r)
+  rule viaGoal(?r: Int64) :- Top.get(box(n: 7), ?r)
   rule viaValue(?r) :- ?r <=> Top.get(box(n: 7))
 end
 "#,
@@ -495,7 +495,7 @@ namespace c6gk8.ren
     operation get(b: Self) -> Int64 = 1000
   end
   operation probe() -> Int64 = Top.get(box(n: 7))
-  rule viaRule(?r) :- Top.get(box(n: 7), ?r)
+  rule viaRule(?r: Int64) :- Top.get(box(n: 7), ?r)
 end
 "#,
     );
@@ -554,7 +554,7 @@ namespace c6gk8.req
     operation get(b: Self) -> Int64 = match b case box(n) -> Tag.tag(n)
   end
   operation probe() -> Int64 = Top.get(box(n: 7))
-  rule viaRule(?r) :- Top.get(box(n: 7), ?r)
+  rule viaRule(?r: Int64) :- Top.get(box(n: 7), ?r)
 end
 "#,
     );
@@ -1090,7 +1090,7 @@ namespace c6gk8.hk
     operation_map { size: "c6gk8_size" }
   end
   operation probe() -> Int64 = Sized.size(bag(v: 5))
-  rule viaRule(?r) :- Sized.size(bag(v: 5), ?r)
+  rule viaRule(?r: Int64) :- Sized.size(bag(v: 5), ?r)
 end
 "#,
         "c6gk8_size",
@@ -1195,7 +1195,7 @@ namespace c6gk8.guard
     provides Ord[T = Money]
     operation compare(a: Money, b: Money) -> Int64 = 100
   end
-  rule atGoal[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule atGoal[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
   rule atValue[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> WeakOrd.compare(?a, ?b)
   rule inIf[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (if true then WeakOrd.compare(?a, ?b) else 0)
   rule inLet[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (let d = WeakOrd.compare(?a, ?b)  d)

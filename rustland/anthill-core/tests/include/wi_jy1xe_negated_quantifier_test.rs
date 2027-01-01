@@ -33,32 +33,32 @@ namespace test.jy1xe
   rule forall_none_big :- !(forall ?p in [1, 2]: ?p > 5)
   rule some_none_big   :- !(some ?p in [1, 2]: ?p > 5)
   rule forall_all_big  :- !(forall ?p in [6, 7]: ?p > 5)
-  rule not_all_big(?xs) :- !(forall ?p in ?xs: ?p > 5)
+  rule not_all_big(?xs: List[Int64]) :- !(forall ?p in ?xs: ?p > 5)
 
-  rule all_big(?xs) :- (forall ?p in ?xs: ?p > 5)
+  rule all_big(?xs: List[Int64]) :- (forall ?p in ?xs: ?p > 5)
   rule not_all_big_by_predicate :- !all_big([1, 2])
 
-  rule not_all_above(?y) :- !(forall ?p in [1, 2]: ?p > ?y)
-  rule not_all_above_unbound :- !(forall ?p in [1, 2]: ?p > ?y)
+  rule not_all_above(?y: Int64) :- !(forall ?p in [1, 2]: ?p > ?y)
+  rule not_all_above_unbound :- anthill.reflect.SortDomainFill[Int64].fill(?y), !(forall ?p in [1, 2]: ?p > ?y)
   rule not_all_big_unbound :- !(forall ?p in ?xs: ?p > 5)
 
   entity Product(price: Int64)
   entity Shop(products: List[T = Product])
   rule unpriced(Shop(products: ?ps)) :- !(forall ?p in ?ps: ?p.price > 0)
 
-  rule not_all_rows_positive(?xss) :- !(forall ?xs in ?xss: (forall ?x in ?xs: ?x > 0))
+  rule not_all_rows_positive(?xss: List[List[Int64]]) :- !(forall ?xs in ?xss: (forall ?x in ?xs: ?x > 0))
 
-  rule not_and(?y) :- !(?y > 0, (forall ?p in [1, 2]: ?p > 5))
-  rule not_or(?y)  :- !(?y > 0 | (forall ?p in [1, 2]: ?p > 5))
-  rule not_and_not(?y) :- !(?y > 0 & !(forall ?p in [1, 2]: ?p > 5))
+  rule not_and(?y: Int64) :- !(?y > 0, (forall ?p in [1, 2]: ?p > 5))
+  rule not_or(?y: Int64)  :- !(?y > 0 | (forall ?p in [1, 2]: ?p > 5))
+  rule not_and_not(?y: Int64) :- !(?y > 0 & !(forall ?p in [1, 2]: ?p > 5))
 
   sort N
     entity z
     entity s(n: N)
   end
-  fact nat(z)
-  rule nat(s(?n)) :- nat(?n)
-  fact even(z)
+  rule nat(?n: N) :- ?n <=> z
+  rule nat(?n: N) :- ?n <=> s(?p), nat(?p)
+  rule even(?n: N) :- ?n <=> z
   rule not_succ_closed :- !(forall(?x), nat(?x) -: nat(s(?x)))
   rule not_all_even    :- !(forall(?x), nat(?x) -: even(?x))
   rule not_one_binder_twice :- !(forall(?x, ?x), nat(?x) -: even(?x))
@@ -192,7 +192,9 @@ mod controls {
     #[test]
     fn an_open_collection_still_delays() {
         let mut kb = load_kb_with(FIXTURE);
-        assert_answers(&mut kb, "test.jy1xe.not_all_big(?xs)", (0, 1), "?xs unbound");
+        // `?xs` gets lists, whose elements have no value: none of them decides.
+        let (definite, conditional) = answers(&mut kb, "test.jy1xe.not_all_big(?xs)");
+        assert!(definite == 0 && conditional > 0, "?xs unbound: {definite} definite, {conditional} conditional");
         assert_answers(&mut kb, "test.jy1xe.not_all_big_unbound", (0, 1), "?xs never bound");
     }
 }

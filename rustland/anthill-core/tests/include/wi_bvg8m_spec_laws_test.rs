@@ -61,14 +61,15 @@ namespace test.bvg8m.laws
       heavier(a: T, b: T) -> Bool = gt(weight(a), weight(b))
     }
 
+    rule anyT(?a: T) :- true
     rule weight_nonneg: gte(weight(?a), 0) <=> true
     rule heavier(?a, ?a) <=> false
     rule weight_bound: gte(?w, 0)
-      :- eq(?w, weight(?a))
-    rule weight_then: eq(?w, weight(?a)) -: gte(?w, 0)
+      :- anyT(?a), eq(?w, weight(?a))
+    rule weight_then: anyT(?a), eq(?w, weight(?a)) -: gte(?w, 0)
     rule two_heads: gte(weight(?a), 0), gte(weight(?a), -1) :- ?a === ?a
     fact gte(weight(?a), -5) <=> true
-    constraint weight_sane: gte(weight(?a), 0) :- ?a === ?a
+    constraint weight_sane: gte(weight(?a), 0) :- anyT(?a)
   end
 
   sort Declaring
@@ -142,7 +143,7 @@ fn count_and_labels(kb: &KnowledgeBase, spec_qn: &str) -> (usize, Vec<String>) {
     (laws.len(), labels)
 }
 
-/// Eight clauses of `Measured` are laws: the labelled equation; the equation with no
+/// Nine clauses of `Measured` are laws: the rule `anyT`; the labelled equation; the equation with no
 /// label; the rule written `head :- body` and the rule written `body -: head` — one
 /// stored form, the two; the rule of two heads, which is two clauses under one label;
 /// the equation written `fact`; and the constraint. The default body of `heavier`, in the
@@ -165,6 +166,7 @@ fn a_law_is_a_rule_or_a_constraint_written_in_the_spec() {
     assert_eq!(
         rules,
         [
+            "anyT-# rule clause",
             "weight_nonneg rule equation",
             // Its label is the one generated for it (WI-20261121-MVQP8), named after the
             // subject `heavier`.

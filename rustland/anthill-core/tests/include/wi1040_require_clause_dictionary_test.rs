@@ -6,7 +6,7 @@
 //!
 //! `require[X]`, `?d = require[X]` and `requires(X)` are removed. A clause declares its
 //! requirement as an operation does — a type parameter on the head's introducer and a guard
-//! at it, `rule via[A](?x: A, ?r) :- Desc[T = A]` — and its dictionary is read as the written
+//! at it, `rule via[A](?x: A, ?r: Int64) :- Desc[T = A]` — and its dictionary is read as the written
 //! one was (`find_dictionary(…, out: ?d, carrier_type: true)`) and woven into the calls at
 //! its carrier. A call that writes no instance names the requirement it reads, `require d:
 //! Desc[T = A]` and `d.name(?r)`. The rows below drive the same capabilities through those
@@ -251,8 +251,8 @@ fn a_covered_call_dispatches_through_the_clause_dictionary() {
     let ns = "test.wi1040.covered";
     let src = program(
         ns,
-        "  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
-           rule answer(?r) :- via(leaf(), ?r)\n",
+        "  rule via[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
+           rule answer(?r: Int64) :- via(leaf(), ?r)\n",
     );
     assert_eq!(
         answer(ns, &src),
@@ -296,8 +296,8 @@ fn the_same_clause_without_a_requirement_is_refused() {
     let ns = "test.wi1040.control";
     let src = program(
         ns,
-        "  rule via(?x, ?r) :- Desc.describe(?x, ?r)\n  \
-           rule answer(?r) :- via(leaf(), ?r)\n",
+        "  rule via(?x, ?r: Int64) :- Desc.describe(?x, ?r)\n  \
+           rule answer(?r: Int64) :- via(leaf(), ?r)\n",
     );
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&src),
@@ -318,9 +318,9 @@ fn every_covered_call_in_the_clause_is_woven() {
     let ns = "test.wi1040.multi";
     let src = program(
         ns,
-        "  rule via[A](?x: A, ?a, ?b) :- Desc[T = A], Desc.describe(?x, ?a), \
+        "  rule via[A](?x: A, ?a: Int64, ?b: Int64) :- Desc[T = A], Desc.describe(?x, ?a), \
              Desc.describe(?x, ?b)\n  \
-           rule answer(?r) :- via(leaf(), ?r, ?b), eq(?r, ?b)\n",
+           rule answer(?r: Int64) :- via(leaf(), ?r, ?b), eq(?r, ?b)\n",
     );
     assert_eq!(
         answer(ns, &src),
@@ -352,9 +352,9 @@ fn a_covered_call_nested_in_another_covered_call_is_woven_with_it() {
            sort Rod\n    import anthill.prelude.Int64\n    import anthill.prelude.Numeric.{mul}\n    \
              entity rod\n    provides Scale[T = Rod]\n    \
              operation scale(n: Int64, y: Rod) -> Int64 = n\n  end\n  \
-           rule r[A, B](?a: A, ?b: B, ?s, ?r) :- Desc[T = A], Scale[T = B], \
+           rule r[A, B](?a: A, ?b: B, ?s: Int64, ?r: Int64) :- Desc[T = A], Scale[T = B], \
              Desc.describe(?a, ?s), Scale.scale(Desc.describe(?a), ?b, ?r)\n  \
-           rule answer(?r) :- r(leaf(), rod(), ?s, ?r)\n",
+           rule answer(?r: Int64) :- r(leaf(), rod(), ?s, ?r)\n",
     );
     let mut kb = crate::common::load_kb_with(&src);
     // Every call to `describe` / `scale` in `r`'s stored body.
@@ -459,8 +459,8 @@ fn the_named_spelling_binds_the_dictionary_by_hand() {
     let ns = "test.wi1040.named";
     let src = program(
         ns,
-        "  rule via[A](?x: A, ?r) :- require d: Desc[T = A], d.describe(?x, ?r)\n  \
-           rule answer(?r) :- via(leaf(), ?r)\n",
+        "  rule via[A](?x: A, ?r: anthill.prelude.Int64) :- require d: Desc[T = A], d.describe(?x, ?r)\n  \
+           rule answer(?r: anthill.prelude.Int64) :- via(leaf(), ?r)\n",
     );
     assert_eq!(answer(ns, &src), 7, "`Leaf`'s own `describe`, through the named requirement");
 }
@@ -483,9 +483,9 @@ fn a_clause_dictionary_crossing_a_rule_boundary_agrees_with_its_own_carrier() {
     let ns = "test.wi1040.cross_agree";
     let src = two_carriers(
         ns,
-        "  rule use[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
-           rule mid[A](?x: A, ?r) :- Desc[T = A], use(?x, ?r)\n  \
-           rule answer(?r) :- mid(leaf(), ?r)\n",
+        "  rule use[A](?x: A, ?r: anthill.prelude.Int64) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
+           rule mid[A](?x: A, ?r: anthill.prelude.Int64) :- Desc[T = A], use(?x, ?r)\n  \
+           rule answer(?r: anthill.prelude.Int64) :- mid(leaf(), ?r)\n",
     );
     assert_eq!(
         answer(ns, &src),
@@ -516,8 +516,8 @@ fn a_carrier_only_a_later_goal_binds_is_refused_at_load() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&program(
             ns,
-            "  rule shape(?x) :- eq(?x, leaf())\n  \
-               rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r), shape(?x)\n  \
+            "  rule shape(?x: Leaf) :- eq(?x, leaf())\n  \
+               rule via[A](?x: A, ?r: anthill.prelude.Int64) :- Desc[T = A], Desc.describe(?x, ?r), shape(?x)\n  \
                rule answer(?r) :- via(?x, ?r)\n",
         )),
         &["type mismatch in via.A (rule-type-parameter): expected A, got Leaf", "answer.body"],
@@ -525,8 +525,8 @@ fn a_carrier_only_a_later_goal_binds_is_refused_at_load() {
     );
     let src = program(
         ns,
-        "  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
-           rule answer(?r) :- via(leaf(), ?r)\n",
+        "  rule via[A](?x: A, ?r: anthill.prelude.Int64) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
+           rule answer(?r: anthill.prelude.Int64) :- via(leaf(), ?r)\n",
     );
     let got = answers(ns, &src);
     assert!(matches!(got.as_slice(), [(Value::Int(7), true)]), "the citation fixes the carrier: {got:?}");
@@ -621,7 +621,7 @@ fn a_two_supplier_carrier_has_no_reading_through_the_dictionary_either() {
   end
 
   rule via{clause}Desc.describe(?x, ?r)
-  rule answer(?r) :- via(leaf(), ?r)
+  rule answer(?r: anthill.prelude.Int64) :- via(leaf(), ?r)
 end
 "#
         )
@@ -670,7 +670,7 @@ fn a_carrier_less_defaulted_call_answers_through_the_clause_dictionary() {
             ns,
             &format!(
                 "  rule via{clause}Desc.describe(?x, ?t), {name}.name(?r)\n  \
-                   rule answer(?r) :- via(leaf(), ?r)\n"
+                   rule answer(?r: anthill.prelude.Int64) :- via(leaf(), ?r)\n"
             ),
         )
         .replace(
@@ -683,7 +683,7 @@ fn a_carrier_less_defaulted_call_answers_through_the_clause_dictionary() {
         )
     };
     let control_ns = format!("{ns}.control");
-    let control = src(&control_ns, "(?x, ?r) :- ", "Desc");
+    let control = src(&control_ns, "[A](?x: A, ?r: Int64) :- ", "Desc");
     assert!(
         control.contains("operation name() -> Int64 = 7"),
         "fixture guard: both members must have been added"
@@ -697,7 +697,7 @@ fn a_carrier_less_defaulted_call_answers_through_the_clause_dictionary() {
         "the un-woven twin",
     );
     assert_eq!(
-        answer(ns, &src(ns, "[A](?x: A, ?r) :- require d: Desc[T = A], ", "d")),
+        answer(ns, &src(ns, "[A](?x: A, ?r: Int64) :- require d: Desc[T = A], ", "d")),
         7,
         "the clause dictionary is what reaches `Leaf`'s own `name`",
     );
@@ -714,8 +714,8 @@ fn the_check_only_spelling_is_unchanged() {
     let ns = "test.wi1040.checkonly";
     let src = program(
         ns,
-        "  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
-           rule answer(?r) :- via(leaf(), ?r)\n",
+        "  rule via[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
+           rule answer(?r: Int64) :- via(leaf(), ?r)\n",
     );
     assert_eq!(answer(ns, &src), 7, "the guard admits `Leaf`, and its call answers `Leaf`'s own");
 
@@ -735,7 +735,7 @@ fn the_check_only_spelling_is_unchanged() {
     entity bare
   end
 
-  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)
+  rule via[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)
   rule answer(?r) :- via(bare(), ?r)
 end
 "#

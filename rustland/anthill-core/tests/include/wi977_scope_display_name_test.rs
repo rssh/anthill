@@ -272,7 +272,7 @@ namespace wi977.rin
   import anthill.prelude.PartialEq.{eq}
     internal entity point(x: Int64, y: Int64)
     entity wrap(p: Point, v: Int64)
-    rule holds(?p, ?v)
+    rule holds(?p: Point, ?v: Int64)
       :- wrap(p: ?p, v: ?v), eq(?v, ?p.x)
   end
 end
@@ -300,7 +300,7 @@ namespace wi977.rout
   import anthill.prelude.Int64
   import wi977.rout.Point
   import anthill.prelude.PartialEq.{eq}
-  rule holds(?p, ?v)
+  rule holds(?p: Point, ?v: Int64)
     :- Point.wrap(p: ?p, v: ?v), eq(?v, ?p.x)
 end
 "#]);

@@ -39,36 +39,36 @@ namespace test.w2jp7
   operation pureThunk() -> () -> String = lambda () -> "x"
   operation boxed() -> Box = Box(f: lambda () -> "b")
 
-  rule cc(?f: () -> String, ?r) :- applyThunk(?f, ?r)
-  rule viaPure(?r) :- pureThunk(?f), cc(?f, ?r)
-  rule viaLambda(?r) :- cc(lambda () -> "x", ?r)
-  rule oneClause(?r) :- pureThunk(?f), applyThunk(?f, ?r)
+  rule cc(?f: () -> String, ?r: String) :- applyThunk(?f, ?r)
+  rule viaPure(?r: String) :- pureThunk(?f), cc(?f, ?r)
+  rule viaLambda(?r: String) :- cc(lambda () -> "x", ?r)
+  rule oneClause(?r: String) :- pureThunk(?f), applyThunk(?f, ?r)
 
   rule notPure(1) :- not(viaPure("x"))
   rule notPureY(1) :- not(viaPure("y"))
   rule notLambda(1) :- not(viaLambda("x"))
   rule notLambdaY(1) :- not(viaLambda("y"))
 
-  rule unbox(Box(f: ?f), ?r) :- applyThunk(?f, ?r)
-  rule viaBox(?r) :- pureThunk(?f), unbox(Box(f: ?f), ?r)
-  rule viaBoxed(?r) :- boxed(?b), unbox(?b, ?r)
+  rule unbox(Box(f: ?f), ?r: String) :- applyThunk(?f, ?r)
+  rule viaBox(?r: String) :- pureThunk(?f), unbox(Box(f: ?f), ?r)
+  rule viaBoxed(?r: String) :- ?b <=> boxed(), unbox(?b, ?r)
 
   fact two(?f, "second")
   rule two(?f, ?r) :- ?r <=> "x"
-  rule viaTwo(?r) :- pureThunk(?f), two(?f, ?r)
+  rule viaTwo(?r) :- ?f <=> pureThunk(), two(?f, ?r)
 
   rule same(?f: () -> String, ?f) :- true
-  rule viaSame(?r) :- pureThunk(?f), same(?f, ?g), applyThunk(?g, ?r)
+  rule viaSame(?r: String) :- pureThunk(?f), same(?f, ?g), applyThunk(?g, ?r)
 
   fact Holder(tag: "t")
-  rule viaHolder(?t) :- pureThunk(?f), Holder(f: ?f, tag: ?t)
+  rule viaHolder(?t: String) :- pureThunk(?f), Holder(f: ?f, tag: ?t)
 
-  rule viaOr(?r) :- pureThunk(?f), (cc(?f, ?r) | applyThunk(?f, ?r))
-  rule unt((?f, ?n), ?r) :- applyThunk(?f, ?r)
-  rule viaTuple(?r) :- pureThunk(?f), unt((?f, 1), ?r)
-  rule down(0, ?f: () -> String, ?r) :- applyThunk(?f, ?r)
-  rule down(1, ?f: () -> String, ?r) :- down(0, ?f, ?r)
-  rule viaRecursion(?r) :- pureThunk(?f), down(1, ?f, ?r)
+  rule viaOr(?r: String) :- pureThunk(?f), (cc(?f, ?r) | applyThunk(?f, ?r))
+  rule unt(?p: (() -> String, Int64), ?r: String) :- ?p <=> (?f, ?), applyThunk(?f, ?r)
+  rule viaTuple(?r: String) :- ?f <=> pureThunk(), unt((?f, 1), ?r)
+  rule down(0, ?f: () -> String, ?r: String) :- applyThunk(?f, ?r)
+  rule down(1, ?f: () -> String, ?r: String) :- down(0, ?f, ?r)
+  rule viaRecursion(?r: String) :- pureThunk(?f), down(1, ?f, ?r)
 end
 "#;
 
@@ -170,17 +170,17 @@ namespace test.z5tk
   operation pureOp(n: Int64) -> Int64 = n + 1
   operation mkPure() -> () -> Int64 = lambda () -> pureOp(1)
   operation apply0[T](f: () -> T) -> T = f()
-  rule applyIt[T](?f: () -> T, ?r) :- apply0(?f, ?r)
+  rule applyIt[T](?f: () -> T, ?r: T) :- apply0(?f, ?r)
 
-  rule viaClosure(?r) :- mkPure(?f), applyIt(?f, ?r)
-  rule viaLambda(?r) :- applyIt(lambda () -> pureOp(1), ?r)
-  rule viaOneBody(?r) :- mkPure(?f), apply0(?f, ?r)
+  rule viaClosure(?r: Int64) :- mkPure(?f), applyIt(?f, ?r)
+  rule viaLambda(?r: Int64) :- applyIt(lambda () -> pureOp(1), ?r)
+  rule viaOneBody(?r: Int64) :- mkPure(?f), apply0(?f, ?r)
 
   rule anyF(?f, ?n) :- ?n <=> 1
   rule anyFive(?n) :- anyF(5, ?n)
-  rule anyClosure(?n) :- mkPure(?f), anyF(?f, ?n)
+  rule anyClosure(?n) :- ?f <=> mkPure(), anyF(?f, ?n)
 
-  rule lambdaOr(?r) :- apply0(lambda () -> pureOp(1), ?r) | (?r <=> 0)
+  rule lambdaOr(?r: Int64) :- apply0(lambda () -> pureOp(1), ?r) | (?r <=> 0)
   rule plainOr(?r) :- (?r <=> 7) | (?r <=> 0)
 end
 "#;

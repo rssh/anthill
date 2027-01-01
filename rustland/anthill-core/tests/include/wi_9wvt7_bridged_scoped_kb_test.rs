@@ -34,6 +34,7 @@ const PROGRAM: &str = r#"
 namespace test.bkb
   import anthill.prelude.{Int64, String, Error, Result, List}
   import anthill.prelude.List.{cons, nil}
+  import anthill.prelude.Result.{ok}
   import anthill.reflect.{KB, LoadFailed}
 
   sort Seen
@@ -42,27 +43,29 @@ namespace test.bkb
   fact Seen(n: 1)
 
   -- The scoped KB itself is the answer: through a rule-body reify, and through an operation.
-  rule loads(?r) :- Error.reify(lambda () -> KB.loaded(cons("namespace zz.a  import test.bkb.{Seen}  fact Seen(n: 42)  end", nil())), ?r)
-  rule afterLoad(?n) :- loads(?r), Seen(n: ?n)
-  rule beforeLoad(?n) :- Seen(n: ?n), loads(?r)
+  -- The result is read as `ok(?k)`: a variable at the whole `Result` would have each
+  -- `err(load_failed(…))`, which has no end, beside the call that gives none.
+  rule loads(1) :- Error.reify(lambda () -> KB.loaded(cons("namespace zz.a  import test.bkb.{Seen}  fact Seen(n: 42)  end", nil())), ok(?k))
+  rule afterLoad(?n: anthill.prelude.Int64) :- loads(?r), Seen(n: ?n)
+  rule beforeLoad(?n: anthill.prelude.Int64) :- Seen(n: ?n), loads(?r)
 
   operation load1(src: String) -> Result[E = LoadFailed, T = KB] =
     Error.reify(lambda () -> KB.loaded(cons(src, nil())))
-  rule loadsOp(?r) :- load1("namespace zz.b  import test.bkb.{Seen}  fact Seen(n: 43)  end", ?r)
-  rule afterLoadOp(?n) :- loadsOp(?r), Seen(n: ?n)
+  rule loadsOp(1) :- load1("namespace zz.b  import test.bkb.{Seen}  fact Seen(n: 43)  end", ok(?k))
+  rule afterLoadOp(?n: anthill.prelude.Int64) :- loadsOp(?r), Seen(n: ?n)
 
   -- A clause that loads and then fails, beside one that reads; and a negation over it.
-  rule branch(0) :- loads(?r), Seen(n: 99)
-  rule branch(?n) :- Seen(n: ?n)
-  rule loadsThenFails(?r) :- loads(?r), Seen(n: 99)
-  rule underNot(?n) :- not loadsThenFails(?), Seen(n: ?n)
+  rule branch(?n: Int64) :- ?n <=> 0, loads(?r), Seen(n: 99)
+  rule branch(?n: Int64) :- Seen(n: ?n)
+  rule loadsThenFails(1) :- loads(?r), Seen(n: 99)
+  rule underNot(?n: anthill.prelude.Int64) :- not loadsThenFails(?), Seen(n: ?n)
 
   -- The repair: read what the scoped KB answers inside the call, and return that.
   operation seenCount(src: String) -> Int64 =
     match Error.reify(lambda () -> KB.loaded(cons(src, nil())))
       case ok(k) -> KB.facts_of(k, Seen[]).length()
       case err(_) -> 0
-  rule countInside(?n) :- seenCount("namespace zz.c  import test.bkb.{Seen}  fact Seen(n: 44)  end", ?n)
+  rule countInside(?n: anthill.prelude.Int64) :- seenCount("namespace zz.c  import test.bkb.{Seen}  fact Seen(n: 44)  end", ?n)
   rule countThenBase(?n) :- countInside(?c), Seen(n: ?m), ?n <=> ?c * 100 + ?m
 
   -- The repair in a lambda: the call that loads is an operand, the reading one its caller.
@@ -71,8 +74,8 @@ namespace test.bkb
       case ok(k) -> lambda () -> KB.facts_of(k, Seen[]).length()
       case err(_) -> lambda () -> 0
   operation applyIt(f: () -> Int64) -> Int64 = f()
-  rule nestedOperand(?n) :- applyIt(mkReader("namespace zz.f  import test.bkb.{Seen}  fact Seen(n: 47)  end"), ?n)
-  rule inLambda(?n) :- applyIt(lambda () -> applyIt(mkReader("namespace zz.f  import test.bkb.{Seen}  fact Seen(n: 47)  end")), ?n)
+  rule nestedOperand(?n: anthill.prelude.Int64) :- applyIt(mkReader("namespace zz.f  import test.bkb.{Seen}  fact Seen(n: 47)  end"), ?n)
+  rule inLambda(?n: anthill.prelude.Int64) :- applyIt(lambda () -> applyIt(mkReader("namespace zz.f  import test.bkb.{Seen}  fact Seen(n: 47)  end")), ?n)
   rule inLambdaThenBase(?n) :- inLambda(?c), Seen(n: ?m), ?n <=> ?c * 100 + ?m
 
   -- A const holding a scoped KB, read by an operation that answers an Int64.
@@ -83,7 +86,7 @@ namespace test.bkb
     match ck
       case ok(k) -> KB.facts_of(k, Seen[]).length()
       case err(_) -> 0
-  rule viaConst(?n) :- countVia(?n)
+  rule viaConst(?n: anthill.prelude.Int64) :- countVia(?n)
   rule viaConstThenBase(?n) :- countVia(?c), Seen(n: ?m), ?n <=> ?c * 100 + ?m
 
   sort KbAt
@@ -96,8 +99,8 @@ namespace test.bkb
     match Error.reify(lambda () -> KB.loaded(cons(src, nil())))
       case ok(k) -> pick(kbAt(k, 1))
       case err(_) -> 0 - 1
-  rule raisesKb(?n) :- loadAndPick("namespace zz.e  import test.bkb.{Seen}  fact Seen(n: 46)  end", ?n)
-  rule raisesKbThenBase(?m) :- raisesKb(?n), Seen(n: ?m)
+  rule raisesKb(?n: anthill.prelude.Int64) :- loadAndPick("namespace zz.e  import test.bkb.{Seen}  fact Seen(n: 46)  end", ?n)
+  rule raisesKbThenBase(?m: anthill.prelude.Int64) :- raisesKb(?n), Seen(n: ?m)
 end
 "#;
 
@@ -126,14 +129,6 @@ fn every_answer(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> Vec<i64> 
 
 /// THE DEFECT. After a rule-body call answered a scoped KB, the base's facts are all a later
 /// goal reads, in either goal order, and the call that answered it is the fault.
-///
-/// `Seen`'s `1` once for each value `loads`' column fills (WI-20261013-WF14Z): the clause
-/// reads `?r`'s type off `Error.reify`'s result column, and an inferred column type is its
-/// bound, which fills the column the faulted call leaves unbound, as a written one does. The call
-/// is typed whole since 060.1 §8.21 (WI-20261127-DAPCN S2), so that type is `Result[T = KB, E =
-/// LoadFailed]` — the lambda's result, the error `KB.loaded` raises — and its fill one `err`, `KB`
-/// having no domain to fill an `ok` from. Read at the call's declared result it was `Result[T =
-/// ?, E = ?]`, filled with an `ok` and an `err`: `Seen`'s `1` twice.
 #[test]
 fn a_scoped_kb_does_not_outlive_a_rule_body_call() {
     let mut kb = crate::common::load_kb_with(PROGRAM);

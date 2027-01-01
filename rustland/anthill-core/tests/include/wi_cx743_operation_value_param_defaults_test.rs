@@ -197,17 +197,18 @@ namespace test.cx743.rules
   fact num(12)
   fact num(40)
 
-  rule viaResult(?r) :- clamp(120, result: ?r)
-  rule viaResultNamed(?r) :- clamp(x: 12, high: 10, result: ?r)
-  rule viaResultFull(?r) :- clamp(12, 20, 30, result: ?r)
-  rule rangeResult(?r) :- range3(7, result: ?r)
+  rule viaResult(?r: Int64) :- clamp(120, result: ?r)
+  rule viaResultNamed(?r: Int64) :- clamp(x: 12, high: 10, result: ?r)
+  rule viaResultFull(?r: Int64) :- clamp(12, 20, 30, result: ?r)
+  rule rangeResult(?r: Int64) :- range3(7, result: ?r)
 
-  rule viaFunctional(?r) :- clamp(12, 20, 30, ?r)
+  rule viaFunctional(?r: Int64) :- clamp(12, 20, 30, ?r)
   rule viaValue(?r) :- ?r <=> clamp(-4)
-  rule rangeValue(?r) :- num(?x), ?r <=> range3(?x)
+  rule number(?x: Int64) :- num(?x)
+  rule rangeValue(?r) :- number(?x), ?r <=> range3(?x)
 
-  rule bigs(?x) :- num(?x), above(?x)
-  rule bigsFrom2(?x) :- num(?x), above(?x, 2)
+  rule bigs(?x: Int64) :- num(?x), above(?x)
+  rule bigsFrom2(?x: Int64) :- num(?x), above(?x, 2)
 end
 "#;
 
@@ -397,7 +398,7 @@ fn a_short_goal_without_result_is_refused() {
 namespace test.cx743.short
   import anthill.prelude.{Int64}
   operation clamp(x: Int64, low: Int64 = 0, high: Int64 = 100) -> Int64 = x
-  rule bad(?r) :- clamp(12, ?r)
+  rule bad(?r: Int64) :- clamp(12, ?r)
 end
 "#,
     );

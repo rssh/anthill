@@ -34,7 +34,7 @@ fn prove_unsat_with(tactic_clause: &str) -> String {
           import anthill.prelude.PartialOrd.{{gt}}
           entity Cfg(scale: Int64)
           fact Cfg(scale: 5)
-          rule r(?marker)
+          rule r(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
           proof r by z3({tactic_clause}) end
         end

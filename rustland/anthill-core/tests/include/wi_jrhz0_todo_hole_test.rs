@@ -155,7 +155,7 @@ namespace jr.rule
   import anthill.prelude.{Int64, todo}
 
   operation stub(x: Int64) -> Int64 = todo()
-  rule r(?x) :- ?x = stub(1)
+  rule r(?x: Int64) :- ?x = stub(1)
 end
 "#,
     );

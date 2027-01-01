@@ -103,7 +103,7 @@ namespace s33
 
   -- 077's row 2 as 077 wrote it: a bracket, and a written `SortDomain` guard.
   rule declaredSD[A](?w: List[T = A]) :- SortDomain[T = A], ?w <=> [?]
-  rule row2(?w) :- declaredSD[A = Colour](?w)
+  rule row2(?w: List[Colour]) :- declaredSD[A = Colour](?w)
 
   -- An argument at every instance of a slot: `ok(value: "s")` is a `Result` of every `E`. The
   -- citation `n2(ok(value: "s"))` is refused at load (WI-20261216-N0XG2), and the argument
@@ -192,8 +192,8 @@ fn a_citation_that_would_pass_nothing_is_refused() {
     crate::common::assert_refused_naming(
         &errs,
         &[
-            "`countUnheldAt` cites `s33.Gen.cell` at its type parameter `X`, and holds no `SortDomain` there",
-            "write `requires SortDomain[T = X]` on `countUnheldAt`",
+            "`countUnheldAt` cites `s33.Gen.cell` at its type parameter `X`, and holds no `SortDomainFill` there",
+            "write `requires SortDomainFill[T = X]` on `countUnheldAt`",
         ],
         "countUnheldAt",
     );

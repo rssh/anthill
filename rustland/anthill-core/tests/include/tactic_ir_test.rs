@@ -170,7 +170,7 @@ fn non_z3_strategy_has_no_tactic_ir() {
         namespace test.tac.derivation
           entity Light(state: String)
           fact Light(state: "bright")
-          rule shines(?b) :- Light(state: ?b)
+          rule shines(?b: anthill.prelude.String) :- Light(state: ?b)
           proof shines by derivation end
         end
     "#;

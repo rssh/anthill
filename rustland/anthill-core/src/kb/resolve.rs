@@ -147,15 +147,6 @@ thread_local! {
     static VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_PAIRINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BRIDGE_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static TRUSTED_COLUMNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// 077 S3b step 3 — how many typed columns the search has opened ON THIS THREAD, ever, with a
-/// TRUSTED slot ([`TRUSTED_READ`]): each one's guard and fill ran as no goal, the caller having
-/// established its argument (`typing::trusted_columns`). An instrument for tests, as
-/// [`untyped_equalities_by_this_thread`] is: that a call is trusted, or is not.
-pub fn trusted_columns_by_this_thread() -> usize {
-    TRUSTED_COLUMNS.with(|c| c.get())
 }
 
 /// How many times a call's dictionaries were derived from its argument values ON THIS THREAD,
@@ -531,43 +522,14 @@ pub enum BuiltinTag {
     /// ([`KnowledgeBase::is_type_value_head`]), which no clause can head (the loader refuses
     /// one, `LoadError::TypeApplicationHead`).
     TypeApplication,
-    /// WI-742 (proposal 060 §2) — `anthill.kernel.domain(?x, T)`: the CONFORMANCE check.
-    /// One thing is spelled with it: the whole of a typed head whose type has NO domain (a
-    /// function type, a tuple, a spec, an abstract sort;
-    /// `typing::install_typed_head_domain_goals`). Until proposal 077 S4 an infinite
-    /// PRIMITIVE's `fill` was spelled with it too, `Int64.__fill(?x) :- domain(?x, Int64)`;
-    /// that type's domain is now the block its declaration writes, over a test of its own that
-    /// is handed no type ([`BuiltinTag::IsLiteralOf`]). No program writes the goal
-    /// (`typing::refuse_written_type_test`, 077 S3b step 2).
-    ///
-    /// Reads the value's CARRIED type (`value_type_term`, WI-578 — the full stored
-    /// term, never collapsed to a head symbol) and answers three-valued:
-    /// conforms → succeed, refuted → fail this binding, under-determined → suspend
-    /// (WI-067). An UNBOUND `?x` suspends too, and rotation re-asks it once a later
-    /// goal binds it. Performs no
-    /// typing operation: `types_compatible` reads the load-built sort relations (proposal
-    /// 060's staging rule).
-    TypeDomain,
-
-    /// WI-20260925-SHED7 — `__domain_guard(?x, B)`: the TYPE TEST a typed head with a
-    /// FILLABLE bound runs IN FRONT of its body, beside the fill appended after it
-    /// (`typing::install_typed_head_domain_goals`). The question [`Self::TypeDomain`] asks,
-    /// with ONE answer changed: a value that is GROUND and whose type the closed reading
-    /// still leaves open (`[]` against `List[T = ?t]`) passes, because no later binding can
-    /// decide it and the appended fill — which reads the open type — owns it. An unbound or a
-    /// partly bound `?x` WAITS, exactly as `domain` does, so rotation re-asks it ahead of every
-    /// body goal that delayed after it.
-    ///
-    /// Internal: minted by the typer, never by the converter, and its own tag rather than a
-    /// flag on `domain`, so no written `domain(…)` can ask for the relaxed answer.
-    TypeDomainGuard,
+    /// The mark of a query's typed variable (`typing::typed_query_variable_mark`), which the query's
+    /// typing takes out. No goal runs it.
+    TypedQueryVariable,
 
     /// WI-20260911-5G28A S3, WI-20260925-SHED7 (proposal 060 §2.3, 067 §3) —
     /// `apply_domain(E, ?x)`: `SortDomainFill[…].fill(?x)` through the evidence `E` — a
     /// dictionary, or a TYPE whose dictionary is built one level at a time as `fill` reads
-    /// it. The typed-head form `apply_domain(?d, ?x, B)` first conforms `?x` to the bound
-    /// `B`, then fills through `?d` when a citation routed one, else through `B` as the clause
-    /// fixed it — where a variable of `B` is still open, the goal faults (077 S3.5e).
+    /// it.
     ///
     /// A METACALL WITH A DETERMINATE FUNCTOR, which is the whole reason it exists: `?d(?x)`
     /// — a variable functor — reaches no clause. `step_init` REPLACES this goal with the
@@ -595,6 +557,30 @@ pub enum BuiltinTag {
     /// a tuple's value unbound (a tuple has no `check` relation yet) — and DELAYS, as
     /// `apply_domain` does.
     ApplyCheck,
+
+    /// Proposal 077.1 (WI-20261221-KRBX3) — `apply_check_open(D, ?x, ?rest, ?open)`: `check` as a
+    /// program writes it, at the provider the evidence `D` names. `?open` is the list `?rest` with
+    /// each part of `?x` that has no value in front of it, as a `SortDomainTask`: the part and its
+    /// `SortDomain`. Lowered by [`KnowledgeBase::lower_apply_check_open`]. A value goes to the
+    /// provider's rules, handed the two lists. A variable with no value is itself such a part: its
+    /// task is put in front of `?rest`, and its test waits, as [`Self::ApplyCheck`].
+    ///
+    /// Reached here only when the lowering could not decide — the evidence not readable yet.
+    ApplyCheckOpen,
+
+    /// Proposal 060 §3 — `fill_each(?open)`, `SortDomain`'s `fillEach`: replaced with one `apply_domain` goal for
+    /// each part of the list that has no value, side by side, so that they share a round
+    /// ([`SearchStream::step_size_rounds`]). Delays while the list is not there to its end.
+    FillEach,
+
+    /// Proposal 060 §3 — `copy_open(?x, ?v, ?open)`: `?v` is the value of `?x` with a new variable in
+    /// place of each part that has no value; where `?x` has none, `?v` stays as it is. The typer
+    /// writes it in front of a goal that may give the typed variable `?x` of the rule head a value
+    /// with no proof, and has `?v` in that goal: a value that `?x` has goes there, and what the
+    /// goal gives a part reaches `?x` only through the test after it.
+    /// `?open` holds the open parts that the test lists; named here, both are new in each run of a
+    /// quantifier's body ([`SearchStream::step_bounded_quant`]).
+    CopyOpen,
 
     /// Proposal 077 S2c (WI-20261127-V69PS) — `apply_member(D, Spec, member, args…)`: the rule
     /// `member` of the spec `Spec`, at the provider the dictionary `D` names. Like
@@ -1684,6 +1670,14 @@ struct FrameGoal {
     /// outside proof mode. It rides with its goal as the wait state and the depth do, so a
     /// proof follows the rule as written through every reorder.
     proof: ProofTag,
+    /// WI-20261221-KRBX3 — is this a goal of a `check`, the test of a value at a type: the
+    /// `check` goal, the typed head's conformance guard, or a goal that one of them was turned
+    /// into or opened? A `check` whose value has a part with no value WAITS on that part, and
+    /// when the part gets a value the test runs before any other goal that waits on it, and to
+    /// its end ([`SearchStream::wake_bound_goal`]): an operation that waits on the same variable
+    /// never runs with a value the test refuses. [`Goals`] hands the mark on, from the current
+    /// goal to what takes its place, so no caller has to.
+    check: bool,
 }
 
 impl FrameGoal {
@@ -1695,7 +1689,14 @@ impl FrameGoal {
             clause: None,
             depth,
             proof: ProofTag::NONE,
+            check: false,
         }
+    }
+
+    /// This goal as a part of the current goal, whose [`Self::check`] is `check`.
+    fn of_check(mut self, check: bool) -> Self {
+        self.check |= check;
+        self
     }
 }
 
@@ -1749,6 +1750,9 @@ struct Goals {
     /// [`Self::wake`] need not look: a search that never waits does not walk its continuation
     /// at every step.
     waited: bool,
+    /// Has a BLOCKED goal of a `check` ([`FrameGoal::check`]) ever entered this continuation?
+    /// As `waited`, for the look that asks for those alone.
+    check_waited: bool,
     /// The ASSUMPTIONS in scope, oldest first: the antecedents of every discharge whose scope
     /// is still in `scopes` (WI-108). Asked as zero-body facts by a goal's candidate selection.
     /// Each discharge's scope pushed its own and drops them at its exit ([`Scope::pops`]), so
@@ -2071,6 +2075,8 @@ impl Goals {
             return;
         }
         let n = goals.len();
+        let check = self.current().check;
+        let goals = goals.into_iter().map(|g| g.of_check(check)).collect();
         let scope = self.scopes.innermost_mut();
         scope.goals.drop_head();
         scope.goals = GoalList::prepend(goals, std::mem::take(&mut scope.goals));
@@ -2115,6 +2121,8 @@ impl Goals {
             pops: assumptions.len(),
             cut,
         };
+        let check = self.current().check;
+        let body: Vec<FrameGoal> = body.into_iter().map(|g| g.of_check(check)).collect();
         let mut rest = self.clone();
         let scope = rest.scopes.innermost_mut();
         scope.goals.drop_head();
@@ -2134,7 +2142,10 @@ impl Goals {
     /// The current goal WAITS: it goes behind every other goal as `goal` (the value it was
     /// asked as, with its wait). Returns the goal it replaces.
     fn rotate_current(&mut self, goal: FrameGoal) -> FrameGoal {
-        self.waited |= matches!(goal.wait, Wait::Blocked { .. });
+        let goal = goal.of_check(self.current().check);
+        let blocked = matches!(goal.wait, Wait::Blocked { .. });
+        self.waited |= blocked;
+        self.check_waited |= blocked && goal.check;
         let removed = self.pop_current();
         if self.front_len == 0 {
             self.scopes.push(vec![goal], ScopeOpen::default());
@@ -2624,6 +2635,9 @@ pub struct SearchStream {
     /// because the goal vector is what makes the projection the QUERY's and not
     /// some prefix of the proof's. See [`Self::is_duplicate_answer`].
     query_goals: Vec<Value>,
+    /// How many of them were asked; the rest are the `fill` goals the typing added
+    /// ([`TypedQuery::len`]), which hold no variable of their own, so an answer is keyed by those asked.
+    asked: usize,
     /// Answers already yielded, each keyed by the carrier-agnostic structural
     /// fingerprint of the whole `query_goals` vector under that answer's σ
     /// (WI-FFPGD). A `Vec<GoalKey>` and not one merged key: `GoalKey` is a token
@@ -2660,11 +2674,9 @@ pub struct SearchStream {
     /// rounds ([`SearchStream::fill_opens_rounds`]). A relation's clauses do not change while a
     /// query runs.
     fill_rounds_cache: HashMap<Symbol, bool>,
-    /// WI-20261124-YFD7F, 077 S3b step 4 — per-query cache: rule → each of its typed columns
-    /// that has a `SortDomain` read, with the body positions of the column's own goals
-    /// ([`typed_column_goal_positions`]), of which the body open drops what the call does not
-    /// run ([`SearchStream::typed_columns`]). Static per rule, as `fill_read_cache` is.
-    typed_column_cache: HashMap<RuleId, Rc<[TypedColumnGoals]>>,
+    /// WI-20261221-KRBX3 — per-query cache: rule → is it a clause of a sort's `check`
+    /// ([`SearchStream::is_check_clause`]). Static per rule, as `cut_cache` is.
+    check_clause_cache: HashMap<RuleId, bool>,
     /// WI-20260911-09E6M — per-query cache: rule → is it a case of a sort's `fill` whose
     /// constructor has fields, the case a round's budget pays for ([`SizeBudget`]). Static per
     /// rule, as `fill_read_cache` is.
@@ -3325,8 +3337,12 @@ impl SearchStream {
         if self.answers_yielded > 0 || self.truncated || !self.stack.is_empty() {
             return Err("proof mode: only a search that ended complete with no answer is refuted".to_string());
         }
-        let roots: Vec<u32> = (1..=self.query_goals.len() as u32).collect();
-        rec.query_refutation(kb, &roots, &self.query_goals)
+        let mut refuted = |n: usize| {
+            let roots: Vec<u32> = (1..=n as u32).collect();
+            rec.query_refutation(kb, &roots, &self.query_goals[..n])
+        };
+        // The goals asked, where one of them fails; a `fill` goal fails at a type with no value.
+        refuted(self.asked).or_else(|e| if self.asked < self.query_goals.len() { refuted(self.query_goals.len()) } else { Err(e) })
     }
 
     /// WI-20261121-G8E02 — the proof tag of the top frame's current goal, or
@@ -3946,6 +3962,13 @@ impl SearchStream {
                     .iter()
                     .filter_map(|g| g.wait.cause().map(|c| (g.goal.clone(), c)))
                     .collect();
+                // One condition is said once: a rule's own `fill` of a variable and its caller's
+                // wait as one goal.
+                let mut said = std::collections::HashSet::new();
+                residual.retain(|goal| {
+                    let key = goal_fingerprint(kb, goal, &subst);
+                    !key.is_opaque_free() || said.insert(key)
+                });
                 // WI-20261202-KDHQQ — dropped, and recorded: no answer, and no refutation
                 // either. AFTER the residual is built, so a goal whose waiting clause no
                 // longer matches refutes the branch above rather than leaving it undecided.
@@ -4328,6 +4351,11 @@ impl SearchStream {
             panic!("Candidate::Builtin opened a goal with no registered builtin");
         }
 
+        // The builtins that test a value at a type ([`FrameGoal::check`]).
+        if matches!(builtin_tag, Some(BuiltinTag::ApplyCheck | BuiltinTag::ApplyCheckOpen)) {
+            self.stack.last_mut().unwrap().goals.current_mut().check = true;
+        }
+        let frame = self.stack.last().unwrap();
         if let Some(tag) = builtin_tag {
             // WI-20260822-J38JE item 1 — A BOOL-VALUED EXPRESSION IN GOAL POSITION IS A
             // CONDITION, and a bare dot projection (`:- b.flag`) is one. It lowers to
@@ -4370,14 +4398,12 @@ impl SearchStream {
             // through `TermView`, so a rule-body `ho_apply` occurrence lowers
             // without a whole-goal reify — only its args are reified as terms.
             // WI-20260911-5G28A S3, WI-20260925-SHED7 — `apply_domain` becomes the provider's
-            // `fill` goal, in place, like `ho_apply` above. The typed-head form first
-            // CONFORMS, and its pin is merged into σ here, occurs-checked as a builtin's
-            // bindings are: since 077 S3.5e only the joins of the bound's variables with the
-            // value's own open ones, no type read off the value. A goal that cannot be
-            // lowered yet falls through to the builtin, which delays it.
+            // `fill` goal, in place, like `ho_apply` above. A goal that cannot be lowered yet
+            // falls through to the builtin, which delays it.
             if tag == BuiltinTag::ApplyDomain
                 || tag == BuiltinTag::ApplyMember
                 || tag == BuiltinTag::ApplyCheck
+                || tag == BuiltinTag::ApplyCheckOpen
             {
                 let subst = frame.subst.clone();
                 // `Some((goal, pin))` when decided: the `fill` goal to run next (none when
@@ -4386,6 +4412,7 @@ impl SearchStream {
                 // with no conform and no rounds.
                 let lowering = match tag {
                     BuiltinTag::ApplyMember => kb.lower_apply_member(&goal_val, &subst),
+                    BuiltinTag::ApplyCheckOpen => kb.lower_apply_check_open(&goal_val, &subst),
                     BuiltinTag::ApplyCheck => kb.lower_apply_domain(
                         &goal_val,
                         &subst,
@@ -4457,6 +4484,7 @@ impl SearchStream {
                                 clause: None,
                                 depth: g0.depth,
                                 proof: g0.proof,
+                                check: g0.check,
                             };
                             f.state = FrameState::SizeRounds {
                                 delay_mode,
@@ -4560,6 +4588,20 @@ impl SearchStream {
             // frame's delay accounting still lines up with `goals.len()`. This one
             // changes the goal COUNT — the splice path it shares with `<=>`'s pending
             // equations (WI-20260926-K4JGC) resets it for exactly that reason.
+            if tag == BuiltinTag::FillEach {
+                let subst = frame.subst.clone();
+                match kb.lower_fill_each(&goal_val, &subst) {
+                    Ok(Some(goals)) => {
+                        return self.continue_with_goals(kb, Substitution::new(), goals, depth, delay_mode);
+                    }
+                    // The builtin below delays it.
+                    Ok(None) => {}
+                    Err(message) => {
+                        self.record_error(ResolveError::new(message).located_at(&goal_val));
+                        return self.schedule_unanswerable_goal(kb, &goal_val, depth, delay_mode, None);
+                    }
+                }
+            }
             if tag == BuiltinTag::PushAnd {
                 let subst = frame.subst.clone();
                 if let Some((goal_a, goal_b)) =
@@ -4653,19 +4695,9 @@ impl SearchStream {
                 // and "this ranges over a universal" (a legitimate answer) are opposite
                 // verdicts that were both reported as `Error[RelationFloundered]`.
                 open_world_operand = kb.value_has_open_world_ref(&goal_value, &frame_subst);
-                // 077 S3.5e — EXCEPT A TYPE TEST THAT HOLDS BY WHAT THE TYPER TYPED. A parameter
-                // is at the type the typer gave it for every value it stands for, which its
-                // occurrence carries (`effects::clause_goal`): `y` of `risky(x, y)`, matched by a
-                // law's typed column `?b: A` at `Int64`, is checked `domain(y, Int64)`, and holds.
-                // A type that does not conform to the bound, or has a variable in it, says
-                // nothing for every value, and the test is undecided as before.
-                if open_world_operand
-                    && matches!(tag, BuiltinTag::TypeDomain | BuiltinTag::TypeDomainGuard)
-                    && kb.domain_holds_by_the_operands_type(&goal_val, &frame_subst)
-                {
-                    open_world_operand = false;
-                }
-                // 077 S4 — AND THE TEST OF A PRIMITIVE TYPE'S OWN DOMAIN, by the same rule: `y`
+                // 077 S4 — EXCEPT THE TEST OF A PRIMITIVE TYPE'S OWN DOMAIN, which holds by what the
+                // typer typed: a parameter is at the type the typer gave it for every value it stands
+                // for, which its occurrence carries (`effects::clause_goal`), so `y`
                 // typed `Int64`, checked `is_int64(y)`, holds. The test reads a literal's kind
                 // and a parameter is no literal, so the rule answers in its place, for a
                 // parameter written as a reference (`open_world_operand`) and for one that
@@ -5716,6 +5748,27 @@ impl SearchStream {
         cell.pos_arg(kb, pos).map(|c| c.to_value())
     }
 
+    /// The variables that the load added to `goal` with a test of a typed variable
+    /// (`typing::caller_fills`): the two that a `copy_open` names, and, in a query's or a
+    /// constraint's goal, the one with the name that no program writes.
+    fn vars_added_with_a_test(kb: &KnowledgeBase, goal: &Value, out: &mut Vec<VarId>) {
+        if let Some(v) = kb.value_global_var(goal) {
+            if crate::kb::typing::is_added_to_a_query(kb, v) && !out.contains(&v) {
+                out.push(v);
+            }
+            return;
+        }
+        let ViewHead::Functor { functor, pos_arity, .. } = goal.head(kb) else { return };
+        let adds = kb.builtin_of(functor) == Some(BuiltinTag::CopyOpen);
+        for i in 0..pos_arity {
+            let Some(arg) = goal.pos_arg(kb, i).map(|a| a.to_value()) else { continue };
+            match kb.value_global_var(&arg) {
+                Some(v) if adds && i > 0 && !out.contains(&v) => out.push(v),
+                _ => Self::vars_added_with_a_test(kb, &arg, out),
+            }
+        }
+    }
+
     /// WI-027: discharge a `forall_in(?x, xs, tuple(body))` / `some_in(…)` body
     /// goal. The collection `xs` is walked to a ground `cons`/`nil` (or
     /// `ListLiteral`) spine and each element substituted for the binder `?x` in
@@ -5784,10 +5837,17 @@ impl SearchStream {
         // body[?x := element_i] for each element, binding only the binder — as a
         // `Substitution` applied by `reify_value` (carrier-faithful, retiring
         // `subst_globals`; the body and elements stay `Value`).
+        // The variables that the load adds for a test of a goal in the body are of one run of it.
+        let mut own: Vec<VarId> = Vec::new();
+        body.iter().for_each(|g| Self::vars_added_with_a_test(kb, g, &mut own));
         let per_element: Vec<Vec<Value>> = elements
             .iter()
             .map(|e| {
                 let mut map = Substitution::default();
+                for v in &own {
+                    let new = kb.fresh_var(v.name());
+                    map.bind_value(kb, *v, Value::Var(Var::Global(new)));
+                }
                 if let Some(vid) = binder_vid {
                     map.bind_value(kb, vid, e.clone());
                 }
@@ -5874,7 +5934,7 @@ impl SearchStream {
         }
         let wait = self.blocked_on_unbound_vars(kb, &goal, cause);
         self.rotate_first(
-            FrameGoal { goal, wait, clause: None, depth, proof: ProofTag::NONE },
+            FrameGoal { goal, wait, clause: None, depth, proof: ProofTag::NONE, check: false },
             next_consecutive(&delay_mode),
         );
         Some(StepResult::Continue)
@@ -6008,14 +6068,40 @@ impl SearchStream {
     /// so the `fill` went on to every longer one and the search ended at the depth limit
     /// (WI-20260925-SHED7). Woken, the check fails at the fourth cell and no longer list is
     /// tried.
+    ///
+    /// A `check` FIRST, AND TO ITS END (WI-20261221-KRBX3; proposal 060 §3: a value that a part
+    /// gets later is tested when it is there). Of the goals a binding wakes, a goal of a `check`
+    /// ([`FrameGoal::check`]) goes before any other, whichever waited first; and while the
+    /// current goal is one that is to be asked, only another of them wakes. So an operation that
+    /// waits on the same variable as the test runs after it, with a value the test took. Woken
+    /// in the order they waited, one step at a time, `code(?b)` went in front of the
+    /// `checkCase(?b)` that the woken test had just opened, and ran with `5` at a `Bool`.
     fn wake_bound_goal(&mut self) -> bool {
         let frame = self.stack.last_mut().unwrap();
         let subst = &frame.subst;
-        frame.goals.wake(|g| match &g.wait {
+        let bound = |g: &FrameGoal| match &g.wait {
             Wait::Blocked { blockers, .. } => blockers
                 .iter()
                 .any(|b| subst.resolve_as_value(*b).is_some()),
             Wait::Ready | Wait::Parked => false,
+        };
+        if frame.goals.check_waited && frame.goals.wake(|g| g.check && bound(g)) {
+            return true;
+        }
+        let current = frame.goals.current();
+        if current.check && (matches!(current.wait, Wait::Ready) || bound(current)) {
+            return false;
+        }
+        frame.goals.wake(bound)
+    }
+
+    /// Is `rid` a clause of a sort's `check`: the waiting clause, or a case of it?
+    fn is_check_clause(&mut self, kb: &KnowledgeBase, rid: RuleId) -> bool {
+        *self.check_clause_cache.entry(rid).or_insert_with(|| {
+            kb.rule_head_value(rid)
+                .head(kb)
+                .functor_sym()
+                .is_some_and(|relation| kb.is_check_relation(relation))
         })
     }
 
@@ -6764,7 +6850,7 @@ impl SearchStream {
             }
             _ => self.blocked_on_unbound_vars(kb, goal_val, cause),
         };
-        let goal = FrameGoal { goal: goal_val.clone(), wait, clause: None, depth, proof: ProofTag::NONE };
+        let goal = FrameGoal { goal: goal_val.clone(), wait, clause: None, depth, proof: ProofTag::NONE, check: false };
         self.rotate_first(goal, next_consecutive(&delay_mode));
         Some(StepResult::Continue)
     }
@@ -6901,6 +6987,7 @@ impl SearchStream {
                             clause: None,
                             depth,
                             proof: ProofTag::NONE,
+                            check: false,
                         };
                         self.rotate_first(parked, next_consecutive(&delay_mode));
                         Some(StepResult::Continue)
@@ -7250,7 +7337,7 @@ impl SearchStream {
                     // is no step deeper since WI-20261115-0WT09, so the depth limit, which
                     // it burned before, no longer stops it — and return NO solution: the
                     // exact verdict dishonesty WI-629 fixes).
-                    let goal = FrameGoal { goal: goal.clone(), wait, clause: None, depth, proof: ProofTag::NONE };
+                    let goal = FrameGoal { goal: goal.clone(), wait, clause: None, depth, proof: ProofTag::NONE, check: false };
                     self.rotate_first(goal, next_consecutive(&delay_mode));
                     return Some(StepResult::Continue);
                 }
@@ -7589,6 +7676,7 @@ impl SearchStream {
                 clause: Some(rid),
                 depth,
                 proof: ProofTag::NONE,
+                check: self.is_check_clause(kb, rid),
             };
             self.rotate_first(goal, next_consecutive(&delay_mode));
             return Some(StepResult::Continue);
@@ -7987,44 +8075,14 @@ impl SearchStream {
                 }
             }
             .filter(|_| bound_reads.first() == Some(&ReadRoute::Bound));
-            // WI-20261124-YFD7F S3 — a typed column whose caller handed its read a TRUSTED slot
-            // has its argument established upstream, and its generation owned there: its goals
-            // run as no goal, the guard, check and fill, or a check-only column's check (077 S3b
-            // step 5); `typing::trusted_columns` says when a caller may.
-            // 077 S3b step 4 — any other column runs what its argument asks for
-            // ([`untrusted_column_drops`]). Dropped with the routing-only reads, after every
-            // reader of the opened body has seen it whole; none of the three is a goal the delay
-            // pre-check waits on (all reorderable).
-            let columns = self.typed_columns(kb, rid, fresh_nodes.len());
-            let mut column_goals_dropped: SmallVec<[usize; 4]> = SmallVec::new();
-            for (i, route) in bound_reads.iter().enumerate() {
-                if *route != ReadRoute::Trusted {
-                    continue;
-                }
-                let Some(column) = columns.iter().find(|c| c.read == i) else {
-                    unreachable!(
-                        "a trusted slot reached requirement read {i} of clause {rid:?}, which is \
-                         no typed column's read: the typer hands one only to a typed column",
-                    );
-                };
-                column_goals_dropped.extend(column.tests.positions());
-                TRUSTED_COLUMNS.with(|c| c.set(c.get() + 1));
-            }
-            for column in columns.iter().filter(|c| bound_reads.get(c.read) != Some(&ReadRoute::Trusted)) {
-                column_goals_dropped.extend(untrusted_column_drops(kb, column, &fresh_nodes, &merged).into_iter().flatten());
-            }
             let fresh_nodes: Vec<Rc<NodeOccurrence>> =
-                if routing_reads.is_empty() && fill_read.is_none() && column_goals_dropped.is_empty() {
+                if routing_reads.is_empty() && fill_read.is_none() {
                     fresh_nodes
                 } else {
                     fresh_nodes
                         .into_iter()
                         .enumerate()
-                        .filter(|(i, _)| {
-                            !routing_reads.contains(i)
-                                && fill_read != Some(*i)
-                                && !column_goals_dropped.contains(i)
-                        })
+                        .filter(|(i, _)| !routing_reads.contains(i) && fill_read != Some(*i))
                         .map(|(_, n)| n)
                         .collect()
                 };
@@ -8033,9 +8091,10 @@ impl SearchStream {
             // `Value::Node` occurrences (carrying any typer dot-rewrites),
             // matched/resolved through `TermView` — no lowering to terms. A `!` among them
             // too: what it cuts to is its scope's, not baked into it.
+            let check = self.is_check_clause(kb, rid);
             let new_goals: Vec<FrameGoal> = fresh_nodes
                 .into_iter()
-                .map(|n| FrameGoal::ready(Value::Node(n), body_depth))
+                .map(|n| FrameGoal::ready(Value::Node(n), body_depth).of_check(check))
                 .collect();
             let body_len = new_goals.len();
             let goals = continuation.open_clause(new_goals, cut_height);
@@ -8146,7 +8205,7 @@ impl SearchStream {
         // through σ — keys a `Value::Node` answer by its structure, with no
         // `TermId` materialization and no `TermStore` growth (WI-348).
         let key: Vec<GoalKey> = self
-            .query_goals
+            .query_goals[..self.asked]
             .iter()
             .map(|g| goal_fingerprint(kb, g, &sol.subst))
             .collect();
@@ -8191,39 +8250,13 @@ impl SearchStream {
                 _ => subst.bind_compressed([(goal_var, linked)], kb),
             }
         }
-        // 077 S3b step 4 — a typed column's goals as the open would keep them: both of its
-        // tests stand in the stored body, and the clause runs one ([`untrusted_column_drops`]).
-        // A trusted call is not known here, so its column prints the untrusted one's goals.
-        let dropped: SmallVec<[usize; 4]> = self
-            .typed_columns(kb, rid, fresh_nodes.len())
-            .iter()
-            .flat_map(|column| untrusted_column_drops(kb, column, &fresh_nodes, subst).into_iter().flatten())
-            .collect();
         let mut body = Vec::with_capacity(fresh_nodes.len());
-        for (i, n) in fresh_nodes.into_iter().enumerate() {
-            if !is_routing_only_read(kb, &n) && !dropped.contains(&i) {
+        for n in fresh_nodes {
+            if !is_routing_only_read(kb, &n) {
                 body.push(kb.reify_value_transient(&Value::Node(n), subst));
             }
         }
         Some(body)
-    }
-
-    /// The typed columns of clause `rid` ([`typed_column_goal_positions`]), cached per rule.
-    /// `opened_len` is the length of the body as opened: once per rule, so checked in every
-    /// build, it must be the stored body's, or the positions would drop the wrong goals in
-    /// silence.
-    fn typed_columns(&mut self, kb: &mut KnowledgeBase, rid: RuleId, opened_len: usize) -> Rc<[TypedColumnGoals]> {
-        if let Some(cached) = self.typed_column_cache.get(&rid) {
-            return Rc::clone(cached);
-        }
-        assert_eq!(
-            kb.rule_body_nodes(rid).len(),
-            opened_len,
-            "an opened body keeps its stored body's positions",
-        );
-        let found: Rc<[TypedColumnGoals]> = typed_column_goal_positions(kb, rid).into();
-        self.typed_column_cache.insert(rid, Rc::clone(&found));
-        found
     }
 }
 
@@ -8323,7 +8356,9 @@ impl KnowledgeBase {
     /// goal, and a goal no typing reached is typed first ([`Self::type_query`]). The stream
     /// keeps the query's goals ([`SearchStream`]).
     pub fn resolve_lazy(&self, query: &TypedQuery, config: &ResolveConfig) -> SearchStream {
-        self.search_stream(query.goals().to_vec(), config)
+        let mut stream = self.search_stream(query.goals().to_vec(), config);
+        stream.asked = query.len();
+        stream
     }
 
     /// The stream over `goals`, whatever typed them: the one place a search starts.
@@ -8344,6 +8379,7 @@ impl KnowledgeBase {
         };
         SearchStream {
             stack: vec![initial_frame],
+            asked: query_goals.len(),
             query_goals,
             seen_answers: HashSet::new(),
             config: ResolveConfig {
@@ -8369,8 +8405,8 @@ impl KnowledgeBase {
             cut_cache: HashMap::new(),
             routing_read_cache: HashMap::new(),
             fill_read_cache: HashMap::new(),
+            check_clause_cache: HashMap::new(),
             fill_rounds_cache: HashMap::new(),
-            typed_column_cache: HashMap::new(),
             fielded_case_cache: HashMap::new(),
             read_layout_cache: HashMap::new(),
             truncated: false,
@@ -8554,7 +8590,7 @@ impl KnowledgeBase {
             // (WI-663 — they read `fact_head_term` and return `None` on a value
             // head rather than panicking), so this guard is a cheap early skip,
             // no longer a panic-prevention necessity.
-            if !matches!(&self.rules[rid.index()].head, Value::Term { .. }) {
+            if !matches!(self.rules[rid.index()].head.application(), Value::Term { .. }) {
                 continue;
             }
             // Pre-filter on the stored LHS functor: the redex's head functor must
@@ -9180,8 +9216,7 @@ impl KnowledgeBase {
             BuiltinTag::OperationBody => self.builtin_operation_body(goal, answer_subst),
             BuiltinTag::FindDictionary => self.builtin_find_dictionary(goal, answer_subst),
             BuiltinTag::TypeApplication => self.builtin_type_application(goal, answer_subst),
-            BuiltinTag::TypeDomain => self.builtin_type_domain(goal, answer_subst, false),
-            BuiltinTag::TypeDomainGuard => self.builtin_type_domain(goal, answer_subst, true),
+            BuiltinTag::TypedQueryVariable => Self::refuse_query_variable_mark(),
             // `apply_domain` that `step_init` could not lower DELAYS. It is reached only on that
             // lowering's fall-through, in the same step and under the same σ — so its evidence
             // is not readable yet (a dictionary variable no citation filled, a condition whose
@@ -9189,7 +9224,10 @@ impl KnowledgeBase {
             // evidence could name was the lowering's to report.
             BuiltinTag::ApplyDomain => BuiltinResult::delay(),
             // `apply_check` likewise (proposal 077 S3b).
-            BuiltinTag::ApplyCheck => BuiltinResult::delay(),
+            BuiltinTag::ApplyCheck | BuiltinTag::ApplyCheckOpen => BuiltinResult::delay(),
+            // Reached where the list of a `fillEach` is not there to its end.
+            BuiltinTag::FillEach => BuiltinResult::delay(),
+            BuiltinTag::CopyOpen => self.builtin_copy_open(goal, answer_subst),
             // `apply_member` likewise: reached only while its dictionary is still a variable.
             BuiltinTag::ApplyMember => BuiltinResult::delay(),
             BuiltinTag::HasDomain => self.builtin_has_domain(goal, answer_subst),
@@ -9256,20 +9294,6 @@ impl KnowledgeBase {
     /// (WI-722) binds a param to — read as a `TypeMismatch` there and as a variable
     /// here. No σ is taken because none is needed: a caller that HAS one walks
     /// first ([`Self::walk_arg`]), and the answer is about the walked value.
-    /// 077 S3.5e — of a pin read off a value (`typing::pin_bound_from_value` and its open
-    /// reading), the JOINS alone: each binding of a variable to another, unbound one — the
-    /// bound's variable joined to the value's own open one — which reads no type. A binding of
-    /// a variable to a type is the read S3.5e deleted, and is dropped.
-    pub(crate) fn type_variable_joins(&self, pin: &Substitution) -> Substitution {
-        let mut joins = Substitution::new();
-        for (v, val) in pin.bindings.iter() {
-            if self.value_is_unbound_var(val) {
-                joins.bind_value(self, *v, val.clone());
-            }
-        }
-        joins
-    }
-
     pub fn value_is_unbound_var(&self, v: &Value) -> bool {
         match v {
             Value::Term { id: t, .. } => matches!(self.terms.get(*t), Term::Var(_)),
@@ -9285,6 +9309,28 @@ impl KnowledgeBase {
     /// identity rather than delaying on them.
     fn value_is_flex(&self, v: &Value) -> bool {
         self.value_global_var(v).is_some()
+    }
+
+    /// [`BuiltinTag::CopyOpen`].
+    fn builtin_copy_open(&mut self, goal: &Value, subst: &Substitution) -> BuiltinResult {
+        let at = |kb: &Self, i: usize| kb.walk_arg(goal.pos_arg(kb, i), subst).expect("`copy_open` has three operands");
+        let (x, v) = (at(self, 0), at(self, 1));
+        if self.value_is_unbound_var(&x) {
+            return BuiltinResult::Success;
+        }
+        let v = self.value_global_var(&v).expect("the second operand of `copy_open` is a new variable");
+        let x = self.reify_value_transient(&x, subst);
+        let mut open: Vec<VarId> = Vec::new();
+        self.collect_unbound_vars_value(&x, subst, &mut open);
+        let mut renamed = Substitution::new();
+        for part in &open {
+            let new = self.fresh_var(part.name());
+            renamed.bind_value(self, *part, Value::Var(Var::Global(new)));
+        }
+        let copy = if open.is_empty() { x } else { self.reify_value_transient(&x, &renamed) };
+        let mut bindings = Substitution::new();
+        bindings.bind_value(self, v, copy);
+        BuiltinResult::SuccessWithBindings(bindings)
     }
 
     /// `nonvar(?x)`: succeeds if `?x` is bound to a non-variable after walking.
@@ -9586,24 +9632,10 @@ impl KnowledgeBase {
         }
     }
 
-    /// 077 S3.5e — does the type test `goal` (`domain(x, T)`) hold by the type the typer gave its
-    /// operand? A parameter is at that type for every value it stands for. So where the operand is
-    /// an occurrence typed at a type with no variable in it, and that type conforms to the bound,
-    /// every value it stands for is in the bound, and the test holds, though the operand names a
-    /// parameter ([`Self::value_has_open_world_ref`]). Where the type does not conform, a value
-    /// it stands for may still be in the bound — a value of a sort that refines it — so the type
-    /// does not refute the test, which stays undecided.
-    pub(crate) fn domain_holds_by_the_operands_type(&mut self, goal: &Value, subst: &Substitution) -> bool {
-        let Some(bound) = self.walk_arg(goal.pos_arg(self, 1), subst) else {
-            return false;
-        };
-        let bound = bound.carried().clone();
-        self.operand_is_typed_within(goal, subst, &bound)
-    }
-
-    /// 077 S4 — [`Self::domain_holds_by_the_operands_type`] for the test of a primitive type's
-    /// own domain (`is_int64(x)`, [`BuiltinTag::IsLiteralOf`]): its bound is the type the
-    /// literals of `kind` are values of. A parameter typed `Int64` is an `Int64` literal for
+    /// 077 S4 — does the test of a primitive type's own domain (`is_int64(x)`,
+    /// [`BuiltinTag::IsLiteralOf`]) hold by the type the typer gave its operand? Its bound is the
+    /// type the literals of `kind` are values of. Where the operand's type does not conform, the test
+    /// stays undecided. A parameter typed `Int64` is an `Int64` literal for
     /// every value it stands for, so the test holds of it in a proof, though the parameter is no
     /// literal itself; so it holds of an operation call typed `Int64` that the proof cannot run
     /// (`inc(y)`, over a parameter).
@@ -9968,286 +10000,14 @@ impl KnowledgeBase {
         }
     }
 
-    /// WI-742 (proposal 060 §2) — `domain(?x, T)`: the generated guard behind a
-    /// `?x: T` annotation on a relational rule head.
-    ///
-    /// THE SAME DECISION THE REWRITE GUARD MAKES, kept apart from it only in how
-    /// many outcomes survive. `typed_pattern_bounds_hold` (WI-582) collapses
-    /// [`TypeBoundVerdict`] to fire/don't-fire because a rewrite has two outcomes;
-    /// a goal has three, so this arm reads the verdict directly. One predicate,
-    /// two readers — `kernel-language.md` §5.3 requires the two readings of the
-    /// annotation to agree on what it MEANS.
-    ///
-    /// | `?x` at the read | here |
-    /// |---|---|
-    /// | unbound | `Delay` — rotation re-asks once a later goal binds it (WI-743 enumerates instead) |
-    /// | bound, carried type conforms | `Success` — keep the binding |
-    /// | bound, refuted | `Failure` — this binding only; the clause's other rows stand |
-    /// | bound, either side a VARIABLE | `Delay` — never NAF-decide (WI-067) |
-    ///
-    /// The last row is a variable, NOT merely a non-nominal type: an arrow or tuple
-    /// bound is determined and gets a real verdict (WI-20260908-PW9A0, and see
-    /// [`super::typing::type_bound_verdict`] for what that replaced).
-    ///
-    /// A still-unbound `?x` at the end is NOT decided here: the delayed goal
-    /// residualizes and the WI-737 route raises `Error[RelationFloundered]` when the
-    /// relation is drained. That is the loud flounder proposal 060 §2 requires, and
-    /// it is reached precisely BECAUSE this goal is ordinary.
-    ///
-    /// REORDERABLE (`builtin_is_reorderable`, WI-739), by the `neq` argument and not
-    /// by the default: `domain(?x, T)` denotes a property of the VALUE, so "suspend
-    /// now, re-ask after rotation" is equivalent to "ask now". It must NOT join the
-    /// `nonvar`/`ground` family, whose members would vacuously succeed after
-    /// rotation — this one answers about the value, never about the caller's
-    /// instantiation state. Getting that wrong is measurable in WI-739's own way:
-    /// a non-reorderable classification delays the whole rule before its own
-    /// generator can bind `?x`, collapsing `f(?x: Colour) :- palette(c: ?x)` to one
-    /// floundered residual.
-    ///
-    /// THE TYPED-HEAD GUARD ([`BuiltinTag::TypeDomainGuard`], `guard`) is the same question
-    /// asked in front of a typed head's body, beside the fill appended after it. Every row
-    /// above answers as written, the unbound `?x` included — it WAITS, so rotation re-asks it
-    /// before any body goal that delayed after it — except one: a GROUND value whose type the
-    /// closed reading leaves open (`[]` against `List[T = ?t]`) SUCCEEDS. No binding can
-    /// decide it any more, and the appended fill, which reads the open type, owns it; waiting
-    /// would leave it a residual beside a fill that answered.
-    fn builtin_type_domain<V: TermView>(
-        &mut self,
-        goal: &V,
-        subst: &Substitution,
-        guard: bool,
-    ) -> BuiltinResult {
-        // The question has exactly one shape. No program writes the test (077 S3b step 2: a
-        // written one is refused where it is typed, `typing::refuse_written_type_test`), so a
-        // goal of another shape is a generator's fault, refused rather than read — a stray label
-        // here once changed the answer.
-        if !matches!(goal.head(self), ViewHead::Functor { pos_arity: 2, named_arity: 0, .. }) {
-            return BuiltinResult::Error(ResolveError::new(
-                "domain(?x, T): a type test whose operands are not the value and its type — no \
-                 program writes the test, so its generator and this reader disagree about its \
-                 shape"
-                    .to_string(),
-            ));
-        }
-        let (Some(value), Some(bound)) = (
-            self.walk_arg(goal.pos_arg(self, 0), subst),
-            self.walk_arg(goal.pos_arg(self, 1), subst),
-        ) else {
-            // A generated goal always has both operands; a missing one means the
-            // generator and this reader disagree about the shape.
-            //
-            // The `Error` is what makes it loud, in every build: it returned `Failure`
-            // once, publishing a refutation of a goal nobody evaluated — and a silent
-            // FAILURE is no better than a silent success when the reader is `not(…)` or a
-            // guard. A debug assertion beside it made a debug build panic where a release
-            // one reported; it is gone (WI-20261221-0H36M), so the two builds fail alike.
-            return BuiltinResult::Error(ResolveError::new(
-                "domain(?x, T): the generated type-bound guard is missing an \
-                 operand — the loader's generator and the resolver's reader \
-                 disagree about its shape, so no type bound was checked here"
-                    .to_string(),
-            ));
-        };
-        // Provider obligations have their own channel: every operand is a value's type. A
-        // spec over its parameter is none (WI-20261006-8DXVK), and nothing builds the test at
-        // one — a rule's typed column there is refused at load (`provision::
-        // check_rule_sort_uses`), a query's typed variable where the query is typed
-        // (`typing::typed_query_variable_goals`), and no program writes the test (077 S3b step
-        // 2). So one here is a generator's fault, refused rather than answered.
-        if !guard {
-            if let Some((spec, param)) =
-                super::typing::parameter_spec_written_as_type(self, bound.carried())
-            {
-                return BuiltinResult::Error(ResolveError::new(format!(
-                    "domain(?x, T): a generated type test asks whether a value is a `{}`, a spec \
-                     over its parameter `{}`, which no value is — a typed column or a query \
-                     variable at it is refused where it is typed, so a generator built this test \
-                     at a type no value has",
-                    self.qualified_name_of(spec),
-                    self.local_name_of(param),
-                )));
-            }
-        }
-        // 077 S3b.6b++ (decided with the user 2026-12-14) — the guard of a column at a type
-        // checked only at load holds at once: nothing at run time reads a value's sort. A column
-        // written at one gets no guard (`typing::install_typed_head_domain_goals`); one at a type
-        // parameter (`rule el(?x: T)`) does, and reaches here where its citation puts the
-        // parameter at one (`Wrap[T = Marker[T = Int64]].el(…)`), as does a query's typed variable.
-        if guard && super::typing::typer_only_type(self, bound.carried()) {
-            return BuiltinResult::Success;
-        }
-        if self.value_is_unbound_var(&value) {
-            return BuiltinResult::delay();
-        }
-        // A value at a sort with abstract values is an instance (073 §2), the pair of its
-        // dictionary and its provider's value, whose type is the type that value has.
-        let value = match super::typing::instance_value_of(self, &value) {
-            Some(held) if super::typing::abstract_carrier_of(self, bound.carried()).is_some() => held,
-            _ => value,
-        };
-        let undecided = |kb: &Self| {
-            if guard && kb.value_is_ground(&value, subst) {
-                BuiltinResult::Success
-            } else {
-                BuiltinResult::delay()
-            }
-        };
-        // TWO CARRIERS, ONE QUESTION, and the split is by PROVENANCE of the operand
-        // rather than by anything this goal means.
-        //
-        // A GENERATED guard's bound is the interned type term the loader resolved
-        // (`install_rule_type_bounds`), spliced into the goal as an `Expr::Spliced`
-        // leaf. `walk_arg` hands back the NODE carrier for it, so the wrapper is
-        // cancelled (`Value::carried`, WI-1025) and the `TermId` front is taken —
-        // MEASURED: without the cancel the operand arrives as `Value::Node`, the other
-        // arm fires, and every typed head reads its bound through a path
-        // `type_is_undetermined` calls DETERMINED unconditionally, turning a bound
-        // carrying a type variable from a suspend into a verdict.
-        //
-        // A SOURCE-WRITTEN `domain(?x, T)` has no such splice: `T` is an ordinary goal
-        // argument and rides whatever carrier the body lowering produced. That spelling
-        // is reachable — `domain` resolves under `import anthill.kernel.*`, measured —
-        // and demanding `Value::Term` of it was an ABORT (`debug_assert!(false)`) in a
-        // debug build and a resolver `Error` in release, for a goal the author is
-        // entitled to write. WI-20260911-WT8WG makes it read through the VIEW instead,
-        // as a type bound by unification is read. Nothing is admitted that was not
-        // admitted before: the generated path keeps its own arm, byte for byte.
-        // WI-20260911-5G28A — READ THE TYPE OFF THE VALUE, (in, out), BEFORE any verdict. The
-        // history below is why a bound with a variable is answered here and not parked; 077
-        // S3.5e took the READ away, and what stays is the answer (its paragraph, after).
-        //
-        // A bound that MENTIONS a type variable (`List[T = ?t]` — this ticket's tie
-        // between two head columns, and since this ticket also the expansion of an
-        // UNWRITTEN parameter) gets no verdict from `type_bound_verdict`: WI-067's rule is
-        // that an open variable is never NAF-decided, so it suspends permanently. MEASURED
-        // on b43d9670: `my_rule([1, 2], ?r)` came back CONDITIONAL, carrying
-        // `domain([1, 2], List(T: ?t))` twice — a ground value, a known type, and a bound
-        // that PARKED instead of deciding.
-        //
-        // The value is already known to be bound (the delay above), and a value's type is
-        // functionally determined by it, so the variable was an OUTPUT to be READ, not a
-        // choice point to be guessed. Pinning it here was what made the tie work: `?x`
-        // pinned `?t := Int64` into the answer σ and the `?res` goal was then checked against
-        // `List[Int64]` — which was why `my_rule([1, 2], ["a"])` refuted rather than
-        // answering conditionally. Since 077 S3.5e the citation's typing ties them (S3.5a):
-        // that query is refused where it is typed.
-        //
-        // CARRIER-NEUTRALLY, one read for both operand carriers. The typer's splice (a typed
-        // head's guard, a query's typed variable) and a goal built from a term (a primitive
-        // type's `fill`, which `fill_derive` built until 077 S4) ask the same question of the
-        // same pair — no program writes the goal since 077 S3b step 2 — so
-        // asking it once above the carrier split is what keeps them from drifting; the
-        // split below still owns the NO-VARIABLE case, where the two carriers genuinely
-        // differ in how a type is walked.
-        //
-        // 077 S3.5e — A VERDICT, NOT A READ. The value conforms to the bound at some instance of
-        // its variables, or the goal fails, and none of them is bound to the type read off the
-        // value (taken by default 10). Where a citation passed the column's type, the clause
-        // bound the variable when it opened (S3.5a), and the check is asked at that type, which
-        // is what ties two columns of one head now. Where nothing was passed — an inferred
-        // column — the value is checked at some
-        // instance, and the variable stays as it was. A join of the bound's variable with the
-        // value's own open one reads no type, and stays.
-        match super::typing::pin_bound_from_value(self, subst, &value, bound.carried()) {
-            super::typing::TypeBoundPin::NotApplicable => {}
-            super::typing::TypeBoundPin::Pinned { pin, .. } => {
-                let joins = self.type_variable_joins(&pin);
-                return if joins.bindings.is_empty() {
-                    BuiltinResult::Success
-                } else {
-                    BuiltinResult::SuccessWithBindings(joins)
-                };
-            }
-            super::typing::TypeBoundPin::Refuted => return BuiltinResult::Failure,
-            super::typing::TypeBoundPin::Blocked => return undecided(self),
-        }
-        let verdict = match *bound.carried() {
-            Value::Term { id: bound_tid, .. } => {
-                super::typing::type_bound_verdict(self, subst, &value, bound_tid)
-            }
-            // WI-20260911-5G28A NARROWED WHAT REACHES THIS ARM, and it is now a BACKSTOP
-            // rather than the answer for a variable-bearing bound. `pin_bound_from_value`
-            // above takes every bound `type_mentions_flex_var` names — a `TypeVar`, a
-            // `FlexVar`, a `Skolem` — and DECIDES it at some instance of its variables
-            // instead of withholding (binding none of them to a type, 077 S3.5e). What is left for this arm is the one variable form
-            // `type_head` reports as `Error` rather than as a variable: a `Var::DeBruijn`,
-            // which an opened splice should never carry and which nothing above claims.
-            // Keeping the delay for it is WI-067's rule applied to a form no reader here
-            // can decide; deleting the arm would hand that form to `types_compatible`,
-            // which is how the refutation below was measured in the first place.
-            //
-            // AND IT MUST NOT DECIDE AN OPEN TYPE. `type_is_undetermined` walks for type
-            // variables only on the `Value::Term` carrier — every other carrier is called
-            // DETERMINED the moment its HEAD is decidable — so a written
-            // `domain(?x, List[T = ?e])` reached `types_compatible` with a free `?e` in
-            // it and came back REFUTED. MEASURED, with `?x` bound by `?x <=> [a()]` so the
-            // unbound-value delay above could not stand in: 0 rows, where the ground twin
-            // `domain(?x, List[T = Letter])` answers 1 definite and the wrong-type twin
-            // `domain(?x, Int64)` answers 0. A refutation is a VERDICT, and WI-067's rule
-            // is that an open variable never gets one.
-            //
-            // CHECKED THROUGH THE VIEW rather than by widening `type_is_undetermined`,
-            // whose `Value::Term` arm is load-bearing: WI-743's `/code-review` measured
-            // that making it carrier-generic UNWRAPS a spliced node to its interned term
-            // and walks it, turning definite rows conditional. So the new rule lives with
-            // the new carrier, and the generated path is untouched.
-            _ if view_has_type_variable(self, bound.carried()) => {
-                return undecided(self);
-            }
-            _ => super::typing::type_bound_verdict_view(self, subst, &value, bound.carried()),
-        };
-        match verdict {
-            super::typing::TypeBoundVerdict::Holds => BuiltinResult::Success,
-            super::typing::TypeBoundVerdict::Refuted => BuiltinResult::Failure,
-            super::typing::TypeBoundVerdict::Blocked => undecided(self),
-        }
-    }
-}
-
-/// WI-20260911-WT8WG — does this type, read CARRIER-NEUTRALLY, mention a type variable
-/// anywhere in it?
-///
-/// The open-type guard for a SOURCE-WRITTEN `domain(?x, T)`, whose `T` rides whatever
-/// carrier the body lowering produced rather than the typer's interned splice.
-/// [`crate::kb::typing::type_bound_verdict_view`]'s own `type_is_undetermined` walks for
-/// variables ONLY on the `Value::Term` arm — every other carrier is called determined as
-/// soon as its head is decidable — so without this a written `domain(?x, List[T = ?e])`
-/// reaches `types_compatible` with a free `?e` and comes back REFUTED. WI-067's rule is
-/// that an open variable gets no verdict, refutation included.
-///
-/// NOT A WIDENING OF `type_is_undetermined`, deliberately: WI-743's `/code-review`
-/// measured that making that predicate carrier-generic unwraps a SPLICED node to its
-/// interned term and walks it, so a type it used to call determined became undetermined
-/// and definite rows went conditional. The new rule therefore lives with the new carrier.
-///
-/// A `ViewHead::Var` ANYWHERE, at any depth, through positional and named children alike
-/// — `List[T = ?e]` carries its parameter as a NAMED argument, so walking only the
-/// positional ones would answer `false` for the very shape this exists to catch.
-fn view_has_type_variable<V: TermView + ?Sized>(kb: &KnowledgeBase, v: &V) -> bool {
-    match v.head(kb) {
-        ViewHead::Var(_) => true,
-        ViewHead::Functor {
-            pos_arity,
-            named_arity,
-            ..
-        } => {
-            for i in 0..pos_arity {
-                if v.pos_arg(kb, i).is_some_and(|a| view_has_type_variable(kb, &a)) {
-                    return true;
-                }
-            }
-            if named_arity > 0 {
-                for key in v.named_keys(kb) {
-                    if v.named_arg(kb, key)
-                        .is_some_and(|a| view_has_type_variable(kb, &a))
-                    {
-                        return true;
-                    }
-                }
-            }
-            false
-        }
-        _ => false,
+    /// The mark of a query's typed variable runs in no goal: the query's typing takes it out
+    /// (`typing::typed_query_variable_mark`), and no program can write it.
+    fn refuse_query_variable_mark() -> BuiltinResult {
+        BuiltinResult::Error(ResolveError::new(
+            "the mark of a query's typed variable is no goal that runs: what built this goal left the \
+             mark in it"
+                .to_string(),
+        ))
     }
 }
 
@@ -10448,16 +10208,10 @@ impl KnowledgeBase {
     /// WI-20260925-SHED7 (proposal 060 §2.3, 067 §3) — what an `apply_domain` goal lowers
     /// to: the provider's `fill` goal, handed its dictionary.
     ///
-    /// `apply_domain(D, ?x)` fills `?x` through the evidence `D`; the TYPED-HEAD form
-    /// `apply_domain(?d, ?x, B)` first CONFORMS — checks `?x` against the bound `B` at some
-    /// instance of its variables, binding none of them to a type read off `?x` (077 S3.5e; two
-    /// columns of one head are tied by the type their citation passed) — and fills through
-    /// `?d` when a caller routed one, else through `B` as the clause fixed it, faulting where a
-    /// variable of it is still open. Where the bound is GROUND, `B` is its dictionary, built at
-    /// load, and the conform has nothing to read (WI-20261124-YFD7F S1).
-    /// Where `B` is a TYPE, a domain involves no choice among providers, so a sort's
-    /// `SortDomain` is read off the type one level at a time, and a condition is resolved only
-    /// when `fill` reads it (060 §2.3, decided — `[]`'s `nil` case never reads its element's).
+    /// `apply_domain(D, ?x)` fills `?x` through the evidence `D`. Where `D` is a TYPE, a domain
+    /// involves no choice among providers, so a sort's `SortDomain` is read off the type one
+    /// level at a time, and a condition is resolved only when `fill` reads it (060 §2.3, decided —
+    /// `[]`'s `nil` case never reads its element's).
     ///
     /// THE SYMBOL FINDS, THE TREE RUNS (060-typedomains §4.3): the dictionary's `impl`
     /// names the provider, its `fill` is found in the provider's `SortDomain` entry (which
@@ -10469,146 +10223,174 @@ impl KnowledgeBase {
         subst: &Substitution,
         member: super::fill_derive::DomainMember,
     ) -> ApplyDomainLowering {
-        let ViewHead::Functor { pos_arity, .. } = goal.head(self) else {
-            return ApplyDomainLowering::Error("apply_domain: not an application".to_string());
+        self.lower_apply_domain_with(goal, subst, member, None)
+    }
+
+    /// Proposal 077.1 — what the goal `apply_check_open(D, ?x, ?rest, ?open)` lowers to
+    /// ([`BuiltinTag::ApplyCheckOpen`]).
+    ///
+    /// THE GOAL MAKES THE TASK, never a rule of a type: a `check` rule says only what holds for a
+    /// value (proposal 077.1, "`check` tests a value at a type, and lists its parts that have no
+    /// value").
+    fn lower_apply_check_open(&mut self, goal: &Value, subst: &Substitution) -> ApplyDomainLowering {
+        use super::fill_derive::DomainMember;
+        let operand = |i: usize| goal.pos_arg(self, i).map(|a| a.to_value());
+        let (Some(d), Some(x), Some(rest), Some(open)) = (operand(0), operand(1), operand(2), operand(3)) else {
+            return ApplyDomainLowering::Error(
+                "apply_check_open: the goal does not carry its evidence, its value and its two lists".to_string(),
+            );
         };
+        let (Some(check), Some(unify)) = (
+            self.try_resolve_symbol(super::typing::APPLY_CHECK_GOAL),
+            self.try_resolve_symbol("anthill.kernel.unify"),
+        ) else {
+            return ApplyDomainLowering::Error(
+                "apply_check_open: the kernel goals that a `check` is built from are not registered".to_string(),
+            );
+        };
+        let test = self.make_goal_value(check, vec![d.clone(), x.clone()]);
+        let has_no_value = self
+            .walk_arg(goal.pos_arg(self, 1), subst)
+            .is_some_and(|x| self.value_is_unbound_var(&x));
+        if has_no_value {
+            if let DomainEvidence::Dict { value, .. } = self.domain_evidence(d, subst, DomainMember::Check) {
+                return match self.open_list_with(value, x, rest) {
+                    Some((list, and)) => {
+                        let gives = self.make_goal_value(unify, vec![open, list]);
+                        ApplyDomainLowering::Goal {
+                            goal: self.make_goal_value(and, vec![gives, test]),
+                            pin: None,
+                            rounds: FillRounds::Never,
+                        }
+                    }
+                    None => ApplyDomainLowering::Error(
+                        "apply_check_open: this KB declares no `SortDomainTask`, which `check` lists a part \
+                         with no value as"
+                            .to_string(),
+                    ),
+                };
+            }
+        }
+        // A value: its type's rules, handed the two lists. Where no rule is left to run, the
+        // value has no part with no value.
+        match self.lower_apply_domain_with(&test, subst, DomainMember::Check, Some((rest.clone(), open.clone()))) {
+            ApplyDomainLowering::Holds { pin } => ApplyDomainLowering::Goal {
+                goal: self.make_goal_value(unify, vec![open, rest]),
+                pin,
+                rounds: FillRounds::Never,
+            },
+            lowered => lowered,
+        }
+    }
+
+    /// Proposal 060 §3 — the goals that a goal of `fillEach` stands for: the `fill` of each part.
+    /// `None` where the list is not there to its end.
+    fn lower_fill_each(&mut self, goal: &Value, subst: &Substitution) -> Result<Option<Vec<Value>>, String> {
+        use super::typing::APPLY_DOMAIN_GOAL;
+        let named = |kb: &Self, qn: &str| kb.try_resolve_symbol(qn).ok_or_else(|| format!("this KB declares no `{qn}`"));
+        let (apply, fill_of) = (named(self, APPLY_DOMAIN_GOAL)?, named(self, super::fill_derive::DOMAIN_FILL_OF)?);
+        let Some(parts) = self.open_parts(goal, subst)? else { return Ok(None) };
+        let mut goals = Vec::with_capacity(parts.len());
+        for (domain, part) in parts {
+            let fill = self.make_goal_value(fill_of, vec![domain]);
+            goals.push(self.make_goal_value(apply, vec![fill, part]));
+        }
+        Ok(Some(goals))
+    }
+
+    /// The parts of a `fillEach` goal's list that have no value, each with the `SortDomain` its
+    /// task holds; `None` where the list, a task or what it holds is not there yet.
+    fn open_parts(&mut self, goal: &Value, subst: &Substitution) -> Result<Option<Vec<(Value, Value)>>, String> {
+        let mut parts = Vec::new();
+        let mut list = self.walk_arg(goal.pos_arg(self, 0), subst);
+        loop {
+            let Some(at) = list else { return Err("a `fillEach` goal has no list".to_string()) };
+            if self.value_is_unbound_var(&at) {
+                return Ok(None);
+            }
+            let constructor = at.head(self).functor_sym().map(|f| self.qualified_name_of(f).to_string());
+            match constructor.as_deref() {
+                Some("anthill.prelude.List.nil") => return Ok(Some(parts)),
+                Some("anthill.prelude.List.cons") => {}
+                _ => return Err("a `fillEach` goal's argument is no list".to_string()),
+            }
+            let mut task = self.walk_arg(at.named_field(self, "head"), subst);
+            for field in ["v", "domain"] {
+                let Some(held) = task else { return Err("an element of a `fillEach` goal's list is no task".to_string()) };
+                if self.value_is_unbound_var(&held) {
+                    return Ok(None);
+                }
+                if field == "domain" {
+                    let domain = held.named_field(self, "domain").map(|d| d.to_value());
+                    let part = self.walk_arg(held.named_field(self, "openVar"), subst);
+                    let (Some(domain), Some(part)) = (domain, part) else {
+                        return Err("an element of a `fillEach` goal's list is no task".to_string());
+                    };
+                    // A `fill` does nothing for a variable that has a value (proposal 060 §1).
+                    if self.value_global_var(&part).is_some() {
+                        parts.push((domain, part));
+                    }
+                    break;
+                }
+                task = self.walk_arg(held.named_field(self, field), subst);
+            }
+            list = self.walk_arg(at.named_field(self, "tail"), subst);
+        }
+    }
+
+    /// `cons(sortDomainTask(v: sortDomainTaskValue(domain: domain, openVar: part)), rest)`, and the
+    /// kernel's conjunction; `None` in a KB that declares not all of them.
+    fn open_list_with(&mut self, domain: Value, part: Value, rest: Value) -> Option<(Value, Symbol)> {
+        let task = self.try_resolve_symbol(super::typing::SORT_DOMAIN_TASK)?;
+        let task_value = self.try_resolve_symbol(super::typing::SORT_DOMAIN_TASK_VALUE)?;
+        let cons = self.try_resolve_symbol("anthill.prelude.List.cons")?;
+        let and = self.try_resolve_symbol("anthill.kernel.push_and")?;
+        let entity = |functor: Symbol, named: Vec<(Symbol, Value)>| Value::Entity {
+            functor,
+            pos: Vec::new().into(),
+            named: named.into(),
+        };
+        let field = |kb: &mut Self, name: &str| kb.intern(name);
+        let value = entity(task_value, vec![(field(self, "domain"), domain), (field(self, "openVar"), part)]);
+        let task = entity(task, vec![(field(self, "v"), value)]);
+        Some((entity(cons, vec![(field(self, "head"), task), (field(self, "tail"), rest)]), and))
+    }
+
+    /// The two lists of a `check` that nothing reads: no part in front, and a new variable.
+    fn unread_lists(&mut self) -> (Value, Value) {
+        let nil = self.resolve_symbol("anthill.prelude.List.nil");
+        let rest = Value::term(self.alloc(Term::Ref(nil)));
+        let name = self.intern("open");
+        (rest, Value::Var(Var::Global(self.fresh_var(name))))
+    }
+
+    /// [`Self::lower_apply_domain`], a `check`'s rules handed `lists`, its `?rest` and `?open`;
+    /// `None` where nothing reads them.
+    fn lower_apply_domain_with(
+        &mut self,
+        goal: &Value,
+        subst: &Substitution,
+        member: super::fill_derive::DomainMember,
+        lists: Option<(Value, Value)>,
+    ) -> ApplyDomainLowering {
         let Some(x_item) = goal.pos_arg(self, 1) else {
             return ApplyDomainLowering::Error(
                 "apply_domain: the goal carries no value operand".to_string(),
             );
         };
         let x = x_item.to_value();
-        // The σ the evidence is read under: the caller's, plus the conform pin — built only
-        // when there IS a pin, because cloning σ deep-copies its parent chain.
-        let mut scratch: Option<Substitution> = None;
-        let mut pin: Option<Substitution> = None;
-        let evidence: Value;
-        let mut conform: Option<(Value, Value)> = None;
-        // Whether the conform found the value of the bound at some instance of its variables.
-        let mut conforms = false;
-        if pos_arity == 3 || pos_arity == 4 {
-            let (Some(x_now), Some(bound)) = (
-                self.walk_arg(goal.pos_arg(self, 1), subst),
-                self.walk_arg(goal.pos_arg(self, 2), subst),
-            ) else {
-                return ApplyDomainLowering::Error(
-                    "apply_domain: the typed-head form carries no bound".to_string(),
-                );
-            };
-            let bound = bound.carried().clone();
-            // 077 S3b.6b++ (decided with the user 2026-12-14) — at a type checked only at load,
-            // the column holds at once: no conform, which reads the value's type, and no
-            // dictionary. A column written at one has neither goal
-            // (`typing::install_typed_head_domain_goals`); one at a type parameter has both, and
-            // reaches here where its citation puts the parameter at one
-            // (`Wrap[T = Marker[T = Int64]].el(…)`). MEASURED before (the typer's part switched
-            // off): the conform refused `1` there and passed `stag(s: "a")`.
-            if super::typing::typer_only_type(self, &bound) {
-                return match self.fill_waits(member, &x_now) {
-                    true => ApplyDomainLowering::NotYet,
-                    false => ApplyDomainLowering::Holds { pin: None },
-                };
+        // Proposal 060 §1 — a `fill` goal does nothing for a variable that has a value. The constant
+        // that a quantifier's variable stands at (`?x` of `forall(?x), nat(?x) -: nat(s(?x))`) is one.
+        if member == super::fill_derive::DomainMember::Fill {
+            let now = self.walk_arg(goal.pos_arg(self, 1), subst);
+            if now.is_some_and(|x| self.value_global_var(&x).is_none()) {
+                return ApplyDomainLowering::Holds { pin: None };
             }
-            // 077 S3.5e — THE CONFORM IS A VERDICT: the value is of the bound at some instance of
-            // its variables, or the goal fails, and none of them is bound to the type read off
-            // the value — the domain builtin's rule (taken by default 10). Only a join of the
-            // bound's variable with the value's own open one is kept: it reads no type.
-            if !self.value_is_unbound_var(&x_now) {
-                match super::typing::pin_bound_from_value_open(self, subst, &x_now, &bound) {
-                    super::typing::TypeBoundPin::NotApplicable => {}
-                    super::typing::TypeBoundPin::Pinned { pin: p, .. } => {
-                        let joins = self.type_variable_joins(&p);
-                        // No join says nothing σ does not, and σ is not copied for it.
-                        if !joins.bindings.is_empty() {
-                            let mut s = Substitution::with_parent(subst.clone());
-                            for (v, val) in joins.bindings.iter() {
-                                s.bind_value(self, *v, val.clone());
-                            }
-                            scratch = Some(s);
-                            pin = Some(joins);
-                        }
-                        conforms = true;
-                    }
-                    super::typing::TypeBoundPin::Refuted => return ApplyDomainLowering::Fail,
-                    super::typing::TypeBoundPin::Blocked => return ApplyDomainLowering::NotYet,
-                }
-                conform = Some((x_now, bound.clone()));
-            }
-            let d = self.walk_arg(goal.pos_arg(self, 0), subst);
-            // 077 S3.3 — with no dictionary routed for the column, the one built at load from
-            // what the citation passed for each of the bound's variables, once every one of them
-            // was passed. A ground bound's third operand is its dictionary.
-            //
-            // 077 S3.5e — ELSE THE BOUND AS THE CLAUSE FIXED IT, never a type read off the value.
-            // Where a variable of it is still open, no citation passed the column's type and no
-            // goal of the clause fixed it: a fault, naming the type. After S3.5a–d no clause the
-            // loader admits reaches it — a citation at a type its citer holds no domain at is
-            // refused at load (S3.5d), and a guard's variable its provision fixes is passed
-            // through the provision (question 9 (a)). A query's goal is not refused so, and
-            // reaches it: `gen2(?x)` over `rule gen2(?x: ?t) :- ?x <=> ?x`, whose answer is then
-            // conditional on the fault. So does a written `apply_domain`.
-            let built = (pos_arity == 4)
-                .then(|| self.walk_arg(goal.pos_arg(self, 3), subst))
-                .flatten();
-            evidence = match d {
-                Some(d) if !self.value_is_unbound_var(&d) => d,
-                _ => match built {
-                    Some(built) if self.dictionary_is_complete(&built, subst) => built,
-                    _ if self.value_is_ground(&bound, scratch.as_ref().unwrap_or(subst)) => bound,
-                    _ => {
-                        let at = scratch.as_ref().unwrap_or(subst);
-                        let (ty, value) = (self.reify_value(&bound, at), self.reify_value(&x, at));
-                        // A bare variable prints as `?_`, which names nothing the program wrote.
-                        let named = (!self.value_is_unbound_var(&ty))
-                            .then(|| crate::persistence::print::TermPrinter::new(self).print_value(&ty));
-                        let printer = crate::persistence::print::TermPrinter::new(self);
-                        return ApplyDomainLowering::Error(format!(
-                            "{}: the type{} of a typed column is open where its value \
-                             `{}` is {}: no citation passed it, and nothing in the clause \
-                             fixed it",
-                            member.goal_name(),
-                            named.map(|ty| format!(" `{ty}`")).unwrap_or_default(),
-                            printer.print_value(&value),
-                            match member {
-                                super::fill_derive::DomainMember::Fill => "filled",
-                                super::fill_derive::DomainMember::Check => "checked",
-                            },
-                        ));
-                    }
-                },
-            };
-        } else {
-            let Some(d) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
-                return ApplyDomainLowering::Error(
-                    "apply_domain: the goal carries no dictionary operand".to_string(),
-                );
-            };
-            evidence = d;
         }
-        let scratch = scratch.as_ref().unwrap_or(subst);
-        // Proposal 077.1 — THE TYPED-HEAD FORM READS THE COLUMN'S `SortDomain`: what a citation
-        // routes for the column, what the load built from the clause's parameter reads, and the
-        // bound itself are each `SortDomain` evidence, the one both goals of a typed column
-        // share. Its `fill` runs with the `SortDomainFill` evidence that one holds
-        // ([`Self::domain_fill_of`]). The plain form, `apply_domain(D, ?x)`, is handed the
-        // evidence of its own member's spec.
-        let typed_head_form = pos_arity == 3 || pos_arity == 4;
-        let read = match member {
-            super::fill_derive::DomainMember::Fill if typed_head_form => self.domain_fill_of(evidence, scratch),
-            _ => self.domain_evidence(evidence, scratch, member),
+        let Some(evidence) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
+            return ApplyDomainLowering::Error("apply_domain: the goal carries no dictionary operand".to_string());
         };
-        // Proposal 077.1 — A TYPED COLUMN'S FILL WHERE ITS TYPE PROVIDES NO `SortDomain`
-        // (`typing::install_typed_head_domain_goals`) GIVES VALUES AND TESTS NOTHING: a value with
-        // no part left open has nothing to be given, and what tests it is the conformance check in
-        // front of the clause's body.
-        if self.is_untested_column_fill(goal) {
-            let whole = self
-                .walk_arg(goal.pos_arg(self, 1), scratch)
-                .is_some_and(|x| self.value_is_ground(&x, scratch));
-            if whole {
-                return ApplyDomainLowering::Holds { pin };
-            }
-        }
+        let read = self.domain_evidence(evidence, subst, member);
         // A CONDITION'S TYPE NOTHING HAS PINNED — an argument a field's type leaves unwritten
         // (`holder(p: Pair2[A = Int64])`'s `B`): no citation can pass it, since the sort has no
         // parameter for it. 077 S3.5e (question 8 (a), user 2026-12-09: "Any type there") — a
@@ -10618,24 +10400,24 @@ impl KnowledgeBase {
         // a `Duo[A = Int64]` here, which the typer refuses in an operation body ("expected
         // Circle, got Square"). The field's written part is checked as before. An unbound value
         // waits: nothing enumerates an unknown type.
-        if let (DomainEvidence::NotYet(Some(_)), 2) = (&read, pos_arity) {
+        if let DomainEvidence::NotYet(Some(_)) = &read {
             if self
-                .walk_arg(goal.pos_arg(self, 1), scratch)
+                .walk_arg(goal.pos_arg(self, 1), subst)
                 .is_some_and(|x| !self.value_is_unbound_var(&x))
             {
-                return ApplyDomainLowering::Holds { pin };
+                return ApplyDomainLowering::Holds { pin: None };
             }
         }
         match read {
             // A TUPLE's domain is the tuples of its components' domains (proposal 004's
             // extension): no relation stands for it, so the goal is built here.
             DomainEvidence::Dict { impl_sort, value } if self.is_named_tuple_sort(impl_sort) => {
-                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
+                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), subst) else {
                     return ApplyDomainLowering::Error(
                         "apply_domain: the goal carries no value operand".to_string(),
                     );
                 };
-                match self.tuple_fill_goal(x_now, value, member) {
+                match self.tuple_fill_goal(x_now, value, member, lists) {
                     // A component's fill may generate: the components share the round. Asked of
                     // every tuple, a tuple of primitives too, which pays the round's constant
                     // (a frame, the end, the pop) for nothing: which components can generate is
@@ -10644,13 +10426,13 @@ impl KnowledgeBase {
                     // A `check` generates nothing, so its components open no round (077 S3b).
                     TupleFill::Goal(goal) => ApplyDomainLowering::Goal {
                         goal,
-                        pin,
+                        pin: None,
                         rounds: match member {
                             super::fill_derive::DomainMember::Fill => FillRounds::Always,
                             super::fill_derive::DomainMember::Check => FillRounds::Never,
                         },
                     },
-                    TupleFill::Holds => ApplyDomainLowering::Holds { pin },
+                    TupleFill::Holds => ApplyDomainLowering::Holds { pin: None },
                     TupleFill::Fail => ApplyDomainLowering::Fail,
                     TupleFill::NotYet => ApplyDomainLowering::NotYet,
                     TupleFill::Error(why) => ApplyDomainLowering::Error(format!("apply_domain: {why}")),
@@ -10665,14 +10447,14 @@ impl KnowledgeBase {
                 if member == super::fill_derive::DomainMember::Fill
                     && matches!(self.fill_answer(impl_sort), Some(super::DomainAnswer::Search(_))) =>
             {
-                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
+                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), subst) else {
                     return ApplyDomainLowering::Error(
                         "apply_domain: the goal carries no value operand".to_string(),
                     );
                 };
                 match self.fill_waits(member, &x_now) {
                     true => ApplyDomainLowering::NotYet,
-                    false => ApplyDomainLowering::Holds { pin },
+                    false => ApplyDomainLowering::Holds { pin: None },
                 }
             }
             // 077 S3b.6b++ — A VALUE'S ONE-VALUE PROVIDER (decided with the user 2026-12-13, "By
@@ -10691,7 +10473,7 @@ impl KnowledgeBase {
                         ))
                     }
                 };
-                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
+                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), subst) else {
                     return ApplyDomainLowering::Error(
                         "apply_domain: the goal carries no value operand".to_string(),
                     );
@@ -10700,17 +10482,17 @@ impl KnowledgeBase {
                     if member == super::fill_derive::DomainMember::Check {
                         return ApplyDomainLowering::NotYet;
                     }
-                    let mut pin = pin.unwrap_or_else(Substitution::new);
+                    let mut pin = Substitution::new();
                     pin.bind_value(self, vid, at);
                     return ApplyDomainLowering::Holds { pin: Some(pin) };
                 }
                 // By structure (`===`), through σ; a value with an unbound part waits, as an
                 // unbound one does, and binds nothing (`check`) — `fill` waits there too, since
                 // binding a part is generating it.
-                let x_now = self.reify_value_transient(&x_now, scratch);
+                let x_now = self.reify_value_transient(&x_now, subst);
                 if self.values_equal(&x_now, &at) {
-                    ApplyDomainLowering::Holds { pin }
-                } else if !self.value_deep_ground(&x_now, scratch) {
+                    ApplyDomainLowering::Holds { pin: None }
+                } else if !self.value_deep_ground(&x_now, subst) {
                     ApplyDomainLowering::NotYet
                 } else {
                     ApplyDomainLowering::Fail
@@ -10723,7 +10505,7 @@ impl KnowledgeBase {
                 // its own: the waiting clause's `nonvar` is the question just answered here. An
                 // unbound value enters the waiting clause, and waits there (S3b step 1).
                 let x_bound = self
-                    .walk_arg(goal.pos_arg(self, 1), scratch)
+                    .walk_arg(goal.pos_arg(self, 1), subst)
                     .is_some_and(|x| !self.value_is_unbound_var(&x));
                 // The relation, read off the rule members by the name it is filed under there:
                 // the member's, or the cases' own (`KnowledgeBase::sort_domain_cases_key`).
@@ -10762,9 +10544,16 @@ impl KnowledgeBase {
                 let routes: Option<SmallVec<[super::MemberRead; 4]>> = self
                     .member_reads_of(impl_sort, spec, filed_as)
                     .map(|routes| routes.iter().copied().collect());
-                let call = self.make_goal_value(relation, vec![x]);
+                let columns = match member {
+                    super::fill_derive::DomainMember::Fill => vec![x],
+                    super::fill_derive::DomainMember::Check => {
+                        let (rest, open) = lists.unwrap_or_else(|| self.unread_lists());
+                        vec![x, rest, open]
+                    }
+                };
+                let call = self.make_goal_value(relation, columns);
                 let goal = match routes {
-                    Some(routes) => match self.routed_member_goal(call, relation, &routes, &value, scratch) {
+                    Some(routes) => match self.routed_member_goal(call, relation, &routes, &value, subst) {
                         Ok(goal) => goal,
                         Err(ApplyDomainLowering::Error(why)) => {
                             return ApplyDomainLowering::Error(format!("{}: {why}", member.goal_name()))
@@ -10807,7 +10596,7 @@ impl KnowledgeBase {
                             ));
                         }
                         if super::typing::requirement_read_specs(self, relation).is_empty() {
-                            return ApplyDomainLowering::Goal { goal: call, pin, rounds };
+                            return ApplyDomainLowering::Goal { goal: call, pin: None, rounds };
                         }
                         return ApplyDomainLowering::Error(format!(
                             "{}: the requirement reads of `{}` are laid out at load \
@@ -10817,35 +10606,21 @@ impl KnowledgeBase {
                         ))
                     }
                 };
-                ApplyDomainLowering::Goal { goal, pin, rounds }
+                ApplyDomainLowering::Goal { goal, pin: None, rounds }
             }
             DomainEvidence::NotYet(_) => ApplyDomainLowering::NotYet,
-            // A BOUND whose type has no domain — a function type, a tuple, a spec, an
-            // abstract sort: the conformance check is all it has, and `?x` unbound keeps
-            // §2's ladder (delay, flounder at the drain).
-            // The conform found the value of the bound at some instance: the check is all it has.
-            DomainEvidence::NoDomainType(_) if conforms => ApplyDomainLowering::Holds { pin },
-            DomainEvidence::NoDomainType(_) if conform.is_some() => {
-                let (x_now, bound_now) = conform.expect("checked");
-                match super::typing::type_bound_verdict_view(self, scratch, &x_now, &bound_now) {
-                    super::typing::TypeBoundVerdict::Holds => ApplyDomainLowering::Holds { pin },
-                    super::typing::TypeBoundVerdict::Refuted => ApplyDomainLowering::Fail,
-                    super::typing::TypeBoundVerdict::Blocked => ApplyDomainLowering::NotYet,
-                }
-            }
-            DomainEvidence::NoDomainType(_) if pos_arity == 3 => ApplyDomainLowering::NotYet,
             // A CONDITION whose TYPE has no domain: a derived `fill` reaching an element at a type
             // that nothing provides. The CONFORMANCE question: a bound element is checked against
             // the type; an unbound one waits, since nothing enumerates it.
             DomainEvidence::NoDomainType(ty) => {
-                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
+                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), subst) else {
                     return ApplyDomainLowering::NotYet;
                 };
                 if self.value_is_unbound_var(&x_now) {
                     return ApplyDomainLowering::NotYet;
                 }
-                match super::typing::type_bound_verdict_view(self, scratch, &x_now, &ty) {
-                    super::typing::TypeBoundVerdict::Holds => ApplyDomainLowering::Holds { pin },
+                match super::typing::type_bound_verdict_view(self, subst, &x_now, &ty) {
+                    super::typing::TypeBoundVerdict::Holds => ApplyDomainLowering::Holds { pin: None },
                     super::typing::TypeBoundVerdict::Refuted => ApplyDomainLowering::Fail,
                     super::typing::TypeBoundVerdict::Blocked => ApplyDomainLowering::NotYet,
                 }
@@ -10860,14 +10635,6 @@ impl KnowledgeBase {
     /// not wait there (`crate::kb::SearchAnswer::TyperOnly`).
     fn fill_waits(&self, member: super::fill_derive::DomainMember, x: &Value) -> bool {
         member == super::fill_derive::DomainMember::Fill && self.value_is_unbound_var(x)
-    }
-
-    /// Is `goal` the fill of a typed column whose type provides no `SortDomain`
-    /// (`typing::UNTESTED_COLUMN_LABEL`)?
-    fn is_untested_column_fill(&self, goal: &Value) -> bool {
-        self.symbols
-            .lookup(super::typing::UNTESTED_COLUMN_LABEL)
-            .is_some_and(|label| goal.named_arg(self, label).is_some())
     }
 
     /// WI-20260925-SHED7 — read a `SortDomain` evidence value: a dictionary, or a TYPE whose
@@ -10984,8 +10751,7 @@ impl KnowledgeBase {
     }
 
     /// Proposal 077.1 — THE `SortDomainFill` EVIDENCE THAT THE `SortDomain` EVIDENCE `inner`
-    /// HOLDS (`__domain_fill(inner)`, [`BuiltinTag::DomainFillOf`]; the typed-head form of
-    /// `apply_domain`). `SortDomain` requires `SortDomainFill[T]`, so:
+    /// HOLDS (`__domain_fill(inner)`, [`BuiltinTag::DomainFillOf`]). `SortDomain` requires `SortDomainFill[T]`, so:
     ///
     ///  * a `SortDomain` dictionary, of a sort, a tuple, an effect row or a value written in a
     ///    type's bracket, holds the `SortDomainFill` one in the first slot of its chain
@@ -11088,61 +10854,6 @@ impl KnowledgeBase {
         }
     }
 
-    /// Proposal 077 S3.3 — is `v`, a typed column's dictionary built at load from its clause's
-    /// parameter reads, COMPLETE under σ: every sub at any depth a dictionary or a type with no
-    /// variable left in it? A sub still a variable is a parameter no citation passed.
-    fn dictionary_is_complete(&self, v: &Value, subst: &Substitution) -> bool {
-        self.dictionary_is_complete_with(v, subst, &mut super::RebuiltParts::default())
-    }
-
-    /// [`Self::dictionary_is_complete`], a part that stands at several places asked once: a
-    /// part met before is complete, or the walk has ended at it.
-    fn dictionary_is_complete_with(&self, v: &Value, subst: &Substitution, asked: &mut super::RebuiltParts) -> bool {
-        let Some((ctor, _)) = crate::kb::term_view::dictionary_view_syms(self) else {
-            return false;
-        };
-        let v = match self.value_global_var(v) {
-            Some(vid) => self.chase_var(vid, subst).cloned().unwrap_or_else(|| v.clone()),
-            None => v.clone(),
-        };
-        if self.value_is_unbound_var(&v) {
-            return false;
-        }
-        if matches!(&v, Value::Term { id } if !self.terms.holds_var(*id)) || asked.met(&v) {
-            return true;
-        }
-        match v.head(self) {
-            ViewHead::Functor { functor, pos_arity, .. } if functor == ctor => (0..pos_arity).all(|i| {
-                self.walk_arg(v.pos_arg(self, i), subst)
-                    .is_some_and(|sub| self.dictionary_is_complete_with(&sub, subst, asked))
-            }),
-            ViewHead::Var(_) => false,
-            // A type passed where a parameter has no domain (a function type): complete where
-            // nothing in it is still open.
-            _ => !self.view_mentions_unbound_var(&v, subst),
-        }
-    }
-
-    /// Does the type `v` mention a variable σ leaves unbound, at any depth?
-    fn view_mentions_unbound_var(&self, v: &Value, subst: &Substitution) -> bool {
-        match v.head(self) {
-            ViewHead::Var(_) => self
-                .value_global_var(v)
-                .and_then(|vid| self.chase_var(vid, subst).cloned())
-                .is_none_or(|bound| self.value_is_unbound_var(&bound) || self.view_mentions_unbound_var(&bound, subst)),
-            ViewHead::Functor { pos_arity, .. } => {
-                (0..pos_arity).any(|i| {
-                    v.pos_arg(self, i)
-                        .is_some_and(|a| self.view_mentions_unbound_var(&a.to_value(), subst))
-                }) || v.named_keys(self).into_iter().any(|k| {
-                    v.named_arg(self, k)
-                        .is_some_and(|a| self.view_mentions_unbound_var(&a.to_value(), subst))
-                })
-            }
-            _ => false,
-        }
-    }
-
     /// Has term `t` nothing in it that a read of a provider evaluates: no variable, and no
     /// `__domain_sub` or `__domain_fill`? Each part is looked at once.
     fn is_finished_term(&self, t: TermId) -> bool {
@@ -11197,7 +10908,7 @@ impl KnowledgeBase {
     /// Proposal 077.1 — `member` is the spec the SUB is read as, a type held there being built
     /// as that spec's dictionary. A TYPE as `inner` is built as its `SortDomain` dictionary:
     /// what stands as a type where a slot of it is read is a column's or a parameter's evidence,
-    /// which is `SortDomain`'s (the typed-head form's, `lower_apply_domain`); a rule of a
+    /// which is `SortDomain`'s; a rule of a
     /// `SortDomainFill` block reads its own dictionary, which the dispatch has built.
     fn domain_sub_evidence(
         &mut self,
@@ -11343,6 +11054,7 @@ impl KnowledgeBase {
         x: Value,
         dict: Value,
         member: super::fill_derive::DomainMember,
+        lists: Option<(Value, Value)>,
     ) -> TupleFill {
         if member == super::fill_derive::DomainMember::Check && self.value_is_unbound_var(&x) {
             return TupleFill::NotYet;
@@ -11409,6 +11121,7 @@ impl KnowledgeBase {
                 return TupleFill::Fail;
             }
             let keys = x.named_keys(self);
+            let mut components: Vec<(Value, Value)> = Vec::with_capacity(labels.len());
             for (label, sub) in labels.iter().zip(subs) {
                 let Some(key) = keys
                     .iter()
@@ -11420,9 +11133,36 @@ impl KnowledgeBase {
                 let Some(component) = x.named_arg(self, key).map(|c| c.to_value()) else {
                     return TupleFill::Fail;
                 };
-                goals.push(self.make_goal_value(apply, vec![sub, component]));
+                components.push((sub, component));
+            }
+            // Proposal 077.1 — with lists, each component's `check` is handed what the one behind
+            // it gives, so `?open` has the parts in the order of the tuple's labels.
+            let Some((rest, mut open)) = lists else {
+                for (sub, component) in components {
+                    goals.push(self.make_goal_value(apply, vec![sub, component]));
+                }
+                return self.conjunction_of(goals, and);
+            };
+            let Some(apply_open) = self.try_resolve_symbol(super::typing::APPLY_CHECK_OPEN_GOAL) else {
+                return TupleFill::Error("`apply_check_open` is not registered".to_string());
+            };
+            let last = components.len();
+            for (i, (sub, component)) in components.into_iter().enumerate() {
+                let behind = if i + 1 == last {
+                    rest.clone()
+                } else {
+                    let name = self.intern("open");
+                    Value::Var(Var::Global(self.fresh_var(name)))
+                };
+                goals.push(self.make_goal_value(apply_open, vec![sub, component, behind.clone(), open]));
+                open = behind;
             }
         }
+        self.conjunction_of(goals, and)
+    }
+
+    /// `goals` as one goal of a tuple's domain, in their order.
+    fn conjunction_of(&mut self, mut goals: Vec<Value>, and: Symbol) -> TupleFill {
         match goals.pop() {
             None => TupleFill::Holds,
             Some(last) => TupleFill::Goal(
@@ -12213,7 +11953,14 @@ impl KnowledgeBase {
         // carry a positional shape that IS the reflect encoding, not user
         // named-field application — mirrors the loader's exclusion. Every reflect
         // form (`node_occurrence::ReflectForm`) is declared in this namespace.
-        if self.qualified_name_of(functor).starts_with("anthill.reflect.") {
+        //
+        // NOT `check`'S TASK (proposal 077.1): it is data that a program reads by a pattern,
+        // `sortDomainTask(sortDomainTaskValue(?domain, ?x))`, and its fields are fields. MEASURED
+        // 2026-12-31 with it left out here: the pattern met no task, whose fields are named.
+        let qualified = self.qualified_name_of(functor);
+        if qualified.starts_with("anthill.reflect.")
+            && ![super::typing::SORT_DOMAIN_TASK, super::typing::SORT_DOMAIN_TASK_VALUE].contains(&qualified)
+        {
             return PositionalPlan::Skip;
         }
         let Some(all_fields) = self.entity_field_names(functor) else {
@@ -14131,44 +13878,111 @@ impl KnowledgeBase {
     /// structural-identity re-bind check false-dropped the candidate as a
     /// contradiction (silent 0 solutions).
     ///
-    /// The `&self` sibling of [`Self::unify_values`]: the same flex-`Global`
-    /// bind (occurs-checked, chased through `work`) and functor recursion,
-    /// but NO operand reduction and NO delay — the tree match is structural
-    /// (an unreduced op-call is concrete structure here, exactly as the tree
-    /// indexed it; today's structural-identity check treats it the same way),
-    /// and evaluation cannot run under the `&KnowledgeBase` the tree walk
-    /// holds. `Rigid` and `DeBruijn` heads stay reflexive-only
-    /// ([`Self::unify_concrete`] parity): a DeBruijn met here is either a
-    /// rule-head var whose caller linkage `with_fresh_vars` threads (WI-624)
-    /// or a binder-bound var inside a lambda where a bind would be
-    /// capture-unsound — so the query-nonlinear-vs-head-var corner
-    /// (`p(?x, ?x)` against head `p(?u, 42)`) still drops, as before.
+    /// A repeated variable of the GOAL imposes the same on the head's subterms it
+    /// matched: `p(?x, ?x)` against the head `p(?u, ?v)` makes `?u` and `?v` one variable,
+    /// and against `p(?u, 42)` it makes `?u` 42. So a head's variable is bound here as a
+    /// goal's is, under the key the match records it by ([`Var::as_vid`]), and
+    /// `KnowledgeBase::with_fresh_vars` opens what it was bound to.
+    ///
+    /// The `&self` sibling of [`Self::unify_values`]: the same bind (occurs-checked,
+    /// chased through `work`) and functor recursion, but NO operand reduction and NO
+    /// delay — the tree match is structural (an unreduced op-call is concrete
+    /// structure here, exactly as the tree indexed it), and evaluation cannot run
+    /// under the `&KnowledgeBase` the tree walk holds. A `Rigid` head stays
+    /// reflexive-only ([`Self::unify_concrete`] parity).
     ///
     /// Returns `false` on mismatch or occurs violation; `work` may then hold
     /// partial bindings (the caller flags the whole substitution contradictory
     /// and every consumer drops it — the same discipline as `unify_values`).
-    pub(crate) fn unify_match_values(&self, a: &Value, b: &Value, work: &mut Substitution) -> bool {
-        let a = self.chase_value(a.clone(), work);
-        let b = self.chase_value(b.clone(), work);
-        // Flex `Global` on either side: occurs-checked bind-and-stop.
-        let (fa, fb) = (self.value_global_var(&a), self.value_global_var(&b));
-        if let (Some(x), Some(y)) = (fa, fb) {
-            if x == y {
-                return true; // ?v against ?v — nothing to bind
-            }
+    pub(crate) fn unify_head_match(&self, a: &Value, b: &Value, work: &mut Substitution) -> bool {
+        self.unify_match_in(a, b, work, true, &mut SmallVec::new())
+    }
+
+    /// [`Self::unify_head_match`] of two values where no clause's head is matched: two calls
+    /// held as data. A De Bruijn variable there is no variable of a head, and is reflexive.
+    fn unify_match_values(&self, a: &Value, b: &Value, work: &mut Substitution) -> bool {
+        self.unify_match_in(a, b, work, false, &mut SmallVec::new())
+    }
+
+    /// The variable that a match may bind where `v` is one: a flex `Global` one, and, in the
+    /// match of a head (`heads`), one of the head's.
+    fn match_var(&self, v: &Value, heads: bool) -> Option<VarId> {
+        match v.index_var(self)? {
+            Var::Global(vid) => Some(vid),
+            var @ Var::DeBruijn(_) if heads => Some(var.as_vid()),
+            _ => None,
         }
-        if let Some(vid) = fa {
-            if self.occurs_in_value(vid, &b, work) {
+    }
+
+    /// Whether `v` is a variable that `work`, a match of a head, reads as the unbound `vid`.
+    /// The variables of a fact with no De Bruijn form are `Global` ones, as a goal's are: the
+    /// head's may be bound to the goal's `?q`, and `?q` meet it in a later column. Bound to it
+    /// there, each would be bound to the other.
+    pub(crate) fn match_ends_at(&self, v: &Value, vid: VarId, work: &Substitution) -> bool {
+        let mut end = self.match_var(v, true);
+        while let Some(w) = end {
+            if w == vid {
+                return true;
+            }
+            end = self.match_binding(w, work, true).and_then(|next| self.match_var(next, true));
+        }
+        false
+    }
+
+    /// What `vid` is bound to in a match; a variable bound to itself is not bound.
+    fn match_binding<'s>(&self, vid: VarId, work: &'s Substitution, heads: bool) -> Option<&'s Value> {
+        work.resolve_as_value(vid).filter(|v| self.match_var(v, heads) != Some(vid))
+    }
+
+    /// `above` holds the variables whose bindings the walk stands inside. The match binds a
+    /// variable that it meets for the first time with no occurs check, so `work` may hold a
+    /// cycle (`p(s(?q), ?q, …)` against `p(?v, ?v, …)`); a variable met again inside its own
+    /// binding is that cycle, and no finite term is both sides.
+    fn unify_match_in(
+        &self,
+        a: &Value,
+        b: &Value,
+        work: &mut Substitution,
+        heads: bool,
+        above: &mut SmallVec<[VarId; 8]>,
+    ) -> bool {
+        let depth = above.len();
+        let mut met: SmallVec<[VarId; 4]> = SmallVec::new();
+        let mut chase = |v: &Value, work: &Substitution| {
+            let mut end = v.clone();
+            while let Some(vid) = self.match_var(&end, heads) {
+                let Some(next) = self.match_binding(vid, work, heads) else {
+                    break;
+                };
+                met.push(vid);
+                end = next.clone();
+            }
+            end
+        };
+        let a = chase(a, work);
+        let b = chase(b, work);
+        let (va, vb) = (self.match_var(&a, heads), self.match_var(&b, heads));
+        if va.is_some() && va == vb {
+            return true; // ?v against ?v — nothing to bind
+        }
+        if met.iter().any(|v| above.contains(v)) {
+            return false;
+        }
+        // An occurs-checked bind-and-stop. Of a goal's variable and a head's, the goal's is
+        // bound, so that an answer links it to the clause's.
+        let goals = |v: &Value| self.value_global_var(v).is_some();
+        let bind = match (va, vb) {
+            (Some(_), Some(y)) if !goals(&a) && goals(&b) => Some((y, &a)),
+            (Some(x), _) => Some((x, &b)),
+            (None, Some(y)) => Some((y, &a)),
+            (None, None) => None,
+        };
+        if let Some((vid, to)) = bind {
+            if self.occurs_in_match(vid, to, work, heads, above) {
                 return false;
             }
-            work.bind_value(self, vid, b);
-            return true;
-        }
-        if let Some(vid) = fb {
-            if self.occurs_in_value(vid, &a, work) {
-                return false;
-            }
-            work.bind_value(self, vid, a);
+            work.bind_value(self, vid, to.clone());
+            work.head_parts_joined |= heads;
             return true;
         }
         // Rigid / DeBruijn heads: reflexive-only, mirroring `unify_concrete`.
@@ -14177,7 +13991,8 @@ impl KnowledgeBase {
                 return va == vb;
             }
         }
-        match (a.head(self), b.head(self)) {
+        above.extend(met);
+        let same = match (a.head(self), b.head(self)) {
             (ViewHead::Const(la), ViewHead::Const(lb)) => la == lb,
             (ViewHead::Ident(sa), ViewHead::Ident(sb)) => sa == sb,
             (ViewHead::Bottom, ViewHead::Bottom) => true,
@@ -14193,39 +14008,71 @@ impl KnowledgeBase {
                     named_arity: nb,
                 },
             ) => {
-                if ffa != ffb || pa != pb || na != nb {
-                    return false;
-                }
-                for i in 0..pa {
-                    match (a.pos_arg(self, i), b.pos_arg(self, i)) {
+                ffa == ffb
+                    && pa == pb
+                    && na == nb
+                    && (0..pa).all(|i| match (a.pos_arg(self, i), b.pos_arg(self, i)) {
                         (Some(ca), Some(cb)) => {
-                            let (ca, cb) = (ca.to_value(), cb.to_value());
-                            if !self.unify_match_values(&ca, &cb, work) {
-                                return false;
-                            }
+                            self.unify_match_in(&ca.to_value(), &cb.to_value(), work, heads, above)
                         }
-                        _ => return false,
-                    }
-                }
-                // Equal `named_arity` + every `a` key found-and-unified in `b`
-                // ⇒ identical key sets (named args are duplicate-free,
-                // canonical order), mirroring `unify_concrete`.
-                for key in a.named_keys(self) {
-                    match (a.named_arg(self, key), b.named_arg(self, key)) {
-                        (Some(ca), Some(cb)) => {
-                            let (ca, cb) = (ca.to_value(), cb.to_value());
-                            if !self.unify_match_values(&ca, &cb, work) {
-                                return false;
+                        _ => false,
+                    })
+                    // Equal `named_arity` + every `a` key found-and-unified in `b`
+                    // ⇒ identical key sets (named args are duplicate-free,
+                    // canonical order), mirroring `unify_concrete`.
+                    && a.named_keys(self).into_iter().all(|key| {
+                        match (a.named_arg(self, key), b.named_arg(self, key)) {
+                            (Some(ca), Some(cb)) => {
+                                self.unify_match_in(&ca.to_value(), &cb.to_value(), work, heads, above)
                             }
+                            _ => false,
                         }
-                        _ => return false,
-                    }
-                }
-                true
+                    })
             }
             // Opaque heads and any head-kind mismatch have no shared structure.
             _ => false,
+        };
+        above.truncate(depth);
+        same
+    }
+
+    /// Whether `vid` occurs in `value` read through a match's `work`. [`Self::occurs_in_value`]
+    /// with the variables of a head, and with `above` as [`Self::unify_match_in`] has it: a
+    /// variable met inside its own binding is a cycle, answered as an occurrence.
+    fn occurs_in_match(
+        &self,
+        vid: VarId,
+        value: &Value,
+        work: &Substitution,
+        heads: bool,
+        above: &mut SmallVec<[VarId; 8]>,
+    ) -> bool {
+        if let Some(w) = self.match_var(value, heads) {
+            if w == vid || above.contains(&w) {
+                return true;
+            }
+            let Some(bound) = self.match_binding(w, work, heads) else {
+                return false;
+            };
+            above.push(w);
+            let occurs = self.occurs_in_match(vid, bound, work, heads, above);
+            above.pop();
+            return occurs;
         }
+        if matches!(value, Value::Term { id } if !self.terms.holds_var(*id)) {
+            return false;
+        }
+        let ViewHead::Functor { pos_arity, .. } = value.head(self) else {
+            return false;
+        };
+        (0..pos_arity)
+            .filter_map(|i| value.pos_arg(self, i))
+            .any(|c| self.occurs_in_match(vid, &c.to_value(), work, heads, above))
+            || value
+                .named_keys(self)
+                .into_iter()
+                .filter_map(|key| value.named_arg(self, key))
+                .any(|c| self.occurs_in_match(vid, &c.to_value(), work, heads, above))
     }
 
     /// Resolve a value's head var through σ (no structural descent): a flex var
@@ -19484,23 +19331,8 @@ impl KnowledgeBase {
     /// the wrong shape for a question with a soundness answer. Each new tag says
     /// here which side it is on and why:
     ///
-    /// - [`BuiltinTag::TypeDomain`] (WI-742) — REORDERABLE, on `neq`'s argument:
-    ///   `domain(?x, T)` denotes a property of the VALUE `?x` eventually takes, so
-    ///   re-asking it after rotation asks the same question. It is not the
-    ///   `nonvar`/`ground` shape (it never reads the caller's instantiation state)
-    ///   and not the `ho_apply` shape (it suspends rather than hard-failing).
-    ///   MEASURED as the classification that matters: with the wholesale delay
-    ///   imposed, `rule f(?x: Colour) :- palette(c: ?x)` returns one floundered
-    ///   residual instead of its rows, because the rule delays before its own
-    ///   generator runs.
-    /// - [`BuiltinTag::TypeDomainGuard`] (WI-20260925-SHED7) — REORDERABLE, for the same
-    ///   reason: it is `domain`'s question about the value. Its one success `domain` would
-    ///   not give — a ground value the closed reading cannot type — is no claim about the
-    ///   caller's instantiation: groundness only grows, and the appended fill still decides.
-    ///   And it sits in front of every fillable typed head, so the wholesale delay would
-    ///   collapse each generating call exactly as above.
-    /// - [`BuiltinTag::IsLiteralOf`] (077 S4) — REORDERABLE, on `domain`'s argument, whose
-    ///   place it took in the four primitive types' domains: `is_int64(?x)` is a property of
+    /// - [`BuiltinTag::IsLiteralOf`] (077 S4) — REORDERABLE, on `neq`'s argument:
+    ///   `is_int64(?x)` is a property of
     ///   the VALUE `?x` takes, so asking it again after rotation asks the same question, and
     ///   it waits on a variable with no value where `ho_apply` fails. Classified with
     ///   `nonvar`, a rule that writes it before its own generator (`rule r(?x) :-
@@ -19999,64 +19831,6 @@ pub(crate) fn unrouted_read(kb: &mut KnowledgeBase) -> Value {
     Value::SymbolRef(sym)
 }
 
-/// WI-20261124-YFD7F — the functor of a TRUSTED marker slot, `__trusted(d)`: the dictionary
-/// `d` a typed column's `SortDomain` read is handed, and one fact about the call — the caller
-/// has established that the argument at that column conforms, and owns its generation
-/// (`typing::trusted_columns`). A plain `d` keeps meaning CHECK, so every dictionary built
-/// before this stays valid. `d` may be a variable the caller's own clause was handed nothing
-/// for: nothing reads it under trust.
-///
-/// Consumed where the clause opens ([`bind_citation_reads`]): the read's `out` is bound to `d`
-/// and the read is reported [`ReadRoute::Trusted`], so a clause variable never holds the
-/// wrapper — and a recursion handing its own dictionary on never nests one.
-pub(crate) const TRUSTED_READ: &str = "__trusted";
-
-/// The [`TRUSTED_READ`] functor.
-pub(crate) fn trusted_read_symbol(kb: &mut KnowledgeBase) -> Symbol {
-    let sym = kb.intern(TRUSTED_READ);
-    kb.trusted_read_sym.set(Some(sym));
-    sym
-}
-
-/// 077 S3b step 3 — the [`TRUSTED_READ`] slot `__trusted(d)` over the dictionary `d` an
-/// operation body's citation evaluated for a typed column its argument binds
-/// (`Interpreter::citation_requirements`).
-pub(crate) fn trusted_slot_value(kb: &mut KnowledgeBase, d: Value) -> Value {
-    Value::Entity {
-        functor: trusted_read_symbol(kb),
-        pos: vec![d].into(),
-        named: Vec::new().into(),
-    }
-}
-
-/// `slot` as a plain one: the dictionary a [`TRUSTED_READ`] slot wraps, and any other slot as it
-/// is (`Interpreter::build_relation_value`, at an argument with something unbound in it).
-pub(crate) fn without_trust(kb: &KnowledgeBase, slot: Value) -> Value {
-    trusted_read_inner(kb, &slot).unwrap_or(slot)
-}
-
-/// The dictionary a [`TRUSTED_READ`] slot wraps, on whichever carrier the marker reached here
-/// on, or `None` for any other slot.
-fn trusted_read_inner(kb: &KnowledgeBase, v: &Value) -> Option<Value> {
-    let ViewHead::Functor {
-        functor,
-        pos_arity: 1,
-        named_arity: 0,
-    } = v.head(kb)
-    else {
-        return None;
-    };
-    let trusted = kb.trusted_read_sym.get().or_else(|| {
-        let sym = kb.symbols.lookup(TRUSTED_READ);
-        kb.trusted_read_sym.set(sym);
-        sym
-    });
-    if trusted != Some(functor) {
-        return None;
-    }
-    v.pos_arg(kb, 0).map(|d| d.to_value())
-}
-
 /// What a citation marker handed one requirement read of the clause it opened
 /// ([`bind_citation_reads`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20065,9 +19839,6 @@ pub(crate) enum ReadRoute {
     Unrouted,
     /// A dictionary, bound to the read's `out`.
     Bound,
-    /// WI-20261124-YFD7F — a [`TRUSTED_READ`] slot: its dictionary bound to the read's `out`
-    /// where it is one, and the caller's evidence that the column's argument conforms.
-    Trusted,
 }
 
 /// Does this opened body goal exist only to RECEIVE a citation's dictionary? Three reads do,
@@ -20140,168 +19911,6 @@ fn domain_case_read_position(
     let fd = super::typing::find_dictionary_symbol(kb)?;
     let first = body.first()?;
     super::typing::requirement_read_out(kb, fd, first).map(|_| 0)
-}
-
-/// 077 S3b step 4 — one typed column of a clause: its `SortDomain` read's index among the
-/// clause's requirement reads, in the order [`bind_citation_reads`] reports them, and the body
-/// positions of the column's own goals ([`super::typing::install_typed_head_domain_goals`]).
-#[derive(Clone, Copy, Debug)]
-struct TypedColumnGoals {
-    /// The column's `SortDomain` read: its index among the clause's requirement reads.
-    read: usize,
-    /// What tests and fills the column's value.
-    tests: ColumnTests,
-}
-
-/// The goals that test and fill a typed column's value, by their positions in the body.
-#[derive(Clone, Copy, Debug)]
-enum ColumnTests {
-    /// A written bound, or one the clause's typing gave with a variable in it. Both of its tests
-    /// stand in front of the body, and the open keeps one ([`untrusted_column_drops`]).
-    Filled {
-        /// HEAD's shallow guard, `__domain_guard(?x, B)`: the value's carried type, waiting while
-        /// the value is unbound.
-        guard: usize,
-        /// The deep `check`, `apply_check(?d, ?x, …)` with the fill's operands: the whole value.
-        check: usize,
-        /// The fill after the body, `apply_domain(?d, ?x, …)`.
-        fill: usize,
-    },
-    /// 077 S3b step 5 — a CHECK-ONLY column, which the clause's typing typed at a type with no
-    /// variable ([`KnowledgeBase::is_check_only_bound`]): its `check` in front of the body, and
-    /// no guard and no fill. The clause gives the column its values; the check refuses one its
-    /// type does not hold, and waits on a part still unbound.
-    CheckOnly {
-        /// The deep `check`, `apply_check(?d, ?x, …)`.
-        check: usize,
-    },
-}
-
-impl ColumnTests {
-    /// Every goal of the column's: what a trusted call runs as no goal.
-    fn positions(self) -> SmallVec<[usize; 3]> {
-        match self {
-            ColumnTests::Filled { guard, check, fill } => SmallVec::from_slice(&[guard, check, fill]),
-            ColumnTests::CheckOnly { check } => SmallVec::from_slice(&[check]),
-        }
-    }
-}
-
-/// WI-20261124-YFD7F S3, 077 S3b steps 4 and 5 — every typed column of clause `rid` that has a
-/// `SortDomain` read, with its goals ([`TypedColumnGoals`]): the guard (`__domain_guard(?x, B)`,
-/// the column variable its first operand), the check and the fill (`apply_check(?d, ?x, …)` and
-/// `apply_domain(?d, ?x, …)`, the read's `out` the first operand of each and the column variable
-/// the second). By PROVENANCE and by the variables the goals share, never by position: a later
-/// pass may put goals between them. Read off the STORED body, whose positions the opened one
-/// keeps: opened, the column variable is the caller's value (`body_rename`). Which goals a column
-/// has is its clause's: a check-only column ([`KnowledgeBase::is_check_only_bound`]) has the check
-/// alone, every other the three. A column whose goals are not those is a body the typed-head pass
-/// did not write, and is a fault.
-fn typed_column_goal_positions(kb: &mut KnowledgeBase, rid: RuleId) -> Vec<TypedColumnGoals> {
-    let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-    let Some(fd) = super::typing::find_dictionary_symbol(kb) else {
-        return Vec::new();
-    };
-    let (Some(guard), Some(check), Some(apply)) = (
-        kb.try_resolve_symbol(super::typing::TYPE_DOMAIN_GUARD),
-        kb.try_resolve_symbol(super::typing::APPLY_CHECK_GOAL),
-        kb.try_resolve_symbol(super::typing::APPLY_DOMAIN_GOAL),
-    ) else {
-        return Vec::new();
-    };
-    let var_of = |n: Option<&Rc<NodeOccurrence>>| match n.and_then(|n| n.as_expr()) {
-        Some(Expr::Var(Var::DeBruijn(v))) => Some(*v),
-        _ => None,
-    };
-    // The typed-head pass's own goals at the top of the body: (position, functor, first two
-    // operands' variables).
-    let generated: Vec<(usize, Symbol, Option<u32>, Option<u32>)> = body
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| super::typing::is_typed_head_domain_goal(kb, n))
-        .filter_map(|(i, n)| match n.as_expr() {
-            Some(Expr::Apply { functor, pos_args, .. }) => {
-                Some((i, *functor, var_of(pos_args.first()), var_of(pos_args.get(1))))
-            }
-            _ => None,
-        })
-        .collect();
-    let reads = super::typing::clause_requirement_reads(kb, fd, &body);
-    let mut out = Vec::new();
-    for (i, read) in reads.iter().enumerate() {
-        // A parameter read (077 S3.3) is no column's: it has no goals of its own.
-        if !super::typing::is_typed_head_domain_goal(kb, read) || super::typing::is_domain_param_read(kb, read) {
-            continue;
-        }
-        let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {
-            unreachable!("a requirement read is an application");
-        };
-        let column = var_of(pos_args.get(2)).expect("a typed column's read is of its column variable");
-        let d = var_of(super::typing::requirement_read_out(kb, fd, read))
-            .expect("a typed column's read has a variable `out`");
-        let guard_at = generated.iter().find(|(_, f, x, _)| *f == guard && *x == Some(column));
-        let at = |member: Symbol| {
-            generated
-                .iter()
-                .find(|(_, f, first, x)| *f == member && *first == Some(d) && *x == Some(column))
-        };
-        let (check_at, fill_at) = (at(check), at(apply));
-        let check_only = kb.is_check_only_bound(rid, column);
-        let tests = match (check_only, guard_at, check_at, fill_at) {
-            (false, Some(g), Some(c), Some(f)) => ColumnTests::Filled { guard: g.0, check: c.0, fill: f.0 },
-            (true, None, Some(c), None) => ColumnTests::CheckOnly { check: c.0 },
-            _ => unreachable!(
-                "a typed column's read without the goals its column has beside it (check-only \
-                 {check_only}; guard {}, check {}, fill {})",
-                guard_at.is_some(),
-                check_at.is_some(),
-                fill_at.is_some(),
-            ),
-        };
-        out.push(TypedColumnGoals { read: i, tests });
-    }
-    out
-}
-
-/// 077 S3b step 4 (proposal 077 question 8, amended with the user 2026-12-11) — the goals of a
-/// typed column whose call is NOT trusted that the call does not run, by the column's argument
-/// when the clause opens ([`TypedColumnGoals`]):
-///
-/// - an UNBOUND variable: the deep `check`. It could only wait, and it would walk again each
-///   value the fill after the body generates. HEAD's shallow guard waits in its place, and still
-///   refuses a value bound later before a goal that would fault on it.
-/// - a value with an unbound part: the guard. The `check` walks what is bound and waits on the
-///   rest, and the fill generates the rest.
-/// - a GROUND value: the guard and the fill. The `check` walks it whole, and the fill of a
-///   complete value generates nothing: it would only walk the value again.
-///
-/// A check-only column (077 S3b step 5, decided with the user 2026-12-11) runs its `check`
-/// whatever its argument: at an unbound one the check waits until the body binds the value, so
-/// the clause answers no value its column's type does not hold. Nothing is dropped.
-///
-/// `opened` is the opened body, and `subst` the substitution it opens under.
-fn untrusted_column_drops(
-    kb: &KnowledgeBase,
-    column: &TypedColumnGoals,
-    opened: &[Rc<NodeOccurrence>],
-    subst: &Substitution,
-) -> [Option<usize>; 2] {
-    let ColumnTests::Filled { guard, check, fill } = column.tests else {
-        return [None, None];
-    };
-    let Some(Expr::Apply { pos_args, .. }) = opened[fill].as_expr() else {
-        unreachable!("a typed column's fill is an application");
-    };
-    let x = kb
-        .walk_arg(Some(ViewItem::Node(Rc::clone(&pos_args[1]))), subst)
-        .expect("a typed column's fill has its value operand");
-    if kb.value_global_var(&x).is_some() {
-        [Some(check), None]
-    } else if kb.value_is_ground(&x, subst) {
-        [Some(guard), Some(fill)]
-    } else {
-        [Some(guard), None]
-    }
 }
 
 /// WI-20260911-09E6M — is the clause `rid` a case of a sort's `fill` whose head is a
@@ -20551,8 +20160,8 @@ fn within_requirements_args(kb: &KnowledgeBase, goal: &Value) -> Option<(Symbol,
 
 /// 077 S3.4 (060.1 §9 items 4, 6; §8.16, §8.17) — the named entry of a [`WITHIN_REQUIREMENTS`]
 /// marker that carries the KEY a goal over a parametrized relation of facts selects its facts by:
-/// `__fact_type(s₁, …, sₖ)`, one slot per open slot of the relation
-/// ([`crate::kb::typing::FACT_KEY_FUNCTOR`]), each a type, `__any_type`, or the variable a
+/// `HeadTypes(t₁, …, tₙ)`, one type for each column (proposal 060 §6), which may be
+/// `__any_type`, or hold it, or the variable a
 /// `SortDomain` dictionary of the clause is read into, which names the type when the goal runs.
 pub(crate) const WITHIN_FACT_TYPE: &str = "fact_type";
 
@@ -20712,8 +20321,7 @@ fn taken_requirement(kb: &mut KnowledgeBase, v: Value, subst: &Substitution) -> 
 /// position is identity; each `out` is a fresh variable once opened, and a read whose slot
 /// is [`UNROUTED_READ`] is left to derive its own. Returns, per read in body order, what it was
 /// handed — a derived `fill`'s read so handed its dictionary runs as no goal
-/// (WI-20261115-YR3N7), and a typed column handed a [`TRUSTED_READ`] slot checks and fills
-/// nothing (WI-20261124-YFD7F).
+/// (WI-20261115-YR3N7).
 fn bind_citation_reads(
     kb: &mut KnowledgeBase,
     rid: RuleId,
@@ -20779,24 +20387,14 @@ fn bind_citation_reads(
         let Some(slot) = dicts.get(offset + i) else {
             unreachable!("a citation marker carries one slot per position of its relation's layout");
         };
-        // A TRUSTED slot hands its dictionary on as a plain one, so the clause's variable never
-        // holds the wrapper: a recursion that hands its own read on wraps a dictionary, never a
-        // wrapper. The dictionary is walked here — one step, since a variable is bound only to a
-        // dictionary, never to another read's variable — and one the caller's clause was handed
-        // nothing for stays unbound, which nothing under trust reads.
-        let (dict, trusted) = match trusted_read_inner(kb, slot) {
-            Some(inner) => {
-                let walked = kb.walk_arg(Some(ViewItem::Owned(inner)), merged);
-                (walked.expect("an owned item walks to a value"), true)
-            }
-            None => (slot.clone(), false),
-        };
+        // Walked here — one step, since a variable is bound only to a dictionary, never to another
+        // read's variable.
         // Nothing routed to this read: it derives its own. Nor where a goal hands on its own
         // clause's read (WI-20261102-ATVC1) as a variable no one bound yet — its clause's
         // caller passed nothing for it, and the read below derives its own.
-        let dict = taken_requirement(kb, dict, merged);
+        let dict = taken_requirement(kb, slot.clone(), merged);
         if is_unrouted_read(kb, &dict) || kb.value_is_unbound_var(&dict) {
-            routes.push(if trusted { ReadRoute::Trusted } else { ReadRoute::Unrouted });
+            routes.push(ReadRoute::Unrouted);
             continue;
         }
         let Some(Expr::Var(Var::Global(vid))) = out.as_expr() else {
@@ -20810,7 +20408,7 @@ fn bind_citation_reads(
             bind_param_carrier(kb, &reads[i], &dict, merged);
         }
         merged.bind_waking(kb, *vid, dict);
-        routes.push(if trusted { ReadRoute::Trusted } else { ReadRoute::Bound });
+        routes.push(ReadRoute::Bound);
     }
     routes
 }
@@ -21471,6 +21069,39 @@ mod tests {
                 .map(|v| v.expect_term()),
             Some(alice)
         );
+    }
+
+    #[test]
+    fn a_variable_bound_to_the_goals_is_not_bound_back() {
+        // WI-20261221-KRBX3. The head's variables are `Global`: `?x` is `s(?g)` and `?h`, which
+        // is `s(?q)`, so `?g` is bound to `?q`; then `?q` meets `?g`. Bound to it, the link of
+        // `?q` read as `?q` and the fact was dropped as a cycle.
+        let mut kb = KnowledgeBase::new();
+        let domain = kb.intern("test");
+        let (rel, s) = (kb.intern("rel"), kb.intern("s"));
+        let var = |kb: &mut KnowledgeBase, name: &str| {
+            let name = kb.intern(name);
+            let vid = kb.fresh_var(name);
+            kb.alloc(Term::Var(Var::Global(vid)))
+        };
+        let (g, h, q, x) =
+            (var(&mut kb, "g"), var(&mut kb, "h"), var(&mut kb, "q"), var(&mut kb, "x"));
+        let app = |kb: &mut KnowledgeBase, functor, args: &[TermId]| {
+            kb.alloc(Term::Fn {
+                functor,
+                pos_args: SmallVec::from_slice(args),
+                named_args: SmallVec::new(),
+            })
+        };
+        let (s_g, s_q) = (app(&mut kb, s, &[g]), app(&mut kb, s, &[q]));
+        let head = app(&mut kb, rel, &[h, s_g, h, g, g]);
+        let goal = app(&mut kb, rel, &[s_q, x, x, q, q]);
+        kb.assert_fact(head, ClauseKind::Fact, domain, None, ClauseLabel::Runtime);
+        let found = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
+        assert_eq!(found.len(), 1, "the fact answers");
+        let read = |kb: &mut KnowledgeBase, t| kb.reify_value(&Value::term(t), &found[0].subst);
+        let (x, s_q) = (read(&mut kb, x), read(&mut kb, s_q));
+        assert!(crate::kb::term_view::views_structurally_equal(&kb, &x, &s_q), "?x is s(?q): {x:?} / {s_q:?}");
     }
 
     /// WI-512: a non-linear goal (a query var repeated within one atom) must

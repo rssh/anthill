@@ -444,7 +444,7 @@ namespace test.j6k.cell
   operation shown[A](a: A) -> String requires Show[T = A], Pretty[T = A] = Show.show(a)
   operation viaGen() -> String = shown(cell(leaf))
   operation viaGenNested() -> String = shown(cell(cell(leaf)))
-  rule goal(?r) :- Show.show(cell(leaf), ?r)
+  rule goal(?r: String) :- Show.show(cell(leaf), ?r)
 end
 "#;
     let mut interp = interp_for(src);

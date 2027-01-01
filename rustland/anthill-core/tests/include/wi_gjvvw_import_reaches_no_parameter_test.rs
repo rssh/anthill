@@ -163,7 +163,7 @@ end
 fn a_sort_named_like_an_operation_keeps_its_entity_importable() {
     let user = "namespace test.gjvvw.pairent
   import test.gjvvw.pair.{pk, holds}
-  rule s(?x) :- holds(pk(v: ?x))
+  rule s(?x: anthill.prelude.Int64) :- holds(pk(v: ?x))
 end
 ";
     assert_eq!(answers(&[PAIR, user], "test.gjvvw.pairent.s"), vec![2]);

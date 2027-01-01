@@ -420,7 +420,7 @@ fn an_effect_guard_keeps_the_name_it_spells() {
 #[test]
 fn a_rule_body_reads_the_name_as_an_operation_body_does() {
     let src = format!(
-        "namespace t.ycz0j.rb\n  import anthill.prelude.{{Int64, List}}\n{MK}\n  rule r1(?x) :- ?x <=> A.viaRecv(a(n: 1))\n  rule r2(?x) :- ?x <=> List.size([1, 2, 3])\n  rule r3(?x) :- A.viaRecv(a(n: 1)) = 6, ?x <=> 1\n  rule r4(?n) :- ?x <=> A.viaDefault, ?x <=> a(n: ?n)\nend\n"
+        "namespace t.ycz0j.rb\n  import anthill.prelude.{{Int64, List}}\n{MK}\n  rule r1(?x) :- ?x <=> A.viaRecv(a(n: 1))\n  rule r2(?x) :- ?x <=> List.size([1, 2, 3])\n  rule r3(?x) :- A.viaRecv(a(n: 1)) = 6, ?x <=> 1\n  rule r4(?n: Int64) :- ?x <=> A.viaDefault, ?x <=> a(n: ?n)\nend\n"
     );
     let mut kb = load_kb_with(&src);
     let int = |answers: Vec<(anthill_core::eval::Value, bool)>| -> Vec<i64> {

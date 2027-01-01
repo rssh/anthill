@@ -42,6 +42,8 @@ fn induction_with_base_and_step_proved_combines_to_proved() {
     }
     let src = r#"
         namespace test.induction.ok
+          import anthill.prelude.{Int64}
+          import anthill.reflect.{SortDomainFill}
           import anthill.prelude.Additive.{add}
           import anthill.prelude.PartialEq.{eq}
           import anthill.prelude.PartialOrd.{gt, gte, lt, lte}
@@ -50,20 +52,20 @@ fn induction_with_base_and_step_proved_combines_to_proved() {
 
           -- Base violation: P(0) doesn't hold. With ?lo = 0 and the
           -- assertion gt(?lo, 0), unsat ⇒ base case is fine.
-          rule base_violation(?marker)
+          rule base_violation(?marker: anthill.prelude.Int64)
             :- Bound(lo: ?lo, hi: ?_), gt(?lo, 0), eq(?marker, ?lo)
 
           -- Step violation: P(?n) holds but P(?n+1) doesn't. Encoded
           -- as a contradictory inequality pair.
-          rule step_violation(?marker)
+          rule step_violation(?marker: anthill.prelude.Int64)
             :- Bound(lo: ?lo, hi: ?hi),
-               gte(?n, ?lo), lt(?n, ?hi),
-               ?next = add(?n, 1),
+               SortDomainFill[Int64].fill(?n), gte(?n, ?lo), lt(?n, ?hi),
+               ?next <=> add(?n, 1),
                gt(?next, ?hi),
                lte(?next, ?hi),
                eq(?marker, ?n)
 
-          rule ind_ok(?marker) :- eq(?marker, true)
+          rule ind_ok(?marker: anthill.prelude.Bool) :- eq(?marker, true)
 
           proof ind_ok
             by z3(tactic: induction(over: anthill.prelude.Int64,
@@ -103,14 +105,14 @@ fn induction_with_failing_step_disproves() {
           fact Cfg(scale: 5)
 
           -- Unsat (good base case).
-          rule base_unsat(?marker)
+          rule base_unsat(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 999), eq(?marker, ?s)
 
           -- Sat (bad inductive step — exists ?s > 0).
-          rule step_sat(?marker)
+          rule step_sat(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 0), eq(?marker, ?s)
 
-          rule ind_bad(?marker) :- eq(?marker, true)
+          rule ind_bad(?marker: anthill.prelude.Bool) :- eq(?marker, true)
 
           proof ind_bad
             by z3(tactic: induction(over: anthill.prelude.Int64,
@@ -148,14 +150,14 @@ fn induction_dispatches_three_positional_cases() {
           entity Cfg(scale: Int64)
           fact Cfg(scale: 5)
 
-          rule c1(?marker)
+          rule c1(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
-          rule c2(?marker)
+          rule c2(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 100), eq(?marker, ?s)
-          rule c3(?marker)
+          rule c3(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 999), eq(?marker, ?s)
 
-          rule ind_multi(?marker) :- eq(?marker, true)
+          rule ind_multi(?marker: anthill.prelude.Bool) :- eq(?marker, true)
 
           proof ind_multi
             by z3(tactic: induction(c1, c2, c3), logic: "LIA")

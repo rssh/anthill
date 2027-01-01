@@ -898,18 +898,37 @@ pub enum TypeError {
         /// Where the relation is cited, which says what fixes a type there.
         cited_at: CitedAt,
     },
-    /// Proposal 077 S3.4 (060.1 §8.13) — a goal over a relation of FACTS fixes no type: nothing
+    /// Proposal 060 §4 — a goal does not say which rules of its relation it calls: its rules write
+    /// different types at `column`, and the load does not know which of them take the argument
+    /// (`why`). `written` is what each rule that is left writes there, `None` for no type.
+    RuleNotChosen {
+        span: Option<Span>,
+        relation: Symbol,
+        column: Symbol,
+        why: WhyUnchosen,
+        written: Vec<Option<Value>>,
+    },
+    /// WI-20261221-KRBX3 — a provider's rule writes a type for a column that the sort's own
+    /// declaration of the rule gives none. A goal on the rule reads the declaration, so it lets any
+    /// value through, and nothing tests the value at the type that the provider's rule writes.
+    ColumnTypeNotDeclared {
+        span: Option<Span>,
+        /// The sort that declares the rule, and the rule.
+        spec: Symbol,
+        member: Symbol,
+        column: Symbol,
+        written: Value,
+    },
+    /// Proposal 077 S3.4 (060.1 §8.13) — a goal over the FACTS of an entity fixes no type: nothing
     /// at the goal — its arguments, its receiver bracket, another goal of its clause, a typed
     /// column of its rule's head — fixes a slot its facts are selected by, so the goal would
     /// read the type off a value when it runs, which §9 withdraws.
     UnfixedFactGoal {
         span: Option<Span>,
-        /// The relation of facts the goal is over.
+        /// The entity's constructor, its sort, and the parameter that its receiver bracket fixes.
         relation: Symbol,
-        /// The column whose type is left open, for a bare relation of facts.
-        column: Option<Symbol>,
-        /// For an entity's goal, its sort and the parameter its receiver bracket fixes.
-        bracket: Option<(Symbol, Symbol)>,
+        sort: Symbol,
+        param: Symbol,
         /// What the goal is at as its clause leaves it.
         ty: Value,
         /// What of `ty` is open, as the message names it ([`open_slot_named`]).
@@ -1262,6 +1281,11 @@ pub enum TypeError {
         /// of them declares this member". Membership in [`TypingEnv::param_rigids`] is what
         /// tells the two apart, not the string.
         receiver_param: Option<ConstrainedParamReceiver>,
+        /// WI-20261105-MP9C8 — the receiver as written, where the dot stands in a clause and
+        /// nothing in the clause gives the receiver a type. A dot is decided by its receiver's
+        /// type, never by its value, so nothing decides this one when the goal runs, and the
+        /// repair is a written type. `None` in an operation body, whose parameters have one.
+        untyped_in_clause: Option<String>,
     },
     /// WI-369: a cross-scope projection (`s.field`) of a field whose owning
     /// entity is declared `internal`. The field name resolves, but the entity
@@ -1778,11 +1802,6 @@ pub enum TypeErrorContext {
         rule: Symbol,
         param: Symbol,
     },
-    /// 077 S3b step 2 — a goal of one of the kernel's type tests, `anthill.kernel.domain` or its
-    /// guard, written in a clause, a constraint or a query: `test` is the builtin.
-    WrittenTypeTest {
-        test: Symbol,
-    },
     /// 077 S3.5c — a quantified constraint's goals, typed as one query (kernel-language §6.2):
     /// what is wrong with them as a whole, or a call in them no caller can pass a requirement
     /// to. A misfit at one goal's place keeps that place's own context.
@@ -1883,7 +1902,6 @@ impl TypeErrorContext {
             TypeErrorContext::RuleBound { rule, .. } => kb.local_name_of(*rule).to_string(),
             TypeErrorContext::SortParameter { sort, .. } => kb.local_name_of(*sort).to_string(),
             TypeErrorContext::RuleTypeParameter { rule, .. } => kb.local_name_of(*rule).to_string(),
-            TypeErrorContext::WrittenTypeTest { test } => kb.local_name_of(*test).to_string(),
             TypeErrorContext::Constraint { label } => kb.local_name_of(*label).to_string(),
         }
     }
@@ -1925,7 +1943,6 @@ impl TypeErrorContext {
             TypeErrorContext::RuleBound { .. } => "rule-bound",
             TypeErrorContext::SortParameter { .. } => "sort-parameter",
             TypeErrorContext::RuleTypeParameter { .. } => "rule-type-parameter",
-            TypeErrorContext::WrittenTypeTest { .. } => "type-test",
             TypeErrorContext::Constraint { .. } => "constraint",
         }
     }
@@ -1964,7 +1981,6 @@ impl TypeErrorContext {
             TypeErrorContext::RuleBound { var, .. } => kb.local_name_of(*var).to_string(),
             TypeErrorContext::SortParameter { param, .. } => kb.local_name_of(*param).to_string(),
             TypeErrorContext::RuleTypeParameter { param, .. } => kb.local_name_of(*param).to_string(),
-            TypeErrorContext::WrittenTypeTest { .. } => "goal".to_string(),
             TypeErrorContext::Constraint { .. } => "goals".to_string(),
         }
     }
@@ -2625,14 +2641,24 @@ impl TypeError {
                 cited_at,
                 ..
             } => unfixed_relation_column_message(kb, *relation, *column, ty, slot.as_deref(), *parameter, *cited_at),
-            TypeError::UnfixedFactGoal {
+            TypeError::RuleNotChosen {
                 relation,
                 column,
-                bracket,
+                why,
+                written,
+                ..
+            } => rule_not_chosen_message(kb, *relation, *column, why, written),
+            TypeError::ColumnTypeNotDeclared { spec, member, column, written, .. } => {
+                column_type_not_declared_message(kb, *spec, *member, *column, written)
+            }
+            TypeError::UnfixedFactGoal {
+                relation,
+                sort,
+                param,
                 ty,
                 slot,
                 ..
-            } => unfixed_fact_goal_message(kb, *relation, *column, *bracket, ty, slot.as_deref()),
+            } => unfixed_fact_goal_message(kb, *relation, *sort, *param, ty, slot.as_deref()),
             TypeError::MissingRequiresForSpecOp {
                 spec_op_sym,
                 spec_sort_sym,
@@ -2850,9 +2876,13 @@ impl TypeError {
                 member,
                 receiver_sort,
                 receiver_param,
+                untyped_in_clause,
                 ..
             } => {
                 let m = kb.local_name_of(*member);
+                if let Some(receiver) = untyped_in_clause {
+                    return crate::kb::load::dot_on_untyped_receiver_detail(receiver, m);
+                }
                 match (receiver_sort, receiver_param) {
                     (Some(s), _) => format!(
                         "no member '{}' on {}: dot dispatch found no operation '{}' declared on the receiver's sort",
@@ -3057,6 +3087,8 @@ impl TypeError {
             | TypeError::NoFiniteType { span, .. }
             | TypeError::UnconstrainedCitationParam { span, .. }
             | TypeError::UnfixedRelationColumn { span, .. }
+            | TypeError::RuleNotChosen { span, .. }
+            | TypeError::ColumnTypeNotDeclared { span, .. }
             | TypeError::UnfixedFactGoal { span, .. }
             | TypeError::MissingRequiresForSpecOp { span, .. }
             | TypeError::ProvisionConditionOutOfScope { span, .. }
@@ -3623,15 +3655,31 @@ impl TypeError {
                 ),
                 span: *span,
             },
-            TypeError::UnfixedFactGoal {
+            TypeError::RuleNotChosen {
                 span,
                 relation,
                 column,
-                bracket,
+                why,
+                written,
+            } => LoadError::RuleNotChosen {
+                message: rule_not_chosen_message(kb, *relation, *column, why, written),
+                span: *span,
+            },
+            TypeError::ColumnTypeNotDeclared { span, spec, member, column, written } => {
+                LoadError::UnfixedRelationColumn {
+                    message: column_type_not_declared_message(kb, *spec, *member, *column, written),
+                    span: *span,
+                }
+            }
+            TypeError::UnfixedFactGoal {
+                span,
+                relation,
+                sort,
+                param,
                 ty,
                 slot,
             } => LoadError::UnfixedRelationColumn {
-                message: unfixed_fact_goal_message(kb, *relation, *column, *bracket, ty, slot.as_deref()),
+                message: unfixed_fact_goal_message(kb, *relation, *sort, *param, ty, slot.as_deref()),
                 span: *span,
             },
             TypeError::UnconstrainedCitationParam {
@@ -3953,6 +4001,15 @@ impl TypeError {
                 actual_type: "a plain reference to the sort — a defect in the walk that built \
                               this occurrence, not an error in the program"
                     .to_string(),
+                span: self.span(kb),
+            },
+            TypeError::DotDispatchNoMatch {
+                member,
+                untyped_in_clause: Some(receiver),
+                ..
+            } => LoadError::DotOnUntypedReceiver {
+                receiver: receiver.clone(),
+                member: kb.local_name_of(*member).to_string(),
                 span: self.span(kb),
             },
             TypeError::DotDispatchNoMatch {
@@ -4395,14 +4452,98 @@ fn unfixed_relation_column_message(
     )
 }
 
+/// [`TypeError::ColumnTypeNotDeclared`]'s message, for the typer's rendering and the load error's.
+fn column_type_not_declared_message(
+    kb: &KnowledgeBase,
+    spec: Symbol,
+    member: Symbol,
+    column: Symbol,
+    written: &Value,
+) -> String {
+    let (spec, member, column) = (kb.local_name_of(spec), kb.local_name_of(member), kb.local_name_of(column));
+    format!(
+        "a rule `{member}` that answers the one of `{spec}` writes the type `{}` for its column `?{column}`, \
+         and `{spec}` declares `{member}` with no type at that column. A goal on `{member}` reads the \
+         declaration, so nothing would hold its value to the type. Write the column's type in the \
+         declaration, or leave it out here",
+        type_display_name_value(kb, written),
+    )
+}
+
+/// [`TypeError::RuleNotChosen`]'s message, ONE text for the typer's rendering and the load
+/// error's: the types the relation's rules write at the column, what the load knows of the
+/// argument, and what to write.
+fn rule_not_chosen_message(
+    kb: &KnowledgeBase,
+    relation: Symbol,
+    column: Symbol,
+    why: &WhyUnchosen,
+    written: &[Option<Value>],
+) -> String {
+    let rel = short_name_of(kb.qualified_name_of(relation));
+    let col = kb.local_name_of(column);
+    // Two function types may differ in their effects alone, which the short spelling leaves out.
+    let distinct = |show: fn(&KnowledgeBase, &Value) -> String| {
+        let mut said: Vec<String> = Vec::new();
+        for ty in written {
+            let text = match ty {
+                None => "no type".to_string(),
+                Some(ty) if resolved_var(kb, ty).is_some() => "a type parameter".to_string(),
+                Some(ty) => format!("`{}`", show(kb, ty)),
+            };
+            if !said.contains(&text) {
+                said.push(text);
+            }
+        }
+        said
+    };
+    let (short, full) = (distinct(type_display_name_value), distinct(type_display_with_rows));
+    let one_spelling = |a: &Value, b: &Value| type_display_name_value(kb, a) == type_display_name_value(kb, b);
+    let with_rows = short.len() < full.len()
+        || matches!(why, WhyUnchosen::Wider { argument, column } if one_spelling(argument, column));
+    let types = if with_rows { full } else { short };
+    let show = |ty: &Value| if with_rows { type_display_with_rows(kb, ty) } else { type_display_name_value(kb, ty) };
+    let types = types.join(" and ");
+    let (known, repair) = match why {
+        WhyUnchosen::NewVariable => (
+            "the argument is a variable that no goal before this one has, so it has no one type".to_string(),
+            "write a rule for each type, and in it a goal before this one that gives the variable that type",
+        ),
+        WhyUnchosen::NoType => (
+            "nothing gives the argument one type".to_string(),
+            "give the argument a type",
+        ),
+        WhyUnchosen::Wider { argument, column } => (
+            format!(
+                "the argument is a `{}`, and some of its values may be a `{}` and some not",
+                show(argument),
+                show(column),
+            ),
+            "write a rule for each type, or match the argument with a pattern in the body",
+        ),
+        WhyUnchosen::TypeParameter { argument, column } => (
+            format!(
+                "the argument is at `{}`, and only a caller of this rule says whether that is `{}`",
+                show(argument),
+                show(column),
+            ),
+            "write a rule for each type",
+        ),
+    };
+    format!(
+        "this goal does not say which rules of `{rel}` it calls: they write {types} at the column \
+         `{col}`, and {known}. The rules of a goal are chosen when the program is loaded (proposal \
+         060 §4): {repair}"
+    )
+}
+
 /// [`TypeError::UnfixedFactGoal`]'s message: the goal's type as its clause leaves it, what of it
-/// is open, and the repair — the receiver bracket for an entity's goal, an argument's type for a
-/// bare relation's.
+/// is open, and the repair, the receiver bracket.
 fn unfixed_fact_goal_message(
     kb: &KnowledgeBase,
     relation: Symbol,
-    column: Option<Symbol>,
-    bracket: Option<(Symbol, Symbol)>,
+    sort: Symbol,
+    param: Symbol,
     ty: &Value,
     slot: Option<&str>,
 ) -> String {
@@ -4411,26 +4552,14 @@ fn unfixed_fact_goal_message(
     let open = slot.unwrap_or("it");
     let why = "A goal over facts selects them by their type (proposal 060.1 §9, §8.13), and reads \
                no type off a value";
-    match (bracket, column) {
-        (Some((sort, param)), _) => {
-            let sort = short_name_of(kb.qualified_name_of(sort));
-            let param = short_name_of(kb.local_name_of(param));
-            format!(
-                "this goal over `{rel}`'s facts leaves its type open: it is at `{ty}`, and nothing \
-                 fixes {open} — not its arguments, its receiver bracket or another goal of the \
-                 clause. {why}: write the type in the receiver bracket, `{sort}[{param} = …].{rel}(…)`, \
-                 or give the argument a type"
-            )
-        }
-        (None, column) => {
-            let col = column.map(|c| kb.local_name_of(c).to_string()).unwrap_or_default();
-            format!(
-                "this goal over `{rel}`'s facts leaves the type of its column `{col}` open: it is \
-                 `{ty}`, and nothing fixes {open} — not its arguments or another goal of the clause. \
-                 {why}: give the argument there a type"
-            )
-        }
-    }
+    let sort = short_name_of(kb.qualified_name_of(sort));
+    let param = short_name_of(kb.local_name_of(param));
+    format!(
+        "this goal over `{rel}`'s facts leaves its type open: it is at `{ty}`, and nothing \
+         fixes {open} — not its arguments, its receiver bracket or another goal of the \
+         clause. {why}: write the type in the receiver bracket, `{sort}[{param} = …].{rel}(…)`, \
+         or give the argument a type"
+    )
 }
 
 /// What of `ty` is open, as [`TypeError::UnfixedRelationColumn`]'s message names it: the slot

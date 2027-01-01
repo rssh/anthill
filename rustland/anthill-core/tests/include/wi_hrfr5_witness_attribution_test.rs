@@ -55,7 +55,7 @@ fn fixture(ns: &str, clause: &str, query: &str) -> String {
     operation describe(x: Gadget) -> Int64 = 9
   end
 
-{clause}  rule answer(?r) :- {query}
+{clause}  rule answer(?r: Int64) :- {query}
 end
 "#
     )
@@ -70,11 +70,11 @@ fn answer(ns: &str, clause: &str, query: &str) -> Option<i64> {
 }
 
 /// Two calls at GROUND carriers, no requirement written: each is dispatched by its type.
-const GROUND: &str = "  rule two(?r1, ?r2) :- Desc.describe(thing(), ?r1), Desc.describe(gadget(), ?r2)\n";
+const GROUND: &str = "  rule two(?r1: Int64, ?r2: Int64) :- Desc.describe(thing(), ?r1), Desc.describe(gadget(), ?r2)\n";
 
 /// Two type parameters, each with its guard, and a call at each — the introducer's
 /// attribution of two requirements of one spec.
-const TYPED: &str = "  rule two[A, B](a: A, b: B, ?r1, ?r2) :- Desc[T = A], Desc[T = B], \
+const TYPED: &str = "  rule two[A, B](a: A, b: B, ?r1: Int64, ?r2: Int64) :- Desc[T = A], Desc[T = B], \
      Desc.describe(a, ?r1), Desc.describe(b, ?r2)\n";
 
 /// Calls at ground carriers answer each its own carrier's number, asserted BY VALUE —
@@ -100,15 +100,19 @@ fn a_typed_head_carrier_is_readable_too() {
 
 /// TWO GUARDS AT ONE PARAMETER ARE TWO REQUIREMENTS (060.1 §8.5), and the calls both cover
 /// read the first: `two[A](?a: A, ?b: A, …) :- Desc[T = A], Desc[T = A]` answers 7 at two
-/// `thing()`s, and nothing at `thing()` and `gadget()` — one `A` is not both. The row was the
+/// `thing()`s, and is refused at `thing()` and `gadget()` — one `A` is not both. The row was the
 /// refusal of a pair over UNTYPED carriers, which no bracket could attribute; the introducer
 /// types them, and the refusal is lifted.
 #[test]
 fn untyped_carriers_are_still_refused() {
-    let one = "  rule two[A](?a: A, ?b: A, ?r1, ?r2) :- Desc[T = A], Desc[T = A], \
+    let one = "  rule two[A](?a: A, ?b: A, ?r1: Int64, ?r2: Int64) :- Desc[T = A], Desc[T = A], \
                Desc.describe(?a, ?r1), Desc.describe(?b, ?r2)\n";
     assert_eq!(answer("test.hrfr5.u1", one, "two(thing(), thing(), ?, ?r)"), Some(7));
-    assert_eq!(answer("test.hrfr5.u2", one, "two(thing(), gadget(), ?r, ?)"), None);
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&fixture("test.hrfr5.u2", one, "two(thing(), gadget(), ?r, ?)")),
+        &["two._2 (rule-column): expected Thing, got Gadget"],
+        "one `A` is not both",
+    );
 }
 
 /// TWO CALLS AT ONE CARRIER UNDER TWO GUARDS AT ONE PARAMETER read the first (060.1 §8.5):
@@ -118,7 +122,7 @@ fn untyped_carriers_are_still_refused() {
 /// equal `requires` lines now.
 #[test]
 fn two_calls_at_one_carrier_are_still_refused() {
-    let two = "  rule two[A](?a: A, ?r1, ?r2) :- Desc[T = A], Desc[T = A], \
+    let two = "  rule two[A](?a: A, ?r1: Int64, ?r2: Int64) :- Desc[T = A], Desc[T = A], \
                Desc.describe(?a, ?r1), Desc.describe(?a, ?r2)\n";
     assert_eq!(answer("test.hrfr5.s1", two, "two(thing(), ?r, ?)"), Some(7));
     assert_eq!(answer("test.hrfr5.s2", two, "two(thing(), ?, ?r)"), Some(7));
@@ -129,7 +133,7 @@ fn two_calls_at_one_carrier_are_still_refused() {
 /// calls at `thing()`); it is the regression a narrowing of the weave would have to avoid.
 #[test]
 fn one_require_still_covers_every_call_it_covered() {
-    let one = "  rule two[A](?a: A, ?r1, ?r2) :- Desc[T = A], \
+    let one = "  rule two[A](?a: A, ?r1: Int64, ?r2: Int64) :- Desc[T = A], \
                Desc.describe(?a, ?r1), Desc.describe(?a, ?r2)\n";
     assert_eq!(answer("test.hrfr5.c1", one, "two(thing(), ?r, ?)"), Some(7));
     assert_eq!(answer("test.hrfr5.c2", one, "two(thing(), ?, ?r)"), Some(7));
@@ -141,7 +145,7 @@ fn one_require_still_covers_every_call_it_covered() {
 /// DESIGN: the row was one `require[Desc[T = Thing]]` beside the two calls, answering 7 and 9.
 #[test]
 fn a_call_at_a_carrier_the_bracket_does_not_name_still_answers() {
-    const MIXED: &str = "  rule two[A](?a: A, ?r1, ?r2) :- Desc[T = A], \
+    const MIXED: &str = "  rule two[A](?a: A, ?r1: Int64, ?r2: Int64) :- Desc[T = A], \
          Desc.describe(?a, ?r1), Desc.describe(gadget(), ?r2)\n";
     assert_eq!(answer("test.hrfr5.m1", MIXED, "two(thing(), ?r, ?)"), Some(7));
     assert_eq!(

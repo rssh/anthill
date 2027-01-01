@@ -60,9 +60,9 @@ namespace nfxpz
   rule rem(?x) :- ?x <=> Int64.rem(7, 2)
   rule remTested(1) :- Int64.rem(7, 2) = 1
   rule remWrong(1) :- Int64.rem(7, 2) = 2
-  rule remRelation(?r) :- Int64.rem(7, 2, ?r)
+  rule remRelation(?r: Int64) :- Int64.rem(7, 2, ?r)
   rule rem0(?x) :- ?x <=> Int64.rem(7, 0)
-  rule rem0Relation(?r) :- Int64.rem(7, 0, ?r)
+  rule rem0Relation(?r: Int64) :- Int64.rem(7, 0, ?r)
   rule rem0Not(1) :- not(Int64.rem(7, 0) = 3)
   rule div0(?x) :- ?x <=> Int64.div(7, 0)
   rule div0Relation(?r) :- Int64.div(7, 0, ?r)

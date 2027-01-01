@@ -560,7 +560,7 @@ fn a_lambda_a_rule_body_writes_returns_its_own_tuple() {
 /// atom the typer checks, and under a plain relation, the one it does not.
 #[test]
 fn a_tuple_in_a_goal_is_matched_as_written() {
-    let src = "namespace test.hn0nrgoal\n  import anthill.prelude.Int64\n  sort Held\n    entity held(p: (Int64, Int64))\n  end\n  fact Held.held(p: (4, 5))\n  fact kept((4, 5))\n  rule value(?r) :- Held.held(p: (?r, 5))\n  rule other(?r) :- kept((?r, 5))\n  rule none(?r) :- Held.held(p: (5, ?r))\nend\n";
+    let src = "namespace test.hn0nrgoal\n  import anthill.prelude.Int64\n  sort Held\n    entity held(p: (Int64, Int64))\n  end\n  fact Held.held(p: (4, 5))\n  fact kept((4, 5))\n  rule value(?r: Int64) :- Held.held(p: (?r, 5))\n  rule other(?r) :- kept((?r, 5))\n  rule none(?r: Int64) :- Held.held(p: (5, ?r))\nend\n";
     assert_answers_four(src, "test.hn0nrgoal.value");
     assert_answers_four(src, "test.hn0nrgoal.other");
     let mut kb = load_kb_with(src);
@@ -573,7 +573,7 @@ fn a_tuple_in_a_goal_is_matched_as_written() {
 #[test]
 fn a_rule_bodys_own_empty_tuple_is_unit() {
     assert_answers_four(
-        "namespace test.hn0nrunit\n  import anthill.prelude.{Int64, Unit}\n  sort U\n    entity u(v: Unit, n: Int64)\n  end\n  fact U.u(v: (), n: 4)\n  rule value(?r) :- U.u(v: (), n: ?r)\nend\n",
+        "namespace test.hn0nrunit\n  import anthill.prelude.{Int64, Unit}\n  sort U\n    entity u(v: Unit, n: Int64)\n  end\n  fact U.u(v: (), n: 4)\n  rule value(?r: Int64) :- U.u(v: (), n: ?r)\nend\n",
         "test.hn0nrunit.value",
     );
 }

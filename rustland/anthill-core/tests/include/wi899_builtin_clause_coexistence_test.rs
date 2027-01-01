@@ -119,6 +119,7 @@ namespace wi899.gte
   import anthill.prelude.PartialOrd.{gte}
 
   fact seed899(5.0)
+  rule anyFloat(?x: Float) :- true
   rule gte(?x, 3.0) :- seed899(?x)
 end
 "#;
@@ -141,7 +142,9 @@ end
         named_args: SmallVec::new(),
     });
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
+    let any_float = kb.resolve_symbol("wi899.gte.anyFloat");
+    let typed = kb.alloc(Term::Fn { functor: any_float, pos_args: SmallVec::from_slice(&[var]), named_args: SmallVec::new() });
+    let solutions = kb.resolve(&[typed, goal], &ResolveConfig::default()).expect("the query types");
     let definite_fives = solutions
         .iter()
         .filter(|solution| solution.is_definite())

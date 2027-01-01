@@ -7,28 +7,18 @@
 //! (`typing::value_type`, "077 S3b step 6a"). Where that type names a variable or a type
 //! parameter, or a closure is used at a type its stamp is not, the test waits, as before.
 //!
-//! The back-outs, temporary switches (`ANTHILL_S3B6A_BACKOUT`), are measured in
-//! `docs/design/077-s3b-check-member.md` ("S3b.6a — back-outs"): [R] no reference read, as before;
-//! [C] no closure read, as before; [F] a type read whatever it names (a closure's stamp as it is,
-//! a generic operation's ∀ at fresh variables); [V] a closure converted where it is used read at
-//! its stamp; [B] the name of an operation with no body read as a reference.
-//!
-//! Since 077 S3b step 6b a column at a function type is checked through `Function`'s dictionary,
-//! and four rows here fail under that step's [V] and [K] (the dictionary not read at run time, or
-//! read with a sort's layout): `an_operations_reference_is_at_its_signature`,
-//! `a_closure_is_at_its_lambdas_type`, `a_type_that_names_a_variable_waits` and
-//! `a_closure_converted_where_it_is_used_waits` (`wi_v69ps_s3b6b_whole_type_test_test`).
-//!
-//! Since 077 S3b step 6b++ the test reads the type off the provider it is given
-//! (`resolve::provider_type`), and three rows here fail under that step's [P] (the provider's
-//! sort read alone): `an_operations_reference_is_at_its_signature`,
-//! `a_closure_is_at_its_lambdas_type` and `a_closure_converted_where_it_is_used_waits`
-//! (`wi_v69ps_s3b6pp_provider_chains_test`).
-//!
 //! SINCE PROPOSAL 077.1 STAGE 3 a function type provides no `SortDomain`: a value with no written
 //! type is refused at load at one, and no `check` is written there. What still reads a function
 //! value's type while the program runs is a goal that selects facts by a type, and the choice
-//! between two rules of one relation. The back-outs above were measured over the rows as they stood.
+//! between two rules of one relation.
+//!
+//! SINCE WI-20261221-KRBX3 S2 (proposal 060 §4) the load makes that choice, and refuses a goal that
+//! does not say which rules it calls. `boom`, `gt`, `mkLE()`'s closure and both rows of `CONVERTED`
+//! are such goals, and a goal reaches the rules the load chose alone: `mkS()`'s closure, declared
+//! `(Int64) -> String`, is not asked at `(Int64) -> Int64`, `mkSame()`'s, declared at `Int64`, not at
+//! `String`, and `idf`, a `(T) -> T`, not at `(Int64) -> String`. Each waited there before. Of the
+//! goals the load refuses, each was decided when the program ran, and `UNCHOSEN` and
+//! `a_closure_converted_where_it_is_used_is_refused` hold the refusals, with the controls that load.
 
 use crate::common::{load_kb_with, shown_rows};
 use anthill_core::kb::KnowledgeBase;
@@ -69,9 +59,7 @@ namespace s3b6a
 
   rule named("inc", ?at) :- at(inc, ?at)
   rule named("shout", ?at) :- at(shout, ?at)
-  rule named("boom", ?at) :- at(boom, ?at)
   rule named("idf", ?at) :- at(idf, ?at)
-  rule named("gt", ?at) :- at(gt, ?at)
   rule namedPure(?t) :- named(?t, "pure")
   rule namedRaising(?t) :- named(?t, "raising")
   rule namedToString(?t) :- named(?t, "toString")
@@ -79,7 +67,6 @@ namespace s3b6a
 
   rule made("F", ?at) :- ?f <=> mkF(), at(?f, ?at)
   rule made("L", ?at) :- ?f <=> mkL(), at(?f, ?at)
-  rule made("LE", ?at) :- ?f <=> mkLE(), at(?f, ?at)
   rule made("I", ?at) :- ?f <=> mkI(), at(?f, ?at)
   rule made("S", ?at) :- ?f <=> mkS(), at(?f, ?at)
   rule madePure(?t) :- made(?t, "pure")
@@ -95,6 +82,16 @@ namespace s3b6a
   rule eqsString(?t) :- eqs(?t, "eqString")
 end
 "#;
+
+/// The goals over `at` that do not say which of its rules they call, each a line of [`PROGRAM`]
+/// before WI-20261221-KRBX3 S2, and what the refusal says of the argument. `boom` and `mkLE()`'s
+/// closure may raise `Error`; some functions of that type raise nothing, and are of the pure type.
+/// `gt` has no body the evaluator runs as a value, so nothing gives it a type.
+const UNCHOSEN: [(&str, &str); 3] = [
+    ("at(boom, ?at)", "the argument is a `Int64 -> Int64 @ {Error}`"),
+    ("at(gt, ?at)", "nothing gives the argument one type"),
+    ("?f <=> mkLE(), at(?f, ?at)", "the argument is a `Int64 -> Int64 @ {Error}`"),
+];
 
 /// A closure whose result is converted where it is used (proposal 073 §2): `getB` returns
 /// `Car.mk`'s lambda, stamped `(xs: List) -> Carrier`, at `(xs: List) -> Base`, so each result it
@@ -126,10 +123,6 @@ namespace s3b6a.conv
   operation tagOf(f: (xs: List[T = Int64]) -> Base[B = Int64]) -> Int64 = Base.tag(f([1]))
   rule at(?f: (xs: List[T = Int64]) -> Base[B = Int64], ?k) :- ?k <=> "base"
   rule at(?f: (xs: List[T = Int64]) -> Carrier, ?k) :- ?k <=> "carrier"
-  rule made("M", ?at) :- ?f <=> Sp.mk(car(n: 1)), at(?f, ?at)
-  rule made("G", ?at) :- ?f <=> getB(), at(?f, ?at)
-  rule madeBase(?t) :- made(?t, "base")
-  rule madeCarrier(?t) :- made(?t, "carrier")
   rule taggedG(?n) :- ?f <=> getB(), ?n <=> tagOf(?f)
 end
 "#;
@@ -144,112 +137,81 @@ fn expect(rows: &[(&str, bool)]) -> Vec<(String, bool)> {
     rows.iter().map(|(a, d)| (a.to_string(), *d)).collect()
 }
 
-/// AN OPERATION'S REFERENCE IS AT ITS SIGNATURE. Written as a name in a table: `inc` passes a
-/// column of `(Int64) -> Int64`; `shout`, a `(String) -> String`, does not, nor `boom`, which
-/// raises `Error` where the column's function is pure. At `(Int64) -> Int64 @ Error` `boom` passes
-/// and so does `inc`, which raises nothing. `BigInt.gt` has no body the evaluator runs as a value
-/// and is refused, as it was. The evaluator's own reference, `mkF()`'s `inc`, passes and is
-/// applied: `applyTo(?f, 1)` is 2.
-///
-/// FAILS under [R] (every name is refused, and `mkF()`'s reference too), under [F] (`idf`, read at
-/// fresh variables, is refused where it waits) and under [B] (`gt` waits at each column).
+/// THE LOAD CHOOSES THE RULE BY THE TYPE OF THE FUNCTION VALUE, effects included, and nothing is
+/// decided when the program runs (proposal 060 §4). `inc` passes a column of `(Int64) -> Int64`, and
+/// at `(Int64) -> Int64 @ Error` too, for it raises nothing; `shout`, a `(String) -> String`, passes
+/// neither; `idf`, generic, passes both. No function is an `Int64`.
 #[test]
 fn an_operations_reference_is_at_its_signature() {
     let mut kb = load_kb_with(PROGRAM);
-    assert_eq!(
-        answers(&mut kb, "namedPure"),
-        expect(&[("\"inc\"", true), ("\"idf\"", false)])
-    );
-    assert_eq!(
-        answers(&mut kb, "namedRaising"),
-        expect(&[("\"inc\"", true), ("\"boom\"", true), ("\"idf\"", false)])
-    );
-    let made = answers(&mut kb, "madePure");
-    assert_eq!(made.first(), Some(&("\"F\"".to_string(), true)), "{made:?}");
-    let applied = answers(&mut kb, "madeApplied");
-    assert_eq!(applied.first(), Some(&("2".to_string(), true)), "{applied:?}");
-}
-
-/// A CLOSURE IS AT ITS LAMBDA'S TYPE, EFFECTS INCLUDED. `mkL()`'s closure passes `(Int64) ->
-/// Int64` and is applied (`applyTo(?f, 1)` is 3); `mkLE()`'s raises `Error`, which that column
-/// refuses and `(Int64) -> Int64 @ Error` takes. `mkStrEq()`'s `(a: String, b: String) -> Bool`
-/// passes a column of that type and is refused at `(a: Int64, b: Int64) -> Bool`.
-///
-/// FAILS under [C] (every closure waits at every column), and under [R] and [F], by the
-/// references in its tables: `mkF()`'s is refused under [R], and `same`, which waits, is refused
-/// under both.
-#[test]
-fn a_closure_is_at_its_lambdas_type() {
-    let mut kb = load_kb_with(PROGRAM);
-    let pure: Vec<_> = answers(&mut kb, "madePure").into_iter().filter(|(_, d)| *d).collect();
-    assert_eq!(pure, expect(&[("\"F\"", true), ("\"L\"", true)]));
-    let raising: Vec<_> = answers(&mut kb, "madeRaising").into_iter().filter(|(_, d)| *d).collect();
-    assert_eq!(raising, expect(&[("\"F\"", true), ("\"L\"", true), ("\"LE\"", true)]));
-    let applied: Vec<_> = answers(&mut kb, "madeApplied").into_iter().filter(|(_, d)| *d).collect();
-    assert_eq!(applied, expect(&[("2", true), ("3", true)]));
-    assert_eq!(
-        answers(&mut kb, "eqsString"),
-        expect(&[("\"same\"", false), ("\"strEq\"", true)])
-    );
-    assert_eq!(answers(&mut kb, "eqsInt"), expect(&[("\"same\"", false)]));
-}
-
-/// A TYPE THAT NAMES A VARIABLE OR A TYPE PARAMETER WAITS. `constF[A]`'s lambda is stamped `(Int64)
-/// -> A`, and what `A` was at the call is on no part of the closure: `mkI()`'s, which answers 5,
-/// and `mkS()`'s, which answers `"s"`, each wait at `(Int64) -> Int64`, and `mkI()`'s is applied
-/// beneath the wait. (`mkS()`'s was applied so too, while a rule with no written type held it;
-/// `applyTo(mkS(), 1)` is refused at load.) `idf[T]`'s reference is a ∀, which the test does not instantiate: it waits
-/// at every column of a function type; so does `same[T]`'s, made at `Int64` with its
-/// requirement's dictionary.
-///
-/// AT `Int64`'S COLUMN `idf` IS REFUSED, where it waited until 077 S4 (MEASURED 2026-12-23).
-/// `Int64`'s domain is the one its declaration writes (`stdlib/anthill/prelude/int64.anthill`),
-/// whose test reads which kind of literal a value is, and a function value is none. The
-/// kernel's test, which it replaced there, compared types and waited on the ∀. A column of a
-/// function type has no domain, and is the kernel's test still.
-///
-/// FAILS under [F] (read at `(Int64) -> A`, `mkI()`'s closure is refused where it belongs, and
-/// `idf` and `same`, read at fresh variables, are refused at every column), under [R] (`idf` and
-/// `same` are refused, as before), under [C] (`mkL()`'s and `mkLE()`'s closures wait beside `mkI()`'s
-/// and `mkS()`'s) and under [B] (`gt` waits beside `idf`).
-#[test]
-fn a_type_that_names_a_variable_waits() {
-    let mut kb = load_kb_with(PROGRAM);
-    let waiting: Vec<_> = answers(&mut kb, "madePure").into_iter().filter(|(_, d)| !*d).collect();
-    assert_eq!(waiting, expect(&[("\"I\"", false), ("\"S\"", false)]));
-    let applied: Vec<_> = answers(&mut kb, "madeApplied").into_iter().filter(|(_, d)| !*d).collect();
-    assert_eq!(applied, expect(&[("5", false)]));
-    assert_eq!(answers(&mut kb, "namedToString"), expect(&[("\"idf\"", false)]));
+    let both = expect(&[("\"inc\"", true), ("\"idf\"", true)]);
+    assert_eq!(answers(&mut kb, "namedPure"), both);
+    assert_eq!(answers(&mut kb, "namedRaising"), both);
+    assert_eq!(answers(&mut kb, "namedToString"), expect(&[]));
     assert_eq!(answers(&mut kb, "namedInt"), expect(&[]));
-    assert_eq!(answers(&mut kb, "eqsInt"), expect(&[("\"same\"", false)]));
 }
 
-/// A CLOSURE CONVERTED WHERE IT IS USED WAITS. `getB()`'s closure gives `Base` instances (`tagOf`
-/// applies it: 42), though its lambda is stamped `(xs: List) -> Carrier`: it waits at `(xs: List)
-/// -> Base` and at `(xs: List) -> Carrier`. `Sp.mk(car(n: 1))`'s, unconverted, gives the
-/// carriers its stamp says, and is decided at both: at `Carrier` by its stamp, at `Base` by the
-/// comparison, which takes a provider's type where its interface is wanted, as it takes a
-/// `Carrier` value at a `Base` column. A function of neither type, `(Int64) -> Int64`, is refused at
-/// load since proposal 077.1 stage 3 wrote the type in the rule that takes it.
-///
-/// FAILS under [V] (`G` passes the `Carrier` column, whose results are no carriers) and under [C]
-/// (`M` waits).
+/// A VALUE THAT AN OPERATION RETURNS IS AT THE OPERATION'S DECLARED RESULT: the evaluator's own
+/// reference (`mkF()`), a closure (`mkL()`), and a closure of a generic operation, whose type on its
+/// own names a type parameter (`mkI()`). Each is applied: `applyTo(?f, 1)` is 2, 3 and 5. `mkS()`'s,
+/// an `(Int64) -> String`, is at neither. `mkStrEq()`'s `(a: String, b: String) -> Bool` is refused at
+/// `(a: Int64, b: Int64) -> Bool`, where `mkSame()`'s passes.
 #[test]
-fn a_closure_converted_where_it_is_used_waits() {
+fn a_returned_function_is_at_the_declared_result() {
+    let mut kb = load_kb_with(PROGRAM);
+    let made = expect(&[("\"F\"", true), ("\"L\"", true), ("\"I\"", true)]);
+    assert_eq!(answers(&mut kb, "madePure"), made);
+    assert_eq!(answers(&mut kb, "madeRaising"), made);
+    assert_eq!(answers(&mut kb, "madeApplied"), expect(&[("2", true), ("3", true), ("5", true)]));
+    assert_eq!(answers(&mut kb, "eqsString"), expect(&[("\"strEq\"", true)]));
+    assert_eq!(answers(&mut kb, "eqsInt"), expect(&[("\"same\"", true)]));
+}
+
+/// A GOAL THAT DOES NOT SAY WHICH RULES IT CALLS IS REFUSED ([`UNCHOSEN`]). The control: over a
+/// relation of one rule there is nothing to choose, and `boom` and `mkLE()`'s closure pass a column
+/// that may raise `Error`.
+///
+/// FAILS with `choose_rules_of_goals` switched off (each program loads); the control passes either way.
+#[test]
+fn a_function_at_two_columns_that_may_take_it_is_refused() {
+    for (goal, says) in UNCHOSEN {
+        let src = PROGRAM.replace("\nend\n", &format!("\n  rule unchosen(?at) :- {goal}\nend\n"));
+        let errs = crate::common::load_errors_of(&src);
+        assert_eq!(errs.len(), 1, "{goal}: {errs:?}");
+        crate::common::assert_refused_naming(&errs, &["which rules of `at` it calls", says], goal);
+    }
+    let mut kb = load_kb_with(&PROGRAM.replace(
+        "\nend\n",
+        "\n  rule raises(?f: (Int64) -> Int64 @ {Error}, ?k) :- ?k <=> \"raising\"\n  \
+         rule oneRule(\"boom\") :- raises(boom, \"raising\")\n  \
+         rule oneRule(\"LE\") :- ?f <=> mkLE(), raises(?f, \"raising\")\nend\n",
+    ));
+    assert_eq!(answers(&mut kb, "oneRule"), expect(&[("\"boom\"", true), ("\"LE\"", true)]));
+}
+
+/// A CLOSURE CONVERTED WHERE IT IS USED IS REFUSED AT TWO COLUMNS THAT MAY TAKE IT. `getB()`'s
+/// closure gives `Base` instances (`tagOf` applies it: 42), though its lambda is stamped `(xs: List)
+/// -> Carrier`, and so does `Sp.mk(car(n: 1))`'s: the load knows each at `(xs: List) -> Base`, and a
+/// function that gives `Carrier`s is one too. Until WI-20261221-KRBX3 S2 the first waited at both
+/// columns, and the second was decided by its stamp. A function of neither type, `(Int64) -> Int64`,
+/// is refused as the misfit it is.
+///
+/// FAILS with `choose_rules_of_goals` switched off (`M` and `G` load); `taggedG` and `N` pass
+/// either way, by design.
+#[test]
+fn a_closure_converted_where_it_is_used_is_refused() {
     let mut kb = load_kb_with(CONVERTED);
     assert_eq!(answers(&mut kb, "conv.taggedG"), expect(&[("42", true)]));
-    assert_eq!(
-        answers(&mut kb, "conv.madeCarrier"),
-        expect(&[("\"M\"", true), ("\"G\"", false)])
-    );
-    assert_eq!(
-        answers(&mut kb, "conv.madeBase"),
-        expect(&[("\"M\"", true), ("\"G\"", false)])
-    );
-    let neither = CONVERTED.replace(
-        "  rule madeBase(",
-        "  operation mkN() -> (Int64) -> Int64 = lambda (x: Int64) -> x\n  \
-         rule made(\"N\", ?at) :- ?f <=> mkN(), at(?f, ?at)\n  rule madeBase(",
+    let with = |rule: &str| CONVERTED.replace("  rule taggedG(", &format!("  {rule}\n  rule taggedG("));
+    for made in ["Sp.mk(car(n: 1))", "getB()"] {
+        let errs = crate::common::load_errors_of(&with(&format!("rule made(?at) :- ?f <=> {made}, at(?f, ?at)")));
+        assert_eq!(errs.len(), 1, "{made}: {errs:?}");
+        let says = ["which rules of `at` it calls", "some of its values may be a `List[T = Int64] -> Carrier`"];
+        crate::common::assert_refused_naming(&errs, &says, made);
+    }
+    let neither = with(
+        "operation mkN() -> (Int64) -> Int64 = lambda (x: Int64) -> x\n  \
+         rule made(\"N\", ?at) :- ?f <=> mkN(), at(?f, ?at)",
     );
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&neither),
@@ -258,9 +220,9 @@ fn a_closure_converted_where_it_is_used_waits() {
     );
 }
 
-/// CONTROL, passing under every back-out by design: no function value is an `Int64`. `inc`, `shout`
-/// and `boom` are refused at `anInt`'s column, read at their signatures now and at sorts named
-/// after them before; `gt` as before. None passes; `idf` is refused too, where it waited until
+/// CONTROL, passing under every back-out by design: no function value is an `Int64`. `inc` and
+/// `shout` are refused at `anInt`'s column, read at their signatures now and at sorts named
+/// after them before. None passes; `idf` is refused too, where it waited until
 /// 077 S4 (above).
 #[test]
 fn no_function_value_is_an_int() {

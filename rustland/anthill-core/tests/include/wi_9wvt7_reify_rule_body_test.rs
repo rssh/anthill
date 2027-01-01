@@ -1,6 +1,6 @@
 //! WI-20260908-9WVT7 / proposal 027.4 — `Error.reify` called from a RULE BODY.
 //!
-//! `rule direct(?r) :- Error.reify(lambda () -> mayFail(0 - 1), ?r)` answered no solutions,
+//! `rule direct(?r: Result[Boom, Int64]) :- Error.reify(lambda () -> mayFail(0 - 1), ?r)` answered no solutions,
 //! silently, while the same call in an operation body caught. Proposal 068 says a rule-body
 //! application is evaluated by the evaluator that runs operation bodies, with the same
 //! dispatch; two places did not:
@@ -126,13 +126,13 @@ namespace test.rrb
       let _ = KB.loaded(cons("namespace zz.bad fact Nope(", nil()))
       1
 
-  rule direct(?r) :- Error.reify(lambda () -> mayFail(0 - 1), ?r)
-  rule okArm(?r) :- Error.reify(lambda () -> mayFail(41), ?r)
+  rule direct(?r: Result[Boom, Int64]) :- Error.reify(lambda () -> mayFail(0 - 1), ?r)
+  rule okArm(?r: Result[Boom, Int64]) :- Error.reify(lambda () -> mayFail(41), ?r)
 
   -- The thunk captures a variable the caller binds.
-  rule later(?x, ?r) :- Error.reify(lambda () -> mayFail(?x), ?r)
-  rule laterNeg(?r) :- later(0 - 1, ?r)
-  rule laterPos(?r) :- later(5, ?r)
+  rule later(?x: Int64, ?r: Result[Boom, Int64]) :- Error.reify(lambda () -> mayFail(?x), ?r)
+  rule laterNeg(?r: Result[Boom, Int64]) :- later(0 - 1, ?r)
+  rule laterPos(?r: Result[Boom, Int64]) :- later(5, ?r)
 end
 "#;
 
@@ -242,9 +242,9 @@ fn a_rule_body_boundary_over_two_sorts_is_refused() {
         "\nend\n",
         "\n  operation atBoom(n: Int64) -> Result[E = Boom, T = Int64] effects {Error[Other]} =
     Error.reify[T1 = Boom](lambda () -> twoWays(n))
-  rule viaOperation(?n, ?r) :- atBoom(?n, ?r)
-  rule viaOperationNeg(?r) :- viaOperation(0 - 1, ?r)
-  rule viaOperationPos(?r) :- viaOperation(7, ?r)
+  rule viaOperation(?n: Int64, ?r: Result[Boom, Int64]) :- atBoom(?n, ?r)
+  rule viaOperationNeg(?r: Result[Boom, Int64]) :- viaOperation(0 - 1, ?r)
+  rule viaOperationPos(?r: Result[Boom, Int64]) :- viaOperation(7, ?r)
 end\n",
     );
     let mut kb = crate::common::load_kb_with(&src);
@@ -268,7 +268,7 @@ end\n",
 #[test]
 fn an_effectful_thunk_is_refused_at_load() {
     for clause in [
-        "rule printing(?r) :- Error.reify(lambda () -> printThenBoom(), ?r)",
+        "rule printing(?r: Result[Boom, Int64]) :- Error.reify(lambda () -> printThenBoom(), ?r)",
         "rule printingWritten(?r: Result[T = Int64, E = Boom]) :- Error.reify(lambda () -> printThenBoom(), ?r)",
     ] {
         let src = crate::common::replace_in_fixture(PROGRAM, "\nend\n", &format!("\n  {clause}\nend\n"));
@@ -506,8 +506,8 @@ namespace test.rrbo
     operation area(s: Sq) -> Int64 = 4
   end
   operation declaresShape() -> Int64 effects {Error[Shape]} = 1
-  rule specPayload(?r) :- Error.reify(lambda () -> declaresShape(), ?r)
-  rule specOk(?n) :- Error.reify(lambda () -> declaresShape(), Result.ok(value: ?n))
+  rule specPayload(?r) :- ?r <=> Error.reify(lambda () -> declaresShape())
+  rule specOk(?n: Int64) :- Error.reify(lambda () -> declaresShape(), Result.ok(value: ?n))
 end
 "#,
     );
@@ -533,8 +533,8 @@ namespace test.rrba
   import anthill.prelude.{Int64, Error, Result}
   operation raiseArrow(n: Int64) -> Int64 effects {Error[(Int64) -> Int64]} =
     if n < 0 then Error.raise(lambda (x: Int64) -> x + n) else n
-  rule arrowOk(?r) :- Error.reify(lambda () -> raiseArrow(7), ?r)
-  rule arrowErr(?r) :- Error.reify(lambda () -> raiseArrow(0 - 1), ?r)
+  rule arrowOk(?r) :- ?r <=> Error.reify(lambda () -> raiseArrow(7))
+  rule arrowErr(?r) :- ?r <=> Error.reify(lambda () -> raiseArrow(0 - 1))
 end
 "#,
     );
@@ -578,8 +578,8 @@ namespace test.rrbg
   operation catchWith[P, R](p: P, body: () -> Int64 @ {Error[P], R}) -> Result[E = P, T = Int64]
       effects {R} requires TypeValue[T = P] =
     Error.reify(body)
-  rule eitherA[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchAll(lambda () -> raiseEither(?p, ?n), ?r)
-  rule eitherW[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchWith(?p, lambda () -> raiseEither(?p, ?n), ?r)
+  rule eitherA[P](?p: P, ?n: Int64, ?r) :- TypeValue[T = P], catchAll(lambda () -> raiseEither(?p, ?n), ?r)
+  rule eitherW[P](?p: P, ?n: Int64, ?r) :- TypeValue[T = P], catchWith(?p, lambda () -> raiseEither(?p, ?n), ?r)
 end
 "#;
 
@@ -608,8 +608,8 @@ fn a_generic_catcher_cited_from_a_rule_is_refused_at_load() {
     }
     let pinned = crate::common::replace_in_fixture(
         GENERIC_CATCHER,
-        "  rule eitherA[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchAll(lambda () -> raiseEither(?p, ?n), ?r)\n  rule eitherW[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchWith(?p, lambda () -> raiseEither(?p, ?n), ?r)\n",
-        "  rule eitherB(?n, ?r) :- catchWith(boom(\"b\"), lambda () -> raiseEither(boom(\"b\"), ?n), ?r)\n  rule useW(?r) :- eitherB(7, ?r)\n  rule useWneg(?r) :- eitherB(0 - 1, ?r)\n",
+        "  rule eitherA[P](?p: P, ?n: Int64, ?r) :- TypeValue[T = P], catchAll(lambda () -> raiseEither(?p, ?n), ?r)\n  rule eitherW[P](?p: P, ?n: Int64, ?r) :- TypeValue[T = P], catchWith(?p, lambda () -> raiseEither(?p, ?n), ?r)\n",
+        "  rule eitherB(?n: Int64, ?r: Result[Boom, Int64]) :- catchWith(boom(\"b\"), lambda () -> raiseEither(boom(\"b\"), ?n), ?r)\n  rule useW(?r: Result[Boom, Int64]) :- eitherB(7, ?r)\n  rule useWneg(?r: Result[Boom, Int64]) :- eitherB(0 - 1, ?r)\n",
     );
     let mut kb = crate::common::load_kb_with(&pinned);
     let errors = faults(&mut kb, "test.rrbg.useW");
@@ -649,16 +649,16 @@ namespace test.rrbr
   operation raiseAt[P](p: P) -> Int64 effects {Error[P]} requires TypeValue[T = P] = Error.raise(p)
   operation raiseNow() -> Int64 effects {Error[Boom]} = Error.raise(boom("now"))
 
-  rule fixedBoom(?r) :- Error.reify(lambda () -> raiseAt(boom("b")), ?r)
-  rule lambdaFixed(?r) :- Error.reify(lambda () -> raiseNow(), ?r)
-  rule bareNamed(?r) :- Error.reify(raiseNow, ?r)
+  rule fixedBoom(?r: Result[Boom, Int64]) :- Error.reify(lambda () -> raiseAt(boom("b")), ?r)
+  rule lambdaFixed(?r: Result[Boom, Int64]) :- Error.reify(lambda () -> raiseNow(), ?r)
+  rule bareNamed(?r: Result[Boom, Int64]) :- Error.reify(raiseNow, ?r)
 
   operation mayFail(n: Int64) -> Int64 effects {Error[Boom]} =
     if n < 0 then Error.raise(boom("negative")) else n + 1
   operation mkThunk() -> () -> Int64 @ {Error[Boom]} = lambda () -> mayFail(0 - 1)
-  rule viaVar(?r) :- mkThunk(?f), Error.reify(?f, ?r)
-  rule withBound(?p: Boom, ?r) :- Error.reify(lambda () -> Error.raise(?p), ?r)
-  rule boundPayload(?r) :- withBound(Boom.boom("w"), ?r)
+  rule viaVar(?r: Result[Boom, Int64]) :- mkThunk(?f), Error.reify(?f, ?r)
+  rule withBound(?p: Boom, ?r: Result[Boom, Int64]) :- Error.reify(lambda () -> raiseAt(?p), ?r)
+  rule boundPayload(?r: Result[Boom, Int64]) :- withBound(Boom.boom("w"), ?r)
 end
 "#;
 

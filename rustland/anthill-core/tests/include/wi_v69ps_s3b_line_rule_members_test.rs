@@ -238,11 +238,11 @@ const COND_LINE: &str = "namespace s3b.line.cond
   end
   sort Box[T]
     entity box(v: T)
-    rule pick(?x: Box[T = Letter]) :- ?x <=> box(v: Letter.a())
+    rule pick(?x) :- ?x <=> box(v: Letter.a())
     provides Pick[T = Box[T = T]] :- Pick[T = T]
   end
   rule q(?x) :- Pick[Box[Letter]].pick(?x)
-  rule direct(?x) :- Box.pick(?x)
+  rule direct(?x: Box[Letter]) :- Box.pick(?x)
 end
 ";
 
@@ -307,7 +307,7 @@ const SD: &str = "namespace s3b.line.sd
     entity hb
     rule fill(hr) :- true
     rule fill(?x) :- SortDomainFill[Letter].fill(?y), ?y <=> Letter.b(), ?x <=> hg()
-    rule check(hr) :- true
+    rule check(hr, ?rest, ?rest) :- true
     provides SortDomainFill[T = Hue]
     provides SortDomain[T = Hue]
   end
@@ -325,11 +325,11 @@ const SD: &str = "namespace s3b.line.sd
   rule fillAt[A](?x: A) :- SortDomainFill[T = A], SortDomainFill.fill(?x)
   rule q(?x) :- SortDomainFill[Hue].fill(?x)
   rule col(?x: Hue) :- true
-  rule checkedR(?x) :- ?x <=> Hue.hr(), SortDomain[Hue].check(?x)
-  rule checkedG(?x) :- ?x <=> Hue.hg(), SortDomain[Hue].check(?x)
+  rule checkedR(?x) :- ?x <=> Hue.hr(), SortDomain[Hue].check(?x, [], ?)
+  rule checkedG(?x) :- ?x <=> Hue.hg(), SortDomain[Hue].check(?x, [], ?)
   rule shades(?x) :- SortDomainFill[Shade].fill(?x)
-  rule shadeR(?x) :- ?x <=> Shade.sr(), SortDomain[Shade].check(?x)
-  rule shadeG(?x) :- ?x <=> Shade.sg(), SortDomain[Shade].check(?x)
+  rule shadeR(?x) :- ?x <=> Shade.sr(), SortDomain[Shade].check(?x, [], ?)
+  rule shadeG(?x) :- ?x <=> Shade.sg(), SortDomain[Shade].check(?x, [], ?)
   rule tones(?x) :- SortDomainFill[Tone].fill(?x)
   sort Driver
     operation listFill[X]() -> List[T = (x: X)] effects {Error} requires SortDomain[T = X] =
@@ -458,12 +458,12 @@ fn a_member_neither_writes_or_writes_twice_is_refused() {
         ),
         (
             "mixed",
-            "    rule check(red) :- true\n    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end\n",
+            "    rule check(red, ?rest, ?rest) :- true\n    provides SortDomainFill[T = Colour] where\n      rule fill(red) :- true\n    end\n",
             "`s3b.line.mixed.Colour`'s `SortDomainFill` block writes `fill`, and `s3b.line.mixed.Colour` writes its own `check`",
         ),
         (
             "own_check_alone",
-            "    rule check(red) :- true\n    provides SortDomain[T = Colour]\n",
+            "    rule check(red, ?rest, ?rest) :- true\n    provides SortDomain[T = Colour]\n",
             "`s3b.line.own_check_alone.Colour` writes its own `check`",
         ),
         (

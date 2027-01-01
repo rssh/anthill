@@ -35,7 +35,7 @@ const SRC_BASE: &str = r#"
       entity Cfg(scale: Int64)
       fact Cfg(scale: 5)
 
-      rule simple_unsat(?marker)
+      rule simple_unsat(?marker: anthill.prelude.Int64)
         :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
 
       proof simple_unsat by z3(logic: "LIA") end

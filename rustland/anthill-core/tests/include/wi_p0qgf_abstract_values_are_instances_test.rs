@@ -46,7 +46,7 @@ namespace p0qgf.rel
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
   fact person(name: "carol", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   const people: Relation[T = (name: String, age: Int64)] = person_row
   const rows: Relation[T = (name: String, age: Int64), E = {Error}] = person_row
   operation three() -> Int64 effects Error = length(people.takeN(3))
@@ -226,7 +226,7 @@ namespace p0qgf.vc
   import anthill.prelude.FiniteCollection.{collect}
   operation fs() -> FiniteStream[T = Int64, E = {}] = [1, 2, 3]
   operation viaCollect() -> Int64 = List.length(collect(fs()))
-  rule rv(?n) :- viaCollect(?n)
+  rule rv(?n: Int64) :- viaCollect(?n)
 end
 "#,
     );

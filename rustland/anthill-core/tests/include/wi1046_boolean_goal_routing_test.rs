@@ -298,7 +298,8 @@ fn a_data_slot_keeps_the_value_operators() {
                \x20 import anthill.prelude.Bool.{and}\n\
                \x20 import anthill.prelude.PartialEq.{eq}\n\
                \x20 fact flag1046(true)\n\
-               \x20 rule anded1046(?r) :- flag1046(?a), flag1046(?b), eq(?r, and(?a, ?b))\n\
+               \x20 rule flags1046(?a: Bool, ?b: Bool) :- flag1046(?a), flag1046(?b)\n\
+         \x20 rule anded1046(?r: Bool) :- flags1046(?a, ?b), eq(?r, and(?a, ?b))\n\
                end\n";
     crate::common::load_kb_with(src);
 }
@@ -358,8 +359,9 @@ fn the_equals_versus_ampersand_precedence_trap_is_a_silent_zero() {
                \x20 import anthill.prelude.Bool\n\
                \x20 fact ft1046(true)\n\
                \x20 fact ff1046(false)\n\
-               \x20 rule trap1046(1) :- ft1046(?a), ff1046(?b), ?a = true & ?b\n\
-               \x20 rule ctrl1046(1) :- ft1046(?a), ff1046(?b), ?a = true\n\
+               \x20 rule tf1046(?a: Bool, ?b: Bool) :- ft1046(?a), ff1046(?b)\n\
+         \x20 rule trap1046(1) :- tf1046(?a, ?b), ?a = true & ?b\n\
+               \x20 rule ctrl1046(1) :- tf1046(?a, ?b), ?a = true\n\
                end\n";
     let mut kb = crate::common::load_kb_with(src);
     let definite = |kb: &mut anthill_core::kb::KnowledgeBase, pred: &str| {
@@ -405,7 +407,7 @@ fn a_user_predicate_named_tuple_keeps_its_arguments_as_data() {
                        \x20 import anthill.prelude.Bool\n\
                        \x20 fact tuple(true)\n\
                        \x20 fact bit1046(true)\n\
-                       \x20 rule r(?x) :- bit1046(?a), bit1046(?b), tuple(?a & ?b), ?x = 1\n\
+                       \x20 rule r(?x: anthill.prelude.Int64) :- bit1046(?a), bit1046(?b), tuple(?a & ?b), ?x = 1\n\
                        end\n";
     let renamed = named_tuple
         .replace("test.wi1046.usertuple", "test.wi1046.usertuple2")
@@ -464,7 +466,8 @@ fn the_routing_does_not_capture_the_relational_call_form() {
     let src = format!(
         "namespace {ns}\n  import anthill.prelude.Bool\n\
          \x20 fact bit1046(true)\n\
-         \x20 rule notrel1046(?r) :- bit1046(?a), Bool.not(?a, ?r)\n\
+         \x20 rule bits1046(?a: Bool) :- bit1046(?a)\n\
+         \x20 rule notrel1046(?r: Bool) :- bits1046(?a), Bool.not(?a, ?r)\n\
          end\n"
     );
     let mut kb = crate::common::load_kb_with(&src);
@@ -506,7 +509,7 @@ fn a_user_predicate_named_or_keeps_its_arguments_as_data() {
                     \x20 import anthill.prelude.Bool\n\
                     \x20 fact or(true)\n\
                     \x20 fact bit1046o(true)\n\
-                    \x20 rule r(?x) :- bit1046o(?a), bit1046o(?b), or(?a & ?b), ?x = 1\n\
+                    \x20 rule r(?x: anthill.prelude.Int64) :- bit1046o(?a), bit1046o(?b), or(?a & ?b), ?x = 1\n\
                     end\n";
     let renamed = named_or
         .replace("test.wi1046.useror", "test.wi1046.useror2")

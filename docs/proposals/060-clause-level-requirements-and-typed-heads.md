@@ -23,7 +23,8 @@ provider and refines are defined in [`docs/terms.md`](../terms.md).
 >    check to run, and the load refuses the rule (proposal 077.1 §2).
 > 2. **The type lists.** For each variable `?b` that a clause writes in its body and not in its
 >    rule head, and that has a type `B`, the translation adds the goal `SortDomainFill[B].fill(?b)` at
->    the end of that body. For a query, it adds the goal at the end of the query. If the body
+>    the end of that body. For a query, it adds the goal at the end of the query. An operation that reads a
+>    rule, as `colour.takeN(2)`, makes a query of it. If the body
 >    writes `?b` only inside a `|`, each side that writes `?b` is a body of its own for it: the
 >    goal stands at the end of that side (§1). When a query is answered and `?b` has no value, the
 >    goal gives `?b` each value of `B`, one answer per value.
@@ -80,15 +81,15 @@ A head stands here without the types of its columns: they are kept in the head t
   rule hasRed() :- colour(?c), isRed(?c), SortDomainFill[Colour].fill(?c)
 
   rule srcOpen(?r) :- ?r <=> [true, ?]
-  rule ownOpen(?l) :- srcOpen(?v), narrow[List[Bool]](?v, ?l, ?open), fillEach(?open)
+  rule ownOpen(?l) :- srcOpen(?v), SortDomain[List[Bool]].narrow(?v, ?l, ?open), SortDomain.fillEach(?open)
 ```
 
 | goal that the translation adds | item | why |
 |---|---|---|
 | nothing in `colour` and `isRed` | 1, 2 | their `?c` is in the rule head, and the load has proven `red` |
 | `SortDomainFill[Colour].fill(?c)` at the end of `hasRed` | 2 | `?c` stands at `colour`'s typed column, and `hasRed` writes `?c` only in its body |
-| `narrow[List[Bool]](?v, ?l, ?open)` in `ownOpen` | 1 | `srcOpen` has no typed column, so nothing proves the value that it gives `?l` |
-| `fillEach(?open)` at the end of `ownOpen` | 2 | it goes with the `narrow` goal. Here the second element of the value has no value |
+| `SortDomain[List[Bool]].narrow(?v, ?l, ?open)` in `ownOpen` | 1 | `srcOpen` has no typed column, so nothing proves the value that it gives `?l` |
+| `SortDomain.fillEach(?open)` at the end of `ownOpen` | 2 | it goes with the `narrow` goal. Here the second element of the value has no value |
 
 | query | translated | answers |
 |---|---|---|
@@ -101,15 +102,15 @@ A head stands here without the types of its columns: they are kept in the head t
 **What this section is for.** The rule says where the translation adds a goal. This section says
 what each added goal does when a query is answered, and why a `fill` goal stands at the end.
 
-`fill` is the rule of `SortDomainFill`, and `check` is the rule of `SortDomain` (proposals 077 and
-077.1). `narrow` and `fillEach` are rules of the library (§3).
+`fill` is the rule of `SortDomainFill` (proposals 077 and 077.1). `check`, `narrow` and `fillEach`
+are rules of `SortDomain` (§3).
 
 | goal | what it does when a query is answered |
 |---|---|
 | `SortDomainFill[B].fill(?b)`, and `?b` has a value | nothing. It does not go into the value |
 | `SortDomainFill[B].fill(?b)`, and `?b` has no value | it gives `?b` the first value of `B`. Each time one more answer is read, it gives `?b` the next value. After the last value it gives no more answers |
-| `narrow[T](?v, ?x, ?open)` | it tests the value of `?v` with the check of `T`. If the test does not hold, the goal gives no answer. If it holds, `?x` gets the value, and `?open` gets the parts of the value that have no value, each with the `SortDomain` of its type |
-| `fillEach(?open)` | for each part in `?open`, what a `fill` goal does for a variable |
+| `SortDomain[T].narrow(?v, ?x, ?open)` | it tests the value of `?v` with the check of `T`. If the test does not hold, the goal gives no answer. If it holds, `?x` gets the value, and `?open` gets the parts of the value that have no value, each with the `SortDomain` of its type |
+| `SortDomain.fillEach(?open)` | for each part in `?open`, what a `fill` goal does for a variable |
 
 Item 2 holds for a variable inside a value too. Over `rule twoColours(?l: List[Colour]) :- true`,
 the query `twoColours([red, ?c])` writes `?c`, and the typing gives `?c` the type `Colour`. The
@@ -122,8 +123,8 @@ each value of the type in turn, and the body would test each. For a recursive ty
 list, the values have no end, and neither has the search after the last answer.
 
 **A side of `|`.** Over `rule anyList(?l: List[Bool]) :- true` and `rule isOne(?l: List[Bool]) :-
-?l <=> [true]`, the body of `rule orTrue() :- (anyList(?m), isOne(?m) | true)` is translated to
-`(anyList(?m), isOne(?m), SortDomainFill[List[Bool]].fill(?m) | true)`. Only the left side writes
+?l <=> [true]`, the body of `rule orTrue() :- (anyList(?m) & isOne(?m) | true)` is translated to
+`(anyList(?m) & isOne(?m) & SortDomainFill[List[Bool]].fill(?m) | true)`. Only the left side writes
 `?m`, so the goal stands at its end. `orTrue()` answers `true`, and the search ends. With the goal
 at the end of the whole body, the right side would leave `?m` with no value, and the goal would
 give it lists without end.
@@ -225,36 +226,40 @@ SortDomainFill[Colour].fill(?c)`. The call `code(?c)` waits for `?c`. The `fill`
 value `red`, and the call runs with `red`. Each time one more answer is read, the call runs with
 the next colour.
 
-**`narrow` gives a value a type.** The standard library has two rules for it:
+**`narrow` gives a value a type.** `SortDomain[T]` has three rules for it, beside `check`:
 
 ```anthill
-narrow[A](?x, ?y: A, ?open)
-rule narrowAndFill[A](?x, ?y: A) :- SortDomain[A], narrow[A](?x, ?y, ?open), fillEach(?open)
+rule narrow(?x, ?y: T, ?open: List[SortDomainTask]) :- SortDomain[T].check(?x, [], ?open), ?y <=> ?x
+rule narrowAndFill(?x, ?y: T) :- SortDomain[T].narrow(?x, ?y, ?open), SortDomain.fillEach(?open)
+rule fillEach(?open: List[SortDomainTask])
 ```
 
-`narrow` has three columns. Its first column has no type, so it takes any value. Its second column
-is typed. If `?x` has a value, the goal runs `SortDomain[A].check(?x, [], ?open)`. If the value is
-not an `A`, the goal has no answer. If it is, `?y` gets the value. `?open` gets the list that the
-`check` gives: the parts of the value that have no value, each with the `SortDomain` of its type.
-If `?x` has no value, the goal tests nothing, and `?open` is empty. `?y` and `?x` are then one
-variable, and a value that it gets later is tested when it is there. `?y` gets the values of `A`
-from its own `fill` goal, as any typed variable does (item 2 of the rule).
+A goal is written `SortDomain[A].narrow(?x, ?y, ?open)`. Its first column has no type, so it takes
+any value. Its second column is typed. If `?x` has a value, the goal runs
+`SortDomain[A].check(?x, [], ?open)`. If the value is not an `A`, the goal has no answer. If it is,
+`?y` gets the value. `?open` gets the list that the `check` gives: the parts of the value that have
+no value, each with the `SortDomain` of its type. If `?x` has no value, `?y` and `?x` are then one
+variable, and `?open` holds it, as it holds any part with no value. A value that it gets later is
+tested when it is there. `?y` gets the values of `A` from its own `fill` goal, as any typed variable
+does (item 2 of the rule).
 
 After the goal, `?y` is proven an `A`: it stands at a typed column. `?x` has no type, as before.
 So no variable changes its type inside a body.
 
-`narrow` has no clause written in Anthill. It is given with the library for every type that
-provides `SortDomain`, and it has the requirement `SortDomain[A]` (proposal 077.1). So a `narrow`
-goal at a type that provides none is refused at load.
+`narrow` is the same for every type, and a type does not write its own. A `narrow` goal at a type that provides no `SortDomain` is refused at load (proposal
+077.1). `SortDomain.fillEach(?open)` is written with no type: each part in `?open` has its own
+`SortDomain`.
 
 The program says where the parts with no value get their values: where it writes
-`fillEach(?open)`. `narrowAndFill` is the two goals together, for a program that does not care
-where: the parts get their values when that goal ends. Over `rule srcOpen(?r) :- ?r <=> [true, ?]`:
+`SortDomain.fillEach(?open)`. `narrowAndFill` is the two goals together, for a program that does
+not care where: the parts get their values when that goal ends. Over
+`rule srcOpen(?r) :- ?r <=> [true, ?]`:
 
 ```anthill
-rule useA(?l: List[Bool]) :- srcOpen(?r), narrowAndFill[List[Bool]](?r, ?l), ?l <=> [?, false]
-rule useB(?l: List[Bool]) :- srcOpen(?r), narrow[List[Bool]](?r, ?l, ?open), ?l <=> [?, false], fillEach(?open)
-rule useC(?l: List[Bool]) :- srcOpen(?r), narrow[List[Bool]](?r, ?l, ?)
+rule useA(?l: List[Bool]) :- srcOpen(?r), SortDomain[List[Bool]].narrowAndFill(?r, ?l), ?l <=> [?, false]
+rule useB(?l: List[Bool]) :- srcOpen(?r), SortDomain[List[Bool]].narrow(?r, ?l, ?open),
+                             ?l <=> [?, false], SortDomain.fillEach(?open)
+rule useC(?l: List[Bool]) :- srcOpen(?r), SortDomain[List[Bool]].narrow(?r, ?l, ?)
 ```
 
 | goal | the second element of the list | answers |
@@ -279,7 +284,7 @@ rule viaSrc() :- src(?l), isInts(?l)                                            
 rule viaSrcLate() :- isInts(?l), src(?l)                                                   -- refused at load
 rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)                                      -- refused at load
 rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l, [], ?), isInts(?l)      -- refused at load
-rule viaSrcNarrowed() :- src(?l), narrowAndFill[List[Int64]](?l, ?ints), isInts(?ints)     -- loads
+rule viaSrcNarrowed() :- src(?l), SortDomain[List[Int64]].narrowAndFill(?l, ?ints), isInts(?ints)     -- loads
 ```
 
 `src`'s column has no type, and `src` gives a list and a string. Nothing proves that the value it
@@ -364,15 +369,17 @@ of the column, for each clause of the rule that the goal calls. There are three 
    The clause gives this goal no answer. It is as with a head that does not match a goal: over
    §2's facts, `fact palette(red)` gives no answer to the goal `palette(green)`. The goal is not
    false by that: another clause may answer it, as `fact palette(green)` does. Example: an `Int64`
-   at a column typed `String`.
+   at a column typed `String`. Type arguments are compared in the same way: a `List[Int64]` at a
+   column typed `List[String]` is this case, although `[]` is a value of both types.
 3. *It is not known at load.* Then the choice cannot be made. The load refuses the rule that has
    the goal, and the program must say more.
 
 A goal gets its answers from the clauses that apply. A new variable (§3) has no type before the
 goal, so it excludes no clause. It gets its type from the column. If the clauses that apply write
-different types at that column, the variable has no one type, and the load refuses the rule or the
-query that has the goal. The program then writes a clause for each type, and in each it passes the
-variable through `narrowAndFill` in front of the goal.
+different types at that column, or one writes a type and another writes none, the variable has no
+one type, and the load refuses the rule or the query that has the goal. The program then writes a
+clause for each type, and in each it passes the variable through `narrowAndFill` in front of the
+goal.
 
 If the rule that a goal calls has a type parameter, the goal fixes it (kernel-language §5.3: "Each
 citation fixes the parameter"). The column's type is then compared as the goal fixed it: over
@@ -410,8 +417,8 @@ The last row is the rule `pBoth`. The program writes `pAny` in its place:
 ```anthill
 rule pBoth(?y: String) :- p(?x, ?y)                                      -- refused at load
 
-rule pAny(?v, ?y: String) :- narrowAndFill[Int64](?v, ?n), p(?n, ?y)     -- loads
-rule pAny(?v, ?y: String) :- narrowAndFill[String](?v, ?s), p(?s, ?y)    -- loads
+rule pAny(?v, ?y: String) :- SortDomain[Int64].narrowAndFill(?v, ?n), p(?n, ?y)     -- loads
+rule pAny(?v, ?y: String) :- SortDomain[String].narrowAndFill(?v, ?s), p(?s, ?y)    -- loads
 ```
 
 In `pBoth`, `?x` is new, and the two clauses of `p` write `Int64` and `String` at its column. In
@@ -433,8 +440,8 @@ refused. The program says more: it writes a clause for each type, and narrows th
 (§3).
 
 ```anthill
-rule whichC(?v, ?y: String) :- seed(?v), narrowAndFill[Int64](?v, ?n), p(?n, ?y)
-rule whichC(?v, ?y: String) :- seed(?v), narrowAndFill[String](?v, ?s), p(?s, ?y)
+rule whichC(?v, ?y: String) :- seed(?v), SortDomain[Int64].narrowAndFill(?v, ?n), p(?n, ?y)
+rule whichC(?v, ?y: String) :- seed(?v), SortDomain[String].narrowAndFill(?v, ?s), p(?s, ?y)
 ```
 
 In the first clause, `?n` is an `Int64`. So for `p(?n, ?y)` there, clause 1 of `p` applies. In the
@@ -488,7 +495,7 @@ two terms. It is not a test of a type.
 
 "Every `Square` is a `Figure`" holds because `Figure` writes no domain of its own (§8). If `Figure`
 wrote one by hand, it would not be known that every `Square` is in it. A `Square` passed at
-`Figure` would then be case 3. The clause narrows it: `narrowAndFill[Figure](?q, ?f)`.
+`Figure` would then be case 3. The clause narrows it: `SortDomain[Figure].narrowAndFill(?q, ?f)`.
 
 **Case 3, third example: the argument's type is a type parameter of its own clause.**
 
@@ -513,7 +520,7 @@ fact seed("a")
 rule isInt(?x: Int64) :- true
 
 rule ints(?v) :- seed(?v), isInt(?v)                           -- refused at load
-rule intsC(?v) :- seed(?v), narrowAndFill[Int64](?v, ?n), isInt(?n)   -- loads
+rule intsC(?v) :- seed(?v), SortDomain[Int64].narrowAndFill(?v, ?n), isInt(?n)   -- loads
 rule seedInt(?v: Int64) :- seed(?v)                            -- loads
 ```
 
@@ -528,24 +535,25 @@ gives `?a` at `Int64`.
 ## 6. The rule head as a term
 
 The head of a clause is one kernel term with three parts:
-`anthill.kernel.TypedHead(relation, argument types, arguments)`.
+`anthill.kernel.TypedHead(relation, argument types, arguments)`. The argument types are one term,
+`anthill.kernel.HeadTypes(…)`, and the arguments another, `anthill.kernel.HeadArgs(…)`.
 
 | the program | its head |
 |---|---|
-| `rule p(?x: Int64, ?y: String) :- …` | `TypedHead(p, types(Int64, String), args(?x, ?y))` |
-| `rule u(?x, ?y: String) :- …` | `TypedHead(u, types(?, String), args(?x, ?y))` |
-| `rule r(?a, ?b) :- …` | `TypedHead(r, types(?, ?), args(?a, ?b))` |
-| `fact seed(5)` | `TypedHead(seed, types(?), args(5))` |
-| `fact person(name: "ann", age: 30)` | `TypedHead(person, types(String, Int64), args(name: "ann", age: 30))` |
+| `rule p(?x: Int64, ?y: String) :- …` | `TypedHead(p, HeadTypes(Int64, String), HeadArgs(?x, ?y))` |
+| `rule u(?x, ?y: String) :- …` | `TypedHead(u, HeadTypes(?, String), HeadArgs(?x, ?y))` |
+| `rule r(?a, ?b) :- …` | `TypedHead(r, HeadTypes(?, ?), HeadArgs(?a, ?b))` |
+| `fact seed(5)` | `TypedHead(seed, HeadTypes(?), HeadArgs(5))` |
+| `fact person(name: "ann", age: 30)` | `TypedHead(person, HeadTypes(String, Int64), HeadArgs(name: "ann", age: 30))` |
 
 A goal is the same term. Its argument types hold what the load knows of each argument, and `?`
 where the load knows nothing.
 
 | the goal | its term |
 |---|---|
-| `p(5, ?y)`, where `?y` is new (§3) | `TypedHead(p, types(Int64, ?), args(5, ?y))` |
-| `p(?n, ?y)` in `rule viaN(?n: Int64, ?y: String) :- p(?n, ?y)` | `TypedHead(p, types(Int64, String), args(?n, ?y))` |
-| `seed(?v)` in §4's `whichC` | `TypedHead(seed, types(?), args(?v))` |
+| `p(5, ?y)`, where `?y` is new (§3) | `TypedHead(p, HeadTypes(Int64, ?), HeadArgs(5, ?y))` |
+| `p(?n, ?y)` in `rule viaN(?n: Int64, ?y: String) :- p(?n, ?y)` | `TypedHead(p, HeadTypes(Int64, String), HeadArgs(?n, ?y))` |
+| `seed(?v)` in §4's `whichC` | `TypedHead(seed, HeadTypes(?), HeadArgs(?v))` |
 
 A goal reaches a clause if the two terms match. `Int64` matches `Int64`, and does not match
 `String`. A `?` on either side matches anything. So the choice of §4, the untyped column of §2 and
@@ -559,8 +567,7 @@ the clauses of a goal by its term, as it finds the clauses of any goal. The type
 that term, written at load, as they would be a part of a name.
 
 A goal's argument types are written at load. A `?` in a goal stands at a typed column only where
-the argument is a new variable: any other argument with no type is refused there at load (§3). The
-spellings `types(…)` and `args(…)` stand in for names not chosen yet.
+the argument is a new variable: any other argument with no type is refused there at load (§3).
 
 ## 7. A requirement at a rule's type parameter
 
@@ -581,7 +588,7 @@ program does not write it. Each citation passes the `SortDomainFill` of the type
 it is refused at load.
 
 **Which goal reads what a citation passed.** A goal that the translation adds names a type:
-`SortDomainFill[E].fill(?x)`, `narrow[List[E]](?v, ?l, ?open)`. Where that type has a type
+`SortDomainFill[E].fill(?x)`, `SortDomain[List[E]].narrow(?v, ?l, ?open)`. Where that type has a type
 parameter of the rule, the load does not know the type: each citation fixes it. So an added
 `fill` goal reads the `SortDomainFill` that the citation passed, and an added `narrow` goal reads
 the `SortDomain` that the citation passed. The `SortDomainFill` of a type that is built from
@@ -672,7 +679,7 @@ The constructor builds nine pairs. `isPair(?p)` answers six: the pairs of two di
 | `isPair(pair(a: red, b: ?c))`, with `?c` a `Colour` | waits on `?c` | no proof: the clause narrows the value (§3) |
 
 ```anthill
-rule withRed(?c: Colour) :- narrowAndFill[Pair](pair(a: red, b: ?c), ?p), isPair(?p)
+rule withRed(?c: Colour) :- SortDomain[Pair].narrowAndFill(pair(a: red, b: ?c), ?p), isPair(?p)
 ```
 
 `withRed(?c)` answers `green` and `blue`. At a derived domain the check never waits once the parts
@@ -734,7 +741,7 @@ the value.
   the variable got it (the rule, item 1).
 - **The parts with no value, in a value that comes from an untyped rule: a hidden list, or an
   argument that the program writes.** Decided: an argument, the third column of `narrow`, and
-  `fillEach` is a rule of the library (§3). The program then says where the parts get their
+  `fillEach` is a rule of `SortDomain` (§3). The program then says where the parts get their
   values, and `narrow` is passed to a rule as any rule is.
 - **A cut: no goal added, or a `fill` goal in front of it.** Decided: a `fill` goal in front (§3).
   A cut is there to keep the first answer. Without that goal, the first answer would have a
@@ -795,24 +802,10 @@ an operation's `requires` stay as they are. A typed pattern on a `@[simp]` head 
    the clauses that the program writes by hand in §4, one for each type at which the rule has a
    clause: `untype(p)(?v, ?y)`, or `bridge(p, ?v, ?y)`, in place of the two clauses of `pAny`
    (`docs/design/060-rewrite.md` §2.14).
-6. **Where `narrow` is declared.** The namespace of the standard library that declares `narrow`,
-   `narrowAndFill` and `fillEach` is not chosen (`docs/design/060-rewrite.md` §2.34, point 3).
-7. **A variable that no answer holds.** Over `rule anyList(?l: List[Bool]) :- true`, the body of
+6. **A variable that no answer holds.** Over `rule anyList(?l: List[Bool]) :- true`, the body of
    `rule hasList() :- anyList(?m)` is translated to `anyList(?m), SortDomainFill[List[Bool]].fill(?m)`.
    One list is enough to say that `hasList()` holds, and the `fill` goal gives every list, so
    `hasList()` answers `true` once for each, without end. Not decided. The direction: where no goal
    has the variable together with a variable of the rule head, its `fill` goal gives values until
    one passes the goals that wait, and then no more. The goal is not left out: it is what makes a
    waiting test run (`docs/design/060-rewrite.md` §2.48, point 28).
-8. **A rule that an operation reads.** Over `rule colour(?c: Colour) :- true`, `colour.takeN(2)`
-   reads two answers of the rule. Item 2 of the rule says where a clause and a query get a `fill`
-   goal. It does not say where such a reading gets one. Not decided (`docs/design/060-rewrite.md` §2.48,
-   point 17).
-9. **A column at which one clause writes a type and another writes none.** Over `rule u(?x:
-   Colour) :- true` and `rule u(?x) :- palette(?x)`, a new variable in the goal `u(?x)` gets a
-   type from the first clause and none from the second. Not decided: whether the load refuses the
-   goal, as it does where two clauses write different types (§4).
-10. **The type of the third column of `narrow`.** The column holds the list of the parts with no
-    value, each with its `SortDomain`. The type has no name yet. A program writes a variable there,
-    and item 2 of the rule gives a typed variable of a body a `fill` goal, so the `fill` of that
-    type gives no values (`docs/design/060-rewrite.md` §2.48, point 19).

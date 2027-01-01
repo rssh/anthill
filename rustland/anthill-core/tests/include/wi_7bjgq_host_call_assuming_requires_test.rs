@@ -45,8 +45,8 @@ use crate::common::interp_for;
 const SRC: &str = r#"
 namespace bjgq
   import anthill.prelude.{Int64, String, Additive}
-  rule small(?n) :- ?n < 10
-  rule tiny(?n) :- ?n < 5
+  rule small(?n: Int64) :- ?n < 10
+  rule tiny(?n: Int64) :- ?n < 5
   sort S
     operation guarded(n: Int64) -> Int64
       requires small(n)

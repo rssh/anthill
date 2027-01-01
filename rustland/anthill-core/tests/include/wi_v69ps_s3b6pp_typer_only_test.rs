@@ -9,11 +9,11 @@
 //! no test. The typer checks such a type at load instead. It refuses:
 //!  * a construction or a call whose sort neither requires nor provides the type, at each
 //!    position a value meets a type;
-//!  * a value of some type there (a column of a relation whose clauses share no type), and one
+//!  * a value with no type there (from a column with no written type), and one
 //!    that reaches the type through another variable, a generic position or a type built of it;
 //!  * the same in a negation or a branch;
 //!  * a citation that fixes a sort's parameter at such a type, where a clause of the sort narrows
-//!    a value of some type only with a test at that parameter;
+//!    a value with no type only with a test at that parameter;
 //!  * a call that fixes an operation's parameter so, where its body passes it to such a clause.
 //!
 //! SINCE PROPOSAL 077.1 STAGE 3 such a sort provides no `SortDomain`. So the last two refusals are
@@ -89,13 +89,13 @@ PART
 end
 "#;
 
-/// Sorts whose clauses read a value of some type, `vals`'s, at their parameter, proved there by a
+/// Sorts whose clauses read a value with no type, `vals`'s, at their parameter, proved there by a
 /// written `check` (077 S3b), and operations that pass a parameter of their own to them: what a
 /// citation and a call fix.
 const FWD: &str = r#"
   sort Fwd[A]
     entity fwd
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].check(?x), Wrap[A].el(?x)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].narrowAndFill(?x, ?y), Wrap[A].el(?y)
     rule goOn(?t) :- SortDomain[A], go(?t)
     operation cntIn() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[A] = go.takeN(5).length()
     operation cntIn2() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[A] = cntIn()
@@ -142,11 +142,12 @@ fn each_refused(cases: &[(&str, &[&str])]) {
 /// What stage 3 of proposal 077.1 says of a value that the load has not typechecked, at `Marker[Int64]`.
 const NO_TEST: &str = "expected a value that the load has typechecked: `Marker[T = Int64]` provides no `SortDomain`";
 
-/// What a refusal of a value of some type at `Marker[Int64]` says, past the position it names.
-const SOME_TYPE: &[&str] = &[
-    "expected Marker[T = Int64], got a value of some type",
-    "`Marker[T = Int64]` is checked only at load: when the program runs, no test reads a value there",
-];
+/// What the refusal of a value from a column with no written type at `Marker[Int64]` says, past the
+/// position it names. Such a column has no type, whatever its facts hold (proposal 060 §2, §3).
+const NO_TYPE: &[&str] = &[NO_TEST, "whose column has no written type"];
+/// What the refusal of a written test at `Marker[Int64]` says.
+const NO_PROVIDER: &[&str] =
+    &["no provider answers `anthill.reflect.SortDomain[T = s3b6t.Marker[T = anthill.prelude.Int64]]`"];
 
 /// A CONSTRUCTION OF ANOTHER SORT IS REFUSED AT LOAD, at each position a value meets the type: a
 /// rule's column, an entity's field (in a rule and in a fact), `SortDomain[T = …].check` and
@@ -174,10 +175,10 @@ fn a_construction_of_another_sort_is_refused_where_it_meets_the_type() {
             "  rule p(?y) :- ?x <=> stag(\"a\"), ?y <=> box(v: ?x)",
             &["box.v (entity-field): expected Marker[T = Int64], got STag"],
         ),
-        ("  rule p() :- SortDomain[Marker[Int64]].check(stag(\"a\"))", &["check._1 (rule-column)", STAG[0]]),
+        ("  rule p() :- SortDomain[Marker[Int64]].check(stag(\"a\"), [], ?)", &["check._1 (rule-column)", STAG[0]]),
         ("  rule p() :- SortDomainFill[Marker[Int64]].fill(stag(\"a\"))", &["fill._1 (rule-column)", STAG[0]]),
         ("  rule p() :- Wrap[Marker[Int64]].el(stag(\"a\"))", &["el._1 (rule-column)", STAG[0]]),
-        ("  rule r(?x) :- col(?x)\n  rule p() :- r(stag(\"a\"))", STAG),
+        ("  rule r(?x) :- col(?x)\n  rule p() :- r(stag(\"a\"))", &[NO_TEST, "it comes from the rule's own head"]),
         (
             "  operation takeM(x: Marker[Int64]) -> Int64 = 1\n  rule p(?r) :- ?r <=> takeM(stag(\"a\"))",
             &["takeM.x (op-arg): expected Marker[T = Int64], got STag"],
@@ -227,18 +228,18 @@ fn a_column_at_the_type_runs_no_test() {
     }
     each_refused(&[
         (
-            "  rule ch(?x) :- SortDomain[Marker[Int64]].check(?x)",
+            "  rule ch(?x) :- SortDomain[Marker[Int64]].check(?x, [], ?)",
             &["no provider answers `anthill.reflect.SortDomain[T = s3b6t.Marker[T = anthill.prelude.Int64]]`"],
         ),
         (
-            "  rule cb() :- SortDomain[Base].check(boom(\"b\"))",
+            "  rule cb() :- SortDomain[Base].check(boom(\"b\"), [], ?)",
             &["no provider answers `anthill.reflect.SortDomain[T = s3b6t.Base]`"],
         ),
     ]);
 }
 
-/// A VALUE OF SOME TYPE IS REFUSED AT LOAD where it meets the type: `vals`'s second column has no
-/// type its clauses share, and nothing at run time would tell its `Tag` from its `STag` or its
+/// A VALUE WITH NO TYPE IS REFUSED AT LOAD where it meets the type: nobody writes the type of
+/// `vals`'s second column, and nothing at run time would tell its `Tag` from its `STag` or its
 /// `1`. The same positions as the constructions' row, a head's bound and a relation of rules
 /// (`src`) too, and a value read through a column at `Term`, which tests nothing. Until 6b++ the
 /// run time's test answered "tag" alone.
@@ -248,25 +249,29 @@ fn a_column_at_the_type_runs_no_test() {
 fn a_value_of_some_type_is_refused_where_it_meets_the_type() {
     let with = |position: &'static str| -> Vec<&'static str> {
         let mut words = vec![position];
-        words.extend_from_slice(SOME_TYPE);
+        words.extend_from_slice(NO_TYPE);
         words
     };
     let cases: Vec<(&str, Vec<&str>)> = vec![
         ("  rule q(?t) :- vals(?t, ?x), col(?x)", with("col._1 (rule-column)")),
         ("  rule q(?t, ?x: Marker[Int64]) :- vals(?t, ?x)", with("q.x (rule-bound)")),
-        ("  rule q(?t) :- vals(?t, ?x), SortDomain[Marker[Int64]].check(?x)", with("check._1 (rule-column)")),
-        ("  rule q(?t) :- vals(?t, ?x), SortDomainFill[Marker[Int64]].fill(?x)", with("fill._1 (rule-column)")),
+        ("  rule q(?t) :- vals(?t, ?x), SortDomain[Marker[Int64]].check(?x, [], ?)", NO_PROVIDER.to_vec()),
+        // A `fill` goal does nothing for a variable with a value (proposal 060 §1), so it proves nothing.
+        (
+            "  rule q(?t) :- vals(?t, ?x), SortDomainFill[Marker[Int64]].fill(?x), col(?x)",
+            with("col._1 (rule-column)"),
+        ),
         ("  rule q(?t) :- vals(?t, ?x), Wrap[Marker[Int64]].el(?x)", with("el._1 (rule-column)")),
         ("  rule q(?t) :- vals(?t, ?x), colBox(box(v: ?x))", with("box.v (entity-field)")),
         (
             "  operation takeM(x: Marker[Int64]) -> Int64 = 1\n  rule q(?t, ?r) :- vals(?t, ?x), ?r <=> takeM(?x)",
             with("takeM.x (op-arg)"),
         ),
-        ("  rule tv(?t, ?x: Term) :- vals(?t, ?x)\n  rule q(?t) :- tv(?t, ?x), col(?x)", SOME_TYPE.to_vec()),
-        ("  rule src(?x) :- vals(?t, ?x)\n  rule q(?x) :- src(?x), col(?x)", with("`src._1` has no type its clauses share")),
+        ("  rule tv(?t, ?x: Term) :- vals(?t, ?x)\n  rule q(?t) :- tv(?t, ?x), col(?x)", vec![NO_TYPE[0], "it comes from `tv`, whose column is at `Term` there, and `Term` takes every value"]),
+        ("  rule src(?x) :- vals(?t, ?x)\n  rule q(?x) :- src(?x), col(?x)", with("col._1 (rule-column)")),
         (
             "  rule q(?t) :- vals(?t, ?x), colB(?x)",
-            vec!["expected Base, got a value of some type", "`Base` is checked only at load"],
+            vec!["expected a value that the load has typechecked: `Base` provides no `SortDomain`", NO_TYPE[1]],
         ),
     ];
     for (part, words) in &cases {
@@ -287,21 +292,21 @@ fn the_way_out_is_a_test_at_a_type_that_has_one() {
         assert_eq!(answers_in(&mut kb, q), ["\"tag\""], "{q}");
     }
     let mut kb = load_kb_with(&program(
-        "  rule q3(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x)",
+        "  rule q3(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x, [], ?)",
     ));
     assert_eq!(answers_in(&mut kb, "q3"), ["\"tag\""], "the check alone tests the value");
     for rule in [
         "  rule q(?t) :- vals(?t, ?x), ?x <=> tag(?n), col(?x)",
         "  rule q(?t) :- vals(?t, ?x), col(?x), colT(?x)",
         "  rule q(?t) :- vals(?t, ?x), colT(?x), col(?x)",
-        "  rule q(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x), col(?x)",
+        "  rule q(?t) :- vals(?t, ?x), SortDomain[Tag].check(?x, [], ?), col(?x)",
     ] {
         assert_refused_naming(&load_errors_of(&program(rule)), &["col._1 (rule-column)", NO_TEST], rule);
     }
 }
 
 /// A MISFIT IN A SCOPE IS REFUSED TOO ("Refuse in scopes too"): in a negation, in a branch of
-/// `|`, and a value of some type there. At a type with a test such a goal fails when it runs
+/// `|`, and a value with no type there. At a type with a test such a goal fails when it runs
 /// (077 S3.5c), and nothing runs at this one: `not(col(stag("a")))` would hold of nothing it
 /// tested. THE CONTROL: `not(colI("a"))` at `Int64` loads and holds, as S3.5c decided; a value a
 /// test narrowed is taken in a scope (`tagVal`), and `not(col(tag(1)))` has no answer.
@@ -315,13 +320,13 @@ fn a_misfit_in_a_scope_is_refused() {
         ("  rule p() :- not(col(1))", &["expected Marker[T = Int64], got Int64"]),
         ("  rule p() :- col(stag(\"a\")) | true", STAG),
         ("  rule p() :- not(Wrap[Marker[Int64]].el(stag(\"a\")))", STAG),
-        ("  rule p() :- not(SortDomain[Marker[Int64]].check(stag(\"a\")))", STAG),
+        ("  rule p() :- not(SortDomain[Marker[Int64]].check(stag(\"a\"), [], ?))", STAG),
         ("  rule p() :- not(SortDomainFill[Marker[Int64]].fill(stag(\"a\")))", STAG),
-        ("  rule q(?t) :- vals(?t, ?x), not(col(?x))", SOME_TYPE),
-        ("  rule q(?t) :- vals(?t, ?x), (col(?x) | true)", SOME_TYPE),
-        ("  rule q(?t) :- not(vals(?t, ?x), col(?x))", SOME_TYPE),
-        ("  rule q(?t) :- vals(?t, ?x), not(SortDomain[Marker[Int64]].check(?x))", SOME_TYPE),
-        ("  rule q(?t) :- not(vals(?t, ?x), SortDomain[Marker[Int64]].check(?x))", SOME_TYPE),
+        ("  rule q(?t) :- vals(?t, ?x), not(col(?x))", NO_TYPE),
+        ("  rule q(?t) :- vals(?t, ?x), (col(?x) | true)", NO_TYPE),
+        ("  rule q(?t) :- not(vals(?t, ?x), col(?x))", NO_TYPE),
+        ("  rule q(?t) :- vals(?t, ?x), not(SortDomain[Marker[Int64]].check(?x, [], ?))", NO_PROVIDER),
+        ("  rule q(?t) :- not(vals(?t, ?x), SortDomain[Marker[Int64]].check(?x, [], ?))", NO_PROVIDER),
     ]);
     let mut kb = load_kb_with(&program(
         "  rule colI(?x: Int64) :- true
@@ -334,7 +339,7 @@ fn a_misfit_in_a_scope_is_refused() {
     assert!(answers_in(&mut kb, "q1").is_empty());
 }
 
-/// A VALUE OF SOME TYPE THAT FLOWS TO THE TYPE IS REFUSED ("Yes, in 6b++"): through another
+/// A VALUE WITH NO TYPE THAT FLOWS TO THE TYPE IS REFUSED ("Yes, in 6b++"): through another
 /// variable (`?y <=> ?x`), through a generic position that takes any value (`anyRel`, `idM`), and
 /// at a type built of the marker, whose test holds at each part (`List[Marker[Int64]]`,
 /// `Box2[Marker[Int64]]`), in a scope too. A column at a type with a test narrows the value
@@ -356,7 +361,7 @@ fn a_value_of_some_type_that_flows_to_the_type_is_refused() {
         "  rule anyRel(?x) :- true\n  rule q(?t) :- vals(?t, ?x), col(?x), anyRel(?x)".to_string(),
         "  operation idM[A](x: A) -> A = x\n  rule q(?t, ?y) :- vals(?t, ?x), ?y <=> idM(?x), col(?y)".to_string(),
         list("  rule q(?t) :- lvals(?t, ?x), colL(?x)"),
-        list("  rule q(?t) :- lvals(?t, ?x), SortDomain[List[Marker[Int64]]].check(?x)"),
+        list("  rule q(?t) :- lvals(?t, ?x), SortDomain[List[Marker[Int64]]].check(?x, [], ?)"),
         list("  rule q(?t, ?x: List[Marker[Int64]]) :- lvals(?t, ?x)"),
         "  sort Box2[T]
     entity box2(v: T)
@@ -367,14 +372,13 @@ fn a_value_of_some_type_that_flows_to_the_type_is_refused() {
   rule q(?t) :- bvals(?t, ?x), colB2(?x)"
             .to_string(),
         "  rule anyRel(?x) :- true\n  rule q(?t) :- vals(?t, ?x), anyRel(?x), not(col(?x))".to_string(),
-        "  rule q(?t) :- vals(?t, ?x), not(?y <=> ?x, col(?y))".to_string(),
         list("  rule q() :- not(lvals(?t, ?x), colL(?x))"),
         "  rule q(?t) :- vals(?t, ?x), (col(?x) | colT(?x))".to_string(),
     ];
     for part in &parts {
         let refused = load_errors_of(&program(part)).join(" | ");
         assert!(
-            ["` provides no `SortDomain`, so nothing can test a value there", "is checked only at load"]
+            ["` provides no `SortDomain`, so nothing can test a value there", NO_PROVIDER[0], "no provider answers `anthill.reflect.SortDomain[T = s3b6t.Marker"]
                 .iter()
                 .any(|words| refused.contains(words)),
             "{part}: the refusal should name the type, got:\n{refused}"
@@ -412,15 +416,15 @@ fn a_citation_at_the_type_is_refused_where_the_clause_tests_a_value() {
   end
   sort Fwd5[A]
     entity fwd5
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].check(?x)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), SortDomain[A].check(?x, [], ?)
   end
   sort Fwd13[A]
     entity fwd13
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), ?y <=> ?x, SortDomain[A].check(?y), Wrap[A].el(?y)
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), ?y <=> ?x, SortDomain[A].narrowAndFill(?y, ?z), Wrap[A].el(?z)
   end
   sort Fwd14[A]
     entity fwd14
-    rule go(?t) :- SortDomain[A], vals(?t, ?x), not(SortDomain[A].check(?x))
+    rule go(?t) :- SortDomain[A], vals(?t, ?x), not(SortDomain[A].check(?x, [], ?))
   end
   sort Fwd6[A]
     entity fwd6
@@ -538,12 +542,12 @@ fn a_call_at_the_type_is_refused_where_the_operation_requires_the_test() {
 /// provider of `Other[Int64]` is written, so `UTag`'s own `SortDomain` provider does not hold:
 /// `SortDomain[T = UTag]` is refused at load, as `eq` at `UTag` is, and so is a call that needs it
 /// (`cnt[UTag]()`). Before, the marker's provider, which holds of any value since 6b++, answered it
-/// through `Tag <: Marker[Int64]`: `SortDomain[Tag].check(1)` held, and `cnt[Tag]()` counted 3.
+/// through `Tag <: Marker[Int64]`: `SortDomain[Tag].check(1, [], ?)` held, and `cnt[Tag]()` counted 3.
 /// `Marker[Int64]` has a provider, so `Tag` has its domain: `check(1)` has no answer,
 /// `check(tag(1))` holds, and `cnt[Tag]()` counts the one `Tag`. A goal that passes the type
 /// (`Fwd[UTag].go`) is refused since stage 4 of proposal 077.1; it answered before.
 ///
-/// FAILS under [ME]: the refusals load, and `SortDomain[Tag].check(1)` holds.
+/// FAILS under [ME]: the refusals load, and `SortDomain[Tag].check(1, [], ?)` holds.
 #[test]
 fn a_membership_test_is_answered_at_the_types_own_sort() {
     let unmet = ["no provider answers `s3b6t.Other[T = anthill.prelude.Int64]`"];
@@ -551,8 +555,8 @@ fn a_membership_test_is_answered_at_the_types_own_sort() {
         format!("  sort UTag\n    entity utag(n: Int64)\n    requires Other[Int64]\n  end\n  fact vals(\"utag\", utag(1))\n{rest}")
     };
     let goals = [
-        with_utag("  rule p() :- SortDomain[UTag].check(1)"),
-        with_utag("  rule p() :- SortDomain[UTag].check(utag(1))"),
+        with_utag("  rule p() :- SortDomain[UTag].check(1, [], ?)"),
+        with_utag("  rule p() :- SortDomain[UTag].check(utag(1), [], ?)"),
         with_utag("  rule p(?x) :- SortDomainFill[UTag].fill(?x)"),
     ];
     each_refused(&goals.iter().map(|g| (g.as_str(), &unmet[..])).collect::<Vec<_>>());
@@ -571,8 +575,8 @@ fn a_membership_test_is_answered_at_the_types_own_sort() {
     );
 
     let src = program(&format!(
-        "{FWD}  rule p1() :- SortDomain[Tag].check(1)
-  rule p2() :- SortDomain[Tag].check(tag(1))
+        "{FWD}  rule p1() :- SortDomain[Tag].check(1, [], ?)
+  rule p2() :- SortDomain[Tag].check(tag(1), [], ?)
   operation atT() -> Int64 effects {{Error, Error[EmptyStream]}} = cnt[Tag]()"
     ));
     let mut kb = load_kb_with(&src);

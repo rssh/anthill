@@ -99,8 +99,8 @@ namespace wi894.labels
       -- entirely: not an equation, so it takes the predicate path.
       lblEq894: labeledEq894(?x) <=> ?x @[simp]
       bareEq894(?x) <=> ?x @[simp]
-      lblPred894: labeledPred894(?x) :- Int64.gt(?x, 0)
-      barePred894(?x) :- Int64.gt(?x, 0)
+      lblPred894: labeledPred894(?x: Int64) :- Int64.gt(?x, 0)
+      barePred894(?x: Int64) :- Int64.gt(?x, 0)
       -- a BODIED `=` head is not an equation (§8.3: an equation is bodyless), so it
       -- takes the predicate path, where its head names the CONNECTIVE
       lblBodied894: bodied894(?x) = ?y :- Int64.gt(?x, 0), ?y = 1
@@ -339,7 +339,7 @@ fn an_unimported_functor_in_an_argument_is_refused_too() {
     const SRC: &str = r#"
 namespace wi894.rulebodygap
   import anthill.prelude.{Int64, Bool}
-  rule uses894(?x) :- holds894(ite(true, 10, 20)), ?x = 1
+  rule uses894(?x: Int64) :- holds894(ite(true, 10, 20)), ?x = 1
   fact holds894(10)
 end
 "#;
@@ -357,7 +357,7 @@ end
 namespace wi894.rulebodyok
   import anthill.prelude.{Int64, Bool}
   import anthill.prelude.Bool.{ite}
-  rule uses894ok(?x) :- holds894ok(ite(true, 10, 20)), ?x = 1
+  rule uses894ok(?x: Int64) :- holds894ok(ite(true, 10, 20)), ?x = 1
   fact holds894ok(10)
 end
 "#,

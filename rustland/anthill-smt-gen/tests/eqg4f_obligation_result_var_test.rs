@@ -36,7 +36,7 @@ namespace test.eqg4f.oblig
   -- refuse the fact harvest and the control below would fail for that reason instead.
   rule Marker(tag: ?t) :- Params(base: ?t)
   -- The control: a function-like head, which is what an obligation is FOR.
-  rule boundR(?r) :- Params(base: ?b), ?r = add(?b, 1.0)
+  rule boundR(?r: Float) :- Params(base: ?b), ?r = add(?b, 1.0)
 
   fact Params(base: 2.0)
 end

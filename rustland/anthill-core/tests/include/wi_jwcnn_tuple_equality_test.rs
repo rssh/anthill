@@ -259,7 +259,7 @@ fn a_decided_component_decides_a_tuple_with_an_unbound_one() {
     let ns = "test.jwcnn.unbound";
     let mut kb = load_kb_with(&src(
         ns,
-        "  fact v(1)\n  rule apart(?a) :- (?a, 3) = (1, 4)\n  rule bound(?a) :- (?a, 3) = (1, 3), v(?a)",
+        "  fact v(1)\n  rule apart(?a: Int64) :- (?a, 3) = (1, 4)\n  rule bound(?a: Int64) :- (?a, 3) = (1, 3), v(?a)",
     ));
     assert_eq!(ask(&mut kb, &format!("{ns}.apart(?a)")), (0, 0));
     assert_eq!(ask(&mut kb, &format!("{ns}.bound(?a)")), (1, 1));

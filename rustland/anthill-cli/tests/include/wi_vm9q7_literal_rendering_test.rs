@@ -57,11 +57,11 @@ const SRC: &str = "namespace vm9q7\n  \
    fact f(v: 3.0)\n  \
    fact t(v: true)\n  \
    fact s(v: \"a\\u{1b}b\")\n  \
-   rule fact_i(?r) :- i(v: ?r)\n  \
-   rule fact_b(?r) :- b(v: ?r)\n  \
-   rule fact_f(?r) :- f(v: ?r)\n  \
-   rule fact_t(?r) :- t(v: ?r)\n  \
-   rule fact_s(?r) :- s(v: ?r)\n  \
+   rule fact_i(?r: Int64) :- i(v: ?r)\n  \
+   rule fact_b(?r: BigInt) :- b(v: ?r)\n  \
+   rule fact_f(?r: Float) :- f(v: ?r)\n  \
+   rule fact_t(?r: Bool) :- t(v: ?r)\n  \
+   rule fact_s(?r: String) :- s(v: ?r)\n  \
    rule eq_i(?r) :- ?r <=> 7\n  \
    rule eq_b(?r) :- ?r <=> 123456789012345678901234567890n\n  \
    rule eq_f(?r) :- ?r <=> 3.0\n  \

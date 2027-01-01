@@ -547,7 +547,7 @@ namespace test.rio.{ns}
       rule fill(circle(r: 1)) :- true
     end
     provides SortDomain[Shape] where
-      rule check(circle(r: 1)) :- true
+      rule check(circle(r: 1), ?rest, ?rest) :- true
     end
   end
   sort Circle
@@ -617,7 +617,7 @@ namespace test.rio.{ns}
     requires Spec[T = U]
     operation get(x: U) -> Int64 = 1
   end
-  rule names(?x, ?n) :- ?n <=> Holder.get(?x)
+  rule names[B](?x: B, ?n) :- ?n <=> Holder.get(?x)
   rule one(?n) :- names(7, ?n)
 end
 "#

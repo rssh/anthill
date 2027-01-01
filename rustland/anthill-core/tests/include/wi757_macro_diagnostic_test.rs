@@ -58,7 +58,7 @@ namespace test.wi757untranslatable
     operation alwaysTrue() -> Bool = true
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation p() -> List[(name: String, age: Int64)] effects Error =
     person_row.where(lambda c -> Person.alwaysTrue()).takeN(5)
 end
@@ -156,7 +156,7 @@ namespace test.wi757sibling
     operation alwaysTrue() -> Bool = true
   end
   fact person(name: "alice", age: 30)
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   operation good() -> List[(name: String, age: Int64)] effects Error =
     person_row.where(lambda c -> eq(c.name, "alice")).takeN(5)
   operation bad() -> List[(name: String, age: Int64)] effects Error =
@@ -187,7 +187,7 @@ namespace test.wi757bare
     entity person(name: String, ok: Bool)
   end
   fact person(name: "alice", ok: true)
-  rule person_row(?name, ?ok) :- person(name: ?name, ok: ?ok)
+  rule person_row(?name: String, ?ok: Bool) :- person(name: ?name, ok: ?ok)
   operation p() -> List[(name: String, ok: Bool)] effects Error =
     person_row.where(lambda c -> c.ok).takeN(5)
 end
@@ -221,8 +221,8 @@ namespace test.wi757join
   end
   fact person(name: "alice", age: 30)
   fact member(who: "alice", dept: "eng")
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
-  rule member_row(?who, ?dept) :- member(who: ?who, dept: ?dept)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
+  rule member_row(?who: String, ?dept: String) :- member(who: ?who, dept: ?dept)
   operation p() -> List[(name: String, age: Int64, who: String, dept: String)] effects Error =
     person_row.join(member_row, lambda (c, q) -> Person.alwaysTrue()).takeN(5)
 end

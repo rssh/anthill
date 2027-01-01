@@ -59,7 +59,7 @@ fn an_existential_body_var_does_not_multiply_answers() {
          \x20 fact check(t: ok(),   witness: 1)\n\
          \x20 fact check(t: ok(),   witness: 2)\n\
          \x20 fact check(t: fail(), witness: 3)\n\
-         \x20 rule tagged(?t) :- check(t: ?t, witness: ?)\n\
+         \x20 rule tagged(?t: Tag) :- check(t: ?t, witness: ?)\n\
          end\n",
     );
     let answers = crate::common::query_unary(&mut kb, "test.ffpgd_existential.tagged");
@@ -123,8 +123,8 @@ fn a_conjunctive_query_keeps_every_pairing() {
          \x20 fact r(k: 1, v: 2)\n\
          \x20 fact r(k: 2, v: 1)\n\
          \x20 fact r(k: 2, v: 2)\n\
-         \x20 rule a(?x) :- r(k: 1, v: ?x)\n\
-         \x20 rule b(?y) :- r(k: 2, v: ?y)\n\
+         \x20 rule a(?x: anthill.prelude.Int64) :- r(k: 1, v: ?x)\n\
+         \x20 rule b(?y: anthill.prelude.Int64) :- r(k: 2, v: ?y)\n\
          end\n",
     );
     let (goal_a, x) = unary_goal(&mut kb, "test.ffpgd_conj.a", "x");
@@ -175,7 +175,7 @@ fn an_anonymous_query_var_is_still_part_of_the_answer() {
          \x20 fact check(t: ok(),   witness: 1)\n\
          \x20 fact check(t: ok(),   witness: 2)\n\
          \x20 fact check(t: fail(), witness: 3)\n\
-         \x20 rule seen(?t, ?w) :- check(t: ?t, witness: ?w)\n\
+         \x20 rule seen(?t: Tag, ?w: anthill.prelude.Int64) :- check(t: ?t, witness: ?w)\n\
          end\n",
     );
     let seen = kb.resolve_symbol("test.ffpgd_anon_query.seen");

@@ -43,7 +43,7 @@
 //!    [`an_introducer_may_not_shadow_a_name_in_scope`]. Its own axis, and separate from
 //!    the relocation on purpose — the relocation is what makes the shadowing reach depth,
 //!    the refusal is what stops that being a silent change of meaning.
-//!  * **`typing::type_bound_verdict`'s predicate** (variable → nominal, the pre-ticket
+//!  * **`typing::type_bound_verdict_view`'s predicate** (variable → nominal, the pre-ticket
 //!    form). **2 fail**, and neither mentions an introducer:
 //!    [`a_concrete_bound_with_no_nominal_head_restricts`] and
 //!    [`and_it_holds_where_the_value_does_conform`].
@@ -257,7 +257,7 @@ fn an_introducer_denotes_its_bound_at_any_depth() {
 
 /// WI-582's ORIGINAL READER. A `@[simp]` equation's typed pattern is enforced by the
 /// resolver's rewrite path (`typing::typed_pattern_bounds_hold`), not by a generated
-/// body goal, and it reads the SAME `type_bound_verdict` — so a compound bound has to
+/// body goal, and it reads the SAME `type_bound_verdict_view` — so a compound bound has to
 /// work there too, and by value: the rule fires over the conforming carrier and is left
 /// intact over the other.
 #[test]
@@ -402,7 +402,7 @@ fn an_introducer_may_not_shadow_a_name_in_scope() {
 /// nothing. The two differ for exactly one guard: one whose FUNCTOR is itself a type
 /// parameter of the enclosing sort (`:- F[T]` where `sort F = ?`). MEASURED on the two
 /// codes: before, the bound was `Ref(F)`, a sort reference to a parameter symbol —
-/// nominal-looking, so `type_bound_verdict` REFUTES it and the guard silently drops
+/// nominal-looking, so `type_bound_verdict_view` REFUTES it and the guard silently drops
 /// every row; now it is that parameter's own logic `Var`, which has no nominal head, so
 /// the verdict SUSPENDS and a relational clause leaves its rows CONDITIONAL instead.
 ///
@@ -510,7 +510,7 @@ fn an_unbounded_introducer_is_fixed_at_each_citation() {
         ("ub_param", "rule g[A](?a: List[T = A], ?b: Int64) :- ?b <=> 7", "Int64"),
         ("ub_sigilfree", "rule g[A](a: List[T = A], b: Int64) :- b <=> 7", "Int64"),
     ] {
-        let at_row = |row: &str| format!("{rule}\n  rule at(?b) :- g[A = {at}]({row}, ?b)");
+        let at_row = |row: &str| format!("{rule}\n  rule at(?b: Int64) :- g[A = {at}]({row}, ?b)");
         let mut kb = crate::common::load_kb_with(&list_src(ns, &at_row("[1, 2]")));
         let rows = crate::common::query_unary(&mut kb, &format!("test.pw9a0.{ns}.at"));
         assert!(
@@ -635,7 +635,6 @@ end
         "a partially-instantiated argument must not buy MORE rows than a bare variable \
          does: the guard delays on the unknown child and decides once it is ground"
     );
-    assert_eq!(answers(&mut kb, "test.pw9a0.nested.f((x: true))"), 0);
     assert_eq!(answers(&mut kb, "test.pw9a0.nested.f((x: 1))"), 1);
 
     // The NOMINAL bound — untouched by the widening, and wrong on mainline.
@@ -652,6 +651,11 @@ end
         &crate::common::query_pattern_refusals(&mut kb, "test.pw9a0.nested.nf([true])"),
         &["cons.head (entity-field): expected Int64, got Bool"],
         "`nf([true])`",
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "test.pw9a0.nested.f((x: true))"),
+        &["f._1 (rule-column): expected (x: Int64), got (x: Bool)"],
+        "`f((x: true))`",
     );
 }
 

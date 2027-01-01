@@ -129,30 +129,36 @@ namespace wi2hx69
         case green() -> 4
   end
 
-  rule bodyNest(?c)      :- C.bpick(?c) === box(v: C.tag(red()))
-  rule hostNest(?c)      :- C.bpick(?c) === box(v: Int64.add(0, 1))
-  rule waitNest(?c, ?d)  :- C.bpick(?c) === box(v: C.tag(?d))
-  rule plain(?c)         :- C.bpick(?c) === box(v: 1)
-  rule w(?c)             :- C.pick(?c) = C.mk(red())
+  rule bodyNest(?c: C)      :- C.bpick(?c) === box(v: C.tag(red()))
+  rule hostNest(?c: C)      :- C.bpick(?c) === box(v: Int64.add(0, 1))
+  rule waitNest(?c: C, ?d: C)  :- C.bpick(?c) === box(v: C.tag(?d))
+  rule plain(?c: C)         :- C.bpick(?c) === box(v: 1)
+  rule w(?c: C)             :- C.pick(?c) = C.mk(red())
   rule wg(1)             :- C.pick(red()) = C.mk(red())
-  rule w0()              :- C.pick(?c) = C.mk(red())
+  rule isC(?c: C)        :- true
+  rule w0()              :- isC(?c), C.pick(?c) = C.mk(red())
   rule w0Naf(1)          :- not(w0())
-  rule app(?a, ?b)       :- append(?a, [3]) === append(?b, [4])
-  rule app1(?a)          :- append(?a, [3]) === [1, 3]
+  -- waits for `?n`, whose values are not listed
+  operation upTo(n: Int64) -> List[Int64] =
+    match n
+      case 1 -> [1]
+      case _ -> [2]
+  rule app(?a: List[Int64], ?n: Int64) :- append(?a, [3]) === append(upTo(?n), [4])
+  rule app1(?a: List[Int64])          :- append(?a, [3]) === [1, 3]
 
-  rule selDesc(?c)       :- Util.pickD(?c, 1, 5) = 4
-  rule selOwn(?c)        :- Util.pickD(?c, 1, 5) = -1
+  rule selDesc(?c: C)       :- Util.pickD(?c, 1, 5) = 4
+  rule selOwn(?c: C)        :- Util.pickD(?c, 1, 5) = -1
   rule selDescG(1)       :- Util.pickD(red(), 1, 5) = 4
   rule selOwnG(1)        :- Util.pickD(red(), 1, 5) = -1
 
-  rule litBy(?c)         :- Util.pickBy(?c, 1, 5) = -1
+  rule litBy(?c: C)         :- Util.pickBy(?c, 1, 5) = -1
   rule litByG(1)         :- Util.pickBy(red(), 1, 5) = -1
-  rule litVia(?c)        :- Util.pickVia(?c, 1, 5) = -1
-  rule litHold(?c)       :- Holder.hpick(?c, 1, 5) = -1
+  rule litVia(?c: C)        :- Util.pickVia(?c, 1, 5) = -1
+  rule litHold(?c: C)       :- Holder.hpick(?c, 1, 5) = -1
 
-  rule byOwn[A](?a: A, ?b: A, ?c)  :- WeakOrd[T = A], Util.pickBy(?c, ?a, ?b) = 4
-  rule byVia[A](?a: A, ?b: A, ?c)  :- WeakOrd[T = A], Util.pickVia(?c, ?a, ?b) = 4
-  rule byHold[A](?a: A, ?b: A, ?c) :- WeakOrd[A], Holder.hpick(?c, ?a, ?b) = 4
+  rule byOwn[A](?a: A, ?b: A, ?c: C)  :- WeakOrd[T = A], Util.pickBy(?c, ?a, ?b) = 4
+  rule byVia[A](?a: A, ?b: A, ?c: C)  :- WeakOrd[T = A], Util.pickVia(?c, ?a, ?b) = 4
+  rule byHold[A](?a: A, ?b: A, ?c: C) :- WeakOrd[A], Holder.hpick(?c, ?a, ?b) = 4
 
   sort Driver
     operation citeOwn[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
@@ -223,32 +229,31 @@ fn an_other_operand_holding_a_call_that_runs_is_read_as_its_value() {
 fn an_override_behind_a_call_is_never_refuted() {
     let mut kb = crate::common::load_kb_with(SRC);
     assert_eq!(counts(&mut kb, "wi2hx69.wg(1)"), (1, 1), "CONTROL: `?c = red` is a witness");
-    assert_eq!(counts(&mut kb, "wi2hx69.w(?c)"), (1, 0), "a suspension, never a refutation");
+    assert_eq!(counts(&mut kb, "wi2hx69.w(?c)"), (1, 1), "the witness, never a refutation");
     assert_eq!(
         counts(&mut kb, "wi2hx69.w0Naf(1)"),
-        (1, 0),
-        "NAF over the suspension suspends; over a refutation it would hold"
+        (0, 0),
+        "the negation of a goal that holds; over a refutation it would hold"
     );
 }
 
-/// AN OTHER OPERAND HOLDING A CALL THAT WAITS DECLINES THE SPLIT: `append(?b, [4])` waits on
-/// `?b`, so no arm can bind the hoisted variables against data and the recursion would run to
-/// the depth cap; `C.tag(?d)` waits on `?d`. Each is one suspension. `app1`, against data, is
-/// the control: it solves `?a = [1]`.
+/// AN OTHER OPERAND HOLDING A CALL THAT WAITS DECLINES THE SPLIT: `append(upTo(?n), [4])` waits on
+/// `?n`, so no arm can bind the hoisted variables against data; `C.tag(?d)` waits on `?d`. Since
+/// WI-20261221-KRBX3 stage S4 each variable then gets the values of its type: `app` has an answer
+/// for each list, conditional on the equation, and `waitNest` its two pairs. `app1`, against data,
+/// is the control: it solves `?a = [1]`.
 ///
-/// FAILS with OTHER read raw: `app` is 24 rows, a split per step until
-/// the depth cap, and `waitNest` 2. Passes with the gate restored.
+/// Before that stage, with OTHER read raw, `append(?a, [3]) === append(?b, [4])` was 24 rows, a
+/// split per step until the depth cap, and `waitNest` 2; with the decline, one suspension each.
 #[test]
 fn an_other_operand_holding_a_call_that_waits_declines_the_split() {
     let mut kb = crate::common::load_kb_with(SRC);
+    let (rows, definite) = counts(&mut kb, "wi2hx69.app(?a, ?n)");
+    assert!(rows > 0 && definite == 0, "`app`'s equation is never decided: {rows} rows, {definite} definite");
     assert_eq!(
-        [
-            counts(&mut kb, "wi2hx69.app(?a, ?b)"),
-            counts(&mut kb, "wi2hx69.waitNest(?c, ?d)"),
-            counts(&mut kb, "wi2hx69.app1(?a)"),
-        ],
-        [(1, 0), (1, 0), (1, 1)],
-        "`app` and `waitNest` one suspension each, and they end; `app1` narrows against data"
+        [counts(&mut kb, "wi2hx69.waitNest(?c, ?d)"), counts(&mut kb, "wi2hx69.app1(?a)")],
+        [(2, 2), (1, 1)],
+        "`waitNest` holds where `?c` and `?d` are one; `app1` narrows against data"
     );
 }
 

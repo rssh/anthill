@@ -59,7 +59,7 @@ const REQUIRES_OF: &str = "requires of ";
 /// resolution.
 ///
 /// MEASURED 2026-12-29, when the entry was the rule's own name: `helper`'s body edited so that
-/// `shines(?b) :- Light(level: ?b), ?b <=> helper(2)` is false, the record read as current and
+/// `shines(?b: anthill.prelude.Int64) :- Light(level: ?b), ?b <=> helper(2)` is false, the record read as current and
 /// `check --require-proofs` passed. With `=` in place of `<=>` it was caught, by accident: `=`
 /// brought in, as facts, the equation the loader stored of every operation in the KB, until it
 /// stopped storing them (`anthill-core`'s `operation_equation_test`). A walk of what the rule

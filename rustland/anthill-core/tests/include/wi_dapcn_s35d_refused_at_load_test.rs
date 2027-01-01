@@ -8,7 +8,7 @@
 //! refused at load now, naming the line to write:
 //!
 //!   * an OPERATION's citation at its own type parameter, at its sort's, or at a projection of
-//!     its argument (`x.T`): "write `requires SortDomain[T = X]` on `op`", or "add `SortDomain[T =
+//!     its argument (`x.T`): "write `requires SortDomainFill[T = X]` on `op`", or "add `SortDomainFill[T =
 //!     X]` to the `requires` of `op`" (`relation::CarriedMisfit::UnheldDomain`);
 //!   * a RULE-BODY GOAL (`rule_goal_routes::UnheldGoal`), once a clause and type, cited or not, at:
 //!     the type of a head column the clause leaves open, untyped or typed in a scope alone (write
@@ -34,7 +34,7 @@ const PROGRAM: &str = r#"
 namespace s35d
   import anthill.prelude.{Int64, String, List, Error, EmptyStream}
   import anthill.prelude.List.{cons}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Marker
     sort T = ?
   end
@@ -86,10 +86,10 @@ fn an_operations_citation_at_a_type_it_holds_no_domain_at_is_refused() {
             "    operation countAt[X]() -> Int64 effects {Error} REQ= Wrap[T = X].el.takeN(5).length()\n    \
              operation run() -> Int64 effects {Error} = countAt[X = Colour]()\n",
             &[
-                "`countAt` cites `s35d.Wrap.el` at its type parameter `X`, and holds no `SortDomain` there",
-                "write `requires SortDomain[T = X]` on `countAt`",
+                "`countAt` cites `s35d.Wrap.el` at its type parameter `X`, and holds no `SortDomainFill` there",
+                "write `requires SortDomainFill[T = X]` on `countAt`",
             ],
-            "requires SortDomain[T = X] ",
+            "requires SortDomainFill[T = X] ",
             3,
         ),
         (
@@ -98,10 +98,10 @@ fn an_operations_citation_at_a_type_it_holds_no_domain_at_is_refused() {
              Wrap[T = X].el.takeN(5).length()\n    \
              operation run() -> Int64 effects {Error} = markedAt[X = Colour]()\n",
             &[
-                "`markedAt` cites `s35d.Wrap.el` at its type parameter `X`, and holds no `SortDomain` there",
-                "add `SortDomain[T = X]` to the `requires` of `markedAt`",
+                "`markedAt` cites `s35d.Wrap.el` at its type parameter `X`, and holds no `SortDomainFill` there",
+                "add `SortDomainFill[T = X]` to the `requires` of `markedAt`",
             ],
-            ", SortDomain[T = X]",
+            ", SortDomainFill[T = X]",
             3,
         ),
         (
@@ -109,10 +109,10 @@ fn an_operations_citation_at_a_type_it_holds_no_domain_at_is_refused() {
              operation count() -> Int64 effects {Error} REQ= held.takeN(5).length()\n  end\n",
             "    operation run() -> Int64 effects {Error} = Counted[T = Colour].count()\n",
             &[
-                "`count` cites `s35d.Counted.held` at its sort's parameter `T`, and holds no `SortDomain` there",
-                "write `requires SortDomain[T = T]` on `count`",
+                "`count` cites `s35d.Counted.held` at its sort's parameter `T`, and holds no `SortDomainFill` there",
+                "write `requires SortDomainFill[T = T]` on `count`",
             ],
-            "requires SortDomain[T = T] ",
+            "requires SortDomainFill[T = T] ",
             3,
         ),
         (
@@ -121,10 +121,10 @@ fn an_operations_citation_at_a_type_it_holds_no_domain_at_is_refused() {
              same(x).head.res\n    \
              operation run() -> Int64 effects {Error, Error[EmptyStream]} = firstOf([red, green], [1]).length()\n",
             &[
-                "`firstOf` cites `s35d.same` at `x.T`, a projection of its argument, and holds no `SortDomain` there",
-                "write `requires SortDomain[T = x.T]` on `firstOf`",
+                "`firstOf` cites `s35d.same` at `x.T`, a projection of its argument, and holds no `SortDomainFill` there",
+                "write `requires SortDomainFill[T = x.T]` on `firstOf`",
             ],
-            " requires SortDomain[T = x.T]",
+            " requires SortDomainFill[T = x.T]",
             2,
         ),
     ];
@@ -159,7 +159,7 @@ fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
         (
             "  rule anyEl(?x) :- Wrap.el(?x)\n",
             "    operation cited() -> Int64 effects {Error} = anyEl.takeN(5).length()\n",
-            "  rule anyEl[A](?x: A) :- Wrap.el(?x)\n  rule colours(?x) :- anyEl[A = Colour](?x)\n",
+            "  rule anyEl[A](?x: A) :- Wrap.el(?x)\n  rule colours(?x: Colour) :- anyEl[A = Colour](?x)\n",
             "    operation run() -> Int64 effects {Error} = colours.takeN(5).length()\n",
             &[
                 "`anyEl` cites `s35d.Wrap.el` at the type of its column `?x`, which it leaves open",
@@ -168,7 +168,7 @@ fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
             3,
         ),
         (
-            "  rule orEl(?x) :- Wrap.el(?x) | Wrap.el(?x)\n",
+            "  rule orEl(?x) :- Wrap.el(?x) | false\n",
             "    operation cited() -> Int64 effects {Error} = orEl.takeN(5).length()\n",
             "  rule orEl(?x: Colour) :- Wrap.el(?x) | Wrap.el(?x)\n",
             "    operation run() -> Int64 effects {Error} = orEl.takeN(9).length()\n",
@@ -184,7 +184,7 @@ fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
             "  rule some(1) :- Wrap[T = Colour].el(?x)\n",
             "    operation run() -> Int64 effects {Error} = some.takeN(5).length()\n",
             &[
-                "`some` cites `s35d.Wrap.el` at a type nothing in it fixes, and holds no `SortDomain` there",
+                "`some` cites `s35d.Wrap.el` at a type nothing in it fixes, and holds no `SortDomainFill` there",
                 "write the type in the goal's bracket",
             ],
             3,
@@ -221,7 +221,7 @@ fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
 /// one only by its condition's `require`.
 /// Its sides are no columns that carry `T`: an equation reads a type through its condition
 /// (WI-582). So the refusal names the two repairs an equation can write, and each loads:
-/// `require SortDomain[T = A]` under a parameter the law introduces, and the goal at a closed
+/// `require SortDomainFill[T = A]` under a parameter the law introduces, and the goal at a closed
 /// type.
 ///
 /// THE REPAIRS ARE NOT RUN, because nothing that reads such a law gets past its guard, for
@@ -245,13 +245,13 @@ fn an_equation_is_refused_as_a_rule_is_and_names_an_equations_repairs() {
         &program(&pair("rule size(?w) = 0 :- dom(?w)"), ""),
         &[
             "`size` cites `s35d.Pair.dom` at its sort's parameter `T`. An equation holds a \
-             `SortDomain` only by its condition, and this one requires none at `T`",
-            "`rule size[A](?x: A) = … :- require SortDomain[T = A], …`, or cite `dom` at a closed type",
+             `SortDomainFill` only by its condition, and this one requires none at `T`",
+            "`rule size[A](?x: A) = … :- require SortDomainFill[T = A], …`, or cite `dom` at a closed type",
         ],
         "the law",
     );
     for repaired in [
-        "rule size[A](?w: Wrap[T = A]) = 0 :- require SortDomain[T = A], dom(?w)",
+        "rule size[A](?w: Wrap[T = A]) = 0 :- require SortDomainFill[T = A], dom(?w)",
         "rule size(?w) = 0 :- Pair[T = Colour].dom(?w)",
     ] {
         let errs = crate::common::load_errors_of(&program(&pair(repaired), ""));
@@ -311,7 +311,7 @@ fn a_requirement_of_another_spec_leaves_a_parameters_slot_to_it() {
     let src = r#"
 namespace s35dslot
   import anthill.prelude.{Int64, Error, EmptyStream, WeakOrd}
-  import anthill.reflect.SortDomain
+  import anthill.reflect.{SortDomain, SortDomainFill}
   sort Marker
     sort T = ?
   end
@@ -323,7 +323,7 @@ namespace s35dslot
     sort T = ?
     requires O: WeakOrd[T]
     entity ranked(a: T, b: T)
-    rule order(?p, ?c) :- ?p <=> ranked(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
+    rule order(?p: Self, ?c: Int64) :- ?p <=> ranked(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
   end
   sort Out
     import s35dslot.Ranked.{ranked}

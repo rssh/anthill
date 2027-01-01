@@ -137,9 +137,9 @@ namespace x9pb4
   fact Box(items: ["a", "b"])
   fact Box(items: [])
 
-  rule woven(?ls, ?n) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
+  rule woven(?ls: List[String], ?n: Int64) :- FiniteCollection[C = List[T = String]].size(?ls, ?n)
 
-  rule answer_woven(?n) :- Box(items: ?ls), woven(?ls, ?n)
+  rule answer_woven(?n: Int64) :- Box(items: ?ls), woven(?ls, ?n)
 end
 "#;
 
@@ -254,8 +254,8 @@ namespace x9pb4_n
     operation describe(x: Self) -> Int64 = 7
   end
 
-  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)
-  rule answer(?r) :- via(leaf(n: 1), ?r)
+  rule via[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)
+  rule answer(?r: Int64) :- via(leaf(n: 1), ?r)
 end
 "#
     )
@@ -329,8 +329,8 @@ namespace x9pb4_u
     operation describe(x: Leaf) -> Int64 = 7
   end
 
-  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)
-  rule answer(?r) :- via(leaf(), ?r)
+  rule via[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)
+  rule answer(?r: Int64) :- via(leaf(), ?r)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -389,8 +389,8 @@ namespace x9pb4_e
     operation step(c: Src) -> Int64{op_effects} = 5
   end
 
-  rule via[A](?x: A, ?r) :- Walk[C = A], Walk.step(?x, ?r)
-  rule answer(?r) :- via(src(), ?r)
+  rule via[A](?x: A, ?r: Int64) :- Walk[C = A], Walk.step(?x, ?r)
+  rule answer(?r: Int64) :- via(src(), ?r)
 end
 "#
         )
@@ -474,7 +474,7 @@ namespace x9pb4_tie
     provides MidB[N = Int64]
   end
 
-  rule via[A](?x: A, ?r) :- Spec[C = A], Spec.probe(?x, ?r)
+  rule via[A](?x: A, ?r: Int64) :- Spec[C = A], Spec.probe(?x, ?r)
 end
 "#;
     // A rule's goal at `carrier()` builds the dictionary at load (060.1 §1), and the tie is
@@ -532,8 +532,8 @@ namespace x9pb4_sr
     operation first(b: Self) -> Int64 = 7
   end
 
-  rule via(x: Bag, ?r) :- Bag.first(x, ?r)
-  rule answer(?r) :- via(intBag(n: 1), ?r)
+  rule via(x: Bag, ?r: Int64) :- Bag.first(x, ?r)
+  rule answer(?r: Int64) :- via(intBag(n: 1), ?r)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -605,8 +605,8 @@ fn two_providers(ns: &str, carrier_op: &str) -> String {
     operation tag() -> Int64 = 11
   end
 
-  rule tied(p: Red, ?r) :- Desc[T = Red].tag(?r)
-  rule answer(?r) :- tied(red(), ?r)
+  rule tied(p: Red, ?r: Int64) :- Desc[T = Red].tag(?r)
+  rule answer(?r: Int64) :- tied(red(), ?r)
 end
 "#
     )
@@ -649,7 +649,7 @@ fn rival_pair(ns: &str) -> String {
     operation tag(x: Red) -> Int64 = 11
   end
 
-  rule tied(?r) :- Desc.tag(red(), ?r)
+  rule tied(?r: Int64) :- Desc.tag(red(), ?r)
   rule answer(?r) :- tied(?r)
 end
 "#

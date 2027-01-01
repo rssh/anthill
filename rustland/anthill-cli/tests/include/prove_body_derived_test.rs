@@ -64,6 +64,7 @@ const OPS: &str = r#"
 fn src_with(rules: &str) -> String {
     format!(
         "namespace test.wi669b\n  import anthill.prelude.{{Int64}}\n  \
+         import anthill.reflect.{{SortDomainFill}}\n  \
          import anthill.prelude.Ord.{{gte, lt, lte}}\n{OPS}\n{rules}\nend\n"
     )
 }
@@ -77,9 +78,9 @@ fn bodied_op_properties_discharge_from_body_no_twin() {
     //   clamp(x) >= 0  (single if)   — violation clamp(x) < 0 is unsat
     //   grade(x) >= 0  (nested if)   — every branch is 0/1/2, unsat below 0
     let src = src_with(
-        "  rule clamp_nonneg(?w) :- Ops.clamp(?x, ?r), lt(?r, 0), ?w = ?r\n\
+        "  rule clamp_nonneg(?w: Int64) :- SortDomainFill[Int64].fill(?x), Ops.clamp(?x, ?r), lt(?r, 0), ?w = ?r\n\
          \x20 proof clamp_nonneg\n    by z3(logic: \"LRA\")\n  end\n\n\
-         \x20 rule grade_nonneg(?w) :- Ops.grade(?x, ?r), lt(?r, 0), ?w = ?r\n\
+         \x20 rule grade_nonneg(?w: Int64) :- SortDomainFill[Int64].fill(?x), Ops.grade(?x, ?r), lt(?r, 0), ?w = ?r\n\
          \x20 proof grade_nonneg\n    by z3(logic: \"LRA\")\n  end",
     );
     let out = prove_stdout("proved.anthill", &src);
@@ -102,7 +103,7 @@ fn false_property_reports_counterexample() {
     // so the body-derived discharge must FIND the counterexample, not vacuously
     // "prove" it.
     let src = src_with(
-        "  rule clamp_nonpos(?w) :- Ops.clamp(?x, ?r), lte(?r, 0), ?w = ?r\n\
+        "  rule clamp_nonpos(?w: Int64) :- SortDomainFill[Int64].fill(?x), Ops.clamp(?x, ?r), lte(?r, 0), ?w = ?r\n\
          \x20 proof clamp_nonpos\n    by z3(logic: \"LRA\")\n  end",
     );
     let out = prove_stdout("refuted.anthill", &src);

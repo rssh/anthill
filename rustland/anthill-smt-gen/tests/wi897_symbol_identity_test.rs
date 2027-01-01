@@ -56,24 +56,25 @@ sort Widget
 end
 
 namespace test.wi897
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float, Bool}
   import anthill.prelude.PartialOrd.{lt}
   import anthill.prelude.Bool.{ite}
 
   -- Expression position — the `map_arith_op` reader.
-  rule user_add(?w)
-    :- ?w = Numeric.add(?x, 1.0),
+  rule user_add(?w: Float)
+    :- SortDomainFill[Float].fill(?x), ?w = Numeric.add(?x, 1.0),
        lt(?w, 0.0)
 
   -- Condition position — the `map_inequality_op` reader.
-  rule user_lte(?w)
-    :- ?w = ite(Ord.lte(?x, 1.0), 1.0, 0.0),
+  rule user_lte(?w: Float)
+    :- SortDomainFill[Float].fill(?x), ?w = ite(Ord.lte(?x, 1.0), 1.0, 0.0),
        lt(?w, 0.0)
 
   -- Condition position — the `is_eq_functor` reader, which matched a bare short
   -- name and so did not even need the sort to be spelled `PartialEq`.
-  rule user_eq(?w)
-    :- ?w = ite(Widget.eq(?x, 1.0), 1.0, 0.0),
+  rule user_eq(?w: Float)
+    :- SortDomainFill[Float].fill(?x), ?w = ite(Widget.eq(?x, 1.0), 1.0, 0.0),
        lt(?w, 0.0)
 end
 "#;
@@ -81,17 +82,18 @@ end
 /// The prelude's own operations, reached by import, in the same two positions.
 const PRELUDE_SRC: &str = r#"
 namespace test.wi897.prelude_side
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float, Bool}
   import anthill.prelude.Numeric.{add}
   import anthill.prelude.PartialOrd.{lt, lte}
   import anthill.prelude.Bool.{ite}
 
-  rule prelude_add(?w)
-    :- ?w = add(?x, 1.0),
+  rule prelude_add(?w: Float)
+    :- SortDomainFill[Float].fill(?x), ?w = add(?x, 1.0),
        lt(?w, 0.0)
 
-  rule prelude_lte(?w)
-    :- ?w = ite(lte(?x, 1.0), 1.0, 0.0),
+  rule prelude_lte(?w: Float)
+    :- SortDomainFill[Float].fill(?x), ?w = ite(lte(?x, 1.0), 1.0, 0.0),
        lt(?w, 0.0)
 end
 "#;
@@ -202,8 +204,7 @@ namespace test.wi897.lift
   import anthill.prelude.PartialOrd.{lte}
 
   rule leaks_a_premise: lte(?d, 100.0)
-    :- String.lte(?name, "z"),
-       lte(?d, 5.0)
+    :- String.lte("a", "z"), lte(?d, 5.0)
 end
 "#,
     );

@@ -460,19 +460,14 @@ pub(super) fn has_values_by_declaration(kb: &KnowledgeBase, sort: Symbol) -> boo
 /// big(?n: Int64) :- …`, `rule all(?l: List[Shape]) :- …`) receives none, as `operation big() ->
 /// Int64` does not, and its sort is a sort with a dictionary.
 ///
-/// THE TYPE AS WRITTEN: a type that the typing of the rule gave an unwritten column
-/// (`typing::install_inferred_column_bounds`) is found while the bodies are typed, which is
-/// after the class is first asked, and is not read. Such a type is a data sort's, or one with a
-/// check of its own ([`KnowledgeBase::is_check_only_bound`]), which a sort that declares a rule
-/// has none of. The rules are the sort's own ([`rules_a_sort_declares`]): a rule written outside
+/// The rules are the sort's own ([`rules_a_sort_declares`]): a rule written outside
 /// the sort does not make it an interface type, as an operation written outside does not.
 fn a_rule_receives_on_the_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
     let canon = kb.canonical_sort_sym(sort);
     rules_a_sort_declares(kb, canon).any(|relation| {
         kb.rules_by_functor_iter(relation).any(|rid| {
-            kb.rule_type_bounds(rid).iter().any(|(slot, written)| {
-                !kb.is_check_only_bound(rid, *slot)
-                    && sort_functor_of_view(kb, written).is_some_and(|head| same_sort_canonical(kb, head, canon))
+            kb.rule_type_bounds(rid).iter().any(|(_, written)| {
+                sort_functor_of_view(kb, written).is_some_and(|head| same_sort_canonical(kb, head, canon))
             })
         })
     })
@@ -569,7 +564,7 @@ pub(super) fn chain_declares_an_operation(kb: &KnowledgeBase, sort: Symbol) -> b
 /// no scope. A rule of a provision's `where` block (`provides SortDomainFill[T = Shape] where rule
 /// fill(circle(r: 1)) :- true end`, held as `fill#SortDomainFill`) is the provision's, not the sort's
 /// own ([`KnowledgeBase::is_block_rule`]). MEASURED, with it counted: `Shape`'s written domain
-/// was declined, and `wi_v69ps_s3b3_trust_widened_test`'s two rows at it answered `circle(r: 2)`,
+/// was declined, and `wi_v69ps_s3b3_typechecked_arguments_test`'s two rows at it answered `circle(r: 2)`,
 /// which the domain leaves out.
 ///
 /// Read where a sort with no constructors is given its domain
@@ -1301,9 +1296,7 @@ pub(crate) fn check_bare_spec_narrowings(
 /// ([`spec_has_carrier_param`]). It was read as "the matched value's sort provides
 /// `Summable`" — the spec taken for its carrier — and is refused where it is written, as
 /// a rule that can match nothing would otherwise say nothing. A sort that is its own
-/// carrier is a type of its providers' values and is left alone (`?s: Stream`). A written
-/// `domain(?x, Summable)` goal asked the same question until a program stopped writing the
-/// kernel's test (077 S3b step 2, `typing::rule_constraints::refuse_written_type_test`).
+/// carrier is a type of its providers' values and is left alone (`?s: Stream`).
 ///
 /// THE REQUIREMENT IS WRITTEN `?x: Summable.T`, or by a type variable the head introduces
 /// and the body bounds (`keep[A](?x: A, ?y) … :- Summable[A]`). A member named there must

@@ -176,9 +176,9 @@ namespace test.dey66.third
   operation probeAll() -> Int64 = Desc.describeAll(leaf(), [1, 2])
   operation probeOne() -> Int64 = Desc.describeAll(leaf(), one())
   operation direct() -> Int64 = LeafDesc.describeLeaf(leaf())
-  rule answer(?r) :- probe(?r)
-  rule answerAll(?r) :- probeAll(?r)
-  rule answerOne(?r) :- probeOne(?r)
+  rule answer(?r: anthill.prelude.Int64) :- probe(?r)
+  rule answerAll(?r: anthill.prelude.Int64) :- probeAll(?r)
+  rule answerOne(?r: anthill.prelude.Int64) :- probeOne(?r)
 end
 "#;
 
@@ -244,11 +244,11 @@ namespace test.dey66.tuple
     case (0, _) -> 10
     case _ -> 20
 
-  rule value(?r) :- firstof(?xs, 9) = 9, ?r <=> ?xs
-  rule valuem(?r) :- firstm(?xs, 9) = 9, ?r <=> ?xs
-  rule dropped(?r) :- drops(?xs, 9) = 9, ?r <=> ?xs
-  rule overlapping(?r) :- overlap(?xs, 9) = 9, ?r <=> ?xs
-  rule appended(?a) :- appT(?a, [3]) === [1, 3]
+  rule value(?xs: List[Int64]) :- firstof(?xs, 9) = 9
+  rule valuem(?xs: List[Int64]) :- firstm(?xs, 9) = 9
+  rule dropped(?xs: List[Int64]) :- drops(?xs, 9) = 9
+  rule overlapping(?xs: List[Int64]) :- overlap(?xs, 9) = 9
+  rule appended(?a: List[Int64]) :- appT(?a, [3]) === [1, 3]
 end
 "#;
 
@@ -258,10 +258,9 @@ fn tuple_rows(kb: &mut KnowledgeBase, rel: &str) -> Vec<(String, bool)> {
 
 /// 3HN0N's row (DSEXA's 2026-10-11 note): the `match (xs, d)` spelling answers the two rows its
 /// `match xs` twin does, and the match is narrowed in each. Before: one conditional row, residual
-/// `eq(firstof(?_, 9), 9)`. Since 077 S3b step 5 the list with its tail open waits on its
-/// column's check, and on nothing else: the clause's typing types `?r` at `List[T = Int64]`, a
-/// check-only column, and nothing binds the tail. FAILS under that step's [C] and [N] (both rows
-/// are definite); the twin's rows and the narrowing pass either way.
+/// `eq(firstof(?_, 9), 9)`. The tail is left open in the first row, which holds for every list
+/// there: the narrowing proves it. (Between 077 S3b step 5 and WI-20261221-KRBX3 stage S4 a test
+/// of `?xs`'s column waited for the tail, and the row was conditional.)
 #[test]
 fn a_match_on_a_tuple_narrows_the_component_it_tests() {
     let mut kb = crate::common::load_kb_with(TUPLES);
@@ -269,7 +268,7 @@ fn a_match_on_a_tuple_narrows_the_component_it_tests() {
     assert_eq!(rows, tuple_rows(&mut kb, "valuem"));
     assert_eq!(
         rows,
-        [("cons(head: 9, tail: ?_)".to_string(), false), ("nil".to_string(), true)],
+        [("cons(head: 9, tail: ?t)".to_string(), true), ("nil".to_string(), true)],
     );
     let goal = crate::common::query_pattern_term(&mut kb, "test.dey66.tuple.value(?r)");
     for sol in kb.resolve_typed(&goal, &ResolveConfig::default()) {
@@ -301,13 +300,14 @@ fn a_recursive_tuple_match_narrows_as_its_twin() {
 }
 
 /// CONTROL: overlapping arms (`_` beside `cons`) are not narrowed, as at a `match xs` with
-/// a catch-all: the answer stays conditional.
+/// a catch-all: `?xs` gets lists, `nil` holds by the second arm, and each other list is an answer
+/// conditional on its elements, which have no value.
 #[test]
 fn control_overlapping_arms_are_not_narrowed() {
     let mut kb = crate::common::load_kb_with(TUPLES);
     let rows = tuple_rows(&mut kb, "overlapping");
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(!rows[0].1, "{rows:?}");
+    assert!(rows.len() > 1, "{rows:?}");
+    assert!(rows.iter().all(|(list, definite)| *definite == (list == "nil")), "{rows:?}");
 }
 
 /// The reducer read a tuple pattern against the `TupleLiteral` node an operation body

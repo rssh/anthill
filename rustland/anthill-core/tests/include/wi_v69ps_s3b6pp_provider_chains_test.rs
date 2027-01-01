@@ -97,14 +97,14 @@ fn a_parameter_no_field_fills_tells_two_types_apart() {
   operation fS(x: Ph[T = String]) -> Int64 = 2
   fact fh(t: "fI", h: fI)
   fact fh(t: "fS", h: fS)
-  rule atInt(?t) :- Sel[A = Ph[T = Int64]].at(?t)
-  rule atStr(?t) :- Sel[A = Ph[T = String]].at(?t)
+  rule atInt(?t: String) :- Sel[A = Ph[T = Int64]].at(?t)
+  rule atStr(?t: String) :- Sel[A = Ph[T = String]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "atInt"), ["\"fI\""]);
     assert_eq!(answers_in(&mut kb, "atStr"), ["\"fS\""]);
     let errs = load_errors_of(&program(
-        "  sort Ph[T]\n    entity ph\n  end\n  rule atTerm(?x) :- ?x <=> Ph.ph, SortDomain[T = Ph[T = Term]].check(?x)\n",
+        "  sort Ph[T]\n    entity ph\n  end\n  rule atTerm(?x) :- ?x <=> Ph.ph, SortDomain[T = Ph[T = Term]].check(?x, [], ?)\n",
     ));
     assert_refused_naming(
         &errs,
@@ -130,9 +130,9 @@ fn a_constructor_parameter_tells_two_types_apart() {
   operation fO(x: Tag[F = Option]) -> Int64 = 2
   fact fh(t: "fL", h: fL)
   fact fh(t: "fO", h: fO)
-  rule atList(?t) :- Sel[A = Tag[F = List]].at(?t)
-  rule atOpt(?t) :- Sel[A = Tag[F = Option]].at(?t)
-  rule own(?x) :- ?x <=> tag(n: 1), SortDomain[T = Tag[F = List]].check(?x)
+  rule atList(?t: String) :- Sel[A = Tag[F = List]].at(?t)
+  rule atOpt(?t: String) :- Sel[A = Tag[F = Option]].at(?t)
+  rule own(?x) :- ?x <=> tag(n: 1), SortDomain[T = Tag[F = List]].check(?x, [], ?)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "atList"), ["\"fL\""]);
@@ -161,8 +161,8 @@ fn a_named_requirements_parameter_is_read_off_its_own_slot() {
   operation fD(x: SortedSet[T = String, O = String]) -> Int64 = 2
   fact fh(t: "fB", h: fB)
   fact fh(t: "fD", h: fD)
-  rule atBL(?t) :- Sel[A = SortedSet[T = String, O = ByLength]].at(?t)
-  rule atDF(?t) :- Sel[A = SortedSet[T = String, O = String]].at(?t)
+  rule atBL(?t: String) :- Sel[A = SortedSet[T = String, O = ByLength]].at(?t)
+  rule atDF(?t: String) :- Sel[A = SortedSet[T = String, O = String]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "atBL"), ["\"fB\""]);
@@ -196,11 +196,11 @@ fn a_value_in_a_bracket_tells_two_types_apart() {
   fact fh(t: "fz", h: fz)
   fact fh(t: "fnz", h: fnz)
   fact fh(t: "fs", h: fs)
-  rule own(?x) :- ?x <=> vec(items: [1]), SortDomain[T = Vec[T = Int64, N = 3]].check(?x)
-  rule at3(?t) :- Sel[A = Vec[T = Int64, N = 3]].at(?t)
-  rule at4(?t) :- Sel[A = Vec[T = Int64, N = 4]].at(?t)
-  rule atZ(?t) :- Sel[A = Vec[T = Int64, N = 0.0]].at(?t)
-  rule atS(?t) :- Sel[A = Vec[T = Int64, N = "c"]].at(?t)
+  rule own(?x) :- ?x <=> vec(items: [1]), SortDomain[T = Vec[T = Int64, N = 3]].check(?x, [], ?)
+  rule at3(?t: String) :- Sel[A = Vec[T = Int64, N = 3]].at(?t)
+  rule at4(?t: String) :- Sel[A = Vec[T = Int64, N = 4]].at(?t)
+  rule atZ(?t: String) :- Sel[A = Vec[T = Int64, N = 0.0]].at(?t)
+  rule atS(?t: String) :- Sel[A = Vec[T = Int64, N = "c"]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "own"), ["vec(items: [1])"]);
@@ -232,9 +232,9 @@ fn a_recursion_at_a_larger_type_over_a_function_type_loads() {
     rule polyN(?t: String, ?d: Nat) :- SortDomainFill[A], ?d <=> Nat.zero, FH[E = (A) -> Int64].fh(t: ?t)
     rule polyN(?t: String, ?d: Nat) :- SortDomainFill[A], ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].polyN(?t, ?n)
   end
-  rule depth0(?t) :- Fwd[A = Int64].polyN(?t, Nat.zero)
-  rule depth1(?t) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.zero))
-  rule depth2(?t) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.succ(p: Nat.zero)))
+  rule depth0(?t: String) :- Fwd[A = Int64].polyN(?t, Nat.zero)
+  rule depth1(?t: String) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.zero))
+  rule depth2(?t: String) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.succ(p: Nat.zero)))
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "depth0"), ["\"fI\""], "at `(Int64) -> Int64`");
@@ -259,15 +259,15 @@ fn a_function_field_over_a_sorts_parameters_has_a_fill_alone() {
   operation hS(x: Delay[T = String, E = {}]) -> Int64 = 2
   fact fh(t: "hI", h: hI)
   fact fh(t: "hS", h: hS)
-  rule atInt(?t) :- Sel[A = Delay[T = Int64, E = {}]].at(?t)
-  rule atStr(?t) :- Sel[A = Delay[T = String, E = {}]].at(?t)
+  rule atInt(?t: String) :- Sel[A = Delay[T = Int64, E = {}]].at(?t)
+  rule atStr(?t: String) :- Sel[A = Delay[T = String, E = {}]].at(?t)
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "atInt"), ["\"hI\""]);
     assert_eq!(answers_in(&mut kb, "atStr"), ["\"hS\""]);
     let errs = load_errors_of(&program(
         "  operation mkI() -> Delay[T = Int64, E = {}] = delayed(lambda () -> 5)\n  \
-         rule at(?v) :- ?v <=> mkI(), SortDomain[T = Delay[T = Int64, E = {}]].check(?v)\n",
+         rule at(?v) :- ?v <=> mkI(), SortDomain[T = Delay[T = Int64, E = {}]].check(?v, [], ?)\n",
     ));
     assert_refused_naming(&errs, &["no provider answers `anthill.reflect.SortDomain[T = "], "a check at `Delay`");
 }
@@ -291,8 +291,8 @@ fn an_effect_row_tells_two_types_apart() {
   operation kE(f: (Int64) -> Int64 @ {Error[T = String]}) -> Int64 = 2
   fact fh(t: "kI", h: kI)
   fact fh(t: "kE", h: kE)
-  rule atPure(?t) :- Sel[A = (Int64) -> Int64].at(?t)
-  rule atStr(?t) :- Sel[A = (Int64) -> Int64 @ {Error[T = String]}].at(?t)
+  rule atPure(?t: String) :- Sel[A = (Int64) -> Int64].at(?t)
+  rule atStr(?t: String) :- Sel[A = (Int64) -> Int64 @ {Error[T = String]}].at(?t)
   sort EHS
     entity ehs(f: (Int64) -> Int64 @ {Error[T = String]})
   end
@@ -310,7 +310,7 @@ fn an_effect_row_tells_two_types_apart() {
         let sym = kb.try_resolve_symbol(&format!("s3b6pp.{sort}")).expect("the sort is declared");
         assert!(!kb.has_sort_domain(sym), "`{sort}` has no domain");
         let errs = load_errors_of(&program(&format!(
-            "{part}  rule atField(?n) :- SortDomain[T = {sort}].check({value}), ?n <=> 1\n"
+            "{part}  rule atField(?n) :- SortDomain[T = {sort}].check({value}, [], ?), ?n <=> 1\n"
         )));
         assert_refused_naming(
             &errs,

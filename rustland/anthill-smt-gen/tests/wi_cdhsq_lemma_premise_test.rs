@@ -19,7 +19,7 @@ const SOURCE: &str = r#"
 namespace test.cdhsq.emit
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
 
   rule lemma: gte(?a, ?b + 1.0) :- related(?a, ?b), lte(?a, 10.0)
 

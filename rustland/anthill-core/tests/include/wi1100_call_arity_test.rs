@@ -365,7 +365,7 @@ namespace test.wi1100.relview
     provides Desc[T = Leaf]
   end
 
-  rule qualified(?r) :- Desc.describe(leaf(), ?r)
+  rule qualified(?r: Int64) :- Desc.describe(leaf(), ?r)
   rule dotted(?r) :- leaf().describe(?r)
 end
 "#,

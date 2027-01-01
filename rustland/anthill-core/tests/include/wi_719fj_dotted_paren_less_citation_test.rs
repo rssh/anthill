@@ -510,9 +510,9 @@ namespace zz719.rel
   sort Person
     entity person(name: String, age: Int64)
     -- EMPTY: no fact has age 999.
-    rule rows(?name, ?age) :- person(name: ?name, age: 999)
+    rule rows(?name: String, ?age) :- person(name: ?name, age: 999)
     -- NON-EMPTY.
-    rule all(?name, ?age) :- person(name: ?name, age: ?age)
+    rule all(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   end
   fact person(name: "alice", age: 30)
 

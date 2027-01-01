@@ -74,7 +74,7 @@ fn query_pattern_bare_field_access_no_longer_resolves() {
 fn query_pattern_qualified_field_access_resolves() {
     let mut kb = load_stdlib_kb();
     let query = format!(
-        "{}(object: ?o, field: ?f)",
+        "{}(object: anthill.prelude.Option.some(1), field: \"value\")",
         dt::qualified(dt::FIELD_ACCESS)
     );
     let qn = query_pattern_functor_qn(

@@ -76,19 +76,19 @@ namespace test.cbrd2.chain
   -- `WeakOrd requires PartialOrd[T]`: a requirement in the chain.
   rule bigger[A](?a: A, ?b: A) :- WeakOrd[T = A], gt(?a, ?b)
   -- `Ord provides WeakOrd[T = T]`: the order the guard's provider writes.
-  rule cmpOrd[A](?a: A, ?b: A, ?c) :- Ord[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule cmpOrd[A](?a: A, ?b: A, ?c: Int64) :- Ord[T = A], WeakOrd.compare(?a, ?b, ?c)
   -- `Hash provides Eq[T = T]`, which provides `PartialEq[T = T]`: two steps.
   rule sameH[A](?x: A, ?y: A) :- Hash[T = A], eq(?x, ?y)
   -- `FiniteCollection requires Iterable[C = C, Element = Element, E = E]`: the guard writes
   -- only the carrier, and the chain the rest.
-  rule emp[C](?ls: C, ?b) :- FiniteCollection[C = C], isEmpty(?ls, ?b)
+  rule emp[C](?ls: C, ?b: Bool) :- FiniteCollection[C = C], isEmpty(?ls, ?b)
   sort Box
     entity Box(items: List[T = String])
   end
   fact Box(items: ["a", "b"])
   fact Box(items: [])
-  rule emptyLen(?n) :- Box(items: ?ls), emp(?ls, true), size(?ls, ?n)
-  rule fullLen(?n) :- Box(items: ?ls), emp(?ls, false), size(?ls, ?n)
+  rule emptyLen(?n: Int64) :- Box(items: ?ls), emp(?ls, true), size(?ls, ?n)
+  rule fullLen(?n: Int64) :- Box(items: ?ls), emp(?ls, false), size(?ls, ?n)
 end
 "#;
 
@@ -214,7 +214,7 @@ namespace test.cbrd2.chain.apart
   sort IntDerived
     provides Derived[T = Int64]
   end
-  rule r[A](?x: A, ?t) :- Derived[T = A], Base.tag(?x, ?t)
+  rule r[A](?x: A, ?t: Int64) :- Derived[T = A], Base.tag(?x, ?t)
 end
 "#,
     );
@@ -242,7 +242,7 @@ namespace test.cbrd2.chain.slot
   sort Util
     operation sign[A](x: A, y: A) -> Int64 requires WeakOrd[T = A] = WeakOrd.compare(x, y)
   end
-  rule s[A](?x: A, ?y: A, ?r) :- Ord[T = A], Util.sign(?x, ?y, ?r)
+  rule s[A](?x: A, ?y: A, ?r: Int64) :- Ord[T = A], Util.sign(?x, ?y, ?r)
 end
 "#,
     );

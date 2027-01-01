@@ -3,9 +3,9 @@
 - id: WI-20261225-C0GK0-077-the-rest-of-sortdomain-the
 - created: 2026-12-25T11:54:37Z
 
-- status: Claimed
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-12-28T14:04:15Z
+- status_at: 2026-12-30T16:12:56Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -51,4 +51,8 @@ NOTE (2026-12-28, with the user). THE PROPOSAL THAT THIS TICKET STARTS WITH IS W
 ### 2026-12-28T14:04:19Z — feedback — claude
 
 2026-12-28. The plan of the build is docs/design/077.1-build-plan.md. Decided: its five stages are built first, and the rewrite of proposal 060 (WI-20261221-KRBX3) after them. Stage 1, the two sorts, is approved to build.
+
+### 2026-12-30T16:12:53Z — feedback — claude
+
+DELIVERY, 2026-12-30. The five stages of proposal 077.1 are built, reviewed and pushed (stage 5 is commit 2f9464709, the merge with origin/main is ed1a9a7f8). Stage 1: the two sorts, `SortDomainFill` and `SortDomain`. Stage 2: every type that a typed variable may have provides `SortDomainFill`. Stage 3: a type at which no value can be tested provides no `SortDomain`, and a test there is refused at load. Stage 4: a requirement written on a sort is a condition of its `fill` and of its `check`. Stage 5: a type argument left out is a type parameter of the nearest rule, operation or function type, never of a sort. The proposal replaces the description's "every type has a `SortDomain` provision", and with it the part of DONE WHEN that asks the programs of docs/measurements/077-s4/bare-field/ to load: `sort Bag entity bag(l: List)` provides no `SortDomain`, so a rule that would test a value at `Bag` is refused at load. NOT BUILT HERE. (a) Part 4 of the description: the goal `__has_domain` is still made, and a value that a goal passes is still tested while the program runs. It is built in stage S4 of WI-20261221-KRBX3; `narrow` with the requirement `SortDomain[A]` in its S3.1, and the check at load of the constructor calls of a sort that writes its `fill` rules by hand in its S3.2 (docs/design/077.1-build-plan.md, section 5). (b) Of part 2, a constructor written as a type and a projection: the proposal has no sentence on either, and no other ticket has them. (c) `check(?x, ?rest, ?open)`, decided 2026-12-29: today's build has `check(?x)`; it is built with S3.1. LIMITS: the build plan, section 4, under each stage. ACCEPTANCE, on the merged code: scripts/test.sh 14 166 passed, 0 failed, 26 ignored; scripts/families.sh ok, no verdict moved; the tests of the files that name `SortDomain`, 1 274 in each of three other modes, 0 failed. scaland `sbt testFull`: 872 tests, 0 failed, 2 skipped, run 2026-12-29 at stage 3 and not again, for no file of scaland/, stdlib/ or examples/ changed after it.
 

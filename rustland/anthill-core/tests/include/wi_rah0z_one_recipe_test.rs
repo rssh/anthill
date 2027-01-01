@@ -332,8 +332,9 @@ const PINNED: &[(&str, usize, &str)] = &[
     ),
     (
         "include/wi_v69ps_s3b5_check_only_test.rs",
-        1,
-        "registers a host function before the load, which hands a check-only column a junk list",
+        2,
+        "registers a host function before the load, which hands a column a junk list; twice, once with the \
+         debug switch on",
     ),
     (
         "include/wi_dapcn_s35c_constraint_query_test.rs",

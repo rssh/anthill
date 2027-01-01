@@ -36,8 +36,8 @@ const SRC: &str = "namespace test.cbrd2.cond\n  \
     entity Src(n: Int64)\n  \
     fact Src(n: 1)\n  \
     fact Src(n: 5)\n  \
-    rule big(?n) :- Src(n: ?n), isBig(?n)\n  \
-    rule small(?n) :- Src(n: ?n), not(isBig(?n))\n  \
+    rule big(?n: Int64) :- Src(n: ?n), isBig(?n)\n  \
+    rule small(?n: Int64) :- Src(n: ?n), not(isBig(?n))\n  \
     rule dottrue(1) :- box(n: 1, flag: true).flag\n  \
     rule dotfalse(1) :- box(n: 1, flag: false).flag\n  \
     rule dotneg(1) :- not(box(n: 1, flag: false).flag)\n  \
@@ -100,8 +100,8 @@ namespace test.cbrd2.relc
     entity member(who: String, dept: String)
   end
   fact member(who: "alice", dept: "eng")
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
-  rule member_row(?who, ?dept) :- member(who: ?who, dept: ?dept)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
+  rule member_row(?who: String, ?dept: String) :- member(who: ?who, dept: ?dept)
   operation whereAlice() -> List[(name: String, age: Int64)] effects Error =
     person_row.where(lambda c -> eq(c.age, 30)).takeN(5)
   operation joined() -> List[(name: String, age: Int64, who: String, dept: String)] effects Error =

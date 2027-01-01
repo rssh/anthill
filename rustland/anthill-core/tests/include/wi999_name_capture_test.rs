@@ -252,7 +252,7 @@ namespace wi939.rel
 
   sort Rec
     entity rec(n: Int64)
-    rule uses(?y) :- f(7, ?y)
+    rule uses(?y: anthill.prelude.Int64) :- f(7, ?y)
   end
 end
 "#;
@@ -326,7 +326,7 @@ namespace wi939.rel2
   sort Rec
     entity rec(n: Int64)
     operation f(x: Int64) -> Int64 = 0
-    rule uses(?y) :- f(7, ?y)
+    rule uses(?y: anthill.prelude.Int64) :- f(7, ?y)
   end
 
   rule f(?x, ?x) :- true

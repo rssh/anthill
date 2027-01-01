@@ -19,6 +19,15 @@ fn say_held_arms(
     say_held_in_tails(kb, solving, &arms)
 }
 
+/// The receiver of a dot as the text writes it, for a refusal to name: `?a`, `?p.position`.
+fn written_receiver(kb: &KnowledgeBase, receiver: &Rc<NodeOccurrence>) -> String {
+    match (kb.source_text(receiver.span), receiver.as_expr()) {
+        (Some(text), _) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+        (None, Some(Expr::Var(Var::Global(v)))) => format!("?{}", kb.local_name_of(v.name())),
+        (None, _) => "the receiver".to_owned(),
+    }
+}
+
 /// Assemble a Let / Match / Lambda result from its child results.
 pub(super) fn build_type(
     kb: &mut KnowledgeBase,
@@ -1068,11 +1077,15 @@ pub(super) fn build_type(
                     specs: constraining_specs_for_param(kb, &env, tid),
                 }
             });
+            let untyped = recv_sort.is_none() && receiver_param.is_none();
+            let untyped_in_clause =
+                (untyped && env.in_rule_body()).then(|| written_receiver(kb, &receiver_node));
             results.push(Err(TypeError::DotDispatchNoMatch {
                 span: dot_span,
                 member,
                 receiver_sort: recv_sort,
                 receiver_param,
+                untyped_in_clause,
             }));
         }
         TypeBuildFrame::LetAfterValue {

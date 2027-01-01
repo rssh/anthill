@@ -87,7 +87,7 @@ const BASE: &str = r#"
 namespace test.cdhsq.base
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
 
   rule lemma: gte(?a, ?b + 1.0) :- related(?a, ?b)
   proof lemma by trust(reason: "a control") end
@@ -160,7 +160,7 @@ namespace test.cdhsq.shapes
   import anthill.prelude.PartialOrd.{gte, lte}
 
   fact start(5.0)
-  rule bound(?r) :- ?r = 2.0 + 3.0
+  rule bound(?r: anthill.prelude.Float) :- ?r = 2.0 + 3.0
 
   rule of_start: gte(?d, 100.0) :- start(?d)
   proof of_start by trust(reason: "a control") end
@@ -209,7 +209,7 @@ const STRUCTURED: &str = r#"
 namespace test.cdhsq.steps
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
 
   rule big: gte(?x, ?y + 1.0) :- related(?x, ?y)
   proof big
@@ -274,7 +274,7 @@ fn a_proof_that_cites_no_such_lemma_states_no_call() {
 namespace test.cdhsq.nocite
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
 
   rule plain: gte(?a, 3.0) :- gte(?a, 5.0)
   proof plain by trust(reason: "a control") end
@@ -315,8 +315,8 @@ const INLINED: &str = r#"
 namespace test.cdhsq.inl
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
-  rule wrapper(?p, ?q) :- related(?p, ?q), gte(?p, 0.0)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
+  rule wrapper(?p: anthill.prelude.Float, ?q: anthill.prelude.Float) :- related(?p, ?q), gte(?p, 0.0)
 
   rule lemma: gte(?a, ?b + 1.0) :- related(?a, ?b)
   proof lemma by trust(reason: "a control") end
@@ -440,15 +440,16 @@ fn a_predicate_of_no_arguments_named_bare_is_a_premise() {
 
 const BODIED_OPERATION: &str = r#"
 namespace test.cdhsq.defrule
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.{Float}
 
   operation double(x: Float) -> Float = x + x
 
-  rule lemma: gte(?r, 100.0) :- double(?x, ?r), gte(?x, 50.0)
+  rule lemma: gte(?r, 100.0) :- SortDomainFill[Float].fill(?x), double(?x, ?r), gte(?x, 50.0)
   proof lemma by trust(reason: "r = 2x") end
 
-  rule holds: gte(?s, 100.0) :- double(?y, ?s), gte(?y, 50.0)
+  rule holds: gte(?s, 100.0) :- SortDomainFill[Float].fill(?y), double(?y, ?s), gte(?y, 50.0)
   proof holds using lemma by z3 end
 end
 "#;
@@ -513,7 +514,7 @@ namespace test.cdhsq.ctor
     entity Follower
   end
 
-  rule speed_of(?who, ?v) :- gte(?v, 0.0)
+  rule speed_of(?who, ?v: anthill.prelude.Float) :- gte(?v, 0.0)
 
   rule lemma: lte(?v, 9.0) :- speed_of(?who, ?v)
   proof lemma by trust(reason: "a control") end
@@ -536,7 +537,7 @@ end
 namespace test.cdhsq.str
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule tagged(?tag, ?v) :- gte(?v, 0.0)
+  rule tagged(?tag, ?v: anthill.prelude.Float) :- gte(?v, 0.0)
 
   rule lemma: lte(?v, 9.0) :- tagged("1.0", ?v)
   proof lemma by trust(reason: "a control") end
@@ -559,7 +560,8 @@ end
 namespace test.cdhsq.named
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule ranked(low: ?a, high: ?b) :- gte(?b, ?a)
+  fact link(1.0, 2.0)
+  rule ranked(low: ?a, high: ?b) :- link(?a, ?b)
 
   rule lemma: gte(?b, ?a + 1.0) :- ranked(low: ?a, high: ?b)
   proof lemma by trust(reason: "a control") end
@@ -632,8 +634,8 @@ fn a_call_in_an_inlined_rule_that_names_its_own_variable_is_stated_of_it() {
 namespace test.cdhsq.own
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
-  rule wrap2(?p, ?q) :- related(?p, ?r), gte(?q, 0.0)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
+  rule wrap2(?p: anthill.prelude.Float, ?q: anthill.prelude.Float) :- related(?p, ?r), gte(?q, 0.0)
 
   rule lemma: gte(?a, ?b + 1.0) :- related(?a, ?b)
   proof lemma by trust(reason: "a control") end
@@ -783,8 +785,8 @@ const ARITIES: &str = r#"
 namespace test.cdhsq.arity
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule span(?a, ?b) :- gte(?a, ?b)
-  rule span3(?a, ?b, ?c) :- gte(?a, ?b), gte(?b, ?c)
+  rule span(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
+  rule span3(?a: anthill.prelude.Float, ?b: anthill.prelude.Float, ?c: anthill.prelude.Float) :- gte(?a, ?b), gte(?b, ?c)
 
   rule three: gte(?x, ?y + 1.0) :- span3(?x, ?y, ?z)
   proof three
@@ -809,7 +811,7 @@ fn a_premise_and_a_call_at_two_signatures_are_refused() {
 namespace test.cdhsq.sig
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule flag(?b, ?v) :- gte(?v, 0.0)
+  rule flag(?b, ?v: anthill.prelude.Float) :- gte(?v, 0.0)
 
   rule lemma: lte(?v, 9.0) :- flag(true, ?v)
   proof lemma by trust(reason: "a control") end
@@ -836,7 +838,7 @@ namespace test.cdhsq.dbl
 
   rule dbl(?a: Float, ?r: Float) :- ?r = ?a + ?a
 
-  rule viol(?r) :- dbl(?x, ?r), lt(?x, 0.0)
+  rule viol(?r: Float) :- dbl(?x, ?r), lt(?x, 0.0)
   proof viol by z3 end
 end
 "#;
@@ -907,7 +909,7 @@ fn the_verdicts_follow_the_premise() {
 namespace test.cdhsq.proved
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule related(?a, ?b) :- gte(?a, ?b)
+  rule related(?a: anthill.prelude.Float, ?b: anthill.prelude.Float) :- gte(?a, ?b)
 
   rule lemma: gte(?a, ?b) :- related(?a, ?b)
   proof lemma by z3 end

@@ -5,7 +5,7 @@
 //! annotation (`c: Cell[W = Int64]`, the loader's `type_expr_to_child`) and the value
 //! argument (`is_modifiable(Cell[W = Int64])`, the typer's sort-application arm). It
 //! missed this one: a rule body is never type-checked, and `convert_term` builds its
-//! terms directly, so `rule bad(?x) :- eq(?x, is_modifiable(Cell[W = Int64]))` LOADED and
+//! terms directly, so `rule bad(?x: Bool) :- eq(?x, is_modifiable(Cell[W = Int64]))` LOADED and
 //! RESOLVED with the undeclared `W` riding in the term.
 //!
 //! `convert_term` now runs the same `KnowledgeBase::check_sort_type_args`, keyed on the
@@ -26,7 +26,7 @@ namespace test.wi710.body
   import anthill.reflect.{is_modifiable}
   import anthill.prelude.PartialEq.{eq}
 
-  rule bad(?x) :- eq(?x, is_modifiable(Cell[W = Int64]))
+  rule bad(?x: Bool) :- eq(?x, is_modifiable(Cell[W = Int64]))
 end
 "#;
     let errs = match try_load_kb_with(src) {
@@ -114,7 +114,7 @@ namespace test.wi710.callsite_body
   import anthill.prelude.List.{nil}
 
   operation pick[T](xs: List[T = T]) -> Bool = true
-  rule ok(?b) :- eq(?b, pick[T = Int64](nil))
+  rule ok(?b: Bool) :- eq(?b, pick[T = Int64](nil))
 end
 "#;
     let errs = match try_load_kb_with(src) {
@@ -157,7 +157,7 @@ namespace test.wi710.collision
   -- `Leaf(name: …)` is a CONSTRUCTOR call (parens), nested inside another constructor
   -- and inside a rule body — `name` is a FIELD, not a type argument.
   fact Node(name: "root", leaf: Leaf(name: "tip"))
-  rule tip(?t) :- Node(name: ?, leaf: Leaf(name: ?t))
+  rule tip(?t: String) :- Node(name: ?, leaf: Leaf(name: ?t))
 end
 "#;
     try_load_kb_with(src).unwrap_or_else(|errs| {
@@ -207,7 +207,7 @@ namespace test.wi710.overapplied
   import anthill.reflect.{is_modifiable}
   import anthill.prelude.PartialEq.{eq}
 
-  rule bad(?x) :- eq(?x, is_modifiable(Cell[Int64, String]))
+  rule bad(?x: Bool) :- eq(?x, is_modifiable(Cell[Int64, String]))
 end
 "#;
     let errs = match try_load_kb_with(src) {
@@ -234,7 +234,7 @@ namespace test.wi710.vars
 
   -- A variable type ARGUMENT, named and positional, in a rule body and in a goal.
   rule modifiable_elem(?t) :- Modifiable[T = ?t]
-  rule any_list(?t, ?b) :- eq(?b, is_modifiable(List[T = ?t]))
+  rule any_list(?t, ?b: Bool) :- eq(?b, is_modifiable(List[T = ?t]))
   rule positional_var(?t) :- Modifiable[?t]
 
   -- A ground one alongside, to pin that the well-formed spelling is untouched.

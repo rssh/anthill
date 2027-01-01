@@ -63,7 +63,7 @@
 //!
 //! | backed out | fails |
 //! |---|---|
-//! | A — the refusal at a rule goal, a query, a constraint (`refuse_unfixed_relation_goals`) | [`a_rule_goal_that_leaves_a_column_open_is_refused`], [`a_written_query_that_leaves_a_column_open_is_refused`], [`a_constraint_goal_that_leaves_a_column_open_is_refused`], [`a_construction_at_every_instance_of_a_slot_fixes_it`], [`a_receiver_bracket_fixes_the_slot`], [`an_inferred_columns_open_slot_is_fixed_at_each_citation`], [`a_value_at_every_instance_bound_to_a_variable_fixes_the_slot`], [`a_goal_of_the_clauses_own_cycle_is_held_to_it`], [`a_head_of_some_type_fixes_nothing_its_goals_leave_open`], [`the_refusal_names_the_slot_that_is_open`]; `wi_0rrqp…::a_value_whose_element_nothing_fixes_is_refused_at_its_goal`, `…::where_an_argument_fixes_it_the_other_instances_are_dropped`; `wi_kf2sd`'s two CLI rows (measured with the CLI) |
+//! | A — the refusal at a rule goal, a query, a constraint (`refuse_unfixed_relation_goals`) | [`a_rule_goal_that_leaves_a_column_open_is_refused`], [`a_written_query_that_leaves_a_column_open_is_refused`], [`a_constraint_goal_that_leaves_a_column_open_is_refused`], [`a_construction_at_every_instance_of_a_slot_fixes_it`], [`a_receiver_bracket_fixes_the_slot`], [`an_inferred_columns_open_slot_is_fixed_at_each_citation`], [`a_value_at_every_instance_bound_to_a_variable_fixes_the_slot`], [`a_goal_of_the_clauses_own_cycle_is_held_to_it`], [`a_head_with_no_written_type_fixes_nothing_its_goals_leave_open`], [`the_refusal_names_the_slot_that_is_open`]; `wi_0rrqp…::a_value_whose_element_nothing_fixes_is_refused_at_its_goal`, `…::where_an_argument_fixes_it_the_other_instances_are_dropped`; `wi_kf2sd`'s two CLI rows (measured with the CLI) |
 //! | B — the refusal at an operation body's citation (`refuse_unfixed_citation`) | [`an_operation_body_citation_that_leaves_a_column_open_is_refused`], [`a_citation_by_a_rules_label_is_held_to_it`], [`a_free_column_an_arguments_unknown_reaches_is_open`]; `wi_0rrqp…::a_variable_the_citation_leaves_unfixed_is_refused`, `…::the_citation_whole_is_at_the_instance_it_is_expected_at`, `wi_atvc1…::a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused` |
 //! | D — a construction at every instance (`note_every_instance_slots`, an empty literal's element) | [`a_construction_at_every_instance_of_a_slot_fixes_it`], [`a_value_at_every_instance_bound_to_a_variable_fixes_the_slot`]; `wi_wf14z…::a_typed_head_admits_a_value_whose_part_its_bound_fixes` |
 //! | E — a lambda typed by its body (`LatePosition::LambdaArg`, both sites) | [`a_lambda_in_a_goal_is_typed_by_its_body`], [`a_lambda_at_a_column_is_checked_as_an_argument_is`], [`a_written_querys_lambda_is_held_to_its_column`]; every row of `wi_w2jp7_closure_through_a_head_test` (ten); `wi_r1w5a…::a_pure_function_handed_over_loads` |
@@ -86,7 +86,7 @@
 //! | X — a constraint's guard read as a written query (`KnowledgeBase::check_guards`) | `a_constraint_guard_is_decided_as_its_clause_was_typed`, as it stood before 077 S3.5c (as K) |
 //! | Y — a query's typed variables not read into the goals' typing (`seed_typed_query_variables`) | [`a_typed_query_variable_fixes_its_column`] |
 //! | Z — a goal of the clause's own cycle held to nothing (`refuse_unfixed_cycle_goals`) | [`a_goal_of_the_clauses_own_cycle_is_held_to_it`] |
-//! | a — a head column of some type, an entity's head, read as fixing its variables (`head_reached`) | [`a_head_of_some_type_fixes_nothing_its_goals_leave_open`] |
+//! | a — a head column of some type, an entity's head, read as fixing its variables (`head_reached`) | [`a_head_with_no_written_type_fixes_nothing_its_goals_leave_open`] |
 //! | b — a written query's lambda misfit dropped (`settle_copied_positions`) | [`a_written_querys_lambda_is_held_to_its_column`] |
 //! | c — an argument's unknown at a free column not counted (`refuse_unfixed_citation`) | [`a_free_column_an_arguments_unknown_reaches_is_open`] |
 //! | d — a goal refused for an argument refused again as open (`refuse_unfixed_relation_goals`) | [`a_goal_refused_for_its_argument_is_refused_once`], [`a_lambda_at_a_column_is_checked_as_an_argument_is`] (its one refusal) |
@@ -154,6 +154,7 @@ use anthill_core::eval::{HostValue, Value};
 const PRELUDE: &str = r#"
   import anthill.prelude.{Int64, String, Error, EmptyStream, Result, Relation, List}
   import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.SortDomain
   import anthill.prelude.List.{nil}
   sort Colour
     entity red
@@ -232,7 +233,7 @@ fn a_rule_goal_that_leaves_a_column_open_is_refused() {
     );
     let src = program(
         ns,
-        "  rule viaHead(?x) :- tagV(?x)\n  \
+        "  rule viaHead[E](?x: Wrap[T = E]) :- tagV(?x)\n  \
          rule isInt(?x: Wrap[T = Int64]) :- holder(h: ?x)\n  \
          rule viaOther(?n) :- tagV(?x), isInt(?x), ?n <=> 1\n",
     );
@@ -359,8 +360,8 @@ fn a_construction_meets_a_spec_through_its_provision() {
          sort Bag\n    sort E = ?\n    operation first(b: Self) -> Int64 = 0\n  end\n  \
          sort IntBag\n    sort N = ?\n    entity intBag(n: N)\n    provides Bag[E = N]\n    \
          operation first(b: Self) -> Int64 = 7\n  end\n  \
-         rule dict2(?x: Bag, ?r) :- Bag.first(?x, ?r)\n  \
-         rule viaDict(?r) :- dict2(intBag(n: 1), ?r)\nend\n"
+         rule dict2(?x: Bag, ?r: Int64) :- Bag.first(?x, ?r)\n  \
+         rule viaDict(?r: Int64) :- dict2(intBag(n: 1), ?r)\nend\n"
     );
     assert_eq!(ints(&src, &format!("{ns}.viaDict")), [7]);
 }
@@ -372,41 +373,44 @@ fn a_construction_meets_a_spec_through_its_provision() {
 fn a_lambda_in_a_goal_is_typed_by_its_body() {
     let ns = "dapcn.s2.lambda";
     let base = "  operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()\n  \
-                rule cc(?f: () -> String, ?r) :- applyThunk(?f, ?r)\n";
-    let mut kb = load_kb_with(&program(ns, &format!("{base}  rule viaLambda(?r) :- cc(lambda () -> \"x\", ?r)\n")));
+                rule cc(?f: () -> String, ?r: anthill.prelude.String) :- applyThunk(?f, ?r)\n";
+    let mut kb = load_kb_with(&program(ns, &format!("{base}  rule viaLambda(?r: anthill.prelude.String) :- cc(lambda () -> \"x\", ?r)\n")));
     let rows = query_unary(&mut kb, &format!("{ns}.viaLambda"));
     assert!(
         matches!(rows.as_slice(), [(Value::Str(s), true)] if s == "x"),
         "one definite `\"x\"`, got {rows:?}"
     );
     assert_refused_naming(
-        &load_errors_of(&program(ns, &format!("{base}  rule wrongLambda(?r) :- cc(lambda () -> 1, ?r)\n"))),
+        &load_errors_of(&program(ns, &format!("{base}  rule wrongLambda(?r: anthill.prelude.String) :- cc(lambda () -> 1, ?r)\n"))),
         &["cc._1", "Int64"],
         "a lambda whose result is no `String`",
     );
 }
 
-/// AN UNTYPED COLUMN'S INFERRED TYPE IS THE RULE'S SIGNATURE, its open slot a type parameter
-/// fixed at each citation (060.1 §8.21): `rule mkL(?l) :- emptyL(?l)` over `emptyL[T]() -> List[T =
-/// T]` is at `List[T = ?]`, so `mkL(?l)` with an `?l` of its own is refused naming `T`, as `mk()`
-/// over `mk[T]() -> List[T = T]` is with nothing to fix `T`; the column's type written is the repair.
+/// A COLUMN WITH NO WRITTEN TYPE LEAVES NOTHING OPEN AT A GOAL (proposal 060 §3): `mkL`'s body gives a
+/// `List[T = ?]`, and its head writes no type, so `mkL(?l)` with an `?l` of its own loads and holds, as
+/// it does where the head writes the type (`mkLT`). A head that writes `List`, with its argument left
+/// out, is refused there, naming `T`.
+///
+/// FAILS where a goal reads the types that the rule's body gives: `viaMkL` is refused.
 #[test]
-fn an_inferred_columns_open_slot_is_fixed_at_each_citation() {
+fn a_column_with_no_written_type_leaves_nothing_open_at_a_goal() {
     let ns = "dapcn.s2.inferred";
-    let base = "  operation emptyL[T]() -> List[T = T] = List.empty()\n  rule mkL(?l) :- emptyL(?l)\n";
+    let base = "  operation emptyL[T]() -> List[T = T] = List.empty()\n  rule mkL(?l) :- ?l <=> emptyL()\n";
     assert_refused_naming(
-        &load_errors_of(&program(ns, &format!("{base}  rule viaMkL(?n) :- mkL(?l), ?n <=> 1\n"))),
-        &["`mkL`'s column `_1`", "List[T = ?", "its `T`"],
-        "the inferred column's open slot",
+        &load_errors_of(&program(ns, "  rule mkO(?l: List[?t]) :- ?l <=> []\n  rule viaMkO(?n) :- mkO(?l), ?n <=> 1\n")),
+        &["`mkO`'s column `_1`", "List[T = ?", "its `T`"],
+        "the written type's open slot",
     );
     let src = program(
         ns,
         &format!(
             "{base}  rule mkLT(?l: List[T = Int64]) :- emptyL(?l)\n  \
-             rule viaMkLT(?n) :- mkLT(?l), ?n <=> 1\n"
+             rule viaMkLT(?n) :- mkLT(?l), ?n <=> 1\n  rule viaMkL(?n) :- mkL(?l), ?n <=> 1\n"
         ),
     );
     assert_eq!(ints(&src, &format!("{ns}.viaMkLT")), [1]);
+    assert_eq!(ints(&src, &format!("{ns}.viaMkL")), [1]);
 }
 
 /// A CALL HOLDING A LAMBDA IS TYPED WHOLE, as an operation body types it (060.1 §8.21):
@@ -421,7 +425,7 @@ fn a_call_holding_a_lambda_is_typed_whole() {
         ns,
         "  sort Boom\n    entity boom\n  end\n  \
          operation mayBoom() -> Int64 effects {Error[Boom]} = 5\n  \
-         rule mk(?r) :- Error.reify(lambda () -> mayBoom(), ?r)\n  \
+         rule mk(?r: anthill.prelude.Result[Boom, Int64]) :- Error.reify(lambda () -> mayBoom(), ?r)\n  \
          rule viaMk(?n) :- mk(?r), ?n <=> 1\n",
     );
     assert_eq!(ints(&src, &format!("{ns}.viaMk")), [1]);
@@ -432,7 +436,7 @@ fn a_call_holding_a_lambda_is_typed_whole() {
 #[test]
 fn a_receiver_bracket_fixes_the_slot() {
     let ns = "dapcn.s2.recv";
-    let base = "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- stock(b: ?b)\n  end\n  \
+    let base = "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- SortDomain[T], stock(b: ?b)\n  end\n  \
                 entity stock(b: Box)\n  fact stock(b: Box.box(v: 1))\n  fact stock(b: Box.box(v: \"a\"))\n";
     assert_refused_naming(
         &load_errors_of(&program(ns, &format!("{base}  rule viaNone(?n) :- Box.held(?b), ?n <=> 1\n"))),
@@ -474,23 +478,20 @@ fn a_drained_citation_is_not_refused_again() {
 ///
 /// 077 S3.5d — `held`'s column is typed at `Self`, so each goal passes `held` the `SortDomain` at
 /// the type it puts the sort's parameter at. From S3.5d until 077 S3b.6b+, a clause held one at
-/// its sort's parameter only through a column of its own that carried it: `bare(?n)`, `own(?n)`,
-/// `nested(?n)` and `other(?n)` carry none, and each was refused at load, naming the parameter its
-/// goal stands at, the clause's own: `T` in `Box` and `U` in `Outer`. Since S3b.6b+ a rule takes
-/// the `SortDomain` there implicitly (decided with the user 2026-12-12): each loads as written,
-/// and answers the one box at a citation that fixes the parameter (`viaBare`, …), as with a
-/// column at the parameter. FAILS under S3b.6b+'s [I] (`wi_v69ps_s3b6p_implicit_domain_test`):
-/// the four are refused again; under its [S], `bare` alone, whose goal has no bracket.
+/// its sort's parameter only through a column of its own that carried it. Since proposal 077.1 stage 3
+/// `held`, which tests a value at `T`, writes the requirement `SortDomain[T]`, and so does each rule that
+/// calls it: each answers the one box at a citation that fixes the parameter (`viaBare`, …), with a
+/// column at the parameter and without one.
 #[test]
 fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
     let ns = "dapcn.s2.own";
     let written = program(
         ns,
-        "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- stock(b: ?b)\n    \
-         rule bare(?n) :- held(?b), ?n <=> 1\n    \
-         rule own(?n) :- Box[T = T].held(?b), ?n <=> 1\n    \
-         rule nested(?n) :- Box[T = List[T = T]].held(?b), ?n <=> 1\n  end\n  \
-         sort Outer[U]\n    entity outer(u: U)\n    rule other(?n) :- Box[T = U].held(?b), ?n <=> 1\n  end\n  \
+        "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- SortDomain[T], stock(b: ?b)\n    \
+         rule bare(?n) :- SortDomain[T], held(?b), ?n <=> 1\n    \
+         rule own(?n) :- SortDomain[T], Box[T = T].held(?b), ?n <=> 1\n    \
+         rule nested(?n) :- SortDomain[T], Box[T = List[T = T]].held(?b), ?n <=> 1\n  end\n  \
+         sort Outer[U]\n    entity outer(u: U)\n    rule other(?n) :- SortDomain[U], Box[T = U].held(?b), ?n <=> 1\n  end\n  \
          entity stock(b: Box)\n  fact stock(b: Box.box(v: 1))\n",
     );
     let written = written.replace(
@@ -504,20 +505,20 @@ fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
     }
     let src = program(
         ns,
-        "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- stock(b: ?b)\n    \
-         rule bare(?n, ?b: Self) :- held(?b), ?n <=> 1\n    \
-         rule own(?n, ?b: Self) :- Box[T = T].held(?b), ?n <=> 1\n    \
-         rule nested(?n, ?b: Box[T = List[T = T]]) :- Box[T = List[T = T]].held(?b), ?n <=> 1\n    \
-         rule bound(?b: Box[T = T]) :- Box[T = T].held(?b)\n  end\n  \
+        "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- SortDomain[T], stock(b: ?b)\n    \
+         rule bare(?n, ?b: Self) :- SortDomain[T], held(?b), ?n <=> 1\n    \
+         rule own(?n, ?b: Self) :- SortDomain[T], Box[T = T].held(?b), ?n <=> 1\n    \
+         rule nested(?n, ?b: Box[T = List[T = T]]) :- SortDomain[T], Box[T = List[T = T]].held(?b), ?n <=> 1\n    \
+         rule bound(?b: Box[T = T]) :- SortDomain[T], Box[T = T].held(?b)\n  end\n  \
          sort Outer[U]\n    entity outer(u: U)\n    \
-         rule other(?n, ?b: Box[T = U]) :- Box[T = U].held(?b), ?n <=> 1\n  end\n  \
+         rule other(?n, ?b: Box[T = U]) :- SortDomain[U], Box[T = U].held(?b), ?n <=> 1\n  end\n  \
          entity stock(b: Box)\n  fact stock(b: Box.box(v: 1))\n  fact stock(b: Box.box(v: \"a\"))\n  \
          fact stock(b: Box.box(v: [1]))\n  \
          rule viaBare(?n) :- Box[T = Int64].bare(?n, ?)\n  \
          rule viaOwn(?n) :- Box[T = Int64].own(?n, ?)\n  \
          rule viaNested(?n) :- Box[T = Int64].nested(?n, ?)\n  \
          rule viaOther(?n) :- Outer[U = String].other(?n, ?)\n  \
-         rule top(?b) :- Box[T = Int64].bound(?b)\n",
+         rule top(?b: Box[Int64]) :- Box[T = Int64].bound(?b)\n",
     );
     for rule in ["viaBare", "viaOwn", "viaNested", "viaOther"] {
         assert_eq!(ints(&src, &format!("{ns}.{rule}")), [1], "{rule}: the one box at its instance");
@@ -539,8 +540,8 @@ fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
     );
     crate::common::assert_refused_naming(
         &load_errors_of(&src.replace(
-            "  rule top(?b) :- Box[T = Int64].bound(?b)\n",
-            "  rule top(?b) :- Box[T = Int64].bound(?b)\n  rule topS(?n) :- top(Box.box(v: \"a\")), ?n <=> 1\n",
+            "  rule top(?b: Box[Int64]) :- Box[T = Int64].bound(?b)\n",
+            "  rule top(?b: Box[Int64]) :- Box[T = Int64].bound(?b)\n  rule topS(?n) :- top(Box.box(v: \"a\")), ?n <=> 1\n",
         )),
         &[words],
         "no `String` box at `Int64`, in a clause",
@@ -617,14 +618,14 @@ fn a_lambda_at_a_column_is_checked_as_an_argument_is() {
         ns,
         "  import anthill.prelude.{Stream}\n  \
          operation applyE(f: () -> String @ {Error}) -> String effects {Error} = f()\n  \
-         rule ce(?f: () -> String @ {Error}, ?r) :- applyE(?f, ?r)\n  \
-         rule viaClosed(?r) :- ce(lambda () -> \"x\", ?r)\n  \
+         rule ce(?f: () -> String @ {Error}, ?r: anthill.prelude.String) :- applyE(?f, ?r)\n  \
+         rule viaClosed(?r: anthill.prelude.String) :- ce(lambda () -> \"x\", ?r)\n  \
          operation applyER[Rho](f: () -> String @ {Error, Rho}) -> String effects {Error, Rho} = f()\n  \
-         rule cer(?f: () -> String @ {Error}, ?r) :- applyER(?f, ?r)\n  \
-         rule viaOpen(?r) :- cer(lambda () -> \"y\", ?r)\n  \
+         rule cer(?f: () -> String @ {Error}, ?r: anthill.prelude.String) :- applyER(?f, ?r)\n  \
+         rule viaOpen(?r: anthill.prelude.String) :- cer(lambda () -> \"y\", ?r)\n  \
          operation firstOf(f: () -> Stream[T = Int64, E = {}]) -> Int64 = 1\n  \
-         rule cf(?f: () -> Stream[Int64, {}], ?r) :- firstOf(?f, ?r)\n  \
-         rule viaList(?r) :- cf(lambda () -> [1, 2], ?r)\n",
+         rule cf(?f: () -> Stream[Int64, {}], ?r: Int64) :- firstOf(?f, ?r)\n  \
+         rule viaList(?r: Int64) :- cf(lambda () -> [1, 2], ?r)\n",
     );
     let mut kb = load_kb_with(&src);
     for (rule, want) in [("viaClosed", "x"), ("viaOpen", "y")] {
@@ -638,8 +639,8 @@ fn a_lambda_at_a_column_is_checked_as_an_argument_is() {
     let errs = load_errors_of(&program(
         ns,
         "  operation applyER[Rho](f: () -> String @ {Error, Rho}) -> String effects {Error, Rho} = f()\n  \
-         rule cer(?f: () -> String @ {Error}, ?r) :- applyER(?f, ?r)\n  \
-         rule wrong(?r) :- cer(lambda () -> 1, ?r)\n",
+         rule cer(?f: () -> String @ {Error}, ?r: anthill.prelude.String) :- applyER(?f, ?r)\n  \
+         rule wrong(?r: anthill.prelude.String) :- cer(lambda () -> 1, ?r)\n",
     ));
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     assert_refused_naming(&errs, &["cer._1 (rule-column)", "Int64"], "a lambda whose result is no `String`");
@@ -656,7 +657,7 @@ fn a_lambda_in_a_collection_is_typed_by_its_body() {
     let src = program(
         ns,
         "  operation applyAny[X](f: () -> X) -> X = f()\n  \
-         rule firstOf[X](?fs: List[() -> X], ?r) :- ?fs <=> [?f], applyAny(?f, ?r)\n  \
+         rule firstOf[X](?fs: List[() -> X], ?r: X) :- ?fs <=> [?f], applyAny(?f, ?r)\n  \
          rule viaList(?n) :- firstOf([lambda () -> 5], ?r), ?n <=> 1\n",
     );
     assert_eq!(ints(&src, &format!("{ns}.viaList")), [1]);
@@ -676,8 +677,8 @@ fn a_call_holding_a_lambda_is_typed_whole_in_any_order() {
          sort Outer\n    entity outer(i: Inner)\n  end\n  \
          import NS.Inner.{inner}\n  import NS.Outer.{outer}\n  \
          operation mayBoom(x: Int64) -> Int64 effects {Error[Boom]} = x\n  \
-         rule first(?r) :- Error.reify(lambda () -> mayBoom(?p.v), ?r), ?p <=> ?w.i, ?w <=> outer(i: inner(v: 5))\n  \
-         rule last(?r) :- ?w <=> outer(i: inner(v: 5)), ?p <=> ?w.i, Error.reify(lambda () -> mayBoom(?p.v), ?r)\n  \
+         rule first(?r: anthill.prelude.Result[Boom, Int64]) :- Error.reify(lambda () -> mayBoom(?p.v), ?r), ?p <=> ?w.i, ?w <=> outer(i: inner(v: 5))\n  \
+         rule last(?r: anthill.prelude.Result[Boom, Int64]) :- ?w <=> outer(i: inner(v: 5)), ?p <=> ?w.i, Error.reify(lambda () -> mayBoom(?p.v), ?r)\n  \
          rule viaFirst(?n) :- first(?r), ?n <=> 1\n  \
          rule viaLast(?n) :- last(?r), ?n <=> 1\n",
     );
@@ -743,7 +744,7 @@ fn a_constraint_guard_runs_the_goals_its_typing_gave() {
     );
     load_kb_with(&program(
         ns,
-        "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- stock(b: ?b)\n  end\n  \
+        "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- SortDomain[T], stock(b: ?b)\n  end\n  \
          entity stock(b: Box)\n  entity recalled(b: Box)\n  \
          fact stock(b: Box.box(v: 1))\n  fact stock(b: Box.box(v: \"a\"))\n  fact recalled(b: Box.box(v: 7))\n  \
          constraint noRecalled: no ?b: Box[T = Int64].held(?b) -: recalled(b: ?b)\n",
@@ -762,7 +763,6 @@ fn a_typed_query_variable_fixes_its_column() {
         assert_eq!(query_pattern_refusals(&mut kb, &typed), Vec::<String>::new(), "{typed}");
         let shown = first_answers(&mut kb, &typed);
         assert_eq!(shown.len(), 1, "{typed}: {shown:?}");
-        // The answer reads under the typed variable's check, `__domain_guard(wrap(v: 1), …)`.
         assert!(shown[0].contains(&format!("wrap(v: {value})")), "{typed}: {shown:?}");
     }
 }
@@ -776,7 +776,7 @@ fn a_written_querys_lambda_is_held_to_its_column() {
     let ns = "dapcn.s2.qlambda";
     let mut kb = load_kb_with(&program(
         ns,
-        "  operation applyThunk(f: () -> String) -> String = f()\n  rule cc2(?f: () -> String, ?r) :- applyThunk(?f, ?r)\n",
+        "  operation applyThunk(f: () -> String) -> String = f()\n  rule cc2(?f: () -> String, ?r: anthill.prelude.String) :- applyThunk(?f, ?r)\n",
     ));
     let refused = query_pattern_refusals(&mut kb, &format!("{ns}.cc2(lambda () -> 1, ?r)"));
     assert_eq!(refused.len(), 1, "one refusal: {refused:?}");
@@ -816,19 +816,18 @@ fn a_goal_of_the_clauses_own_cycle_is_held_to_it() {
     assert_refused_naming(&errs, &["`ra`'s column `_1`", "left open at this goal"], "`ra(?z)` in `rb`");
 }
 
-/// THE CLAUSE'S OWN CITATION FIXES WHAT ITS HEAD REACHES ONLY WHERE A CITATION READS THE HEAD'S
-/// COLUMN AT A TYPE: beside `rule mix(?x) :- ?x <=> 5`, `mix`'s column is of some type — its
-/// clauses give it types with no join — which a citation reads no type at, so `rule mix(?x) :-
-/// tagV(?x)` is refused at its goal, as it is without the second clause. The first cut took the
-/// head's variable as fixed whatever the column, and `mix(?y)` answered both instances of `Wrap`.
+/// A HEAD COLUMN WITH NO WRITTEN TYPE FIXES NOTHING THAT A GOAL LEAVES OPEN: a caller of `mix` gives
+/// no type there (proposal 060 §2), so `rule mix(?x) :- tagV(?x)` is refused, alone and beside `rule
+/// mix(?x) :- ?x <=> 5`, naming the repair. The first cut took the head's variable as fixed whatever
+/// the column, and `mix(?y)` answered both instances of `Wrap`.
 #[test]
-fn a_head_of_some_type_fixes_nothing_its_goals_leave_open() {
+fn a_head_with_no_written_type_fixes_nothing_its_goals_leave_open() {
     let ns = "dapcn.s2.some";
-    let errs = load_errors_of(&program(
-        ns,
-        "  rule mix(?x) :- tagV(?x)\n  rule mix(?x) :- ?x <=> 5\n",
-    ));
-    assert_refused_naming(&errs, &["`tagV`'s column `_1`", "left open at this goal"], "the goal under a column of some type");
+    for more in ["", "  rule mix(?x) :- ?x <=> 5\n"] {
+        let errs = load_errors_of(&program(ns, &format!("  rule mix(?x) :- tagV(?x)\n{more}")));
+        let says = ["at the type of its column `?x`, which it leaves open", "write the type of `?x` in `mix`'s head"];
+        assert_refused_naming(&errs, &says, "the goal under a column with no written type");
+    }
 }
 
 /// THE REFUSAL NAMES THE SLOT THAT IS OPEN: of `pp(?a: ?ta, ?p: Pair[A = ?ta, B = ?tb])`'s column
@@ -905,8 +904,8 @@ fn an_introducer_needs_no_guard() {
     let src = program(
         ns,
         &format!(
-            "{TAG}  rule atInt(?x) :- tag[T = Int64](?x)\n  rule atColour(?x) :- tag[T = Colour](?x)\n  \
-             rule free[T](x: Wrap[T = T]) :- holder(h: x)\n  rule freeInt(?x) :- free[T = Int64](?x)\n"
+            "{TAG}  rule atInt(?x: Wrap[Int64]) :- tag[T = Int64](?x)\n  rule atColour(?x: Wrap[Colour]) :- tag[T = Colour](?x)\n  \
+             rule free[T](x: Wrap[T = T]) :- holder(h: x)\n  rule freeInt(?x: Wrap[Int64]) :- free[T = Int64](?x)\n"
         ),
     );
     let mut kb = load_kb_with(&src);
@@ -1164,16 +1163,16 @@ fn a_guards_element_parameter_is_its_requirements() {
         &["type mismatch in toS.U (rule-type-parameter): expected U, got String"],
         "a body that fixes the element's parameter",
     );
-    let to_n = "  rule toN[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n";
-    let src = program(ns, &format!("{CONV}{to_n}  rule go(?r) :- toN(m(v: 3), \"km\", ?r)\n"));
+    let to_n = "  rule toN[X, U](?x: X, ?u: U, ?r: Int64) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n";
+    let src = program(ns, &format!("{CONV}{to_n}  rule go(?r: Int64) :- toN(m(v: 3), \"km\", ?r)\n"));
     assert_eq!(ints(&src, &format!("{ns}.go")), [7]);
-    let mut kb = load_kb_with(&program(ns, &format!("{CONV}{to_n}  rule go2(?r) :- toN(m(v: 3), ?u, ?r)\n")));
+    let mut kb = load_kb_with(&program(ns, &format!("{CONV}{to_n}  rule go2(?r: Int64) :- toN(m(v: 3), ?u, ?r)\n")));
     let rows = query_unary(&mut kb, &format!("{ns}.go2"));
     assert!(
         matches!(rows.as_slice(), [(v, false)] if crate::common::scalar_int(&kb, v) == Some(7)),
         "`go2`: 7, on the condition that `?u` is a `String`: {rows:?}",
     );
-    let errs = load_errors_of(&program(ns, &format!("{CONV}{to_n}  rule go3(?r) :- toN(m(v: 3), 5, ?r)\n")));
+    let errs = load_errors_of(&program(ns, &format!("{CONV}{to_n}  rule go3(?r: Int64) :- toN(m(v: 3), 5, ?r)\n")));
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     assert_refused_naming(
         &errs,
@@ -1207,7 +1206,8 @@ fn guardedness_is_read_off_every_clause() {
 /// A PARAMETER STAYS THE RELATION'S BESIDE A CLAUSE THAT DECLARES NONE (§8.4's base case): `tag[T]`
 /// beside `tag(?x: Wrap[T = Int64]) :- ?x <=> wrap(v: 7)` is cited by its bracket — `tag[T = Int64]`
 /// answers both `Int64` wraps, `tag[T = String]` is refused as that clause fixes `T`, `tag(?x)` as
-/// fixing nothing; `lenE[E = Int64](?l)` beside a `nil()` base loads; and `mix(5, ?l)`, whose `T` a
+/// fixing nothing; `lenE[E = Int64](?l)` beside a base at `List` loads, and beside one
+/// that writes no type is refused since WI-20261221-KRBX3 S2 (060 §4, a new variable); and `mix(5, ?l)`, whose `T` a
 /// base case leaves open, is refused though a guard bounds `mix`'s `A`. Before, the parameter was
 /// generalized away: the bracket was refused as fixing nothing, and `mix(5, ?l)` loaded and answered
 /// at two types.
@@ -1227,12 +1227,19 @@ fn a_parameter_beside_a_clause_that_declares_none_is_kept() {
         &["nothing fixes `tag`'s type parameter `T`"],
         "no bracket",
     );
-    load_kb_with(&program(
-        ns,
-        "  import anthill.prelude.List.{cons}\n  \
-         rule lenE(?l) :- ?l <=> nil()\n  rule lenE[E](?l: List[T = E]) :- ?l <=> cons(?h, ?t), lenE(?t)\n  \
-         rule viaBr(?n) :- lenE[E = Int64](?l), ?n <=> 1\n",
-    ));
+    let based = |base: &str| {
+        program(
+            ns,
+            &format!(
+                "  import anthill.prelude.List.{{cons}}\n  \
+                 rule lenE({base}) :- ?l <=> nil()\n  rule lenE[E](?l: List[T = E]) :- ?l <=> cons(?h, ?t), lenE(?t)\n  \
+                 rule viaBr(?n) :- lenE[E = Int64](?l), ?n <=> 1\n"
+            ),
+        )
+    };
+    load_kb_with(&based("?l: List"));
+    let errs = load_errors_of(&based("?l"));
+    assert!(errs.iter().any(|e| e.contains("comes from `lenE`, whose column has no written type")), "a base with no type: {errs:?}");
     let errs = load_errors_of(&program(
         ns,
         "  import anthill.prelude.{PartialEq}\n  import anthill.prelude.List.{cons}\n  \
@@ -1297,11 +1304,13 @@ fn a_cycle_goals_misfit_is_reported() {
     let errs = load_errors_of(&program(
         ns,
         "  operation applyE(f: () -> String @ {Error}) -> String effects {Error} = f()\n  \
-         rule ceA(?f, ?r) :- applyE(?f, ?r)\n  rule ceA(?f, ?r) :- ceB(lambda () -> 1, ?r)\n  \
-         rule ceB(?f, ?r) :- applyE(?f, ?r)\n  rule ceB(?f, ?r) :- ceA(?f, ?r)\n  \
+         rule ceA(?f: () -> String @ {Error}, ?r: String) :- applyE(?f, ?r)\n  \
+         rule ceA(?f: () -> String @ {Error}, ?r: String) :- ceB(lambda () -> 1, ?r)\n  \
+         rule ceB(?f: () -> String @ {Error}, ?r: String) :- applyE(?f, ?r)\n  \
+         rule ceB(?f: () -> String @ {Error}, ?r: String) :- ceA(?f, ?r)\n  \
          rule viaA(?r) :- ceA(lambda () -> \"x\", ?r)\n",
     ));
-    assert_refused_naming(&errs, &["ceB._1 (rule-column)", "expected () -> String, got () -> Int64"], "the cycle's lambda");
+    assert_refused_naming(&errs, &["ceB._1 (rule-column)", "got () -> Int64"], "the cycle's lambda");
     let errs = load_errors_of(&program(
         ns,
         "  rule ping[T](?x: Wrap[T = T]) :- pongS(?x)\n  rule pongS(?x: Wrap[T = String]) :- holder(h: ?x)\n  \
@@ -1312,21 +1321,25 @@ fn a_cycle_goals_misfit_is_reported() {
 
 /// A CLAUSE THAT TYPES A COLUMN AT AN INSTANCE DOES NOT CLOSE IT: `tag2`, beside `fact tag2(wrap(v:
 /// 7))`, still leaves its `T` open — the join is `Wrap[T = ?]` — and so does `allV` beside its
-/// `nil()` base; a goal on either that fixes nothing is refused. Before, the join paired `Wrap`'s
+/// `nil()` base; a goal on either that fixes nothing is refused. `allV`'s is refused for a second
+/// thing since WI-20261221-KRBX3 S2: its rules write two types at the column of a new variable
+/// (060 §4). Before, the join paired `Wrap`'s
 /// `T` by symbol, found the fact's apart from the rule's, and made the column a bare variable,
 /// which no goal is held to: both loaded, and `tag2(?x)` answered at two types.
 #[test]
 fn a_base_clause_at_an_instance_leaves_the_column_open() {
     let ns = "dapcn.s2.instance";
     for (body, says) in [
-        ("  rule tag2(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  fact tag2(wrap(v: 7))\n  rule viaNone(?n) :- tag2(?x), ?n <=> 1\n", "left open at this goal"),
+        ("  rule tag2(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  fact tag2(wrap(v: 7))\n  rule viaNone(?n) :- tag2(?x), ?n <=> 1\n", &["left open at this goal"][..]),
         ("  import anthill.prelude.List.{cons}\n  \
          rule allV[t](?l: List[T = Wrap[T = t]]) :- anthill.reflect.SortDomain[t], ?l <=> cons(?h, ?r), holder(h: ?h), allV(?r)\n  \
-         rule allV(?l: List) :- ?l <=> nil()\n  rule viaNone(?n) :- allV(?l), ?n <=> 1\n", "the goal puts it at a type nothing fixes"),
+         rule allV(?l: List) :- ?l <=> nil()\n  rule viaNone(?n) :- allV(?l), ?n <=> 1\n", &["does not say which rules of `allV` it calls", "the goal puts it at a type nothing fixes"][..]),
     ] {
         let errs = load_errors_of(&program(ns, body));
-        assert_eq!(errs.len(), 1, "{body}: one refusal: {errs:?}");
-        assert_refused_naming(&errs, &[says], body);
+        assert_eq!(errs.len(), says.len(), "{body}: {errs:?}");
+        for says in says {
+            assert_refused_naming(&errs, &[says], body);
+        }
     }
 }
 

@@ -372,6 +372,57 @@ class ResolveTest extends munit.FunSuite:
     assertEquals(solutions.length, 0, "cyclic head-match link must occurs-fail (no spurious solution)")
   }
 
+  /** A goal that passes one variable, or two, more than once: `rules` are heads with bodies over
+    * the variables `?0`, `?1`, …, and the answers are the values of the goal's first variable,
+    * `…` where it has none. (rustland `wi_krbx3_same_variable_twice_test`.) */
+  private def answersOf(
+    rules: List[(String, List[Any], List[(String, List[Any])])], goal: (String, List[Any])
+  ): List[String] =
+    val kb = KnowledgeBase()
+    val sort = kb.makeNameTerm("Rule")
+    val domain = kb.symbols.scopeOf(kb.intern("test"))
+    def build(vars: Map[Int, TermId])(name: String, args: List[Any]): TermId =
+      kb.alloc(Term.Fn(kb.intern(name), IArray.from(args.map {
+        case s: Symbol => vars(s.name.toInt)
+        case n: Int => kb.alloc(Term.Const(Literal.IntLit(n)))
+        case (f: String, xs: List[?]) => build(vars)(f, xs)
+        case other => fail(s"not an argument: $other")
+      }), IArray.empty))
+    def vars(): Map[Int, TermId] =
+      (0 until 4).map(i => i -> kb.alloc(Term.Var(Var.Global(kb.freshVar(kb.intern(s"v$i")))))).toMap
+    for (name, args, body) <- rules do
+      val vs = vars()
+      kb.assertRule(build(vs)(name, args), body.map((n, a) => build(vs)(n, a)).toIndexedSeq, sort, domain)
+    val vs = vars()
+    SearchStream.resolve(kb, build(vs)(goal._1, goal._2)).allSolutions(kb).toList.map { s =>
+      kb.getTerm(kb.reify(vs(0), s.subst)) match
+        case Term.Const(Literal.IntLit(n)) => n.toString
+        case Term.Var(_) => "…"
+        case other => other.toString
+    }
+
+  test("a goal that passes one variable twice joins two variables of a rule (WI-20261221-KRBX3)") {
+    val (a, b, c) = (Symbol("0"), Symbol("1"), Symbol("2"))
+    // Fail with a head variable bound to nothing.
+    assertEquals(answersOf(List(("two", List(a, b), Nil)), "two" -> List(a, a)), List("…"))
+    assertEquals(answersOf(List(("two", List(a, 42), Nil)), "two" -> List(a, a)), List("42"))
+    // The body's two variables are one: `isA` holds of 1 and 2, `isB` of 2 and 3.
+    val both = List(
+      ("both", List(a, b), List("isA" -> List(a), "isB" -> List(b))),
+      ("isA", List(1), Nil), ("isA", List(2), Nil), ("isB", List(2), Nil), ("isB", List(3), Nil))
+    assertEquals(answersOf(both, "both" -> List(a, a)), List("2"))
+    // Fails too where a head variable's value is not read through the other ones.
+    assertEquals(answersOf(List(("ends", List(a, b, b), Nil)), "ends" -> List(a, a, 5)), List("5"))
+    // Control: two variables of the goal stay two.
+    assertEquals(answersOf(both, "both" -> List(a, b)), List("1", "1", "2", "2"))
+    // `?0` would be `s(?0)`, and `?1` `s(?1)`: no answer, and the search ends.
+    assertEquals(
+      answersOf(
+        List(("within", List(a, a, b, b, c, c), Nil)),
+        "within" -> List("s" -> List(a), a, "s" -> List(b), b, "s" -> List(a), "s" -> List(b))),
+      Nil)
+  }
+
   test("WI-671: nested query var binds (positional)") {
     // Query `p(g(?x))` against fact `p(g(42))` must bind ?x = 42. Before the
     // WI-671 fix, VarPath modelled only depth-1 arg paths and the query side

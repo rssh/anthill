@@ -149,7 +149,7 @@ namespace test.zz7ph.bounds
     rule carrier(?a: T, ?b) :- ?a !== ?a
     rule both(?a: T, ?u: U) :- ?a === ?a, ?u === ?u
     rule scalar(?n: Int64) :- eq(?n, 3)
-    rule plain(?a, ?b) :- ?a !== ?b
+    rule plain(?a, ?b) :- ?a <=> ?b
   end
 end
 "#;

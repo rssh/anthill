@@ -11,18 +11,14 @@
 use crate::common::interp_for;
 use anthill_core::eval::{EvalError, Value};
 
-/// An ill-typed comparison the resolver cannot ASK — `?x` is read from `Tag`'s field, a
-/// `Term`, which says nothing of the value's type, so the typer cannot see that `?x` is a
-/// `String` — reached through an entity-headed rule so an operation body can query it. `?x`
-/// is BODY-ONLY on purpose: written in the head, it takes the field's declared `String` and
-/// the typer refuses the comparison at load; and read from `tag`, whose column it reads as
-/// `String`, the load refuses it too (068-implementation §6.2, decision 3).
+/// A comparison the resolver cannot evaluate: `pick` has no case for `7`. It is reached through an
+/// entity-headed rule so an operation body can query it, and `?x` stands in the body alone.
 ///
 /// `probe` answers 1 when the first pull yields a row and 0 when the stream is empty;
 /// `clean_probe` is the same query over a rule with no comparison. `faulty_stream` hands
 /// the stream itself back so a test can pull it more than once. `faulty_rel` is the same
 /// body cited as a RELATION, comparing against `2` so the fixture's text holds
-/// `PartialOrd.gt(?x, 1)` exactly once and a span match names `Faulty`'s comparison.
+/// `PartialOrd.gt(pick(?x), 1)` exactly once and a span match names `Faulty`'s comparison.
 const SRC: &str = r#"
 namespace test.wi8y5be
   import anthill.prelude.{Stream, Option, Pair, String, Int64, PartialOrd, List}
@@ -39,9 +35,11 @@ namespace test.wi8y5be
   end
 
   fact tag("a")
-  entity Tag(v: Term)
-  fact Tag(v: "a")
-  rule Faulty(x: ?y) :- tag(?y), Tag(v: ?x), PartialOrd.gt(?x, 1)
+  operation pick(n: Int64) -> Int64 = match n
+    case 5 -> 5
+  fact seven(7)
+  rule number(?n: Int64) :- seven(?n)
+  rule Faulty(x: ?y) :- tag(?y), number(?x), PartialOrd.gt(pick(?x), 1)
   rule Clean(x: ?x) :- tag(?x)
 
   operation probe() -> Int64 effects Error[ResolveStreamFailure] =
@@ -58,7 +56,7 @@ namespace test.wi8y5be
     effects Error[ResolveStreamFailure] =
     execute(kb(), pattern_query(term: as_term(Faulty(x: fresh_var[String]("x")))))
 
-  rule faulty_rel(?y) :- tag(?y), Tag(v: ?x), PartialOrd.gt(?x, 2)
+  rule faulty_rel(?y) :- tag(?y), number(?x), PartialOrd.gt(pick(?x), 2)
   operation rel_count() -> Int64 effects Error = length(faulty_rel.takeN(10))
 end
 "#;
@@ -100,7 +98,7 @@ fn a_faulted_query_raises_evaluation_failure() {
     }
     match field(&interp, &payload, "reason") {
         Value::Str(reason) => assert!(
-            reason.contains("two DIFFERENT literal sorts"),
+            reason.contains("match_failed"),
             "`reason` carries the resolver's own words; got {reason}"
         ),
         other => panic!("`reason` is a String, got {other:?}"),
@@ -120,7 +118,7 @@ fn a_faulted_query_raises_evaluation_failure() {
     };
     assert_eq!(
         SRC.get(span.start() as usize..span.end() as usize),
-        Some("PartialOrd.gt(?x, 1)"),
+        Some("PartialOrd.gt(pick(?x), 1)"),
         "`at` locates the WRITTEN comparison in the fixture"
     );
 }
@@ -297,12 +295,13 @@ fn a_decided_negation_over_a_faulted_subsearch_is_not_a_fault() {
         r#"
 namespace test.wi8y5be.naf
   import anthill.prelude.{Int64, String, PartialOrd}
-  import anthill.reflect.{Term}
   import anthill.kernel.{not, or}
   fact item(1)
-  entity Tag(v: Term)
-  fact Tag(v: "a")
-  rule p(?k) :- Tag(v: ?x), or(PartialOrd.gt(?x, 1), true), item(?k)
+  operation pick(n: Int64) -> Int64 = match n
+    case 5 -> 5
+  fact seven(7)
+  rule number(?n: Int64) :- seven(?n)
+  rule p(?k) :- number(?x), or(PartialOrd.gt(pick(?x), 1), true), item(?k)
   rule q(?k) :- item(?k), not(p(?k))
 end
 "#,
@@ -311,7 +310,7 @@ end
     let goal = crate::common::query_pattern_term(&mut kb, "q(?k)");
     let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(
-        solutions.is_empty() && stats.errors.iter().any(|e| e.message.contains("two DIFFERENT literal sorts")),
+        solutions.is_empty() && stats.errors.iter().any(|e| e.message.contains("match_failed")),
         "the fixture must decide `q` empty WITH the sub-search's diagnostic recorded; \
          got {} solutions, errors {:?}",
         solutions.len(),

@@ -208,8 +208,8 @@ namespace ej5f5
   -- WI-580: the relational direction. A bare-name arm makes every arm's
   -- `unify(scrutinee, patternᵢ)` a FRESH VAR, so no arm narrows anything and the
   -- case split decides nothing.
-  rule bare_gen(?c)   :- Ops.pick(?c)  = 2
-  rule paren_gen(?c)  :- Ops.pickp(?c) = 2
+  rule bare_gen(?c: C)   :- Ops.pick(?c)  = 2
+  rule paren_gen(?c: C)  :- Ops.pickp(?c) = 2
 end
 "#;
 

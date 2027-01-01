@@ -1,7 +1,7 @@
 //! WI-714 (proposal 052) — schema synthesis over a RECURSIVE relation.
 //!
-//! Transitive closure (`anc(?c, ?e) :- parent(of: ?c, is: ?e)` /
-//! `anc(?c, ?e) :- parent(of: ?c, is: ?m), anc(?m, ?e)`) is THE canonical recursive
+//! Transitive closure (`anc(?c: String, ?e: String) :- parent(of: ?c, is: ?e)` /
+//! `anc(?c: String, ?e) :- parent(of: ?c, is: ?m), anc(?m, ?e)`) is THE canonical recursive
 //! logic program, and 052's own "associated relations" worked example (`reachable`)
 //! has this exact shape. Recursive rules always resolved fine as subgoals; it was
 //! only the Relation VALUE face that could not type them.
@@ -36,10 +36,10 @@ namespace test.wi714rec
   fact parent(of: "lisa", is: "homer")
 
   -- base clause: `?e` is typed by `parent.is`
-  rule anc(?c, ?e) :- parent(of: ?c, is: ?e)
+  rule anc(?c: String, ?e: String) :- parent(of: ?c, is: ?e)
   -- recursive clause: `?e`'s ONLY typing source is the self-reference — it takes
   -- its type from the base clause.
-  rule anc(?c, ?e) :- parent(of: ?c, is: ?m), anc(?m, ?e)
+  rule anc(?c: String, ?e: String) :- parent(of: ?c, is: ?m), anc(?m, ?e)
 
   -- the whole transitive closure, drained as a stream
   operation closure() -> List[(c: String, e: String)] effects Error =
@@ -264,9 +264,9 @@ namespace test.wi714mutual
   fact parent(of: "bart", is: "homer")
   fact parent(of: "homer", is: "abe")
 
-  rule descA(?c, ?e) :- parent(of: ?c, is: ?e)
-  rule descA(?c, ?e) :- parent(of: ?c, is: ?m), descB(?m, ?e)
-  rule descB(?c, ?e) :- descA(?c, ?e)
+  rule descA(?c: String, ?e: String) :- parent(of: ?c, is: ?e)
+  rule descA(?c: String, ?e: String) :- parent(of: ?c, is: ?m), descB(?m, ?e)
+  rule descB(?c: String, ?e: String) :- descA(?c, ?e)
 
   operation closure() -> List[(c: String, e: String)] effects Error =
     let r = descA
@@ -313,8 +313,8 @@ namespace test.wi714disjoint
   fact parent(of: "bart", is: "homer")
   fact num(v: 7)
 
-  rule mixed(?x) :- parent(of: ?x, is: ?y)
-  rule mixed(?x) :- num(v: ?x)
+  rule mixed(?x: String) :- parent(of: ?x, is: ?y)
+  rule mixed(?x: Int64) :- num(v: ?x)
 
   operation bad() -> List[String] effects Error =
     let r = mixed

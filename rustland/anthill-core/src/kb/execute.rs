@@ -764,13 +764,12 @@ impl KnowledgeBase {
         }
 
         // WI-20261124-C6VN0 — `typed_query(var, type, query)` is `?x: T` written in `query`
-        // (proposal 010.1 §3.1 and Q2): the goals a written typed variable adds
-        // (`typing::typed_query_variable_goals`, the conformance guard before and `T`'s fill
-        // after) stand around the one goal `query` lowers to, so the typer reads `var` at `type`
-        // in `query` and nowhere outside it — a negand or a branch when the form is written in
-        // one, the whole query at its top. The spine is built of occurrences, as the written
-        // form's is (`load::with_typed_variable_goals`): the typer finds the guard by the pass
-        // that synthesized it and the goal it was synthesized from, so each stays the node it was.
+        // (proposal 010.1 §3.1 and Q2): the mark of a written typed variable
+        // (`typing::typed_query_variable_mark`) stands in front of the one goal `query` lowers to, so
+        // the typer reads `var` at `type` in `query` and nowhere outside it — a negand or a branch
+        // when the form is written in one, the whole query at its top. The spine is built of
+        // occurrences, as the written form's is (`load::with_typed_variable_goals`): the typer
+        // finds the mark by its pass and by the goal it was synthesized from.
         if Some(functor) == syms.typed_query {
             let field = |kb: &Self, key: Symbol, name: &'static str| {
                 kb.lq_field(q, key).ok_or(LowerError::MissingField {
@@ -793,29 +792,23 @@ impl KnowledgeBase {
                 "typed_query over empty_query (a typed variable types the goal it is written in)",
             )?;
             let occ = super::node_occurrence::value_as_occurrence(self, &goal);
-            let (first, rest) = super::typing::typed_query_variable_goals(self, vid, bound, &occ)
+            let mark = super::typing::typed_query_variable_mark(self, vid, bound, &occ)
                 .map_err(LowerError::QueryRefused)?;
             let push_and = syms.push_and.ok_or(LowerError::NotYetImplemented(
                 "typed_query without loaded anthill.kernel.push_and",
             ))?;
             let span = occ.span;
-            let goals: Vec<std::rc::Rc<super::node_occurrence::NodeOccurrence>> =
-                std::iter::once(first).chain(std::iter::once(occ)).chain(rest).collect();
-            let mut spine = goals.into_iter().rev();
-            let last = spine.next().expect("the query's goal is one");
-            let joined = spine.fold(last, |conj, g| {
-                super::node_occurrence::NodeOccurrence::new_expr(
-                    super::node_occurrence::Expr::Apply {
-                        recv_type: None,
-                        functor: push_and,
-                        pos_args: vec![g, conj],
-                        named_args: Vec::new(),
-                        type_args: Vec::new(),
-                    },
-                    span,
-                    None,
-                )
-            });
+            let joined = super::node_occurrence::NodeOccurrence::new_expr(
+                super::node_occurrence::Expr::Apply {
+                    recv_type: None,
+                    functor: push_and,
+                    pos_args: vec![mark, occ],
+                    named_args: Vec::new(),
+                    type_args: Vec::new(),
+                },
+                span,
+                None,
+            );
             return Ok(vec![Value::Node(joined)]);
         }
 

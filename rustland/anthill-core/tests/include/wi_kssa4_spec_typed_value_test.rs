@@ -1666,6 +1666,11 @@ fn sources_under(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+/// The one position of the library that the census counts: the `SortDomain` that a task of `check`
+/// holds for its part (proposal 077.1, decided 2026-12-31).
+const TASK_DOMAIN: &str =
+    "anthill.reflect.SortDomainTaskValue.sortDomainTaskValue.domain: anthill.reflect.SortDomain";
+
 /// THE READER READS: a parameter and a field typed at `Tagger`, one at the top and one
 /// inside a `List`, are each counted, and a parameter typed `Tagger.C` is not. Without this
 /// the census below would pass on a reader that finds nothing.
@@ -1685,6 +1690,7 @@ fn the_census_counts_a_parameter_and_a_field() {
     assert_eq!(
         found,
         vec![
+            TASK_DOMAIN.to_string(),
             format!("{ns}.Kept.kept.all: {ns}.Tagger"),
             format!("{ns}.at.w: {ns}.Tagger"),
         ]
@@ -1692,12 +1698,12 @@ fn the_census_counts_a_parameter_and_a_field() {
 }
 
 /// NO SIGNATURE OF THE STANDARD LIBRARY OR OF AN EXAMPLE TYPES A PARAMETER OR A FIELD AT A
-/// SPEC OVER ITS PARAMETER — the ticket's acceptance, counted. Each example is read with
+/// SPEC OVER ITS PARAMETER, but [`TASK_DOMAIN`], whose value is a provider — the ticket's acceptance, counted. Each example is read with
 /// the library; the guardians agents are read one at a time over their own library, the
 /// refused ones included, since each is a program of its own.
 #[test]
 fn the_library_and_the_examples_type_no_position_at_a_spec() {
-    assert_eq!(census("the standard library", &[]), Vec::<String>::new());
+    assert_eq!(census("the standard library", &[]), [TASK_DOMAIN]);
     let examples = examples_dir();
     for example in ["classic-mini", "github-todo", "sql-store", "webots-modelling"] {
         let dir = examples.join(example);
@@ -1716,13 +1722,13 @@ fn the_library_and_the_examples_type_no_position_at_a_spec() {
         assert!(!sets.is_empty(), "{example}: nothing to count");
         for (what, sources) in sets {
             assert!(!sources.is_empty(), "{what}: no sources");
-            assert_eq!(census(&what, &sources), Vec::<String>::new(), "{what}");
+            assert_eq!(census(&what, &sources), [TASK_DOMAIN], "{what}");
         }
     }
     let guardians = examples.join("guardians");
     let lib = sources_under(&guardians.join("lib"));
     assert!(!lib.is_empty(), "guardians: no library");
-    assert_eq!(census("guardians/lib", &lib), Vec::<String>::new());
+    assert_eq!(census("guardians/lib", &lib), [TASK_DOMAIN]);
     let agents = collect_anthill_files(&guardians.join("fixtures"));
     assert!(agents.len() >= 20, "guardians: {} fixtures", agents.len());
     // A fixture the LOADER refuses has no declarations to read — five do: four forge or
@@ -1738,7 +1744,7 @@ fn the_library_and_the_examples_type_no_position_at_a_spec() {
         sources.push(text.clone());
         let name = agent.file_name().expect("name").to_string_lossy().into_owned();
         match try_census(&sources) {
-            Ok(found) => assert_eq!(found, Vec::<String>::new(), "{name}"),
+            Ok(found) => assert_eq!(found, [TASK_DOMAIN], "{name}"),
             Err(errs) => unread.push((name, text, errs)),
         }
     }

@@ -120,6 +120,7 @@ fn a_rule_bound_typed_by_the_alias_is_the_pure_function() {
 const BOXES: &str = "\
 namespace kpbvx.boxes
   import anthill.prelude.{Int64, String, Type}
+  import anthill.reflect.SortDomain
   sort Box[T = Int64]
     entity box(a: T, b: T)
   end
@@ -130,8 +131,8 @@ namespace kpbvx.boxes
   fact Held(b: box(a: \"s\", b: \"s\"))
   rule ints(?p: Box) :- Held(b: ?p)
   rule aints(?p: B) :- Held(b: ?p)
-  rule anys(?p: Box[?]) :- Held(b: ?p)
-  rule aanys(?p: BA) :- Held(b: ?p)
+  rule anys[A](?p: Box[A]) :- SortDomain[A], Held(b: ?p)
+  rule aanys(?p: BA) :- true
 {extra}end
 ";
 
@@ -150,14 +151,21 @@ fn a_rule_column_bound_by_the_alias_takes_the_default() {
         assert_eq!(crate::common::query_unary(&mut kb, &format!("kpbvx.boxes.{direct}")).len(), 1);
         assert_eq!(crate::common::query_unary(&mut kb, &format!("kpbvx.boxes.{alias}")).len(), 1);
     }
-    // `Box[?]` and `BA` leave the element to the citation: a query writes it (077 S3.5c), and at
+    // `Box[A]` and `BA` leave the element to the citation: a query writes it (077 S3.5c), and at
     // each element type the box of that type answers.
-    for rule in ["anys", "aanys"] {
-        for at in ["anthill.prelude.Int64", "anthill.prelude.String"] {
-            let pattern = format!("kpbvx.boxes.{rule}(?r: kpbvx.boxes.Box[T = {at}])");
-            assert_eq!(crate::common::pattern_unary(&mut kb, &pattern).len(), 1, "{pattern}");
-        }
+    for at in ["anthill.prelude.Int64", "anthill.prelude.String"] {
+        let pattern = format!("kpbvx.boxes.anys(?r: kpbvx.boxes.Box[T = {at}])");
+        assert_eq!(crate::common::pattern_unary(&mut kb, &pattern).len(), 1, "{pattern}");
     }
+    for value in ["1", "\"s\""] {
+        let pattern = format!("kpbvx.boxes.aanys(kpbvx.boxes.Box.box(a: {value}, b: {value}))");
+        assert_eq!(crate::common::pattern_answer_counts(&mut kb, &pattern), (1, 1), "{pattern}");
+    }
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "kpbvx.boxes.aints(kpbvx.boxes.Box.box(a: \"s\", b: \"s\"))"),
+        &["box.a (entity-field): expected Int64, got String"],
+        "`B` is the `Int64` box",
+    );
     let errs = load_errors_of(&boxes("  rule bs(?p: B) :- ?p <=> box(a: \"s\", b: \"s\")\n"));
     assert_eq!(errs.len(), 1, "{errs:#?}");
     assert_refused_naming(

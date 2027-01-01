@@ -22,15 +22,14 @@
 //! What the typer WEAVES onto a clause's dictionary keeps the strict reading
 //! (`body_less_weavable_arity`): widened, it took a value-slot `Stream.splitFirst(?s)` at a
 //! receiver typed at `Stream` off the instance it is (`wi_cbrd2_stream_pairing_test`, measured in
-//! the gate). A read at a type the clause leaves open — `hasU` below — loads and answers as the
-//! map's own read, where before it loaded and answered nothing.
+//! the gate). A read at a type the clause leaves open is refused at load since
+//! WI-20261221-KRBX3 (proposal 060 §3).
 //!
 //! BACK-OUTS, each measured on the filtered run of this file (the source restored after each),
 //! stated at the rows they fail; every other row passes under each:
 //!  1. The dictionary leg of `dispatched_bool_relation` removed: `set_same_elements_as_a_goal_decides`.
 //!  2. The parametric row's admission in `body_less_relation_arity` removed (`!sig.effects.is_empty()`
-//!     again): the generic rows, the result-column rows over a `Map`, `getVar`, and the rows at a
-//!     type the clause leaves open (`viaU`, `notViaU`).
+//!     again): the generic rows, the result-column rows over a `Map`, and `getVar`.
 //!  3. 1 and 2 together: also the bare-goal rows over a `Map` (`has`, `notHas`, `viaVar`,
 //!     `notViaVar`), which either leg answers — a goal at a concrete `Map` is a dictionary call.
 //!  4. `Map`'s `provides MapReadable[…]` removed (`map.anthill`): every test over `SRC` fails,
@@ -127,10 +126,10 @@ namespace test.h6323
   rule valueSlot(?b) :- ?b <=> MapReadable.contains(m(), "a")
   rule getCol(1) :- MapReadable.get(m(), "b", some(2))
   rule getColAbsent(1) :- MapReadable.get(m(), "z", none())
-  rule getColBound(?n) :- MapReadable.get(m(), "b", ?v), ?n <=> orMinus(?v)
+  rule getColBound(?n) :- ?v <=> MapReadable.get(m(), "b"), ?n <=> orMinus(?v)
   rule ownGetCol(1) :- Map.get(m(), "b", some(2))
-  rule sizeCol(?n) :- MapReadable.size(m(), ?n)
-  rule containsCol(?b) :- MapReadable.contains(m(), "z", ?b)
+  rule sizeCol(?n: Int64) :- MapReadable.size(m(), ?n)
+  rule containsCol(?b: Bool) :- MapReadable.contains(m(), "z", ?b)
   rule getOperand(1) :- MapReadable.get(m(), "b") = some(2)
   rule manyCol(?n) :- ?n <=> many()
 
@@ -143,11 +142,6 @@ namespace test.h6323
   rule notViaVar(1) :- ?x <=> m(), not(hasK(?x, "a"))
   rule getVar(1) :- ?x <=> m(), getK(?x, "b", some(2))
   rule getVarNot(1) :- ?x <=> m(), getK(?x, "b", some(3))
-  -- …and at a type the clause leaves open: the caller's map decides the carrier.
-  rule hasU(?x, ?k) :- MapReadable.contains(?x, ?k)
-  rule viaU(1) :- ?x <=> m(), hasU(?x, "a")
-  rule viaUNot(1) :- ?x <=> m(), hasU(?x, "z")
-  rule notViaU(1) :- ?x <=> m(), not(hasU(?x, "a"))
 
   -- A reader against the interface in a GENERIC rule body: the goal's carrier is the clause's
   -- `M`, and its dictionary the condition's.
@@ -156,10 +150,10 @@ namespace test.h6323
   rule genAssoc(1) :- genHas(a(), "b")
   rule genAssocNot(1) :- genHas(a(), "q")
   rule notGenAssoc(1) :- not(genHas(a(), "b"))
-  rule genAssocSize(?n) :- genSize(a(), ?n)
+  rule genAssocSize(?n: Int64) :- genSize(a(), ?n)
   rule genMap(1) :- genHas(m(), "a")
   rule notGenMap(1) :- not(genHas(m(), "a"))
-  rule genMapSize(?n) :- genSize(m(), ?n)
+  rule genMapSize(?n: Int64) :- genSize(m(), ?n)
 end
 "#;
 
@@ -184,10 +178,6 @@ end
 
 const HOLDS: (usize, usize) = (1, 1);
 const REFUTED: (usize, usize) = (0, 0);
-/// One answer, conditional: a typed head's `domain` test over a `Map` value is left as a residual
-/// (`domain(<Map>, …)`) — the same with the read written as an operand, before this change, and
-/// not this ticket's (reported). Never a false: the read itself decided.
-const UNDECIDED: (usize, usize) = (0, 1);
 
 fn run(i: &mut anthill_core::eval::Interpreter, op: &str) -> HostValue {
     i.call(&format!("test.h6323.{op}"), &HostValue::all(&[]))
@@ -308,8 +298,7 @@ fn a_read_goal_with_a_result_column_answers_as_maps_own() {
 
 /// A reader written against the interface in a GENERIC rule body — the goal's carrier the clause's
 /// `M`, its dictionary the condition's — holds, is refuted and is negated as the carrier's own
-/// read: over the program's `Assoc` definitely, over a `Map` conditionally on the typed head's
-/// `domain` residual ([`UNDECIDED`]). BACK-OUT 2: `genAssoc`, `genAssocSize`, `genMap` and
+/// read, over the program's `Assoc` and over a `Map`. BACK-OUT 2: `genAssoc`, `genAssocSize`, `genMap` and
 /// `genMapSize` answer nothing and `notGenAssoc` holds — a proved falsehood — and `notGenMap`
 /// holds definitely; `genAssocNot` passes, by the silent false. BACK-OUT 3: the same.
 /// BACK-OUT 4: refused at load.
@@ -321,32 +310,28 @@ fn a_generic_reader_decides_in_a_rule_body() {
         ("genAssocNot(?r)", REFUTED),
         ("notGenAssoc(?r)", REFUTED),
         ("genAssocSize(2)", HOLDS),
-        ("genMap(?r)", UNDECIDED),
-        ("notGenMap(?r)", UNDECIDED),
-        ("genMapSize(2)", UNDECIDED),
+        ("genMap(?r)", HOLDS),
+        ("notGenMap(?r)", REFUTED),
+        ("genMapSize(2)", HOLDS),
     ]);
 }
 
 /// A map bound through a variable before the read: the clause of `hasK` / `getK` opens with it
 /// ground, so WI-670's open-time refutation reads the goal through the same views as its run —
-/// a false read refuted, a true one answered ([`UNDECIDED`], the typed head's residual). At a
+/// a false read refuted, a true one answered. At a
 /// type the clause leaves open (`hasU`) the caller's map decides, definitely.
-/// BACK-OUT 2: `getVar` (the result-column view has no dictionary leg) and `viaU` answer nothing,
-/// and `notViaU` holds — a proved falsehood. BACK-OUT 3: also `viaVar` answers nothing and
-/// `notViaVar` holds definitely. `viaVarNot`, `getVarNot` and `viaUNot` pass under each, by the
+/// BACK-OUT 2: `getVar` (the result-column view has no dictionary leg) answers nothing. BACK-OUT 3: also `viaVar` answers nothing and
+/// `notViaVar` holds definitely. `viaVarNot` and `getVarNot` pass under each, by the
 /// silent false. BACK-OUT 4: refused at load.
 #[test]
 fn a_map_bound_through_a_variable_is_read_by_the_same_views() {
     let mut kb = load_kb_with(SRC);
     assert_rows(&mut kb, "test.h6323", &[
-        ("viaVar(?r)", UNDECIDED),
+        ("viaVar(?r)", HOLDS),
         ("viaVarNot(?r)", REFUTED),
-        ("notViaVar(?r)", UNDECIDED),
-        ("getVar(?r)", UNDECIDED),
+        ("notViaVar(?r)", REFUTED),
+        ("getVar(?r)", HOLDS),
         ("getVarNot(?r)", REFUTED),
-        ("viaU(?r)", HOLDS),
-        ("viaUNot(?r)", REFUTED),
-        ("notViaU(?r)", REFUTED),
     ]);
 }
 

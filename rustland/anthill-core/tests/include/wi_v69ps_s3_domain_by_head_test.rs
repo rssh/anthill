@@ -105,8 +105,8 @@ namespace v69ps.s3g
     entity yellow
   end
   rule declaredSD[A](?w: List[T = A]) :- SortDomainFill[T = A], ?w <=> [?x], SortDomainFill.fill(?x)
-  rule viaGuard(?w) :- declaredSD[A = Colour](?w)
-  rule hueGuard(?w) :- declaredSD[A = Hue](?w)
+  rule viaGuard(?w: List[Colour]) :- declaredSD[A = Colour](?w)
+  rule hueGuard(?w: List[Hue]) :- declaredSD[A = Hue](?w)
 end
 ";
 

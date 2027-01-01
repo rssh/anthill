@@ -1,26 +1,16 @@
 //! WI-20261127-V69PS — proposal 077 §9, S3b step 2: THE WRITTEN `domain` GOAL GOES. A program
-//! asks whether a value is an `X` with `SortDomain[T = X].check(?x)`. The kernel's own type tests,
-//! `anthill.kernel.domain` and `anthill.kernel.__domain_guard`, are refused wherever a program or
-//! a query writes one, at the goal, and the refusal names the `check` to write where one loads
-//! (`typing::rule_constraints::refuse_written_type_test`). The goals the loader and the typer build
-//! on them — a typed head's guard, a primitive's `check`, a sort with no constructors' `fill` —
-//! are stamped by the pass that builds them, and pass.
+//! asks whether a value is an `X` with `SortDomain[T = X].check(?x, [], ?)`. The kernel's own type
+//! test, `anthill.kernel.domain`, was refused where a program wrote it, until nothing ran it any
+//! more; since 2027-01-01 the kernel has no such name, and it is an unknown name as any other.
 //!
 //! DECIDED WITH THE USER (2026-12-10; the design doc, "S3b.2 — the plan and the questions"):
 //!  1. "Yes, check narrows": at a type with no variable, `check` narrows its value as `domain` did,
 //!     and at the enclosing sort's parameter to that parameter.
 //!  2. "Read brackets in queries": a query reads the bracket before a relation's goal as a rule
-//!     body does (`Wrap[T = Bool].el(true)`, `SortDomain[T = Int64].check(5)`).
-//!  3. "Refused, no repair": a type with a variable, or an expression that is no type, names no
-//!     `check`. Nor does a sort written with its parameter left out, nor a type with no
-//!     `SortDomain` (a spec's instance, an abstract sort's with a parameter, a function type),
-//!     whose `check` would be refused in turn; each refusal says which.
-//!  4. "Refuse in step 2": a clause whose head is a kernel builtin is refused at load. The suite
-//!     found that every other builtin is additive with a program's clauses by design
-//!     (kernel-language §5.3, WI-899), and the user narrowed it (2026-12-10, "Only the type
-//!     tests"): a clause of `anthill.kernel.domain` or `__domain_guard` is refused.
+//!     body does (`Wrap[T = Bool].el(true)`, `SortDomain[T = Int64].check(5, [], ?)`).
+//! Every builtin is additive with a program's clauses (kernel-language §5.3, WI-899).
 //!
-//! Row 2 of the step: in `sort Wrap[T]`, `SortDomain[T = T].check(?x)` reads the dictionary the
+//! Row 2 of the step: in `sort Wrap[T]`, `SortDomain[T = T].check(?x, [], ?)` reads the dictionary the
 //! citation passes at `T`, as a typed column at `T` reads it (`block_members::
 //! lower_parameter_check_goal`), so `Wrap[T = Bool].isT(true)` answers.
 //!
@@ -29,27 +19,8 @@
 
 use crate::common::{
     assert_refused_naming, load_errors_of, load_kb_with, pattern_answer_counts, pattern_last_ints,
-    query_pattern_refusals, shown_rows,
+    query_pattern_refusals, shown_pattern_rows, shown_rows,
 };
-
-/// The refusal's text where it names a `check`: `SortDomain[T = {ty}].check({value})`, got the
-/// kernel's `{test}`.
-fn names_check(test: &str, ty: &str, value: &str) -> String {
-    format!(
-        "expected the type test a program writes, `SortDomain[T = {ty}].check({value})`, got \
-         `anthill.kernel.{test}`, the kernel's own test, which a program does not write"
-    )
-}
-
-/// The refusal's text where it names none: the kernel's `domain` at `ty`, which `why`.
-fn names_no_check(ty: &str, why: &str) -> String {
-    format!(
-        "expected the type test a program writes, `SortDomain[T = X].check(…)`, its `X` the \
-         enclosing sort's parameter or a type with no variable that a `SortDomain` provision \
-         answers, got `anthill.kernel.domain`, the kernel's own test, which a program does not \
-         write, at `{ty}`, which {why}"
-    )
-}
 
 /// Whether one of `errors` is at `at` (`line:col`) and says `says`.
 fn refused_at(errors: &[String], at: &str, says: &str) -> bool {
@@ -59,85 +30,55 @@ fn refused_at(errors: &[String], at: &str, says: &str) -> bool {
 
 const WRITTEN: &str = r#"
 namespace s3b2.w
-  import anthill.prelude.{Int64, String, List}
-  import anthill.kernel.{domain, __domain_guard}
-  sort Box
-    sort T = ?
-    entity box(v: T)
-  end
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
   fact holds(1)
-  rule viaGuard(?v) :- holds(?v), __domain_guard(?v, Int64)
-  rule viaQualified(?v) :- holds(?v), anthill.kernel.domain(?v, Int64)
-  rule atArrow(?f) :- domain(?f, (Int64) -> Int64)
-  rule atBare(?b) :- domain(?b, Box)
-  rule atBox(?b) :- domain(?b, Box[T = Int64])
+  fact holds("a")
+  rule viaCheck(?v) :- holds(?v), SortDomain[T = Int64].check(?v, [], ?)
 end
 "#;
 
-/// THE KERNEL'S TESTS WRITTEN IN A CLAUSE ARE REFUSED, each at its goal, imported or qualified,
-/// naming the `check` to write where one loads. The guard is refused as `domain` is. Where none
-/// loads the refusal says why: a function type has no `SortDomain`; `Box` leaves its parameter
-/// `T` unwritten. THE CONTROL: the program written with each `check` loads and answers.
-///
-/// FAILS with the refusal backed out (`refuse_written_type_test` returns `false`: the program
-/// loads), with no `SortDomain` asked of the type (`atArrow` names a `check`), with no unwritten
-/// parameter named (`atBare` says "holds a variable"), and with an infix term spanned by its
-/// operands again (`atArrow` quotes `Int64) -> Int64`).
+/// THE KERNEL HAS NO GOAL `domain`: the name is unknown in a rule body, in an import and in a
+/// query. THE CONTROL: the `check` answers `1`. FAILS where the kernel declares
+/// `anthill.kernel.domain`.
 #[test]
-fn the_kernels_type_test_written_in_a_clause_is_refused_naming_its_check() {
-    let errors = load_errors_of(WRITTEN);
-    assert_eq!(errors.len(), 5, "one refusal at each goal: {errors:#?}");
-    assert!(
-        refused_at(&errors, "10:35", "type mismatch in __domain_guard.goal (type-test)")
-            && refused_at(&errors, "10:35", &names_check("__domain_guard", "Int64", "?v"))
-            && refused_at(&errors, "11:39", "type mismatch in domain.goal (type-test)")
-            && refused_at(&errors, "11:39", &names_check("domain", "Int64", "?v"))
-            && refused_at(
-                &errors,
-                "12:23",
-                &names_no_check("(Int64) -> Int64", "has no `SortDomain`, so no `check` tests it"),
-            )
-            && refused_at(&errors, "13:22", &names_no_check("Box", "leaves its parameter `T` unwritten"))
-            && refused_at(&errors, "14:21", &names_check("domain", "Box[T = Int64]", "?b")),
-        "each refusal at its goal, naming its `check` or why there is none: {errors:#?}"
-    );
-    let checked = WRITTEN
-        .replace("import anthill.kernel.{domain, __domain_guard}", "import anthill.reflect.{SortDomain, SortDomainFill}")
-        .replace("__domain_guard(?v, Int64)", "SortDomain[T = Int64].check(?v)")
-        .replace("anthill.kernel.domain(?v, Int64)", "SortDomain[T = Int64].check(?v)")
-        .replace("  rule atArrow(?f) :- domain(?f, (Int64) -> Int64)\n", "")
-        .replace("  rule atBare(?b) :- domain(?b, Box)\n", "")
-        .replace("domain(?b, Box[T = Int64])", "SortDomain[T = Box[T = Int64]].check(?b)");
-    let mut kb = load_kb_with(&checked);
-    assert_eq!(pattern_last_ints(&mut kb, "s3b2.w.viaGuard(?v)"), [1]);
-    assert_eq!(pattern_last_ints(&mut kb, "s3b2.w.viaQualified(?v)"), [1]);
-    assert_eq!(pattern_answer_counts(&mut kb, "s3b2.w.atBox(s3b2.w.Box.box(v: 1))"), (1, 1));
+fn the_kernel_has_no_goal_named_domain() {
+    let with = |rule: &str| WRITTEN.replace("end\n", &format!("  {rule}\nend\n"));
+    for (rule, says) in [
+        ("rule k(?v) :- holds(?v), anthill.kernel.domain(?v, Int64)", "`anthill.kernel.domain` names nothing"),
+        ("import anthill.kernel.{domain}", "domain"),
+    ] {
+        assert_refused_naming(&load_errors_of(&with(rule)), &[says], rule);
+    }
+    let mut kb = load_kb_with(WRITTEN);
+    assert!(kb.try_resolve_symbol("anthill.kernel.domain").is_none(), "no name for a query to resolve");
+    assert_eq!(pattern_last_ints(&mut kb, "s3b2.w.viaCheck(?v)"), [1]);
 }
 
-/// A QUERY THAT WRITES THE KERNEL'S TEST IS REFUSED THE SAME WAY, where it is typed, naming the
-/// same `check`; the guard too. THE CONTROL: the `check` it names holds of `1`.
-///
-/// FAILS with the refusal backed out (T): each query types, and answers. FAILS at the control,
-/// `SortDomain[T = Int64].check(1)`, with the query's converter reading no bracket (QC: the bracket
+/// A RELATION OF THE PROGRAM NAMED `anthill.kernel.domain` IS ITS OWN: the typed variable of a query
+/// does not read it. Before, the query's mark had that name, and a clause of it was refused.
+#[test]
+fn a_relation_named_domain_changes_no_typed_query() {
+    let mut kb = load_kb_with(&format!(
+        "{WRITTEN}namespace anthill.kernel\n  import anthill.prelude.{{Int64}}\n  fact domain(3, Int64)\nend\n"
+    ));
+    assert_eq!(
+        shown_pattern_rows(&mut kb, "s3b2.w.holds(?v: anthill.prelude.Int64)"),
+        [("1".to_string(), true)]
+    );
+    assert_eq!(pattern_answer_counts(&mut kb, "anthill.kernel.domain(3, anthill.prelude.Int64)"), (1, 1));
+}
+
+/// A QUERY WRITES THE `check`, which holds of `1`. FAILS with the query's converter reading no bracket (QC: the bracket
 /// reaches the converter unread, which panics, "parse-only Term::ParseAux"), with the loader
 /// refusing the bracket before conversion, as before the step (QB: "a companion receiver's type
 /// bracket is not read in a query pattern"), and with the query's member goals not lowered (QL: it
 /// answers nothing).
 #[test]
-fn the_kernels_type_test_in_a_query_is_refused_naming_its_check() {
-    let mut kb = load_kb_with(WRITTEN.replace("  rule", "  -- rule").as_str());
-    assert_refused_naming(
-        &query_pattern_refusals(&mut kb, "anthill.kernel.domain(1, anthill.prelude.Int64)"),
-        &["type mismatch in domain.goal (type-test)", &names_check("domain", "Int64", "1")],
-        "the kernel's `domain` in a query",
-    );
-    assert_refused_naming(
-        &query_pattern_refusals(&mut kb, "anthill.kernel.__domain_guard(1, anthill.prelude.Int64)"),
-        &[&names_check("__domain_guard", "Int64", "1")],
-        "the guard in a query",
-    );
+fn a_query_writes_the_check() {
+    let mut kb = load_kb_with(WRITTEN);
     assert_eq!(
-        pattern_answer_counts(&mut kb, "anthill.reflect.SortDomain[T = anthill.prelude.Int64].check(1)"),
+        pattern_answer_counts(&mut kb, "anthill.reflect.SortDomain[T = anthill.prelude.Int64].check(1, [], ?)"),
         (1, 1)
     );
 }
@@ -153,16 +94,15 @@ namespace s3b2.n
   fact holds(1)
   fact holds("a")
   fact holds(pt(x: 1, y: 2))
-  rule g(?r) :- holds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)
-  rule onlyInt(?x) :- SortDomain[T = Int64].check(?x)
+  rule g(?r) :- holds(?v), SortDomain[Int64].narrowAndFill(?v, ?w), ?r <=> U.ilen(?w)
+  rule onlyInt(?x) :- SortDomain[T = Int64].check(?x, [], ?)
 end
 "#;
 
-/// `check` NARROWS AS `domain` DID (question 1, "Yes, check narrows"). `holds`'s column has no
-/// type its clauses share, so `U.ilen(?v)` needs `?v` narrowed first, and `check` at `Int64` does:
-/// `g` loads and answers `1`. A column `check` narrows is its relation's column type wherever the
-/// relation is read: `onlyInt(true)` is refused in a rule body and in a query alike, though the
-/// relation's clause holds the `check` lowered to its dispatch by then.
+/// A VALUE WITH NO TYPE IS NARROWED BEFORE AN OPERATION TAKES IT: `holds` writes no type, so
+/// `U.ilen(?v)` needs `?v` narrowed first: `g` loads and answers `1`. A written `check` gives its
+/// rule's column no type (proposal 060 §3): `onlyInt(true)` has no answer, in a rule body and in a
+/// query, and is refused where the head writes the type.
 ///
 /// FAILS with the narrowing backed out (`constrain_check_test` returns at once: `g` is refused at
 /// `U.ilen(?v)`), and with a lowered `check` narrowing nothing (the query `onlyInt(true)` answers
@@ -171,15 +111,14 @@ end
 fn check_narrows_as_domain_did() {
     let mut kb = load_kb_with(NARROW);
     assert_eq!(pattern_last_ints(&mut kb, "s3b2.n.g(?r)"), [1]);
-    assert_refused_naming(
-        &query_pattern_refusals(&mut kb, "s3b2.n.onlyInt(true)"),
-        &["type mismatch in onlyInt._1 (rule-column): expected Int64, got Bool"],
-        "the query at the narrowed column",
-    );
-    let errors = load_errors_of(&NARROW.replace(
-        "  rule onlyInt(?x)",
-        "  rule viaOnlyInt(?r) :- onlyInt(true), ?r <=> 1\n  rule onlyInt(?x)",
-    ));
+    assert_eq!(pattern_answer_counts(&mut kb, "s3b2.n.onlyInt(true)"), (0, 0));
+    assert_eq!(pattern_answer_counts(&mut kb, "s3b2.n.onlyInt(5)"), (1, 1));
+    let with = |head: &str| {
+        NARROW.replace("  rule onlyInt(?x)", &format!("  rule viaOnlyInt(?r) :- onlyInt(true), ?r <=> 1\n  rule onlyInt({head})"))
+    };
+    let mut kb = load_kb_with(&with("?x"));
+    assert_eq!(pattern_last_ints(&mut kb, "s3b2.n.viaOnlyInt(?r)"), Vec::<i64>::new());
+    let errors = load_errors_of(&with("?x: Int64"));
     assert!(
         errors.len() == 1
             && errors[0].contains("type mismatch in onlyInt._1 (rule-column): expected Int64, got Bool"),
@@ -194,13 +133,12 @@ namespace s3b2.r2
 
   sort Wrap[T]
     entity wrap(v: T)
-    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)
+    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x, [], ?)
   end
 
   fact holds(true)
   fact holds(5)
   rule viaIsT(?r) :- Wrap[T = Bool].isT(true), ?r <=> 1
-  rule viaBare(?r) :- Wrap.isT(true), ?r <=> 1
   rule viaNested(?r) :- Wrap[T = Wrap[T = Bool]].isT(wrap(v: true)), ?r <=> 1
   rule viaSome(?v) :- holds(?v), Wrap[T = Bool].isT(?v)
 end
@@ -208,10 +146,10 @@ end
 
 /// ROW 2: A `check` AT THE ENCLOSING SORT'S PARAMETER READS THE DICTIONARY THE CITATION PASSES AT
 /// IT (proposal 077 §9), as a typed column at `T` does. `Wrap[T = Bool].isT(true)` answers; a
-/// citation that leaves `T` free reads `true`'s; a nested bracket reads `Wrap[T = Bool]`'s. The
-/// check filters: of `holds`'s `true` and `5`, `viaSome` answers `true` alone. And it narrows to
-/// the parameter, so `Wrap[T = Bool].isT(5)` is refused at the argument, in a clause and in a
-/// query.
+/// nested bracket reads `Wrap[T = Bool]`'s. The check filters: of `holds`'s `true` and `5`,
+/// `viaSome` answers `true` alone, and `Wrap[T = Bool].isT(5)` has no answer, in a clause and in a
+/// query. The head of `isT` writes no type, so its argument fixes nothing for `T` (proposal 060 §3):
+/// `Wrap.isT(true)` is refused, naming the bracket.
 ///
 /// FAILS with the parameter's `check` not lowered (`lower_parameter_check_goal` returns `None`: the
 /// program is refused, "a sort's type bracket … is not read"; PL), and with the narrowing at the
@@ -225,43 +163,34 @@ end
 fn a_check_at_the_sorts_parameter_reads_the_citations_dictionary() {
     let mut kb = load_kb_with(ROW2);
     assert_eq!(pattern_last_ints(&mut kb, "s3b2.r2.viaIsT(?r)"), [1]);
-    assert_eq!(pattern_last_ints(&mut kb, "s3b2.r2.viaBare(?r)"), [1]);
     assert_eq!(pattern_last_ints(&mut kb, "s3b2.r2.viaNested(?r)"), [1]);
     assert_eq!(shown_rows(&mut kb, "s3b2.r2.viaSome"), [("true".to_string(), true)]);
+    assert_eq!(pattern_answer_counts(&mut kb, "s3b2.r2.Wrap[T = anthill.prelude.Bool].isT(5)"), (0, 0));
+    assert_eq!(pattern_answer_counts(&mut kb, "s3b2.r2.Wrap[T = anthill.prelude.Bool].isT(true)"), (1, 1));
+    let with = |rule: &str| ROW2.replace("  fact holds(true)\n", &format!("  fact holds(true)\n  {rule}\n"));
+    let mut kb = load_kb_with(&with("rule bad(?r) :- Wrap[T = Bool].isT(5), ?r <=> 1"));
+    assert_eq!(pattern_last_ints(&mut kb, "s3b2.r2.bad(?r)"), Vec::<i64>::new());
     assert_refused_naming(
-        &query_pattern_refusals(&mut kb, "s3b2.r2.Wrap[T = anthill.prelude.Bool].isT(5)"),
-        &["type mismatch in isT._1 (rule-column): expected Bool, got Int64"],
-        "the query at the parameter's narrowed column",
-    );
-    let errors = load_errors_of(&ROW2.replace(
-        "  fact holds(true)\n",
-        "  fact holds(true)\n  rule bad(?r) :- Wrap[T = Bool].isT(5), ?r <=> 1\n",
-    ));
-    assert!(
-        errors.len() == 1
-            && errors[0].contains("type mismatch in isT._1 (rule-column): expected Bool, got Int64"),
-        "the clause at the parameter's narrowed column: {errors:#?}"
+        &load_errors_of(&with("rule viaBare(?r) :- Wrap.isT(true), ?r <=> 1")),
+        &["`isT` takes the `SortDomain` at `Wrap`'s `T`, and nothing at the goal fixes it"],
+        "a goal that leaves the parameter out",
     );
 }
 
-/// `fill` AT THE SORT'S PARAMETER STAYS REFUSED, and its refusal names what does fill there: a
-/// typed column, through the dictionary the citation passes. FAILS with the refusal's last clause
-/// backed out (`refuse_unread_brackets`'s `at_sort_parameter`).
+/// `fill` AT THE SORT'S PARAMETER gives the values of the type that the citation fixes, and tests a
+/// value it is given, through the `SortDomainFill` that the citation passes (WI-20261221-KRBX3; it
+/// was refused at load, "in a rule body is not read"). FAILS with `lower_parameter_domain_goal` left
+/// out for a `fill`.
 #[test]
-fn fill_at_the_sorts_parameter_names_the_typed_column() {
-    let errors = load_errors_of(&ROW2.replace(
-        "    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)\n",
-        "    rule isT(?x) :- SortDomain[T = T], SortDomain[T = T].check(?x)\n    rule fl(?x) :- SortDomainFill[T = T].fill(?x)\n",
-    ));
-    assert_refused_naming(
-        &errors,
-        &[
-            "in a rule body is not read",
-            "a value of the sort's parameter is filled by a typed column — `rule r(?x: T) :- …` \
-             fills `?x` through the dictionary the citation passes at `T`",
-        ],
-        "`fill` at the sort's parameter",
+fn fill_at_the_sorts_parameter_reads_what_the_citation_passes() {
+    let mut kb = load_kb_with(
+        &ROW2
+            .replace("  end\n\n  fact", "    rule fl(?x) :- SortDomainFill[T = T].fill(?x)\n  end\n\n  fact")
+            .replace("\nend\n", "\n  rule viaFill(?v) :- Wrap[T = Bool].fl(?v)\nend\n"),
     );
+    let mut got = shown_rows(&mut kb, "s3b2.r2.viaFill");
+    got.sort();
+    assert_eq!(got, [("false".to_string(), true), ("true".to_string(), true)]);
 }
 
 const BLOCK_AT_PARAMETER: &str = r#"
@@ -271,11 +200,11 @@ namespace s3b2.bp
   sort Box[T]
     entity box(v: T)
     provides SortDomainFill[T = Box[T = T]] :- SortDomain[T = T] where
-      rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T = T].check(?v)
+      rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T = T].check(?v, [], ?)
     end
   end
-  rule bad(?r) :- SortDomain[T = Box[T = Int64]].check(box(v: true)), ?r <=> 1
-  rule good(?r) :- SortDomain[T = Box[T = Int64]].check(box(v: 5)), ?r <=> 2
+  rule bad(?r) :- SortDomain[T = Box[T = Int64]].check(box(v: true), [], ?), ?r <=> 1
+  rule good(?r) :- SortDomain[T = Box[T = Int64]].check(box(v: 5), [], ?), ?r <=> 2
 end
 "#;
 
@@ -331,7 +260,7 @@ fn a_query_reads_a_goals_bracket() {
         &["type mismatch in el._1 (rule-column): expected Bool, got Int64"],
         "the bracket's type at the column",
     );
-    let check = |arg: &str| format!("anthill.reflect.SortDomain[T = anthill.prelude.Int64].check({arg})");
+    let check = |arg: &str| format!("anthill.reflect.SortDomain[T = anthill.prelude.Int64].check({arg}, [], ?)");
     assert_eq!(pattern_answer_counts(&mut kb, &check("5")), (1, 1));
     assert_eq!(pattern_answer_counts(&mut kb, &check("\"a\"")), (0, 0));
     assert_eq!(pattern_answer_counts(&mut kb, &format!("not({})", check("\"a\""))), (1, 1));
@@ -348,7 +277,7 @@ fn a_query_reads_a_goals_bracket() {
 fn a_query_refuses_a_bracket_it_does_not_read() {
     let mut kb = load_kb_with(QUERIED);
     assert_refused_naming(
-        &query_pattern_refusals(&mut kb, "anthill.reflect.SortDomain[T = ?t].check(5)"),
+        &query_pattern_refusals(&mut kb, "anthill.reflect.SortDomain[T = ?t].check(5, [], ?)"),
         &["the query's goal of `anthill.reflect.SortDomain.check`", "in a query is not read"],
         "a bracket that holds a variable",
     );
@@ -367,20 +296,6 @@ fn a_query_refuses_a_bracket_it_does_not_read() {
     );
 }
 
-const TYPE_TEST_HEADS: &str = r#"
-namespace s3b2.h
-  import anthill.prelude.{Int64}
-  import anthill.kernel.{domain}
-  fact anthill.kernel.domain(1, Int64)
-  rule domain(?x, Int64) :- ?x <=> 2
-  fact anthill.kernel.__domain_guard(1, Int64)
-end
-namespace anthill.kernel
-  import anthill.prelude.{Int64}
-  fact domain(3, Int64)
-end
-"#;
-
 const PUSH_CHOICE: &str = r#"
 namespace s3b2.pc
   import anthill.prelude.{Int64}
@@ -392,36 +307,10 @@ namespace s3b2.pc
 end
 "#;
 
-/// A CLAUSE OF THE KERNEL'S TYPE TEST IS REFUSED (question 4, narrowed by the user, 2026-12-10,
-/// "Only the type tests"): a fact or a rule, its head written qualified, imported, or in the
-/// test's namespace reopened. A clause of one passed values the test refutes: over `fact
-/// anthill.kernel.domain("a", Int64)`, `SortDomain[T = Int64].check("a")` held (MEASURED with the
-/// refusal backed out). Every other builtin is additive with a program's clauses
-/// (kernel-language §5.3, WI-899). THE CONTROL: a clause of `push_choice` loads, and adds its
-/// answer `3` to the builtin's `1` and `2`. FAILS with the refusal backed out (BH: the program
-/// loads).
+/// A BUILTIN IS ADDITIVE WITH A PROGRAM'S CLAUSES (kernel-language §5.3, WI-899): a clause of
+/// `push_choice` adds its answer `3` to the builtin's `1` and `2`.
 #[test]
-fn a_clause_of_the_kernels_type_test_is_refused() {
-    let errors = load_errors_of(TYPE_TEST_HEADS);
-    let refusal = |kind: &str, functor: &str| {
-        format!(
-            "a {kind} whose head is `{functor}` is refused: `{functor}` is the kernel's type test, \
-             which a program does not write, and a clause of it would pass a value the test \
-             refutes"
-        )
-    };
-    assert_eq!(errors.len(), 4, "one refusal at each clause of a type test: {errors:#?}");
-    for (at, kind, functor) in [
-        ("5:8", "fact", "anthill.kernel.domain"),
-        ("6:8", "rule", "anthill.kernel.domain"),
-        ("7:8", "fact", "anthill.kernel.__domain_guard"),
-        ("11:8", "fact", "anthill.kernel.domain"),
-    ] {
-        assert!(
-            refused_at(&errors, at, &refusal(kind, functor)),
-            "{kind} of `{functor}` at {at}: {errors:#?}"
-        );
-    }
+fn a_clause_of_a_builtin_adds_its_answers() {
     let mut kb = load_kb_with(PUSH_CHOICE);
     assert_eq!(pattern_last_ints(&mut kb, "s3b2.pc.answer(?n)"), [1, 2, 3]);
 }

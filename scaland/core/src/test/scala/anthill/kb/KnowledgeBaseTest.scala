@@ -157,13 +157,11 @@ class KnowledgeBaseTest extends munit.FunSuite:
     )
   }
 
-  test("nonlinear query var over distinct rule-head vars is a contradiction (WI-637 soundness)") {
-    // The boundary the DeBruijn/reflexive-only rule guards: a repeated QUERY var
-    // `pair(?n, ?n)` against a RULE whose head has DISTINCT vars
-    // `pair(?x, ?y) :- dummy(?x)` must NOT unify `?x := ?y` — those are DeBruijn
-    // (reflexive-only), so the candidate is a contradiction (0 solutions), not
-    // an unsound extra answer where the body's `?x`/`?y` run decoupled. The SAME
-    // head var at both positions (`pair(?x, ?x)`) is consistent → 1 candidate.
+  test("a repeated query var matches a head with two distinct vars (WI-20261221-KRBX3)") {
+    // A repeated QUERY var `pair(?n, ?n)` against a RULE whose head has DISTINCT vars
+    // `pair(?x, ?y) :- dummy(?x)` makes `?x` and `?y` one variable: 1 candidate, as for the
+    // SAME head var at both positions (`pair(?x, ?x)`). Until WI-20261221-KRBX3 it was
+    // dropped. That the body's `?x` and `?y` do not run decoupled is in `ResolveTest`.
     def kbRule(sameVar: Boolean): (KnowledgeBase, TermId) =
       val kb = KnowledgeBase()
       val ruleSort = kb.makeNameTerm("Rule")
@@ -180,10 +178,7 @@ class KnowledgeBaseTest extends munit.FunSuite:
       (kb, goal)
 
     val (kbDistinct, goalD) = kbRule(sameVar = false)
-    assert(
-      kbDistinct.query(goalD).isEmpty,
-      "distinct rule-head vars (DeBruijn, reflexive-only) can't unify a repeated query var"
-    )
+    assertEquals(kbDistinct.query(goalD).length, 1, "a repeated query var joins two head vars")
 
     val (kbSame, goalS) = kbRule(sameVar = true)
     assertEquals(

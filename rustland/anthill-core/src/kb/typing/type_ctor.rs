@@ -640,7 +640,7 @@ pub(super) fn reduce_type_ctor(
 /// Int64, y: Int64)", and one whose argument it does not know answered nothing, where the same
 /// column written `(x: Int64, y: Int64)` answered; a query's `?r: Concat[…]` answered nothing.
 ///
-/// ONE PLACE FOR BOTH (`load::expand_rule_head_bound_type_params`, [`typed_query_variable_goals`]),
+/// ONE PLACE FOR BOTH (`load::expand_rule_head_bound_type_params`, [`typed_query_variable_mark`]),
 /// each of which writes what this answers where every reader of the type reads it — the clause's
 /// stored bound, the bound the query's goals are built from — so the typing at load and the
 /// goals that run read one type.

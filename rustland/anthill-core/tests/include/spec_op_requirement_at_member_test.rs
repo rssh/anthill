@@ -454,7 +454,8 @@ fn a_rule_body_goal_is_handed_to_the_member() {
         "  fact held(Coin.coin(n: 5))
   rule one(?r) :- ?r <=> Desc.pair(Coin.coin(n: 5), 7)
   rule own(?r) :- ?r <=> Desc.cmp2(Coin.coin(n: 5), \"bob\", \"amyy\")
-  rule later(?r) :- held(?c), ?r <=> Desc.pair(?c, 7)
+  rule given(?c: Coin) :- held(?c)
+  rule later(?r) :- given(?c), ?r <=> Desc.pair(?c, 7)
 ",
     ));
     // `later` is the control: its receiver is bound when the goal runs, the member is
@@ -523,7 +524,8 @@ fn a_rule_body_goal_whose_member_is_found_later_is_left_to_the_bridge() {
   end
   fact held(Coin.coin(n: 5))
   fact word(\"s\")
-  rule answer(?r) :- held(?c), word(?w), ?r <=> Desc.pair(?c, ?w)
+  rule given(?c: Coin, ?w: String) :- held(?c), word(?w)
+  rule answer(?r) :- given(?c, ?w), ?r <=> Desc.pair(?c, ?w)
 end
 "
     ));

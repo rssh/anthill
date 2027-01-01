@@ -195,7 +195,7 @@ fn a_concrete_carrier_tie_is_refused_at_load() {
 #[test]
 fn a_rule_reaching_the_tie_through_an_operation_is_refused() {
     let ns = "test.wi1012.rule";
-    let msg = refusal(&two_suppliers(ns, "\n  rule answer(?r) :- probe(?r)\n"));
+    let msg = refusal(&two_suppliers(ns, "\n  rule answer(?r: anthill.prelude.Int64) :- probe(?r)\n"));
     assert!(
         msg.contains("ambiguous dispatch") && msg.contains("Desc.describe"),
         "the operation the rule bridges into must report the tie at load: {msg}",

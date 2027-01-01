@@ -300,7 +300,7 @@ fn a_rule_outside_the_sort_is_refused_naming_its_scope() {
         &held(
             "jmmhqrout",
             "",
-            "  rule peeked(?w) :- Box.holder(b: ?b, w: ?w), eq(?w, ?b.peek())",
+            "  rule peeked(?w: anthill.prelude.Int64) :- Box.holder(b: ?b, w: ?w), eq(?w, ?b.peek())",
         ),
         "peek",
         "lib.jmmhqrout.Box",
@@ -312,7 +312,7 @@ fn a_rule_outside_the_sort_is_refused_naming_its_scope() {
 fn a_rule_inside_the_sort_reaches_it() {
     let mut kb = load_kb_with(&held(
         "jmmhqrin",
-        "    fact holder(b: mk(v: 1), w: 5)\n    fact holder(b: mk(v: 2), w: 6)\n    rule peeked(?w) :- holder(b: ?b, w: ?w), eq(?w, ?b.peek())",
+        "    fact holder(b: mk(v: 1), w: 5)\n    fact holder(b: mk(v: 2), w: 6)\n    rule peeked(?w: anthill.prelude.Int64) :- holder(b: ?b, w: ?w), eq(?w, ?b.peek())",
         "",
     ));
     let answers = query_unary(&mut kb, "lib.jmmhqrin.Box.peeked");

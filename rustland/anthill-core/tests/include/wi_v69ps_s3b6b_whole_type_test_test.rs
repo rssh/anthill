@@ -47,7 +47,7 @@
 //! and `fill` hold of any value: nothing at run time reads a value's sort. The typer refuses at
 //! load a value at a marker whose sort neither requires nor provides it there (`stag(s: "a")` at
 //! `Marker[T = Int64]`), and one whose type it does not know there: `markers`' second column holds
-//! four sorts, so a value read from it is of some type. The way out is a test at a type with no
+//! four sorts, and the program writes no type for it, so a value read from it has none. The way out is a test at a type with no
 //! marker in it first (`rule tagOf(?t, ?m: Tag) :- markers(?t, ?m)`). Each marker row below holds
 //! the program it held and asserts what the typer says of it; `Function` keeps the whole-type test,
 //! and its rows keep their assertions. The marker rows' back-outs are that rule's (MEASURED
@@ -62,7 +62,7 @@
 //! 2026-12-15: "Yes, count rules"): a rule is an operation, one that returns a `Relation`. [RU]
 //! backs that out (a rule not counted, `typing::chain_declares_a_rule`), and fails the two rows of
 //! a sort with a rule; [BR] counts a provision block's rule as the sort's own, and fails
-//! `wi_v69ps_s3b3_trust_widened_test`'s two rows at `Shape`'s written domain, none here.
+//! `wi_v69ps_s3b3_typechecked_arguments_test`'s two rows at `Shape`'s written domain, none here.
 
 //!
 //! NO `SortDomain` SINCE 077.1 STAGE 3 (`wi_c0gk0_no_test_without_sort_domain_test`). A marker and a
@@ -232,11 +232,12 @@ fn goal_refused(part: &str, goal: &str, words: &[&str]) {
     refused(&format!("{part}  rule bad(?n) :- {goal}, ?n <=> 1\n"), words, goal);
 }
 
-/// The words of the typer's refusal of a value of some type at `ty`, a type checked only at load.
-fn of_some_type(ty: &str) -> [String; 2] {
+/// The words of the refusal of a value from a column with no written type at `ty`, which provides no
+/// `SortDomain`. Such a column has no type, whatever its facts hold (proposal 060 §2, §3).
+fn of_no_type(ty: &str) -> [String; 2] {
     [
-        format!("expected {ty}, got a value of some type"),
-        format!("`{ty}` is checked only at load: when the program runs, no test reads a value there"),
+        format!("expected a value that the load has typechecked: `{ty}` provides no `SortDomain`"),
+        "whose column has no written type".to_string(),
     ]
 }
 
@@ -267,7 +268,7 @@ fn a_field_at_a_function_type_is_checked_at_the_whole_type() {
 /// enters the field, and one a column at `Tag` reads first answers. At 6b the run-time test
 /// answered `passMH` with `tag` alone, and refuted the `stag` holder when it ran.
 ///
-/// FAILS under [TT] and [TO] (the first refused program, of some type, loads).
+/// FAILS under [TT] and [TO] (the first refused program loads).
 #[test]
 fn a_field_at_a_marker_is_checked_by_the_typer_alone() {
     let mut kb = load_kb_with(&program(&format!(
@@ -281,11 +282,11 @@ fn a_field_at_a_marker_is_checked_by_the_typer_alone() {
         &["expected Marker[T = Int64], got STag"],
         "`holder(m: stag(s: \"a\"))`",
     );
-    let words = of_some_type("Marker[T = Int64]");
+    let words = of_no_type("Marker[T = Int64]");
     refused(
         &format!("{HOLDER}  rule passMH(?t) :- markers(?t, ?m), held(holder(m: ?m))\n"),
         &[&words[0], &words[1]],
-        "a value of some type",
+        "a value with no type",
     );
 }
 
@@ -296,11 +297,11 @@ fn a_field_at_a_marker_is_checked_by_the_typer_alone() {
 #[test]
 fn the_written_test_at_a_type_with_no_domain_is_refused() {
     for (goals, ty) in [
-        ("named(?, ?f), SortDomain[T = (Int64) -> Int64].check(?f)", "Int64 -> Int64]"),
-        ("SortDomain[T = (Int64) -> Int64 @ {Error[T = String]}].check(inc)", "Int64 -> Int64 @"),
-        ("SortDomain[T = Marker[T = Int64]].check(tag(n: 1))", "s3b6b.Marker[T = anthill.prelude.Int64]"),
+        ("named(?, ?f), SortDomain[T = (Int64) -> Int64].check(?f, [], ?)", "Int64 -> Int64]"),
+        ("SortDomain[T = (Int64) -> Int64 @ {Error[T = String]}].check(inc, [], ?)", "Int64 -> Int64 @"),
+        ("SortDomain[T = Marker[T = Int64]].check(tag(n: 1), [], ?)", "s3b6b.Marker[T = anthill.prelude.Int64]"),
         (
-            "SortDomain[T = Marker[T = List[T = Int64]]].check(ltag(n: 2))",
+            "SortDomain[T = Marker[T = List[T = Int64]]].check(ltag(n: 2), [], ?)",
             "s3b6b.Marker[T = anthill.prelude.List[T = anthill.prelude.Int64]]",
         ),
     ] {
@@ -383,7 +384,7 @@ fn a_column_at_a_marker_runs_nothing_and_holds_what_the_typer_knows() {
         ("rule passLM(?t) :- markers(?t, ?m), anyListMarked(?m)", "Marker[T = List[T = Int64]]"),
         ("rule passML(?t) :- markers(?t, ?m), marks([?m])", "Marker[T = Int64]"),
     ] {
-        let words = of_some_type(ty);
+        let words = of_no_type(ty);
         refused(&format!("{MARKER_COLUMNS}  {rule}\n"), &[&words[0], &words[1]], rule);
     }
 }
@@ -394,7 +395,7 @@ fn a_column_at_a_marker_runs_nothing_and_holds_what_the_typer_knows() {
 /// `Box` has no domain, as `Marker` has none (077.1 stage 3). In 6b the test read `T` as a type, which `Box`'s dictionary did not hold, and `Box`
 /// had none; at 6b++ before the typer-only rule, `Box`'s check answered `markers` with `tag`.
 ///
-/// FAILS under [TT] and [TO] (the first refused program, of some type, loads).
+/// FAILS under [TT] and [TO] (the first refused program loads).
 #[test]
 fn a_field_at_a_marker_over_its_sorts_parameter_is_checked_by_the_typer() {
     let mut kb = load_kb_with(&program(&format!(
@@ -409,11 +410,11 @@ fn a_field_at_a_marker_over_its_sorts_parameter_is_checked_by_the_typer() {
         &["expected Marker[T = Int64], got STag"],
         "`box(m: stag(s: \"a\"))`",
     );
-    let words = of_some_type("Marker[T = Int64]");
+    let words = of_no_type("Marker[T = Int64]");
     refused(
         &format!("{BOX}  rule passB(?t) :- markers(?t, ?m), anyBox(box(m: ?m))\n"),
         &[&words[0], &words[1]],
-        "a value of some type",
+        "a value with no type",
     );
 }
 
@@ -443,13 +444,13 @@ fn a_rule_for_every_type_cited_at_a_marker_takes_what_the_typer_knows() {
         &["expected Marker[T = List[T = Int64]], got SLTag"],
         "`sltag` at `Marker[T = List[T = Int64]]`",
     );
-    let words = of_some_type("Marker[T = Int64]");
+    let words = of_no_type("Marker[T = Int64]");
     refused(
         &format!("{WRAP}  rule passW(?t) :- markers(?t, ?m), Wrap[T = Marker[T = Int64]].el(?m)\n"),
         &[&words[0], &words[1]],
-        "a value of some type",
+        "a value with no type",
     );
-    let words = of_some_type("Marker[T = Term]");
+    let words = of_no_type("Marker[T = Term]");
     refused(
         &format!(
             "{WRAP}  sort TTag\n    entity ttag(n: Int64)\n    requires Marker[T = Term]\n  end\n  \
@@ -457,7 +458,7 @@ fn a_rule_for_every_type_cited_at_a_marker_takes_what_the_typer_knows() {
              rule passTW(?t) :- tmarkers(?t, ?m), Wrap[T = Marker[T = Term]].el(?m)\n"
         ),
         &[&words[0], &words[1]],
-        "a value of some type at a marker over `Term`",
+        "a value with no type at a marker over `Term`",
     );
 }
 
@@ -518,8 +519,8 @@ fn a_spec_with_rule_members_is_no_marker() {
 /// of a sort it requires (`ReqP requires Pickable`). `SortDomain[T = …].check` there is refused at
 /// load, and so is a call's requirement of the domain. Until then a sort's class read its
 /// `operation`s alone, and with no type parameter each such sort was checked only at load:
-/// `SortDomain[T = Pickable].check(ptag(n: 1))` held. A rule of a provision's block is the
-/// provision's, and the sort keeps its written domain (`wi_v69ps_s3b3_trust_widened_test`'s
+/// `SortDomain[T = Pickable].check(ptag(n: 1), [], ?)` held. A rule of a provision's block is the
+/// provision's, and the sort keeps its written domain (`wi_v69ps_s3b3_typechecked_arguments_test`'s
 /// `Shape`). A later load that adds a rule to a sort checked only at load is refused, as one that
 /// adds an operation is. Beside it `Base2`, with no rule, and `Base3`, which requires it, have a
 /// `fill` and no `check` (077.1 stage 3): the check and the call are refused there too, and the
@@ -564,7 +565,7 @@ fn a_sort_with_a_rule_is_a_spec_whatever_its_parameters() {
     let with = |part: &str| format!("{SORTS}{part}\nend\nnamespace s3b6b.Base4\n  rule extra(?x) :- true\n");
     for sort in ["Pickable", "Picked2", "ReqP", "Base4"] {
         refused(
-            &with(&format!("  rule c(?n) :- SortDomain[T = {sort}].check(ptag(n: 1)), ?n <=> 1")),
+            &with(&format!("  rule c(?n) :- SortDomain[T = {sort}].check(ptag(n: 1), [], ?), ?n <=> 1")),
             &[&format!("no provider answers `anthill.reflect.SortDomain[T = s3b6b.{sort}]`")],
             &format!("the check at `{sort}`"),
         );
@@ -575,8 +576,8 @@ fn a_sort_with_a_rule_is_a_spec_whatever_its_parameters() {
         );
     }
     for (part, sort) in [
-        ("  rule c(?n) :- SortDomain[T = Base2].check(bt2(n: 1)), ?n <=> 1", "Base2"),
-        ("  rule c(?n) :- SortDomain[T = Base3].check(bt2(n: 1)), ?n <=> 1", "Base3"),
+        ("  rule c(?n) :- SortDomain[T = Base2].check(bt2(n: 1), [], ?), ?n <=> 1", "Base2"),
+        ("  rule c(?n) :- SortDomain[T = Base3].check(bt2(n: 1), [], ?), ?n <=> 1", "Base3"),
         ("  operation atBase2() -> Int64 = Driver2.countAt[X = Base2]()", "Base2"),
     ] {
         let why = format!("`s3b6b.{sort}` provides no `anthill.reflect.SortDomain`: it declares no constructor and no operation");
@@ -622,7 +623,7 @@ fn a_generic_operations_evidence_builds_none_at_a_function_type() {
 fn a_type_constructor_is_no_marker() {
     let src = program(
         "  import anthill.prelude.{Concat}\n  fact recs((x: 1, y: 2))\n  \
-         rule checkC(?r) :- recs(?r), SortDomain[T = Concat[A = (x: Int64), B = (y: Int64)]].check(?r)\n",
+         rule checkC(?r) :- recs(?r), SortDomain[T = Concat[A = (x: Int64), B = (y: Int64)]].check(?r, [], ?)\n",
     );
     let errs = load_errors_of(&src);
     assert_refused_naming(
@@ -666,11 +667,11 @@ fn a_marker_a_values_sort_provides_holds_that_value() {
     ] {
         assert_refused_naming(&load_errors_of(&with(&format!("  {rule}\n"))), &[words], rule);
     }
-    let words = of_some_type("Marker[T = Int64]");
+    let words = of_no_type("Marker[T = Int64]");
     assert_refused_naming(
         &load_errors_of(&with("  fact src(1)\n  fact src(true)\n  rule viaMI(?x: Marker[T = Int64]) :- src(?x)\n")),
         &[&words[0], &words[1]],
-        "a value of some type",
+        "a value with no type",
     );
     // THE CONTROL: no provision, no `Marker[T = Int64]` in `1`.
     refused(
@@ -714,11 +715,11 @@ fn a_marker_over_a_higher_kinded_parameter_is_told_apart_by_the_typer() {
         &["expected HK[F = Option], got ListTag"],
         "`ltag2` at `HK[F = Option]`",
     );
-    let words = of_some_type("HK[F = Option]");
+    let words = of_no_type("HK[F = Option]");
     refused(
         &format!("{hk}  rule chkO(?x) :- hs(?x), anyOpt(?x)\n"),
         &[&words[0], &words[1]],
-        "a value of some type",
+        "a value with no type",
     );
 }
 
@@ -769,7 +770,7 @@ fn a_sort_with_two_parameters_is_told_apart_by_the_typer_in_its_order() {
     ] {
         refused(&format!("{pair}  {rule}\n"), &[&format!("expected {ty}, got StrInt")], rule);
     }
-    let words = of_some_type(ty);
+    let words = of_no_type(ty);
     for rule in [
         "rule passP2(?t) :- pairs(?t, ?x), anyPair(?x)",
         "rule passH2(?t) :- pairs(?t, ?x), held2(holder2(m: ?x))",

@@ -190,7 +190,7 @@ fn a_sort_with_no_domain_says_why() {
             "namespace s3b.olddomain.why\n  import anthill.prelude.{{Map, Unit, Int64, Bool}}\n  \
              import anthill.reflect.{{SortDomain, SortDomainFill}}\n  sort Hs[T]\n    entity hs(m: {field})\n  end\n  \
              rule s(?x) :- SortDomainFill[Hs[T = Int64]].fill(?x)\n  \
-             rule t(?x) :- SortDomain[Hs[T = Int64]].check(?x)\nend\n"
+             rule t(?x) :- SortDomain[Hs[T = Int64]].check(?x, [], ?)\nend\n"
         )
     };
     let errs = crate::common::load_errors_of(&program("Map[K = T, V = Unit]"));

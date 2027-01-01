@@ -156,8 +156,8 @@ each value of the type in turn, and the body would test each. For a recursive ty
 list, the values have no end, and neither has the search after the last answer.
 
 **A side of `|`.** Over `rule anyList(?l: List[Bool]) :- true` and `rule isOne(?l: List[Bool]) :-
-?l <=> [true]`, the body of `rule orTrue() :- (anyList(?m), isOne(?m) | true)` is translated to
-`(anyList(?m), isOne(?m), SortDomain[List[Bool]].fill(?m) | true)`. Only the left side writes
+?l <=> [true]`, the body of `rule orTrue() :- (anyList(?m) & isOne(?m) | true)` is translated to
+`(anyList(?m) & isOne(?m) & SortDomain[List[Bool]].fill(?m) | true)`. Only the left side writes
 `?m`, so the goal stands at its end. `orTrue()` answers `true`, and the search ends. With the goal
 at the end of the whole body, the right side would leave `?m` with no value, and the goal would
 give it lists without end.

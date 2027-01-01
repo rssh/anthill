@@ -136,8 +136,8 @@ fn program(ns: &str, param: bool, rules: &str) -> String {
 }
 
 /// The ticket's two relations.
-const SIZED: &str = "  rule sized(?s: Sp, ?x) :- Sp.size(?s, ?x)\n";
-const DFLTED: &str = "  rule dflted(?s: Sp, ?x) :- Sp.dflt(?s, ?x)\n";
+const SIZED: &str = "  rule sized(?s: Sp, ?x: Int64) :- Sp.size(?s, ?x)\n";
+const DFLTED: &str = "  rule dflted(?s: Sp, ?x: Int64) :- Sp.dflt(?s, ?x)\n";
 
 /// The solutions of the query `pattern`, typed where it is read.
 fn ask(kb: &mut KnowledgeBase, pattern: &str) -> Vec<Solution> {
@@ -208,9 +208,7 @@ fn the_first_program_answers_the_body_less_member() {
     assert_eq!(
         crate::common::body_calls(&kb, "test.gfs6a.one.sized"),
         vec![
-            // The two goals of the typed column `?s: Sp`.
-            ("apply_domain".to_string(), false, Vec::new()),
-            ("domain".to_string(), false, Vec::new()),
+            // A call tests nothing at the typed columns (proposal 060, "The rule").
             ("find_dictionary".to_string(), false, Vec::new()),
             ("size".to_string(), true, Vec::new()),
         ],
@@ -258,7 +256,7 @@ fn the_second_program_answers_the_body_less_member() {
 #[test]
 fn a_rule_citing_the_clause_answers() {
     for (ns, param) in [("gfs6a.citep", true), ("gfs6a.cite", false)] {
-        let rules = format!("{DFLTED}  rule q(?r) :- dflted(car(n: 1), ?r)\n");
+        let rules = format!("{DFLTED}  rule q(?r: Int64) :- dflted(car(n: 1), ?r)\n");
         let mut kb = crate::common::load_kb_with(&program(ns, param, &rules));
         assert_eq!(
             crate::common::one_definite_int(&mut kb, &format!("test.{ns}.q")),
@@ -279,8 +277,8 @@ fn a_rule_citing_the_clause_answers() {
 #[test]
 fn a_written_element_still_selects_the_row() {
     let rules = "  import anthill.prelude.{String}\n  \
-                 rule wrongT(s: Sp[T = String], ?r) :- Sp.size(s, ?r)\n  \
-                 rule rightT(s: Sp[T = Int64], ?r) :- Sp.size(s, ?r)\n";
+                 rule wrongT(s: Sp[T = String], ?r: Int64) :- Sp.size(s, ?r)\n  \
+                 rule rightT(s: Sp[T = Int64], ?r: Int64) :- Sp.size(s, ?r)\n";
     let mut kb = crate::common::load_kb_with(&program("gfs6a.written", true, rules));
     let pattern = "test.gfs6a.written.wrongT(test.gfs6a.written.Car.car(n: 1), ?r)";
     crate::common::assert_refused_naming(
@@ -303,8 +301,8 @@ fn a_written_element_still_selects_the_row() {
 #[test]
 fn a_require_anchored_at_a_typed_head_reads_the_carriers_provision() {
     for (ns, param) in [("gfs6a.anchp", true), ("gfs6a.anch", false)] {
-        let rules = "  rule anchored(s: Sp, ?r) :- Sp.dflt(s, ?r)\n  \
-                     rule q(?r) :- anchored(?s, ?r), ?s <=> car(n: 1)\n";
+        let rules = "  rule anchored(s: Sp, ?r: Int64) :- Sp.dflt(s, ?r)\n  \
+                     rule q(?r: Int64) :- anchored(?s, ?r), ?s <=> car(n: 1)\n";
         let mut kb = crate::common::load_kb_with(&program(ns, param, rules));
         assert_eq!(
             crate::common::one_definite_int(&mut kb, &format!("test.{ns}.q")),
@@ -322,8 +320,9 @@ fn a_require_anchored_at_a_typed_head_reads_the_carriers_provision() {
 #[test]
 fn a_dictionary_bound_by_a_later_goal_answers() {
     for (ns, param) in [("gfs6a.latep", true), ("gfs6a.latenp", false)] {
-        let rules = "  rule late(?r) :- Sp.dflt(?s, ?r), ?s <=> car(n: 1)\n";
-        let mut kb = crate::common::load_kb_with(&program(ns, param, rules));
+        let rules = "  rule late(?r: Int64) :- anthill.reflect.SortDomainFill[Sp].fill(?s), Sp.dflt(?s, ?r), ?s <=> car(n: 1)\n"
+            .replace("Fill[Sp]", if param { "Fill[Sp[Int64]]" } else { "Fill[Sp]" });
+        let mut kb = crate::common::load_kb_with(&program(ns, param, &rules));
         assert_eq!(
             crate::common::one_definite_int(&mut kb, &format!("test.{ns}.late")),
             Some(43),
@@ -372,7 +371,7 @@ fn a_selection_an_operation_makes_reaches_the_rule_from_a_rule_goal() {
     let src = r#"
 namespace test.gfs6a.sel
   import anthill.prelude.{Int64, Error, EmptyStream, WeakOrd}
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
   operation viaRule[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
       requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y).head.c
   sort Descending
@@ -407,8 +406,9 @@ end
 #[test]
 fn a_value_slot_whose_dictionary_a_later_goal_binds_answers() {
     for (ns, param) in [("gfs6a.valp", true), ("gfs6a.valnp", false)] {
-        let rules = "  rule val(?r) :- ?r <=> Sp.dflt(?s), ?s <=> car(n: 1)\n";
-        let mut kb = crate::common::load_kb_with(&program(ns, param, rules));
+        let rules = "  rule val(?r) :- anthill.reflect.SortDomainFill[Sp].fill(?s), ?r <=> Sp.dflt(?s), ?s <=> car(n: 1)\n"
+            .replace("Fill[Sp]", if param { "Fill[Sp[Int64]]" } else { "Fill[Sp]" });
+        let mut kb = crate::common::load_kb_with(&program(ns, param, &rules));
         assert_eq!(
             crate::common::one_definite_int(&mut kb, &format!("test.{ns}.val")),
             Some(43),
@@ -424,8 +424,9 @@ fn a_value_slot_whose_dictionary_a_later_goal_binds_answers() {
 #[test]
 fn a_body_less_call_a_later_goal_grounds_answers() {
     for (ns, param) in [("gfs6a.latesp", true), ("gfs6a.latesnp", false)] {
-        let rules = "  rule late(?r) :- Sp.size(?s, ?r), ?s <=> car(n: 1)\n";
-        let mut kb = crate::common::load_kb_with(&program(ns, param, rules));
+        let rules = "  rule late(?r: Int64) :- anthill.reflect.SortDomainFill[Sp].fill(?s), Sp.size(?s, ?r), ?s <=> car(n: 1)\n"
+            .replace("Fill[Sp]", if param { "Fill[Sp[Int64]]" } else { "Fill[Sp]" });
+        let mut kb = crate::common::load_kb_with(&program(ns, param, &rules));
         assert_eq!(
             crate::common::one_definite_int(&mut kb, &format!("test.{ns}.late")),
             Some(42),
@@ -442,7 +443,7 @@ fn a_body_less_call_a_later_goal_grounds_answers() {
 #[test]
 fn a_dictionary_never_bound_is_a_conditional_answer() {
     for (ns, param) in [("gfs6a.neverp", true), ("gfs6a.nevernp", false)] {
-        let rules = format!("{DFLTED}  rule never(?r) :- dflted(?s, ?r)\n");
+        let rules = format!("{DFLTED}  rule never(?r: Int64) :- dflted(?s, ?r)\n");
         let mut kb = crate::common::load_kb_with(&program(ns, param, &rules));
         let sols = ask(&mut kb, &format!("test.{ns}.never(?r)"));
         let [sol] = sols.as_slice() else {
@@ -499,7 +500,7 @@ fn a_carrier_that_provides_none_is_refused() {
 /// removed that form.)
 #[test]
 fn a_written_require_at_a_carrier_that_provides_none_is_refused() {
-    let written = "  rule written(s: Sp, ?r) :- Sp.dflt(s, ?r)\n";
+    let written = "  rule written(s: Sp, ?r: Int64) :- Sp.dflt(s, ?r)\n";
     let rules = format!("{written}  rule notWritten(1) :- not(written(van(n: 1), 43))\n");
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&program("gfs6a.wrote", false, &rules)),
@@ -611,8 +612,8 @@ fn a_provided_carrier_answers() {
         "gfs6a.ok",
         "  operation pick(x: Box) -> Int64 requires Desc[T = x.E] = Desc.tag[T = x.E]()\n  \
          operation outer(b: Box) -> Int64 requires Desc[T = b.E] = pick(b)\n  \
-         rule direct(?r) :- pick(box(v: red()), ?r)\n  \
-         rule forwarded(?r) :- outer(box(v: red()), ?r)\n",
+         rule direct(?r: Int64) :- pick(box(v: red()), ?r)\n  \
+         rule forwarded(?r: Int64) :- outer(box(v: red()), ?r)\n",
     );
     let mut kb = crate::common::load_kb_with(&src);
     assert_eq!(crate::common::one_definite_int(&mut kb, "test.gfs6a.ok.direct"), Some(7));
@@ -632,7 +633,7 @@ fn a_body_that_never_reads_the_slot_is_refused_at_every_door() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&kcna0(
             "gfs6a.unreadrule",
-            &format!("{decl}  rule answer(?r) :- noRead(box(v: blue()), ?r)\n"),
+            &format!("{decl}  rule answer(?r: Int64) :- noRead(box(v: blue()), ?r)\n"),
         )),
         &["test.gfs6a.unreadrule.Desc[T = test.gfs6a.unreadrule.Blue]", "cannot be supplied"],
         "the clause, as its operation-body twin",

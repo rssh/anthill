@@ -1,0 +1,63 @@
+namespace k
+  import anthill.prelude.{List, Bool, Int64, String, Eq}
+  import anthill.prelude.List.{length}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+    operation hue(c: Colour) -> Int64 = 1
+  end
+  sort Pt
+    entity pt(x: Int64)
+  end
+  entity person(name: String, age: Int64)
+  fact palette(red)
+  fact seed(5)
+  fact src(["x"])
+  rule colour(?c: Colour) :- true
+  rule viaColour(?x) :- colour(?x)
+  rule viaColourT(?x: Colour) :- colour(?x)
+  rule len(?l, ?n) :- List.length(?l, ?n)
+  rule lenT(?l: List[Int64], ?n: Int64) :- List.length(?l, ?n)
+  rule isInts(?l: List[Int64]) :- true
+  rule src1(?l) :- ?l <=> [1, 2]
+  rule viaSrc() :- src1(?l), isInts(?l)
+  rule viaSrcLate() :- isInts(?l), src1(?l)
+  rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src1(?l)
+  rule viaSrcChecked() :- src1(?l), SortDomain[List[Int64]].check(?l, [], ?), isInts(?l)
+  rule viaSrcNarrowed() :- src1(?l), SortDomain[List[Int64]].narrowAndFill(?l, ?m), isInts(?m)
+  rule own(?l: List[Int64]) :- src1(?l), isInts(?l)
+  rule ownLate(?l: List[Int64]) :- isInts(?l), src1(?l)
+  operation inc5(n: Int64) -> Int64 = n
+  rule ownI(?n: Int64) :- src1([?n])
+  rule opFirst(?x: Int64) :- ?x <=> inc5(?n), ownI(?n)
+  rule opLast(?x: Int64) :- ownI(?n), ?x <=> inc5(?n)
+  rule opInRule(?n: Int64, ?x: Int64) :- ?x <=> inc5(?n)
+  rule opCmp(?x: Int64) :- ?n > 3, ownI(?n), ?x <=> ?n
+  rule opEq() :- ?n = 3
+  rule ints(?x: Int64) :- seed(?y), ?x <=> inc5(?y)
+  rule intsC(?x: Int64) :- seed(?y), SortDomain[Int64].narrowAndFill(?y, ?z), ?x <=> inc5(?z)
+  rule seedInt(?x: Int64) :- seed(?x)
+  rule hasColour(?x: Colour) :- palette(?x)
+  rule adult(?n) :- person(name: ?n, age: ?a), ?a > 17
+  rule adultT(?n: String) :- person(name: ?n, age: ?a), ?a > 17
+  rule built(?x) :- isInts([?x])
+  rule joined(?x) :- ?l <=> [?x], isInts(?l)
+  rule field(?x) :- ?p <=> pt(?x), true
+  rule patT(pt(?x), ?y: Int64) :- ?y <=> inc5(?x)
+  rule patL([?x], ?y: Int64) :- ?y <=> inc5(?x)
+  rule dotted(?p, ?y: Int64) :- ?y <=> ?p.x
+  rule dottedT(?p: Pt, ?y: Int64) :- ?y <=> ?p.x
+  rule negat(?x) :- not(colour(?x))
+  rule newAtRule(?y: Int64) :- colour(?c), ?y <=> Colour.hue(?c)
+  rule alt(?x: Int64) :- ownI(?n) | seed(?n), ?x <=> inc5(?n)
+end
+namespace k3
+  import anthill.prelude.{List, Int64}
+  import k.{Pt, src1}
+  import k.Pt.{pt}
+  fact neg(1, 2)
+  rule model(?v: List[Int64]) :- ?v <=> [?p, ?q], neg(?p, ?q)
+  rule badField(?v: Pt) :- ?v <=> pt(?p), neg(?p, ?)
+  rule alias(?v: Int64) :- neg(?p, ?), ?v <=> ?p
+end

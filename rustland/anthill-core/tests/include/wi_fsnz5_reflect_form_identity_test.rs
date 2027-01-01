@@ -201,9 +201,9 @@ namespace fsnz5.en@
   fact holds_t(TupleLiteral@(a: 1))
   fact holds_l(ListLiteral@(x: 2))
   fact holds_i(if_expr@(cond: 3))
-  rule t(?v) :- holds_t(TupleLiteral@(a: ?v))
-  rule l(?v) :- holds_l(ListLiteral@(x: ?v))
-  rule i(?v) :- holds_i(if_expr@(cond: ?v))
+  rule t(?v: Int64) :- holds_t(TupleLiteral@(a: ?v))
+  rule l(?v: Int64) :- holds_l(ListLiteral@(x: ?v))
+  rule i(?v: Int64) :- holds_i(if_expr@(cond: ?v))
 end
 "#
         .replace('@', suffix);
@@ -316,9 +316,11 @@ namespace fsnz5.bq
   end
   fact mine(cons(head: 1, tail: cons(head: 2, tail: nil)))
   fact theirs([1, 2])
-  rule mine_some(1)   :- mine(?l), (some ?x in ?l: ?x = 2)
-  rule theirs_some(1) :- theirs(?l), (some ?x in ?l: ?x = 2)
-  rule theirs_none(1) :- theirs(?l), (some ?x in ?l: ?x = 3)
+  rule mines(?l: MyL) :- mine(?l)
+  rule mine_some(1)   :- mines(?l), (some ?x in ?l: ?x = 2)
+  rule their(?l: List[Int64]) :- theirs(?l)
+  rule theirs_some(1) :- their(?l), (some ?x in ?l: ?x = 2)
+  rule theirs_none(1) :- their(?l), (some ?x in ?l: ?x = 3)
 end
 "#,
     );

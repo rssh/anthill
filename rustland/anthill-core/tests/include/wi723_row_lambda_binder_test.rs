@@ -40,7 +40,7 @@ namespace test.wi723
   fact person(name: "bob", age: 25)
 
   -- two free head vars → Relation[(name: String, age: Int64)]
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation probe() -> Bool effects Error =
     {body}

@@ -60,7 +60,7 @@ namespace test.c76kzn
   operation dbl(x: Int64) -> Int64 = x
   operation plainStamp() -> String effects {Clock} = now()
   operation applyThunk[Rho](f: () -> String @ {Rho}) -> String effects {Rho} = f()
-  rule applies(?f: () -> String, ?r) :- applyThunk(?f, ?r)
+  rule applies(?f: () -> String, ?r: String) :- applyThunk(?f, ?r)
 "#;
 
 fn program(constraint: &str) -> String {
@@ -228,7 +228,7 @@ fn an_inline_description_in_a_constraint_goal_is_emitted_once() {
     use anthill_core::kb::term::{Literal, Term};
     let src = [
         PRELUDE,
-        "  rule pos(?n) :- item(n: ?n)\n",
+        "  rule pos(?n: Int64) :- item(n: ?n)\n",
         "  constraint c: forall ?x: item(n: ?x) -: pos(?x {< the constraint value >}?)\n",
         "end\n",
     ]

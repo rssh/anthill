@@ -33,7 +33,7 @@ namespace test.wi729sort
 
   sort Queen
     entity queen(row: Int64, col: Int64)
-    rule find(?row) :- queen(row: ?row, col: ?)
+    rule find(?row: Int64) :- queen(row: ?row, col: ?)
   end
   fact queen(row: 1, col: 1)
   fact queen(row: 2, col: 3)
@@ -105,7 +105,7 @@ namespace test.wi729ns.data
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 end
 "#;
     const USE: &str = r#"
@@ -148,7 +148,7 @@ namespace test.wi729schema
 
   sort Person
     entity person(name: String, age: Int64)
-    rule rows(?name, ?age) :- person(name: ?name, age: ?age)
+    rule rows(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
   end
   fact person(name: "alice", age: 30)
 
@@ -189,7 +189,7 @@ namespace test.wi729shadow
   fact person(name: "bob", age: 25)
 
   -- a 2-row relation; the local binding below shadows it with a 1-element list.
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation shadowed() -> Int64 effects Error =
     let person_row = cons(7, nil())
@@ -229,7 +229,7 @@ namespace test.wi729loud1
   import anthill.prelude.{Int64, List}
   sort Queen
     entity queen(row: Int64)
-    rule find(?row) :- queen(row: ?row)
+    rule find(?row: Int64) :- queen(row: ?row)
   end
   fact queen(row: 1)
   operation bad() -> List[Int64] effects Error =
@@ -269,7 +269,7 @@ namespace test.wi729applied
 
   sort Queen
     entity queen(row: Int64)
-    rule find(?row) :- queen(row: ?row)
+    rule find(?row: Int64) :- queen(row: ?row)
   end
   fact queen(row: 1)
   fact queen(row: 2)

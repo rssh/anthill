@@ -8,7 +8,7 @@
 //! siblings bind it first". For generate-and-test — THE logic-programming idiom
 //! — that premise is false. In
 //!
-//!   rule distinct_pair(?x, ?y) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
+//!   rule distinct_pair(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
 //!
 //! `neq`'s first arg IS a caller var when both columns are queried free, so the
 //! whole rule delayed and the enumeration collapsed into ONE floundered residual
@@ -62,14 +62,14 @@ namespace wi739.guard
   fact num(v: 3)
 
   -- Plain enumeration, no guard: the (out,out) baseline — 9 rows.
-  rule any_pair(?x, ?y) :- num(v: ?x), num(v: ?y)
+  rule any_pair(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y)
 
   -- THE BUG: both guard vars are caller vars, but `num` binds them both.
-  rule distinct_pair(?x, ?y) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
+  rule distinct_pair(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
 
   -- The SAME logical content via NAF. `Not` is skipped by the pre-check, so this
   -- always worked. It is the oracle the guard form must now match.
-  rule distinct_naf(?x, ?y) :- num(v: ?x), num(v: ?y), not(eq(?x, ?y))
+  rule distinct_naf(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y), not(eq(?x, ?y))
 
   -- No head params ⇒ no caller vars ⇒ the pre-check never fired. Already correct
   -- before the fix; pinned so the gate change does not disturb it.
@@ -77,12 +77,12 @@ namespace wi739.guard
 
   -- Nothing in this body can ever bind ?x. `neq` suspends on its flex operand
   -- and there is nothing to rotate against, so this flounders honestly.
-  rule unbindable(?x) :- neq(?x, 1)
+  rule unbindable(?x: Int64) :- neq(?x, 1)
 
   -- The ARITHMETIC spelling of generate-and-test: the 3-arg graph form binds ?z
   -- (WI-738 pinned it), then the guard tests it. This is the shape WI-740's
   -- queens diagonal needs.
-  rule graph_guard(?z) :- add(1, 2, ?z), neq(?z, 5)
+  rule graph_guard(?z: Int64) :- add(1, 2, ?z), neq(?z, 5)
   rule graph_only(?z) :- add(1, 2, ?z)
 end
 "#;
@@ -101,7 +101,7 @@ namespace wi739.fixcase
   fact num(v: 2)
   fact num(v: 3)
 
-  rule distinct_pair(?x, ?y) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
+  rule distinct_pair(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y), neq(?x, ?y)
   operation fixedCount() -> Int64 effects Error =
     length(distinct_pair.fix(x: 1).takeN(10))
 end
@@ -346,7 +346,7 @@ fn wi739_guard_on_unbindable_var_still_flounders_honestly() {
     );
     assert!(
         !sols[0].is_definite() && !sols[0].residual.is_empty(),
-        "unbindable(?x) :- neq(?x, 1) must stay UNDECIDED and carry its pending \
+        "unbindable(?x: Int64) :- neq(?x, 1) must stay UNDECIDED and carry its pending \
          goal as a residual — never be decided on an unbound var",
     );
 }

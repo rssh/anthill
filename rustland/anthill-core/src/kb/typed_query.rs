@@ -39,9 +39,18 @@ use crate::kb::KnowledgeBase;
 #[derive(Clone, Debug)]
 pub struct TypedQuery {
     goals: Rc<[Value]>,
+    /// How many of them the query was asked with; the `fill` goals that the typing adds at its end
+    /// (proposal 060, "The rule", item 2) stand after these.
+    asked: usize,
 }
 
 impl TypedQuery {
+    /// The query without the `fill` goals that its typing added: for a read of a relation's rows,
+    /// where a field with no value is the answer (`KnowledgeBase::read_facts_resolved`).
+    pub(crate) fn as_asked(&self) -> TypedQuery {
+        TypedQuery { goals: self.goals[..self.asked].into(), asked: self.asked }
+    }
+
     /// Goals a typing already gave, handed on: a clause's body, opened or substituted at an
     /// answer's values; a `@[simp]` guard typed at its redex; the goal under a `not`, a proof's
     /// sub-goal, each a part of a query or a body typed as a whole; the goals the query typer
@@ -55,24 +64,31 @@ impl TypedQuery {
     /// the body's at each binding. A relation's citation is typed where its body is, and its
     /// goal is handed on, opened at the call's values (`Value::Relation`'s `typed`).
     pub(crate) fn from_typing(goals: Vec<Value>) -> Self {
-        TypedQuery { goals: goals.into() }
+        TypedQuery { asked: goals.len(), goals: goals.into() }
+    }
+
+    /// The goals the query typer returned for a query of `asked` goals: those, and the `fill` goals
+    /// it adds at the end.
+    pub(crate) fn of_query(goals: Vec<Value>, asked: usize) -> Self {
+        assert!(asked <= goals.len(), "the typing returns each goal it is asked");
+        TypedQuery { asked, goals: goals.into() }
     }
 
     /// The typer's own search, over the relations the declarations are stored in (a sort's
     /// provisions, its subtyping): no program wrote it, and typing it would ask the typer of
     /// itself. `typing::gamma` and `typing::sort_goals` hand theirs on so.
     pub(crate) fn typers_own(goals: Vec<Value>) -> Self {
-        TypedQuery { goals: goals.into() }
+        TypedQuery { asked: goals.len(), goals: goals.into() }
     }
 
-    /// The goals, in their order.
+    /// The goals that run, in their order: those asked, and the `fill` goals after them.
     pub fn goals(&self) -> &[Value] {
         &self.goals
     }
 
-    /// How many goals.
+    /// How many goals the query was asked with.
     pub fn len(&self) -> usize {
-        self.goals.len()
+        self.asked
     }
 
     /// No goal: the query every answer set has one empty answer for.
@@ -92,8 +108,13 @@ impl TypedQuery {
     /// The `i`-th goal alone, a query of its own: a part of a typed query, with the typing the
     /// whole gave it (a variable at the type a sibling's column fixes stays at it). What
     /// `anthill query` runs for each goal of a `--pattern`. `None` past the end.
-    pub fn goal_alone(&self, i: usize) -> Option<TypedQuery> {
-        self.goals.get(i).map(|g| TypedQuery::from_typing(vec![g.clone()]))
+    /// With it stand the `fill` goals of its own variables.
+    pub fn goal_alone(&self, kb: &KnowledgeBase, i: usize) -> Option<TypedQuery> {
+        let goal = self.goals[..self.asked].get(i)?;
+        let vars = |g: &Value| super::typing::variables_of_goal(kb, g);
+        let own = vars(goal);
+        let fills = self.goals[self.asked..].iter().filter(|f| vars(f).iter().any(|v| own.contains(v)));
+        Some(TypedQuery::of_query(std::iter::once(goal).chain(fills).cloned().collect(), 1))
     }
 }
 
@@ -218,7 +239,7 @@ impl KnowledgeBase {
             .map(|g| super::node_occurrence::value_as_occurrence(self, g))
             .collect();
         let typed = match super::typing::route_query_goals(self, &occs) {
-            Ok(routed) => Ok(TypedQuery::from_typing(routed.into_iter().map(Value::Node).collect())),
+            Ok(routed) => Ok(TypedQuery::of_query(routed.into_iter().map(Value::Node).collect(), occs.len())),
             Err(refused) => Err(QueryRefused::new(
                 refused
                     .iter()

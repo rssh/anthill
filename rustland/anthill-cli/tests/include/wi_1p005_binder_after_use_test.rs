@@ -60,22 +60,23 @@ fn stated<'a>(out: &'a Output, rule: &str) -> Vec<&'a str> {
 /// a false claim citing each.
 const LIFTED: &str = r#"
 namespace test.p1005.lifted
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
 
-  rule eq_lemma: gte(?a, 0.0) :- gte(?kn, 1.0), ?kn = ?a + 1.0
+  rule eq_lemma: gte(?a, 0.0) :- SortDomainFill[Float].fill(?kn), gte(?kn, 1.0), ?kn = ?a + 1.0
   proof eq_lemma by trust(reason: "a control") end
-  rule eq_user: gte(?x, 0.0) :- lte(?x, 100.0), gte(?w, 1.0)
+  rule eq_user: gte(?x, 0.0) :- lte(?x, 100.0), SortDomainFill[Float].fill(?w), gte(?w, 1.0)
   proof eq_user using eq_lemma by z3 end
 
   entity Lim(cap: Float)
   fact Lim(cap: 5.0)
-  rule ent_lemma: gte(?a, 0.0) :- gte(?c, 1.0), Lim(cap: ?c), ?c = ?a + 1.0
+  rule ent_lemma: gte(?a, 0.0) :- SortDomainFill[Float].fill(?c), gte(?c, 1.0), Lim(cap: ?c), ?c = ?a + 1.0
   proof ent_lemma by trust(reason: "a control") end
-  rule ent_user: gte(?x, 0.0) :- lte(?x, 100.0), gte(?w, 1.0)
+  rule ent_user: gte(?x, 0.0) :- lte(?x, 100.0), SortDomainFill[Float].fill(?w), gte(?w, 1.0)
   proof ent_user using ent_lemma by z3 end
 
-  rule related(?a, ?b) :- gte(?a, ?b)
+  rule related(?a: Float, ?b: Float) :- gte(?a, ?b)
   rule rel_lemma: gte(?a, 0.0) :- related(?k, 1.0), ?k = ?a + 1.0
   proof rel_lemma by trust(reason: "a control") end
   rule rel_user: gte(?x, 0.0) :- lte(?x, 100.0), related(?w, 1.0)
@@ -114,22 +115,24 @@ fn a_variable_named_before_its_binder_is_quantified_in_the_lift() {
 
 const PROVED: &str = r#"
 namespace test.p1005.proved
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
 
   fact start(5.0)
-  rule bound(?r) :- ?r = 3.0
+  rule started(?x: Float) :- start(?x)
+  rule bound(?r: Float) :- ?r = 3.0
   entity Lim(cap: Float)
   fact Lim(cap: 5.0)
-  rule related(?a, ?b) :- gte(?a, ?b)
+  rule related(?a: Float, ?b: Float) :- gte(?a, ?b)
 
-  rule eq_lemma: gte(?a, 0.0) :- gte(?kn, 1.0), ?kn = ?a + 1.0
+  rule eq_lemma: gte(?a, 0.0) :- SortDomainFill[Float].fill(?kn), gte(?kn, 1.0), ?kn = ?a + 1.0
   proof eq_lemma by z3 end
-  rule ent_lemma: gte(?a, 0.0) :- gte(?c, 1.0), Lim(cap: ?c), ?c = ?a + 1.0
+  rule ent_lemma: gte(?a, 0.0) :- SortDomainFill[Float].fill(?c), gte(?c, 1.0), Lim(cap: ?c), ?c = ?a + 1.0
   proof ent_lemma by z3 end
-  rule fact_lemma: gte(?a, 0.0) :- gte(?k, 1.0), start(?k), ?k = ?a + 1.0
+  rule fact_lemma: gte(?a, 0.0) :- SortDomainFill[Float].fill(?k), gte(?k, 1.0), started(?k), ?k = ?a + 1.0
   proof fact_lemma by z3 end
-  rule one_lemma: gte(?a, 0.0) :- gte(?k, 1.0), bound(?k), ?k = ?a + 1.0
+  rule one_lemma: gte(?a, 0.0) :- SortDomainFill[Float].fill(?k), gte(?k, 1.0), bound(?k), ?k = ?a + 1.0
   proof one_lemma by z3 end
   rule rel_lemma: gte(?a, 0.0) :- related(?k, 1.0), ?k = ?a + 1.0
   proof rel_lemma by z3 end

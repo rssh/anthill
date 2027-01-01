@@ -1,0 +1,6 @@
+namespace newvar
+  import anthill.prelude.{Float}
+
+  rule boundEq(?d: Float, ?lo: Float, ?e: Float) :- ?b = ?lo + ?e, ?d < ?b
+  rule boundUnify(?d: Float, ?lo: Float, ?e: Float) :- ?b <=> ?lo + ?e, ?d < ?b
+end

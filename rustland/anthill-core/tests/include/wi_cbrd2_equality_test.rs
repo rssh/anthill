@@ -194,8 +194,8 @@ fn a_querys_equality_is_typed_where_it_is_read() {
     assert_eq!(answers(&mut kb, &format!("{} = {}", pt(1, 2), pt(1, 9))), (1, 1));
     assert_eq!(answers(&mut kb, &format!("{} != {}", pt(1, 2), pt(1, 9))), (0, 0));
     assert_eq!(answers(&mut kb, &format!("{} = {}", pt(1, 2), pt(2, 2))), (0, 0));
-    assert_eq!(answers(&mut kb, "?x = 3"), (0, 1), "`?x = 3` waits on `?x`");
-    assert_eq!(answers(&mut kb, "3 = ?x"), (0, 1), "`3 = ?x` waits on `?x`");
+    assert_eq!(answers(&mut kb, "anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?x) & (?x = 3)"), (0, 1), "`?x = 3` waits on `?x`");
+    assert_eq!(answers(&mut kb, "anthill.reflect.SortDomainFill[anthill.prelude.Int64].fill(?x) & (3 = ?x)"), (0, 1), "`3 = ?x` waits on `?x`");
     for open in ["?a = ?b", "?a != ?b"] {
         crate::common::assert_refused_naming(
             &crate::common::query_pattern_refusals(&mut kb, open),

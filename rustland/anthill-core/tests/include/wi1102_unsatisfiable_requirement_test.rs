@@ -467,7 +467,7 @@ namespace wi1102.rulebody
     sort HT = ?
     operation probe(x: HT) -> Int64 requires Desc[T = HT] = Desc.describe(x)
   end
-  rule described(?x, ?n) :- eq(Holder.probe(?x), ?n)
+  rule described(?x, ?n: Int64) :- eq(Holder.probe(?x), ?n)
 end
 "#;
     let text = refusal(SRC, "a rule-body goal with no evidence");
@@ -509,7 +509,7 @@ namespace wi1102.rulebodyok
     sort HT = ?
     operation probe(x: HT) -> Int64 requires Desc[T = HT] = Desc.describe(x)
   end
-  rule described(?n) :- eq(Holder.probe(leaf()), ?n)
+  rule described(?n: Int64) :- eq(Holder.probe(leaf()), ?n)
 end
 "#;
     // GROUND queries, for the reason `wi842_bracketless_readers_test::rule_answers`

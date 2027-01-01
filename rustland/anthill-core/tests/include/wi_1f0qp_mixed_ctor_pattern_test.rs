@@ -234,8 +234,8 @@ namespace test.wi1f0qp
   rule groundFall(1) :- C.mixed(two(a: 9, b: 7)) = 0
 
   -- UNGROUND scrutinee: the WI-580 unfold's case-split (`fresh_pattern_occ`).
-  rule unfold7(?t)  :- C.umixed(?t) = 7
-  rule unfold0(?t)  :- C.umixed(?t) = 0
+  rule unfold7(?t: Sh)  :- C.umixed(?t) = 7
+  rule unfold0(?t: Sh)  :- C.umixed(?t) = 0
 
   -- CONTROLS, both spellings, ground.
   rule ctlPos(1)   :- C.allPos(two(a: 1, b: 7)) = 7
@@ -244,7 +244,7 @@ namespace test.wi1f0qp
 
   -- the specializer's own call site (its args stay unbound; the row inspects the
   -- SYNTHESIZED rule, not an answer)
-  rule obSpecMix(?w) :- C.specMix(two(a: ?u, b: ?v), ?r), ?w = ?r
+  rule obSpecMix(?w: Int64) :- anthill.reflect.SortDomainFill[Int64].fill(?u), anthill.reflect.SortDomainFill[Int64].fill(?v), C.specMix(two(a: ?u, b: ?v), ?r), ?w = ?r
 end
 "#;
 
@@ -1040,7 +1040,7 @@ namespace test.wi1f0qp.oa
         case two(p, q, r) -> p
         case one(z) -> 0
   end
-  rule g(?t) :- C.pick(?t) = 0
+  rule g(?t: Sh) :- C.pick(?t) = 0
 end
 "#;
     // It LOADS — this is the whole finding, and WI-20260829-QBNKY must make it a

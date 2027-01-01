@@ -157,7 +157,7 @@ fn a_bigint_literal_is_spelled_with_n() {
          fact big(v: -7n)\n  \
          fact big(v: 123456789012345678901234567890n)\n  \
          rule all(?v) :- big(v: ?v)\n  \
-         rule zero(?v) :- big(v: ?v), PartialEq.eq(?v, to_bigint(0))",
+         rule zero(?v: BigInt) :- big(v: ?v), PartialEq.eq(?v, to_bigint(0))",
     ));
     let mut all: Vec<String> = query_unary(&mut kb, "test.vm2g.lit.all")
         .into_iter()
@@ -195,7 +195,7 @@ fn a_bigint_field_round_trips_through_json() {
         "entity Acct(name: String, balance: BigInt)\n  \
          fact Acct(name: \"a\", balance: 5n)\n  \
          fact Acct(name: \"b\", balance: 123456789012345678901234567890n)\n  \
-         rule bal(?b) :- Acct(name: ?, balance: ?b)",
+         rule bal(?b: BigInt) :- Acct(name: ?, balance: ?b)",
     ));
     let acct = kb.try_resolve_symbol("test.vm2g.json.Acct").expect("Acct");
     let rids = kb.rules_by_functor(acct);

@@ -144,9 +144,9 @@ fn eq_and_neq_at_a_mistyped_side_stay_refused() {
 #[test]
 fn well_typed_unifies_load_and_answer() {
     let mut kb = load_kb_with(&program(
-        r#"  rule tailOf(?l: List[T = Int64], ?t) :- ?l <=> cons(head: ?, tail: ?t)
-  rule tail12(?t) :- tailOf([1, 2], ?t)
-  rule headOf(?r) :- ?x <=> [7, 8], ?x <=> cons(head: ?h, tail: ?), ?r <=> ?h
+        r#"  rule tailOf(?l: List[T = Int64], ?t: List[Int64]) :- ?l <=> cons(head: ?, tail: ?t)
+  rule tail12(?t: List[Int64]) :- tailOf([1, 2], ?t)
+  rule headOf(?r: Int64) :- ?x <=> [7, 8], ?x <=> cons(head: ?h, tail: ?), ?r <=> ?h
   rule anyv(?v) :- ?v <=> "x"
   rule same(?r) :- ?a <=> 3, ?a === 3, ?r <=> ?a
   rule isNil(?r) :- ?l <=> nil(), ?l <=> [], ?r <=> 1
@@ -155,7 +155,7 @@ fn well_typed_unifies_load_and_answer() {
     entity wrap(v: T)
     rule unwrap(?w: Wrap[T = T], ?v: T) :- ?w <=> wrap(v: ?v)
   end
-  rule unwrapped(?v) :- Wrap.unwrap(wrap(v: 3), ?v)"#,
+  rule unwrapped(?v: Int64) :- Wrap.unwrap(wrap(v: 3), ?v)"#,
     ));
     for (relation, want) in [
         ("tail12", "[2]"),
@@ -173,19 +173,26 @@ fn well_typed_unifies_load_and_answer() {
     }
 }
 
-/// CONTROL, the same before and after: a `|` types a variable for each branch alone (WI-C6VN0),
-/// so a branch that binds `?m` to a `String` beside one that binds it to a tail is not a
-/// mistyped `<=>`, and is not refused. Its answer is right either way: the callee's typed
-/// column checks the `String` and refuses it. YFD7F's evidence rule passes no `__trusted` for
-/// `?m` after the `|`, since one branch did not establish a list.
+/// A side of `|` that gives `?m` a `String`, where the other side gives it a tail of the list: no
+/// goal after the `|` takes both (WI-20261221-KRBX3, proposal 060 §3). It loaded before, and the
+/// callee's typed column refused the `String` when the goal ran; nothing tests it there now.
+/// CONTROL: both sides at a list.
 #[test]
-fn a_branch_typing_a_variable_differently_is_not_refused() {
-    let mut kb = load_kb_with(&program(
-        r#"  rule memL(?x, ?l: List[T = Int64]) :- (?l <=> cons(head: ?x, tail: ?)) | (?l <=> cons(head: ?, tail: ?t), memL(?x, ?t))
-  rule p(?l: List[T = Int64]) :- ((?l <=> cons(head: ?, tail: ?m)) | (?m <=> "x")), memL(2, ?m)
-  rule q(?r) :- p([1, 2]), ?r <=> 1"#,
-    ));
+fn a_branch_that_gives_a_variable_another_type_is_refused() {
+    let of = |second: &str| {
+        program(&format!(
+            r#"  rule memL(?x, ?l: List[T = Int64]) :- (?l <=> cons(head: ?x, tail: ?)) | (?l <=> cons(head: ?, tail: ?t), memL(?x, ?t))
+  rule p(?l: List[T = Int64]) :- ((?l <=> cons(head: ?, tail: ?m)) | (?m <=> {second})), memL(2, ?m)
+  rule q(?r) :- p([1, 2]), ?r <=> 1"#
+        ))
+    };
+    let mut kb = load_kb_with(&of("[2]"));
     assert_eq!(shown_rows(&mut kb, &format!("{NS}.q")), vec![("1".to_string(), true)]);
+    assert_refused_naming(
+        &load_errors_of(&of("\"x\"")),
+        &["memL", "List[T = Int64]", "String"],
+        "a `String` from one side",
+    );
 }
 
 /// `/code-review` finding 1 — a clash inside a `|` branch must not refuse a committed `<=>`.

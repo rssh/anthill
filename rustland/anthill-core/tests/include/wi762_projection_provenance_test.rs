@@ -48,7 +48,7 @@ const REL: &str = r#"
   fact person(name: "alice", age: 30)
   fact person(name: "bob", age: 25)
 
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 "#;
 
 /// A hand-written tuple of column accesses on ONE let-bound relation is a TUPLE — two

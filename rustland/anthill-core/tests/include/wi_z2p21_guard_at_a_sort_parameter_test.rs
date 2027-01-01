@@ -3,7 +3,7 @@
 //! (kernel-language §8, "One principle, two engines": the receiver bracket, an applied
 //! argument, a default; a parameter none of them fixes is a load error).
 //!
-//! Over `sort Box { sort P = ?; rule g[A](?x: A, ?r) :- Sp[C = A, P = P], Sp.crecv(?x, ?r) }`
+//! Over `sort Box { sort P = ?; rule g[A](?x: A, ?r: Int64) :- Sp[C = A, P = P], Sp.crecv(?x, ?r) }`
 //! the guard's `P` is `Box`'s. On 7c203fd9 a goal `Box[P = Bool].g(red(), ?r)` built the guard
 //! with `P` free: refused ("not decided by the goal's types") beside two witnesses at
 //! `C = Red`, and answering `Red`'s own 5 beside `Red`'s provision, where the operation twin
@@ -78,7 +78,7 @@ fn boxed(p_decl: &str, members: &str) -> String {
     format!("  sort Box\n    import anthill.prelude.Int64\n    {p_decl}\n{members}  end\n")
 }
 
-const G: &str = "    rule g[A](?x: A, ?r) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n";
+const G: &str = "    rule g[A](?x: A, ?r: Int64) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n";
 
 /// The definite `Int64` answers of `{ns}.{rel}`, sorted.
 fn answers(src: &str, rel: &str) -> Vec<i64> {
@@ -107,7 +107,7 @@ fn refusal(src: &str) -> String {
 #[test]
 fn the_goals_bracket_fixes_the_guards_sort_parameter() {
     let tail = format!(
-        "{}  rule viaBool(?r) :- Box[P = Bool].g(red(), ?r)\n  rule viaInt(?r) :- Box[P = Int64].g(red(), ?r)\n",
+        "{}  rule viaBool(?r: Int64) :- Box[P = Bool].g(red(), ?r)\n  rule viaInt(?r: Int64) :- Box[P = Int64].g(red(), ?r)\n",
         boxed("sort P = ?", G)
     );
     let src = program("test.z2p21.br", &tail);
@@ -133,9 +133,9 @@ fn the_goals_bracket_fixes_the_guards_sort_parameter() {
 /// and the goal loaded and matched no solution.
 #[test]
 fn an_argument_at_a_column_typed_with_it_fixes_it() {
-    let g = "    rule g[A](?x: A, ?p: P, ?r) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n";
+    let g = "    rule g[A](?x: A, ?p: P, ?r: Int64) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n";
     let tail = format!(
-        "{}  rule viaArg(?r) :- Box.g(red(), true, ?r)\n  rule both(?r) :- Box[P = Bool].g(red(), true, ?r)\n",
+        "{}  rule viaArg(?r: Int64) :- Box.g(red(), true, ?r)\n  rule both(?r: Int64) :- Box[P = Bool].g(red(), true, ?r)\n",
         boxed("sort P = ?", g)
     );
     let src = program("test.z2p21.arg", &tail);
@@ -155,7 +155,7 @@ fn an_argument_at_a_column_typed_with_it_fixes_it() {
 /// THE PARAMETER'S DEFAULT FIXES IT where the goal writes nothing.
 #[test]
 fn a_default_fixes_it() {
-    let tail = format!("{}  rule q(?r) :- Box.g(red(), ?r)\n", boxed("sort P = ? default Bool", G));
+    let tail = format!("{}  rule q(?r: Int64) :- Box.g(red(), ?r)\n", boxed("sort P = ? default Bool", G));
     assert_eq!(answers(&program("test.z2p21.dflt", &tail), "test.z2p21.dflt.q"), vec![6]);
 }
 
@@ -165,17 +165,17 @@ fn a_default_fixes_it() {
 #[test]
 fn a_goal_that_fixes_nothing_is_refused_naming_the_bracket() {
     let want = "the guard names `Box`'s `P`, and nothing at the goal fixes it: write it in the goal's bracket, `Box[P = …].g(…)`";
-    let uncited = program("test.z2p21.none", &format!("{}  rule q(?r) :- Box.g(red(), ?r)\n", boxed("sort P = ?", G)));
+    let uncited = program("test.z2p21.none", &format!("{}  rule q(?r: Int64) :- Box.g(red(), ?r)\n", boxed("sort P = ?", G)));
     let errs = refusal(&uncited);
     assert!(errs.contains(want), "got:\n{errs}");
     let sibling = program(
         "test.z2p21.sib",
-        &format!("{}  rule q(?r) :- Box[P = Bool].inner(?r)\n", boxed("sort P = ?", &format!("{G}    rule inner(?r) :- g(red(), ?r)\n"))),
+        &format!("{}  rule q(?r: Int64) :- Box[P = Bool].inner(?r)\n", boxed("sort P = ?", &format!("{G}    rule inner(?r: Int64) :- g(red(), ?r)\n"))),
     );
     let errs = refusal(&sibling);
     assert!(errs.contains(want) && errs.contains("inner.body"), "got:\n{errs}");
     let repaired = sibling
-        .replace("rule inner(?r) :- g(red(), ?r)", "rule inner(?r) :- Box[P = Bool].g(red(), ?r)")
+        .replace("rule inner(?r: Int64) :- g(red(), ?r)", "rule inner(?r: Int64) :- Box[P = Bool].g(red(), ?r)")
         .replace("Box[P = Bool].inner(?r)", "Box.inner(?r)");
     assert_eq!(answers(&repaired, "test.z2p21.sib.q"), vec![6]);
     let repaired = uncited.replace("Box.g(red(), ?r)", "Box[P = Bool].g(red(), ?r)");
@@ -186,8 +186,8 @@ fn a_goal_that_fixes_nothing_is_refused_naming_the_bracket() {
 /// citation's `P = Bool`, and hands it to `g`.
 #[test]
 fn a_member_that_declares_the_guard_passes_it() {
-    let members = format!("{G}    rule inner[A](?x: A, ?r) :- Sp[C = A, P = P], g(?x, ?r)\n");
-    let tail = format!("{}  rule q(?r) :- Box[P = Bool].inner(red(), ?r)\n", boxed("sort P = ?", &members));
+    let members = format!("{G}    rule inner[A](?x: A, ?r: Int64) :- Sp[C = A, P = P], g(?x, ?r)\n");
+    let tail = format!("{}  rule q(?r: Int64) :- Box[P = Bool].inner(red(), ?r)\n", boxed("sort P = ?", &members));
     assert_eq!(answers(&program("test.z2p21.decl", &tail), "test.z2p21.decl.q"), vec![6]);
 }
 
@@ -248,8 +248,8 @@ fn a_generic_callers_bracket_passes_its_requirement() {
 /// build.
 #[test]
 fn a_bracket_that_leaves_it_unfixed_is_refused_once() {
-    let g = "    sort Q = ?\n    rule g[A](?x: A, ?q: Q, ?r) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n";
-    let tail = format!("{}  rule q(?r) :- Box[Q = Bool].g(red(), true, ?r)\n", boxed("sort P = ?", g));
+    let g = "    sort Q = ?\n    rule g[A](?x: A, ?q: Q, ?r: Int64) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n";
+    let tail = format!("{}  rule q(?r: Int64) :- Box[Q = Bool].g(red(), true, ?r)\n", boxed("sort P = ?", g));
     let errs = crate::common::try_load_kb_with(&program("test.z2p21.once", &tail))
         .err()
         .expect("the goal must be refused");
@@ -261,7 +261,7 @@ fn a_bracket_that_leaves_it_unfixed_is_refused_once() {
 /// with no column to bind, not "nothing at the goal fixes it" (the citation it could not read).
 #[test]
 fn a_goal_that_cannot_be_read_as_a_citation_is_refused_for_its_arguments() {
-    let tail = format!("{}  rule q(?r) :- Box.g(red(), ?r, 7)\n", boxed("sort P = ? default Bool", G));
+    let tail = format!("{}  rule q(?r: Int64) :- Box.g(red(), ?r, 7)\n", boxed("sort P = ? default Bool", G));
     let errs = refusal(&program("test.z2p21.unread", &tail));
     assert!(errs.contains("positional argument #3 has no free column to bind"), "got:\n{errs}");
     assert!(!errs.contains("nothing at the goal fixes it") && !errs.contains("not decided"), "got:\n{errs}");
@@ -272,8 +272,8 @@ fn a_goal_that_cannot_be_read_as_a_citation_is_refused_for_its_arguments() {
 /// operation that holds the requirement (`kr(true)` 6, `kr(3)` 5).
 #[test]
 fn an_element_at_an_introducer_is_fixed_by_the_citation_either_way() {
-    let tail = "  rule g[A, B](?x: A, ?b: B, ?r) :- Sp[C = A, P = B], Sp.crecv(?x, ?r)
-  rule viaBool(?r) :- g[B = Bool](red(), true, ?r)
+    let tail = "  rule g[A, B](?x: A, ?b: B, ?r: Int64) :- Sp[C = A, P = B], Sp.crecv(?x, ?r)
+  rule viaBool(?r: Int64) :- g[B = Bool](red(), true, ?r)
   sort U
     import anthill.prelude.{Int64, Bool, Error, EmptyStream}
     operation kr[X](v: X) -> Int64 effects {Error, Error[EmptyStream]} requires Sp[C = Red, P = X], anthill.reflect.SortDomain[T = X] = \
@@ -297,6 +297,6 @@ fn an_element_at_an_introducer_is_fixed_by_the_citation_either_way() {
 #[test]
 fn the_operation_twin_answers_either_way() {
     let h = "    operation h[A](x: A) -> Int64 requires Sp[C = A, P = P] = Sp.crecv(x)\n";
-    let tail = format!("{}  rule q(?r) :- ?r <=> Box[P = Bool].h(red())\n", boxed("sort P = ?", h));
+    let tail = format!("{}  rule q(?r: Int64) :- ?r <=> Box[P = Bool].h(red())\n", boxed("sort P = ?", h));
     assert_eq!(answers(&program("test.z2p21.op", &tail), "test.z2p21.op.q"), vec![6]);
 }

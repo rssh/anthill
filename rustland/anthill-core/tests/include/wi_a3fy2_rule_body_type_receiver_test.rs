@@ -197,7 +197,7 @@ fn the_dot_is_a_call_wherever_a_rule_body_writes_it() {
         ),
         (
             "a3fy2later",
-            "  rule r(?x) :- ?x <=> (Box[V = Int64]).wrap(?y), ?y <=> 4",
+            "  rule r(?x) :- anthill.reflect.SortDomainFill[Int64].fill(?y), ?x <=> (Box[V = Int64]).wrap(?y), ?y <=> 4",
             vec![4],
         ),
         ("a3fy2parenless", "  rule r(?x) :- ?x <=> (Box).tag", vec![7]),
@@ -270,18 +270,27 @@ fn both_spellings_are_one_call_to_every_reader() {
     // The call's parameter types the variable its argument names, which is what lets the
     // dot after it be dispatched. Left a dot, `?c` was untyped and `?c.bump()` unevaluated.
     for (ns, body) in ["a3fy2typesw", "a3fy2types"].into_iter().zip(both(
-        "  rule inner(?c, ?x) :- ?z <=> RECV.keep(?c), ?x <=> ?c.bump()\n  rule r(?x) :- inner(cnt(n: 4), ?x)",
+        "  rule inner(?c: Cnt, ?x) :- ?z <=> RECV.keep(?c), ?x <=> ?c.bump()\n  rule r(?x) :- inner(cnt(n: 4), ?x)",
     )) {
         assert_eq!(ints(ns, "", &format!("{HOLD}{body}")), [5], "{ns}");
     }
 
-    // An argument the typer cannot type — a field of an untyped variable — leaves the
-    // call to be evaluated by its value, as the written call is. Left a dot, the whole
-    // dot was bound unevaluated.
-    for (ns, body) in ["a3fy2untypedw", "a3fy2untyped"].into_iter().zip(both(
-        "  rule inner(?p, ?x) :- ?x <=> RECV.seven(?p.it)\n  rule r(?x) :- inner(wrapper(it: cnt(n: 4)), ?x)\n  entity wrapper(it: Cnt)",
-    )) {
+    // An argument that is a field of a variable: read where the variable has a type, and
+    // refused where it has none (WI-20261105-MP9C8), in both spellings.
+    let field = |head: &str| {
+        both(&format!(
+            "  rule inner({head}, ?x) :- ?x <=> RECV.seven(?p.it)\n  rule r(?x) :- inner(wrapper(it: cnt(n: 4)), ?x)\n  entity wrapper(it: Cnt)"
+        ))
+    };
+    for (ns, body) in ["a3fy2fieldw", "a3fy2field"].into_iter().zip(field("?p: wrapper")) {
         assert_eq!(ints(ns, "", &format!("{HOLD}{body}")), [7], "{ns}");
+    }
+    for (ns, body) in ["a3fy2untypedw", "a3fy2untyped"].into_iter().zip(field("?p")) {
+        let errors = load_errors_of(&source(ns, "", &format!("{HOLD}{body}")));
+        assert!(
+            errors.len() == 1 && errors[0].contains("the dot `?p.it` cannot be read"),
+            "{ns}: {errors:?}"
+        );
     }
 
     // What the walk does with the written call is its own, and is one verdict for both

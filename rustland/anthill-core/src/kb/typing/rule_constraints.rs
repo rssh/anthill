@@ -61,7 +61,7 @@ pub(super) struct ClauseConstraints {
     /// Read on a variable of some type ([`judge_some_type_value`]).
     pub(super) value_reads: Vec<(u32, ValueRead)>,
     /// 077 S3b — the type of the clause's one `SortDomain` requirement, which a bare
-    /// `SortDomain.check(?x)` in its body tests ([`clause_domain_guard`]).
+    /// `SortDomain.check(?x, [], ?)` in its body tests ([`clause_domain_guard`]).
     pub(super) domain_guard: Option<Value>,
     /// 077 S3b — the clause's frame as its typing opens it ([`clause_type_frame`]): what a
     /// check's bracket at a frame slot reads ([`constrain_check_test`]). Empty for a query.
@@ -106,6 +106,16 @@ pub(super) struct ClauseConstraints {
     /// types it puts its relation's columns at. 077 S3.5c — and each goal it does not commit to,
     /// read in its scope ([`settle_scoped_goals`]).
     pub(super) column_types: Vec<GoalColumnTypes>,
+    /// Proposal 060, "The rule", item 2 — each variable of a goal the clause does not commit to, or
+    /// of a query's goal, at the type its scope's typing gives it: by its node, since two branches
+    /// of `|` may type one variable apart. For the `fill` goals alone ([`super::caller_fills`]).
+    pub(super) leaf_types: LeafTypes,
+    /// The goals' copies of the clause's own sort's parameters, each with that parameter
+    /// ([`copies_of_own_params`]): one that the clause leaves open stands at the clause's instance.
+    pub(super) at_own: Vec<(VarId, VarId)>,
+    /// What a goal reads of the relation it is on: the types its heads write, or, where the clause is
+    /// typed for its own rows, also the types that its clauses give.
+    pub(super) columns_of: ColumnsOf,
     /// 077 S3.5c — the scope the walk is in, where it reads a goal the clause does not commit to
     /// ([`ScopedGoals`]); `None` at the clause's own goals.
     scope: Option<usize>,
@@ -173,9 +183,11 @@ pub(super) struct ScopedGoals {
     /// checked only at load: the scope's index, `v`, `X`, and the demand `v` is held to
     /// ([`constrain_check_test`], read in [`settle_scoped_goals`]).
     typer_only_tests: Vec<(usize, Rc<NodeOccurrence>, Value, Demand)>,
+    /// The `SortDomainFill[…].fill(v)` goals: `v` at the type that the goal names.
+    fills: Vec<(usize, Rc<NodeOccurrence>, Demand)>,
     /// 077 S3b — each `SortDomain[T = X].check(?v)` in a scope: the scope's index, `?v`'s and the
     /// test, the scope's own ([`TestBy::Check`]), read in [`settle_scoped_goals`]: `not(SortDomain[T
-    /// = A].check(?x), Wrap[T = A].el(?x))` proves `?x` there ([`unproved_at_clause_param`]).
+    /// = A].check(?x, [], ?), Wrap[T = A].el(?x))` proves `?x` there ([`unproved_at_clause_param`]).
     checks: Vec<(usize, u32, Demand)>,
 }
 
@@ -205,6 +217,9 @@ impl ClauseConstraints {
             fact_goals: Vec::new(),
             fact_keys: Vec::new(),
             column_types: Vec::new(),
+            leaf_types: Vec::new(),
+            at_own: Vec::new(),
+            columns_of: ColumnsOf::Goal,
             scope: None,
             scoped: ScopedGoals::default(),
             lambda_at_operation: false,
@@ -245,6 +260,9 @@ impl ClauseConstraints {
             fact_goals: Vec::new(),
             fact_keys: Vec::new(),
             column_types: Vec::new(),
+            leaf_types: Vec::new(),
+            at_own: Vec::new(),
+            columns_of: self.columns_of,
             // A trial reads values and late positions, which hold no goal: it opens no scope and
             // meets no goal of one ([`Self::commit`]).
             scope: self.scope,
@@ -283,12 +301,13 @@ impl ClauseConstraints {
         self.settled.extend(trial.settled);
         self.head_fields.extend(trial.head_fields);
         self.head_call_arguments.extend(trial.head_call_arguments);
-        let ScopedGoals { scopes, goals, fact_goals, typer_only_tests, checks } = trial.scoped;
+        let ScopedGoals { scopes, goals, fact_goals, typer_only_tests, fills, checks } = trial.scoped;
         assert!(
             scopes.is_empty()
                 && goals.is_empty()
                 && fact_goals.is_empty()
                 && typer_only_tests.is_empty()
+                && fills.is_empty()
                 && checks.is_empty(),
             "a trial reads values, which hold no goal of a scope"
         );
@@ -332,6 +351,9 @@ enum LambdaAt {
     OperationParameter,
     /// A construction's field or a collection's element: met whole, no call checking it there.
     Value,
+    /// As [`Self::Value`], for an `if`, a `match` or a `let` where a payload of an `Option` is put in
+    /// `some(…)` ([`ClauseConstraints::at_coercing_slot`]): it gives the `Option` or the payload.
+    OptionValue,
 }
 
 /// A position of a clause that types a variable and is read once the walk is done: on a
@@ -369,6 +391,8 @@ enum LatePosition {
     CheckArg {
         value: Rc<NodeOccurrence>,
         demand: Demand,
+        /// A `check` tests the value; a `fill` gives one.
+        tests: bool,
     },
     /// WI-20261124-YFD7F S0 — a committed `<=>`, `===` or `!==` goal of a rule: its two sides
     /// are at one `T` (`operation unify[T](a: T, b: T)`, `struct_eq` and `struct_neq` alike),
@@ -511,15 +535,20 @@ pub(super) enum Misfit {
         /// The relation's declared type parameter the open variable is (§9 items 1–2).
         parameter: Option<Symbol>,
     },
-    /// 077 S3.4 (060.1 §8.13) — a goal over a relation of FACTS fixes no type: `ty` is what the
-    /// goal is at as the clause leaves it — its sort's application for an entity's goal, the
-    /// column's type for a bare relation's — and `slot` what of it is open. `bracket` is the
-    /// entity's sort and the parameter its receiver bracket fixes, which the message names;
-    /// `None` for a bare relation, whose relation has no sort to name ([`settle_fact_goals`]).
+    /// 077 S3.4 (060.1 §8.13) — a goal over an entity's FACTS fixes no type: `ty` is what the goal is
+    /// at as the clause leaves it, an application of `sort`, and `slot` what of it is open
+    /// ([`settle_fact_goals`]). The context's column is the parameter its receiver bracket fixes.
     UnfixedFactGoal {
         ty: Value,
         slot: Option<String>,
-        bracket: Option<(Symbol, Symbol)>,
+        sort: Symbol,
+    },
+    /// Proposal 060 §4 — a goal does not say which rules of its relation it calls: `why`, of the
+    /// argument at the column, and `written`, what each rule that is left writes there, `None`
+    /// for one that writes no type ([`choose_rules_of_goals`]).
+    Unchosen {
+        why: WhyUnchosen,
+        written: Vec<Option<Value>>,
     },
     /// What the position needs and what it holds, said in words: a call's bracket that
     /// names no parameter, leaves one open, or at which a requirement has no provider
@@ -595,6 +624,20 @@ fn rule_parameters_named(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)], ty: 
     rewrite_type_leaves(kb, ty, &leaf).unwrap_or_else(|| ty.clone())
 }
 
+/// `ty` as a message writes it: read through what the clause's typing bound, each type parameter of
+/// the clause by its name.
+pub(super) fn type_in_a_message(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    rigids: &[(VarId, VarId)],
+    ty: &Value,
+) -> Value {
+    let walked = walk_type_deep_value(kb, subst, ty);
+    let walked = unrigidify_clause_types(kb, rigids, &walked);
+    let named = parameters_named(kb, &walked);
+    rule_parameters_named(kb, rigids, &named)
+}
+
 impl ClauseDisagreement {
     /// The disagreement with its types as the whole clause leaves them, `subst` its
     /// substitution and `rigids` the parameters its bounds were read at: a variable a later
@@ -610,23 +653,19 @@ impl ClauseDisagreement {
                 expected, actual, ..
             } => {
                 for ty in [expected, actual] {
-                    let walked = walk_type_deep_value(kb, subst, ty);
-                    let walked = unrigidify_clause_types(kb, rigids, &walked);
-                    let named = parameters_named(kb, &walked);
-                    *ty = rule_parameters_named(kb, rigids, &named);
+                    *ty = type_in_a_message(kb, subst, rigids, ty);
                 }
             }
             Misfit::Unfixed { ty, .. } | Misfit::UnfixedFactGoal { ty, .. } => {
-                let walked = walk_type_deep_value(kb, subst, ty);
-                let walked = unrigidify_clause_types(kb, rigids, &walked);
-                let named = parameters_named(kb, &walked);
-                *ty = rule_parameters_named(kb, rigids, &named);
+                *ty = type_in_a_message(kb, subst, rigids, ty);
+            }
+            Misfit::Unchosen { why, .. } => {
+                if let WhyUnchosen::Wider { argument, .. } | WhyUnchosen::TypeParameter { argument, .. } = why {
+                    *argument = type_in_a_message(kb, subst, rigids, argument);
+                }
             }
             Misfit::Unproved { expected, .. } => {
-                let walked = walk_type_deep_value(kb, subst, expected);
-                let walked = unrigidify_clause_types(kb, rigids, &walked);
-                let named = parameters_named(kb, &walked);
-                *expected = rule_parameters_named(kb, rigids, &named);
+                *expected = type_in_a_message(kb, subst, rigids, expected);
             }
             _ => {}
         }
@@ -676,13 +715,17 @@ impl ClauseDisagreement {
                         kb.local_name_of(*var),
                     )
                 } else {
+                    let var = kb.local_name_of(*var);
+                    let narrow = match expected {
+                        Some(ty) => narrow_and_pass(var, &type_display_name_value(kb, ty)),
+                        None => format!(
+                            "narrow it at its type `X`: `SortDomain[X].narrowAndFill(?{var}, ?y)`, and read `?y`"
+                        ),
+                    };
                     format!(
-                        "a value of some type: `{}.{}` has no type its clauses share; a test \
-                         narrows `{}` first — `SortDomain[T = X].check`, `<=>` against a \
-                         construction or a literal, a head's bound",
+                        "a value of some type: `{}.{}` has no type its clauses share; {narrow}",
                         kb.local_name_of(*relation),
                         kb.local_name_of(*label),
-                        kb.local_name_of(*var),
                     )
                 },
                 site: TypeError::here(),
@@ -694,17 +737,18 @@ impl ClauseDisagreement {
                 column: (relation, label),
             } => {
                 let expected = type_display_name_value(kb, expected);
+                let narrow = narrow_and_pass(kb.local_name_of(*var), &expected);
                 let var = format!("?{}", kb.local_name_of(*var));
                 let head = format!("declare it in the head, `{var}: {expected}`");
                 let proof = match proof {
                     ProofToWrite::Check => {
                         format!(
-                            "check it first, `SortDomain[T = {expected}].check({var})`, or {head}; \
+                            "{narrow}, or {head}; \
                              either tests the value, and needs the requirement \
                              `SortDomain[{expected}]` in the body or on the sort"
                         )
                     }
-                    ProofToWrite::GuardCheck => format!("check it first, `SortDomain.check({var})`, or {head}"),
+                    ProofToWrite::GuardCheck => format!("{narrow}, or {head}"),
                     ProofToWrite::HeadBound => head,
                 };
                 TypeError::Other {
@@ -736,17 +780,29 @@ impl ClauseDisagreement {
                     cited_at: CitedAt::Goal,
                 }
             }
-            Misfit::UnfixedFactGoal { ty, slot, bracket } => {
+            Misfit::UnfixedFactGoal { ty, slot, sort } => {
                 let TypeErrorContext::RuleColumn { relation, column } = &self.context else {
                     unreachable!("an unfixed fact goal is a rule goal's");
                 };
                 TypeError::UnfixedFactGoal {
                     span,
                     relation: *relation,
-                    column: bracket.is_none().then_some(*column),
-                    bracket: *bracket,
+                    sort: *sort,
+                    param: *column,
                     ty: ty.clone(),
                     slot: slot.clone(),
+                }
+            }
+            Misfit::Unchosen { why, written } => {
+                let TypeErrorContext::RuleColumn { relation, column } = &self.context else {
+                    unreachable!("a goal that says no rule is refused at a column");
+                };
+                TypeError::RuleNotChosen {
+                    span,
+                    relation: *relation,
+                    column: *column,
+                    why: why.clone(),
+                    written: written.clone(),
                 }
             }
             Misfit::Said { expected, actual } => TypeError::Other {
@@ -833,10 +889,22 @@ pub(super) struct ClauseTyping {
     /// at, in the terms `var_types` is in ([`settle_goal_column_types`]), for the rule typing pass
     /// to write on the goal ([`stamp_goal_column_types`]).
     pub(super) column_types: Vec<GoalColumnTypes>,
+    /// The types for the clause's `fill` goals.
+    pub(super) for_fills: FillTypes,
     /// 077 S3b.6b++ — each nullary operation's name the clause reads as its function value, its
     /// position in the terms `var_types` is in, for the body to hold that value
     /// ([`goals_with_settled_values`]).
     pub(super) settled: Vec<SettledValue>,
+}
+
+/// The types that the `fill` goals of a clause are added at ([`super::caller_fills`]), beside
+/// [`ClauseTyping::var_types`].
+#[derive(Default)]
+pub(super) struct FillTypes {
+    /// [`ClauseConstraints::leaf_types`], in the terms `var_types` is in.
+    pub(super) leaf_types: LeafTypes,
+    /// [`ClauseConstraints::at_own`], each variable as the types of `var_types` name it.
+    pub(super) at_own: Substitution,
 }
 
 /// WI-9C2PZ — the canonical type-parameter VARIABLE a declared-type node denotes, if it
@@ -1059,6 +1127,9 @@ pub(super) trait ConstrainedArg {
     /// Whether the argument is a bare name — what a `Symbol` slot holds
     /// ([`reflect_slot_admits`]).
     fn is_name(&self, kb: &KnowledgeBase) -> bool;
+    /// The name that the argument is, where nothing declares it: a symbolic constant
+    /// (kernel-language §5.3).
+    fn undeclared_name(&self, kb: &KnowledgeBase) -> Option<Symbol>;
     /// Whether the argument is a type written as data — a value of `Type` (proposal 055 §2).
     fn is_type_value(&self, kb: &KnowledgeBase) -> bool;
     /// The type the argument writes, printed as a mismatch quotes it, where
@@ -1091,6 +1162,12 @@ impl ConstrainedArg for TermId {
     }
     fn is_name(&self, kb: &KnowledgeBase) -> bool {
         matches!(kb.get_term(*self), Term::Ref(_))
+    }
+    fn undeclared_name(&self, kb: &KnowledgeBase) -> Option<Symbol> {
+        match kb.get_term(*self) {
+            Term::Ident(name) => Some(*name),
+            _ => None,
+        }
     }
     fn is_type_value(&self, kb: &KnowledgeBase) -> bool {
         is_type_written_as_data(kb, &TermIdView(*self))
@@ -1129,6 +1206,12 @@ impl ConstrainedArg for Rc<NodeOccurrence> {
     }
     fn is_name(&self, _kb: &KnowledgeBase) -> bool {
         matches!(self.as_expr(), Some(Expr::Ref(_)))
+    }
+    fn undeclared_name(&self, _kb: &KnowledgeBase) -> Option<Symbol> {
+        match self.as_expr() {
+            Some(Expr::Ident(name)) => Some(*name),
+            _ => None,
+        }
     }
     fn is_type_value(&self, _kb: &KnowledgeBase) -> bool {
         matches!(self.as_expr(), Some(Expr::TypeValue { .. }))
@@ -1439,14 +1522,12 @@ fn walk_occurrence_type_constraints(
     let nested = match parts {
         Some((functor, pos_args, named_args)) => {
             if goal {
-                if refuse_written_type_test(kb, occ, functor, pos_args, named_args, st) {
-                    return;
-                }
+                refuse_other_arity(kb, occ, functor, pos_args.len() + named_args.len(), st);
                 // A `check` the typer lowered to its dispatch (`apply_check`,
                 // `typing::block_members`) narrows as the goal written in its place: a relation's
                 // columns are typed again off its stored clauses ([`rule_goal_columns_unopened`]),
                 // which hold the lowered goal. MEASURED before: over `rule onlyInt(?x) :-
-                // SortDomain[T = Int64].check(?x)`, a rule body's `onlyInt(true)` was refused at
+                // SortDomain[T = Int64].check(?x, [], ?)`, a rule body's `onlyInt(true)` was refused at
                 // load and the query `onlyInt(true)` answered nothing.
                 let mut written = occ;
                 while let Some(from) = written.synthesized_from() {
@@ -1454,6 +1535,18 @@ fn walk_occurrence_type_constraints(
                 }
                 if let Some(written) = written.as_expr() {
                     constrain_check_test(kb, written, committed, st);
+                }
+                // Nor does the dispatch hold the types the rule's declaration writes for its
+                // other columns.
+                if let (false, true, Some(Expr::Apply { functor, .. })) =
+                    (Rc::ptr_eq(written, occ), committed, written.as_expr())
+                {
+                    if kb.declared_columns.contains_key(functor) {
+                        st.late.push(LatePosition::RuleGoal {
+                            functor: *functor,
+                            goal: Rc::clone(written),
+                        });
+                    }
                 }
             }
             // WI-20261124-YFD7F S0 — `<=>` and `===` are resolver builtins, which the call check
@@ -1626,7 +1719,11 @@ fn walk_occurrence_type_constraints(
                 }
             }
             if goal {
-                if let Some(functor) = rule_goal_functor(kb, expr, pos) {
+                // A rule that a sort declares with the types of its columns is a relation too,
+                // which its sort's providers answer.
+                let relation = rule_goal_functor(kb, expr, pos)
+                    .or_else(|| kb.declared_columns.contains_key(&functor).then_some(functor));
+                if let Some(functor) = relation {
                     if committed {
                         st.late.push(LatePosition::RuleGoal {
                             functor,
@@ -1683,13 +1780,15 @@ fn walk_occurrence_type_constraints(
                         });
                     }
                 }
-                Expr::Lambda { .. } => {
+                expr if typed_as_a_body_is(expr) => {
                     if let Some(position) = position.filter(|_| committed) {
                         st.late.push(LatePosition::LambdaArg {
                             lambda: Rc::clone(occ),
                             position: position.clone(),
                             at: if at_operation {
                                 LambdaAt::OperationParameter
+                            } else if coerces && !matches!(expr, Expr::Lambda { .. }) {
+                                LambdaAt::OptionValue
                             } else {
                                 LambdaAt::Value
                             },
@@ -1778,7 +1877,7 @@ fn walk_occurrence_type_constraints(
 /// 077 S3.5c — how the goals in a connective's slots stand to the scope around it
 /// ([`ScopedGoals`]), as the query typer reads them (`Scopes::read`, rule_goal_routes).
 #[derive(Clone, Copy)]
-enum GoalScopes {
+pub(super) enum GoalScopes {
     /// Each branch of `|` is a scope of its own: two branches may type a variable apart.
     EachBranch,
     /// One scope for the connective's slots: a negand, a quantifier's binders and body, a
@@ -1789,7 +1888,7 @@ enum GoalScopes {
 }
 
 /// The [`GoalScopes`] of the goal `expr`.
-fn goal_scopes(kb: &KnowledgeBase, expr: &Expr) -> GoalScopes {
+pub(super) fn goal_scopes(kb: &KnowledgeBase, expr: &Expr) -> GoalScopes {
     use crate::kb::resolve::BuiltinTag;
     let Some((functor, pos_args, _)) = expr_call_parts(expr) else {
         return GoalScopes::Around;
@@ -2088,7 +2187,7 @@ pub(super) fn fact_function_value_type(kb: &mut KnowledgeBase, rid: RuleId, arg:
 /// of proposal 002). Read off the signature: the occurrence is not classified here, which the
 /// dispatch walk does. `None` where the operation is no function value (no runnable body), or
 /// its ∀ owes a constraint, which the dispatch walk reports.
-fn operation_reference_type(
+pub(super) fn operation_reference_type(
     kb: &mut KnowledgeBase,
     op: Symbol,
     occ: &Rc<NodeOccurrence>,
@@ -2116,8 +2215,13 @@ fn operation_reference_type(
 /// clause made of a nullary one ([`function_value_operation`])? A nullary name is its call except
 /// at a function type ([`nullary_function_value_at`]).
 fn names_a_function_value(kb: &KnowledgeBase, value: &Rc<NodeOccurrence>) -> bool {
-    function_value_operation(value).is_some()
-        || operation_named_without_parentheses(kb, value).is_some_and(|op| !operation_is_nullary(kb, op))
+    named_function_value(kb, value).is_some()
+}
+
+/// The operation `value` names as its function value ([`names_a_function_value`]).
+pub(super) fn named_function_value(kb: &KnowledgeBase, value: &Rc<NodeOccurrence>) -> Option<Symbol> {
+    function_value_operation(value)
+        .or_else(|| operation_named_without_parentheses(kb, value).filter(|op| !operation_is_nullary(kb, *op)))
 }
 
 /// Is there a function value in `value` — a lambda, or an operation's name that is no call
@@ -2135,6 +2239,13 @@ fn holds_a_function_value(kb: &KnowledgeBase, value: &Rc<NodeOccurrence>) -> boo
         }
     }
     false
+}
+
+/// Is `expr` typed whole, as an operation's body types it: a lambda, an `if`, a `match`, a `let`?
+/// Each is typed once the clause types what it reads ([`LatePosition::LambdaArg`]). MEASURED before
+/// (2027-01-01) with the lambda alone: `ones(if true then 1 else 2)` held over `rule ones(?x: String)`.
+fn typed_as_a_body_is(expr: &Expr) -> bool {
+    matches!(expr, Expr::Lambda { .. } | Expr::If { .. } | Expr::Match { .. } | Expr::Let { .. })
 }
 
 /// Is there a lambda in `value`, outside any other lambda's body?
@@ -2417,7 +2528,13 @@ pub(super) fn constrain_application<A: ConstrainedArg>(
                     instantiate_declared_type(kb, field_type, &mut inst);
                 let arg = &named_args[named].1;
                 if st.checks_constructions {
-                    if let Err(actual) = argument_fits_field(kb, arg, &field_type, st) {
+                    if let Some(misfit) = undeclared_name_at(kb, st, arg, &field_type) {
+                        st.found.push(ClauseDisagreement {
+                            span: arg.span().or(st.at),
+                            context: TypeErrorContext::EntityField { entity: functor, field: *field_sym },
+                            misfit,
+                        });
+                    } else if let Err(actual) = argument_fits_field(kb, arg, &field_type, st) {
                         let quoted = arg.type_value_text(kb);
                         let misfit =
                             Misfit::types_quoting(kb, &st.subst, &field_type, &actual, quoted);
@@ -2475,8 +2592,11 @@ pub(super) fn constrain_application<A: ConstrainedArg>(
                 }
             }
         }
-        if st.checks_constructions && sorts_declare_goals(kb) {
-            if let Some(sort) = kb.sort_of_constructor(functor) {
+        let declare_goals = sorts_declare_goals(kb);
+        if st.checks_constructions {
+            // The type of a value whose `check` the load runs is read here too (`written_values`).
+            let sort = kb.sort_of_constructor(functor);
+            if let Some(sort) = sort.filter(|s| declare_goals || writes_its_fill(kb, *s)) {
                 let own = Value::term(own_application(kb, sort));
                 let (own, _) = instantiate_declared_type(kb, &own, &mut inst);
                 let fields = field_types
@@ -2670,161 +2790,43 @@ fn constrain_literal_arg(
     unify_types(kb, subst, expected_type, &lit_type);
 }
 
-/// 077 S3b step 2 (proposal 077 §6, §9; WI-20261127-V69PS) — A PROGRAM DOES NOT WRITE THE
-/// KERNEL'S TYPE TESTS. It asks whether a value is an `X` with `SortDomain[T = X].check(?x)`.
-/// `anthill.kernel.domain` — the outer-type test a typed head's conformance check is, and
-/// until proposal 077 S4 an infinite primitive's `fill` and `check` were — and
-/// `anthill.kernel.__domain_guard`, the guard in front of a typed head's body, are the kernel's
-/// own. A goal of either written in a rule body, a constraint or a query, at any depth (under a
-/// negation, in a branch, under a quantifier), is refused at the goal, naming the `check` to
-/// write where there is one: at a type with no variable, and at the enclosing sort's parameter,
-/// whose dictionary the citation passes. A type with a variable, a type a variable holds and an
-/// expression that is no type have none (user, 2026-12-10, "Refused, no repair"). A query built
-/// by a host is typed as a written one is, and refused the same way.
-///
-/// Answers whether `occ` was refused, so that its operands are not walked: one fault, one
-/// refusal. A goal a pass built ([`NodeOccurrence::synthesized_by`]) is the kernel's, and passes.
-fn refuse_written_type_test(
-    kb: &mut KnowledgeBase,
+/// A goal at a spec's rule member with another number of arguments than its declaration has
+/// (`rule check(?x, ?rest, ?open)`) meets no provider's rule: refused where it is written, as a goal
+/// that no clause of its relation can match is.
+fn refuse_other_arity(
+    kb: &KnowledgeBase,
     occ: &Rc<NodeOccurrence>,
     functor: Symbol,
-    pos_args: &[Rc<NodeOccurrence>],
-    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    written: usize,
     st: &mut ClauseConstraints,
-) -> bool {
-    use crate::kb::resolve::BuiltinTag;
-    if !matches!(
-        kb.builtin_of(functor),
-        Some(BuiltinTag::TypeDomain | BuiltinTag::TypeDomainGuard)
-    ) || occ.synthesized_by().is_some()
-    {
-        return false;
+) {
+    if rule_member_spec(kb, functor).is_none() {
+        return;
     }
-    // An operand as written; a goal a host built has no source, and is printed.
-    let text = |kb: &KnowledgeBase, o: &Rc<NodeOccurrence>| {
-        kb.source_text(o.span).map(str::to_string).unwrap_or_else(|| {
-            crate::persistence::print::TermPrinter::new(kb).print_occurrence(o)
-        })
+    let Some(declared) = kb.predicate_declarations_of(functor).first().map(|d| d.arity) else {
+        return;
     };
-    let test = kb.qualified_name_of(functor).to_string();
-    let (expected, actual) = match (pos_args, named_args.is_empty()) {
-        ([value, ty], true) => match written_test_type(kb, ty) {
-            Ok(()) => (
-                format!(
-                    "the type test a program writes, `SortDomain[T = {}].check({})`",
-                    text(kb, ty),
-                    text(kb, value)
-                ),
-                format!("`{test}`, the kernel's own test, which a program does not write"),
-            ),
-            Err(why) => (
-                "the type test a program writes, `SortDomain[T = X].check(…)`, its `X` the \
-                 enclosing sort's parameter or a type with no variable that a `SortDomain` \
-                 provision answers"
-                    .to_string(),
-                format!(
-                    "`{test}`, the kernel's own test, which a program does not write, at `{}`, \
-                     which {}",
-                    text(kb, ty),
-                    why.said(kb)
-                ),
-            ),
-        },
-        _ => (
-            "the type test a program writes, `SortDomain[T = X].check(?x)`, of one value"
-                .to_string(),
-            format!(
-                "`{test}`, the kernel's own test, which a program does not write, with {} \
-                 positional and {} named operands",
-                pos_args.len(),
-                named_args.len()
-            ),
-        ),
+    if declared == written {
+        return;
+    }
+    // `check` had one argument until proposal 077.1: what a goal that only tests writes.
+    let is_check = kb.try_resolve_symbol(SORT_DOMAIN_CHECK) == Some(functor);
+    let hint = match is_check {
+        true => ": a goal that only tests a value is `SortDomain[…].check(?x, [], ?)`",
+        false => "",
     };
     st.found.push(ClauseDisagreement {
         span: Some(occ.span),
-        context: TypeErrorContext::WrittenTypeTest { test: functor },
-        misfit: Misfit::Said { expected, actual },
+        context: TypeErrorContext::rule(functor, RuleField::Body),
+        misfit: Misfit::Said {
+            expected: format!(
+                "{declared} argument{}, as the declaration of `{}` has{hint}",
+                if declared == 1 { "" } else { "s" },
+                kb.qualified_name_of(functor),
+            ),
+            actual: format!("{written}"),
+        },
     });
-    true
-}
-
-/// Why a written kernel test names no `check` to write instead ([`written_test_type`]).
-enum NoCheck {
-    /// An expression with no term form: `lambda () -> 1`, an `if`.
-    NoType,
-    /// A sort written with a declared parameter left out, which has no default: `Marker` for
-    /// `sort Marker  sort T = ?  end`.
-    Unwritten(Vec<Symbol>),
-    /// Any other type that holds a variable: `List[T = ?e]`, `?t`.
-    Variable,
-    /// A type with no variable that no `SortDomain` provision answers, whose `check` would be
-    /// refused in turn: a spec's instance, an abstract sort's with a parameter, a function type.
-    NoSortDomain,
-}
-
-impl NoCheck {
-    /// The reason, after "which".
-    fn said(&self, kb: &KnowledgeBase) -> String {
-        match self {
-            NoCheck::NoType => "is no type".to_string(),
-            NoCheck::Unwritten(params) => {
-                let names: Vec<String> =
-                    params.iter().map(|p| format!("`{}`", kb.local_name_of(*p))).collect();
-                match names.as_slice() {
-                    [one] => format!("leaves its parameter {one} unwritten"),
-                    _ => format!("leaves its parameters {} unwritten", names.join(", ")),
-                }
-            }
-            NoCheck::Variable => "holds a variable".to_string(),
-            NoCheck::NoSortDomain => "has no `SortDomain`, so no `check` tests it".to_string(),
-        }
-    }
-}
-
-/// Whether `SortDomain[T = …]` reads `ty`, the type a written kernel test names
-/// ([`refuse_written_type_test`]), so that the refusal names a `check` that loads: a type with no
-/// variable that a `SortDomain` provision answers, or a sort's parameter, which the enclosing
-/// sort's rule body reads through the dictionary its citation passes. `Err` says why not.
-fn written_test_type(kb: &mut KnowledgeBase, ty: &Rc<NodeOccurrence>) -> Result<(), NoCheck> {
-    let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, &Value::Node(Rc::clone(ty))) else {
-        return Err(NoCheck::NoType);
-    };
-    let at = Value::term(t);
-    if super::rule_goal_routes::instance_is_concrete(kb, &at) {
-        let spec = kb
-            .try_resolve_symbol(super::rules::SORT_DOMAIN_SPEC)
-            .expect("`SortDomain` is declared where a kernel test is typed");
-        let param = kb.intern("T");
-        let bracket = kb.fn_value(spec, Vec::new(), vec![(param, at.clone())]);
-        return match super::rule_goal_routes::fetch_at_goal(kb, &bracket, &at) {
-            Ok(_) => Ok(()),
-            Err(_) => Err(NoCheck::NoSortDomain),
-        };
-    }
-    // A sort's parameter is written by its name, and lowers to a reference to it.
-    if let Term::Ref(param) = kb.get_term(t) {
-        if is_sort_param_symbol(kb, *param) {
-            return Ok(());
-        }
-    }
-    // A sort whose declared parameter is left out, with no default to take.
-    if let Some((base, written)) = super::visit::sort_application_parts(kb, &at) {
-        let unwritten: Vec<Symbol> = kb
-            .type_param_syms_of(base)
-            .iter()
-            .copied()
-            .filter(|q| {
-                let short = kb.local_name_of(*q);
-                !written.iter().any(|(k, _)| kb.local_name_of(*k) == short)
-                    && !kb.sort_param_defaults.contains_key(q)
-            })
-            .collect();
-        if !unwritten.is_empty() {
-            return Err(NoCheck::Unwritten(unwritten));
-        }
-    }
-    Err(NoCheck::Variable)
 }
 
 /// 077 S3b step 2 (user, 2026-12-10, "Yes, check narrows") — `SortDomain[T = X].check(?v)` at
@@ -2833,11 +2835,11 @@ fn written_test_type(kb: &mut KnowledgeBase, ty: &Rc<NodeOccurrence>) -> Result<
 /// holds("a")`, `holds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)` passes an
 /// `Int64`. Only a goal the clause commits to narrows; a branch or a negation tests for itself.
 ///
-/// At the enclosing sort's parameter, `SortDomain[T = T].check(?x)` in a rule of `sort Wrap[T]`,
+/// At the enclosing sort's parameter, `SortDomain[T = T].check(?x, [], ?)` in a rule of `sort Wrap[T]`,
 /// it narrows `?x` to `T`, as `domain(?x, T)` did and as a head's bound `?x: T` types its column:
 /// a citation then types the argument at the `T` it fixes (`Wrap[T = Bool].isT(5)` is refused at
 /// the argument), and the goal reads the dictionary the citation passes there
-/// (`block_members::lower_parameter_check_goal`).
+/// (`block_members::lower_parameter_domain_goal`).
 ///
 /// 077 S3b.6b++ — at a type checked only at load, `check` and `fill` alike hold the argument as
 /// a column at the type holds it: `SortDomainFill[T = Marker[T = Int64]].fill(stag(s: "a"))` is
@@ -2848,10 +2850,10 @@ fn constrain_check_test(
     committed: bool,
     st: &mut ClauseConstraints,
 ) {
-    // 077 S3b — a bare `SortDomain.check(?x)` under the clause's one `SortDomain` requirement
+    // 077 S3b — a bare `SortDomain.check(?x, [], ?)` under the clause's one `SortDomain` requirement
     // reads the requirement's dictionary (kernel-language §5.3): a test at its type, as the
     // bracketed check at a parameter is. `rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?x),
-    // SortDomain.check(?x), Wrap[T = B].el(?x)` proves `?x` at `B` ([`unproved_at_clause_param`]).
+    // SortDomain.check(?x, [], ?), Wrap[T = B].el(?x)` proves `?x` at `B` ([`unproved_at_clause_param`]).
     if let Expr::Apply {
         recv_type: None,
         functor,
@@ -2860,17 +2862,14 @@ fn constrain_check_test(
         type_args,
     } = expr
     {
-        let is_check = kb
-            .try_resolve_symbol(SORT_DOMAIN_CHECK)
-            .is_some_and(|check| kb.canonical_sym(*functor) == kb.canonical_sym(check));
+        let check = is_domain_check(kb, *functor) && pos_args.len() == CHECK_COLUMNS;
         // At a guard's parameter alone: a guard at a closed type gives the bare check nothing to
         // prove, and typing it there could meet a value of another type in the walk, where a
         // contradiction drops the clause's typing whole ([`constrain_vid`]).
-        if let ([value], true, true, true, Some(ty)) = (
-            pos_args.as_slice(),
+        if let (Some(value), true, true, Some(ty)) = (
+            pos_args.first().filter(|_| check),
             named_args.is_empty(),
             type_args.is_empty(),
-            is_check,
             st.domain_guard.clone().filter(|ty| matches!(ty.head(kb), ViewHead::Var(Var::Global(_)))),
         ) {
             record_check_test(kb, *functor, value, ty, committed, st);
@@ -2887,7 +2886,7 @@ fn constrain_check_test(
     else {
         return;
     };
-    let ([value], true, true) = (pos_args.as_slice(), named_args.is_empty(), type_args.is_empty())
+    let ([value, lists @ ..], true, true) = (pos_args.as_slice(), named_args.is_empty(), type_args.is_empty())
     else {
         return;
     };
@@ -2906,11 +2905,16 @@ fn constrain_check_test(
     if !is_check && !is(crate::kb::fill_derive::DomainMember::Fill) {
         return;
     }
+    // `check(?x, ?rest, ?open)`, `fill(?x)`: a goal of another length is refused where its
+    // columns are read.
+    if 1 + lists.len() != (if is_check { super::block_members::CHECK_COLUMNS } else { 1 }) {
+        return;
+    }
     let Some(mut ty) = recv.named_field(kb, "T").map(|t| t.to_value()) else { return };
     // 077 S3b — in a clause whose frame holds the parameter (a head column at it, `?a: A`), the
     // bracket reads the frame's slot: the parameter's canonical variable there ([`clause_type_frame`]).
     // MEASURED before (2026-12-19): `rule goA(?a: A, ?t) :- vals(?t, ?x), SortDomain[T =
-    // A].check(?x), …` read no test of `?x` here.
+    // A].check(?x, [], ?), …` read no test of `?x` here.
     if let ViewHead::Var(Var::DeBruijn(k)) = ty.head(kb) {
         if let Some(&v) = st.type_frame.get(k as usize) {
             ty = Value::term(kb.alloc(Term::Var(Var::Global(v))));
@@ -2922,7 +2926,7 @@ fn constrain_check_test(
         ty.head(kb),
         ViewHead::Var(Var::Global(v)) if kb.type_param_of_canonical_var(v).is_some()
     );
-    if !at_parameter && !super::rule_goal_routes::instance_is_concrete(kb, &ty) {
+    if is_check && !at_parameter && !super::rule_goal_routes::instance_is_concrete(kb, &ty) {
         return;
     }
     // 077 S3b.6b++ (decided with the user 2026-12-14) — at a type checked only at load, the
@@ -2977,6 +2981,22 @@ fn constrain_check_test(
     }
     if is_check {
         record_check_test(kb, *functor, value, ty, committed, st);
+        return;
+    }
+    // A `fill` gives values of its type: `rule p(?x: Colour) :- SortDomainFill[Hue].fill(?x)` gives
+    // `?x` no `Colour`. Not at a type with a type argument left out, which the value gives.
+    if !super::sort_alias::leaves_an_argument_out(kb, &ty) {
+        let column = kb.intern(&crate::intern::positional_label(0));
+        let context = TypeErrorContext::RuleColumn { relation: *functor, column };
+        // `List[A]` names a slot of the clause's frame, as a head's written type does.
+        let expected = crate::kb::node_occurrence::open_value_type(kb, &ty, &st.type_frame.clone()).0;
+        let demand = Demand { context, expected, span: Some(value.span) };
+        if committed {
+            st.late.push(LatePosition::CheckArg { value: Rc::clone(value), demand, tests: false });
+        } else {
+            let scope = st.goal_scope();
+            st.scoped.fills.push((scope, Rc::clone(value), demand));
+        }
     }
 }
 
@@ -2989,7 +3009,7 @@ fn constrain_check_test(
 /// of its own is refused ("expected A, got Tag"). At a closed type a check is a test of any value,
 /// which holds of none of another type (`SortDomain[T = Int64].check("a")` has no answer), and is
 /// typed here, as before. MEASURED before: typed here at the parameter's own variable, which the
-/// body could bind, `rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x), colT(?x)` in
+/// body could bind, `rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x, [], ?), colT(?x)` in
 /// `sort Fwd[A]`, `colT` at `Tag`, loaded (and on e262e1a28), and `Fwd[A = Marker[T =
 /// Int64]].go(?t)` answered `"tag"`: at a type with no domain a check holds of any value (6b++).
 fn record_check_test(
@@ -3020,6 +3040,7 @@ fn record_check_test(
         st.late.push(LatePosition::CheckArg {
             value: Rc::clone(value),
             demand,
+            tests: true,
         });
         return;
     }
@@ -3056,7 +3077,7 @@ fn value_misfit(
 }
 
 /// The substitution that puts each parameter the clause holds rigid at its rigid.
-fn rigid_parameters(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)]) -> Substitution {
+pub(super) fn rigid_parameters(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)]) -> Substitution {
     let mut rigidify = Substitution::new();
     for &(rigid, param) in rigids {
         let term = kb.alloc(Term::Var(Var::Rigid(rigid)));
@@ -3067,7 +3088,7 @@ fn rigid_parameters(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)]) -> Substi
 
 /// 077 S3b — the type of clause `rid`'s one `SortDomain` requirement (`rule goG[B](?t) :-
 /// SortDomain[T = B], …`), in its typing's terms ([`clause_type_frame`]): what a bare
-/// `SortDomain.check(?x)` in its body tests (kernel-language §5.3, "reads the requirement's").
+/// `SortDomain.check(?x, [], ?)` in its body tests (kernel-language §5.3, "reads the requirement's").
 /// With no such requirement, the type parameter at which the clause's requirements hold
 /// `SortDomain` in their chains ([`held_member_part`]), which is what the bare check reads there.
 /// `None` with neither, or with two, which the bare check names neither of.
@@ -3197,18 +3218,19 @@ pub(super) fn check_fact_constructions(
 /// it: its sort's application and its fields' declared types, each at the construction's
 /// instantiation of the sort's parameters.
 pub(super) struct ConstructionInstance {
-    ctor: Symbol,
+    pub(super) ctor: Symbol,
     sort: Symbol,
-    own: Value,
+    pub(super) own: Value,
     fields: Vec<Value>,
-    at: Option<crate::span::SourceSpan>,
+    pub(super) at: Option<crate::span::SourceSpan>,
 }
 
 /// Proposal 062 — what each of a clause's constructions makes
 /// ([`ClauseConstraints::instances`]), read through the clause's typing, held to the goals of
 /// its sorts; a failure is a finding of the clause.
 pub(super) fn judge_construction_instances(kb: &mut KnowledgeBase, st: &mut ClauseConstraints) {
-    for c in std::mem::take(&mut st.instances) {
+    let instances = std::mem::take(&mut st.instances);
+    for c in &instances {
         if let Some((sort, failure)) =
             construction_sort_goal_failure(kb, c.sort, &c.own, &c.fields, &st.subst)
         {
@@ -3220,6 +3242,7 @@ pub(super) fn judge_construction_instances(kb: &mut KnowledgeBase, st: &mut Clau
             });
         }
     }
+    st.instances = instances;
 }
 
 /// Whether `rid` is an equation — directional (`@[simp]`) or a guarded `lhs = rhs :- g`, its
@@ -3253,6 +3276,30 @@ pub(super) fn is_construction_functor(kb: &KnowledgeBase, functor: Symbol) -> bo
 /// which is a value of `Type` (proposal 055 §2): `wrap(inner: named(s: Box))` over `s:
 /// String` is refused as the same construction in a rule body is. Any other argument — a
 /// variable, a call, a collection literal — is met by its own position.
+/// What refuses `arg`, a name that nothing declares, at the type `ty`: it is a value of no type
+/// that a program writes, and nothing tests it there when a goal runs (proposal 060 §3). `None` at
+/// `Symbol`, `Type` and `Term`, and at a type that nothing has fixed.
+fn undeclared_name_at<A: ConstrainedArg>(
+    kb: &mut KnowledgeBase,
+    st: &ClauseConstraints,
+    arg: &A,
+    ty: &Value,
+) -> Option<Misfit> {
+    let name = arg.undeclared_name(kb)?;
+    let ty = walk_type_deep_value(kb, &st.subst, ty);
+    if reflect_slot_admits(kb, &ty, true) || says_nothing_of_a_value(kb, &ty) || is_open_type_variable(kb, &ty) {
+        return None;
+    }
+    Some(Misfit::Said {
+        expected: type_display_name_value(kb, &ty),
+        actual: undeclared_name_said(kb, name),
+    })
+}
+
+pub(super) fn undeclared_name_said(kb: &KnowledgeBase, name: Symbol) -> String {
+    format!("the name `{}`, which nothing declares here: declare or import it", kb.local_name_of(name))
+}
+
 fn argument_fits_field<A: ConstrainedArg>(
     kb: &mut KnowledgeBase,
     arg: &A,
@@ -3399,7 +3446,7 @@ fn collection_literal_type<A: ConstrainedArg>(
 
 /// Whether a position typed `ty` says nothing of the value that fills it: `Term`, which
 /// every value converts to, as an operation's argument does at a parameter of that type.
-fn says_nothing_of_a_value(kb: &KnowledgeBase, ty: &Value) -> bool {
+pub(super) fn says_nothing_of_a_value(kb: &KnowledgeBase, ty: &Value) -> bool {
     is_reflect_term_type(kb, ty)
 }
 
@@ -3601,13 +3648,12 @@ pub(super) fn settle_late_positions(
                     columns,
                     unwritten_params,
                     declared,
-                    fact_slots,
-                }) = rule_goal_columns_at(kb, own, *functor, goal)
+                }) = rule_goal_columns_at(kb, own, *functor, goal, st.columns_of)
                 else {
                     note_unread_goal(kb, st, goal);
                     continue;
                 };
-                let (columns, fact_slots) = in_the_clause_terms(kb, &frame, &rigids, columns, &fact_slots);
+                let columns = in_the_clause_terms(kb, &frame, &rigids, columns);
                 let mut trial = st.trial();
                 match constrain_goal_at_columns(kb, &mut trial, *functor, goal, &columns) {
                     Ok(()) => {
@@ -3617,7 +3663,6 @@ pub(super) fn settle_late_positions(
                             goal: Rc::clone(goal),
                             columns,
                             at_the_clause_instance: at_the_clause_instance(kb, site, *functor, unwritten_params),
-                            fact_slots,
                             declared,
                         });
                         // 077 S3.5e — and at what its callee's guards say there.
@@ -3660,11 +3705,11 @@ pub(super) fn settle_late_positions(
             }
             // A check at a type parameter of the clause ([`record_check_test`]): its value at the
             // rigid parameter, refused where it does not fit, as at a goal's column.
-            if let LatePosition::CheckArg { value, demand } = &late {
+            if let LatePosition::CheckArg { value, demand, tests } = &late {
                 let ty = at_the_rigid_parameters(kb, &rigids, &demand.expected);
                 let mut trial = st.trial();
                 if constrain_occurrence_at(kb, &mut trial, value, &ty) {
-                    if let Some(d) = value.var_key(kb) {
+                    if let Some(d) = value.var_key(kb).filter(|_| *tests) {
                         let demand = Demand {
                             expected: ty,
                             ..demand.clone()
@@ -3821,7 +3866,7 @@ pub(super) fn settle_late_positions(
             disagreements.extend(meet_guard_elements(kb, st, &cited));
             refuse_unfixed_relation_goals(kb, site, st, &cited, disagreements);
             let mut settled = Vec::new();
-            let cycle_column_types = refuse_unfixed_cycle_goals(
+            let (cycle_column_types, cycle_chosen) = refuse_unfixed_cycle_goals(
                 kb,
                 site,
                 st,
@@ -3832,15 +3877,21 @@ pub(super) fn settle_late_positions(
                 &mut settled,
             );
             // 077 S3.4 — and its goals over facts, at the types the clause fixes.
-            settle_fact_goals(kb, site, st, &cited, &frame, &rigids, true, disagreements);
+            settle_fact_goals(kb, site, st, &frame, &rigids, true, disagreements);
+            st.at_own =
+                cited.iter().flat_map(|c| copies_of_own_params(kb, c.functor, &c.at_the_clause_instance)).collect();
             // 077 S3.5b — and the types each goal it commits to puts its columns at.
             let mut column_types = settle_goal_column_types(kb, site, st, &cited, &rigids);
+            // Proposal 060 §4 — and which rules of its relation each goal calls.
+            let chosen = choose_rules_of_goals(kb, site, st, &cited, &frame, &rigids, disagreements);
+            st.fact_keys.extend(chosen);
+            st.fact_keys.extend(cycle_chosen);
             column_types.extend(cycle_column_types);
             // 077 S3.5d — each with whether the refusals above, or the walk's, are about it.
             mark_refused_goals(&mut column_types, disagreements, &st.found);
             // 077 S3.5c — and the goals it does not commit to, each in its scope.
             let scoped = std::mem::take(&mut st.scoped);
-            let (keys, scoped_columns) = settle_scoped_goals(
+            let (keys, scoped_columns, leaf_types) = settle_scoped_goals(
                 kb,
                 site,
                 st,
@@ -3853,6 +3904,7 @@ pub(super) fn settle_late_positions(
             st.fact_keys.extend(keys);
             column_types.extend(scoped_columns);
             st.column_types = column_types;
+            st.leaf_types = leaf_types;
             st.settled.extend(settled);
         }
         // The typed variables' check: the query's own typing read the columns.
@@ -3868,9 +3920,8 @@ pub(super) fn settle_late_positions(
                 let Some(GoalColumns {
                     columns,
                     declared,
-                    fact_slots,
                     ..
-                }) = rule_goal_columns_at(kb, own, functor, &goal)
+                }) = rule_goal_columns_at(kb, own, functor, &goal, st.columns_of)
                 else {
                     continue;
                 };
@@ -3883,7 +3934,6 @@ pub(super) fn settle_late_positions(
                             goal,
                             columns,
                             at_the_clause_instance: Vec::new(),
-                            fact_slots,
                             declared,
                         });
                     }
@@ -3920,7 +3970,7 @@ pub(super) fn settle_late_positions(
             refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
             // 077 S3.4 — a query's goals over facts too (§8.15): `holder(h: ?x)` at the prompt fixes
             // no type, and is refused as a rule body's goal is.
-            settle_fact_goals(kb, site, &mut copy, &cited, &frame, &rigids, true, disagreements);
+            settle_fact_goals(kb, site, &mut copy, &frame, &rigids, true, disagreements);
             // 077 S3.5c item 6 — WHAT AN ARGUMENT'S COLUMN FINDS IN IT, as a rule's goal reports
             // it: meeting a compound argument with its column walks it again at that type
             // ([`constrain_occurrence_at`]), and a field it misfits there, or a construction the
@@ -3935,11 +3985,13 @@ pub(super) fn settle_late_positions(
             disagreements.extend(std::mem::take(&mut copy.found));
             st.fact_keys = std::mem::take(&mut copy.fact_keys);
             st.column_types = settle_goal_column_types(kb, site, &copy, &cited, &rigids);
+            let chosen = choose_rules_of_goals(kb, site, &copy, &cited, &frame, &rigids, disagreements);
+            st.fact_keys.extend(chosen);
             // 077 S3.5c — and the goals it does not commit to, each in its scope, around the
             // copy its own goals were read on.
             let scoped = std::mem::take(&mut st.scoped);
             let mut settled = copy.settled_values(kb);
-            let (keys, scoped_columns) = settle_scoped_goals(
+            let (keys, scoped_columns, leaf_types) = settle_scoped_goals(
                 kb,
                 site,
                 &copy,
@@ -3951,6 +4003,8 @@ pub(super) fn settle_late_positions(
             );
             st.fact_keys.extend(keys);
             st.column_types.extend(scoped_columns);
+            st.leaf_types = types_at_leaves(kb, &copy, cited.iter().map(|c| &c.goal));
+            st.leaf_types.extend(leaf_types);
             st.settled.extend(settled);
         }
     }
@@ -3993,16 +4047,18 @@ fn settle_scoped_goals(
     // 077 S3b.6b++ — where each scope's nullary names read as their function values go
     // ([`ClauseConstraints::settled_values`]).
     settled: &mut Vec<SettledValue>,
-) -> (Vec<FactGoalKey>, Vec<GoalColumnTypes>) {
+) -> (Vec<FactGoalKey>, Vec<GoalColumnTypes>, LeafTypes) {
     let own = site.own(kb);
     if scoped.scopes.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     }
+    let mut leaf_types: LeafTypes = Vec::new();
     let ScopedGoals {
         scopes,
         goals,
         fact_goals,
         typer_only_tests,
+        fills,
         checks,
     } = scoped;
     let mut keys: Vec<FactGoalKey> = Vec::new();
@@ -4017,19 +4073,25 @@ fn settle_scoped_goals(
         // What the scope refuses, as against what the typing around it refused.
         let refused_around: HashSet<u32> =
             typer_only_at_some_type(kb, site, &scope, rigids).into_iter().map(|(d, _)| d).collect();
+        // The goals with an argument that is no value of its column's type.
+        let mut misfits: Vec<Rc<NodeOccurrence>> = Vec::new();
         for (_, functor, goal) in goals.iter().filter(|(s, ..)| *s == n) {
             let Some(GoalColumns {
                 columns,
                 unwritten_params,
                 declared,
-                fact_slots,
-            }) = rule_goal_columns_at_goal(kb, *functor, goal)
+            }) = rule_goal_columns_at_goal(kb, *functor, goal, typing.columns_of)
             else {
                 continue;
             };
-            let (columns, fact_slots) = in_the_clause_terms(kb, frame, rigids, columns, &fact_slots);
+            let columns = in_the_clause_terms(kb, frame, rigids, columns);
             let mut trial = scope.trial();
-            match constrain_goal_at_columns(kb, &mut trial, *functor, goal, &columns) {
+            let found = trial.found.len();
+            let fits = constrain_goal_at_columns(kb, &mut trial, *functor, goal, &columns);
+            if fits.is_err() || trial.found.len() > found {
+                misfits.push(Rc::clone(goal));
+            }
+            match fits {
                 Ok(()) => scope.commit(trial),
                 // AN ARGUMENT THAT DOES NOT FIT ITS COLUMN FIXES NOTHING: the goal is at the types
                 // its columns are at as the rest of it leaves them — its receiver bracket, its other
@@ -4069,7 +4131,6 @@ fn settle_scoped_goals(
                 goal: Rc::clone(goal),
                 columns,
                 at_the_clause_instance: at_the_clause_instance(kb, site, *functor, unwritten_params),
-                fact_slots,
                 declared,
             });
         }
@@ -4081,6 +4142,17 @@ fn settle_scoped_goals(
         // item 3): a scope's goal is read on a copy of the typing around it. Refusing its misfit
         // here would refuse what S3.5c loads.
         drop(settle_copied_positions(kb, site, &mut scope, rigids));
+        // Such an argument of another type is no value of its column's type, as one that the goal's own
+        // reading refuses is: no rule whose head writes a type applies to the goal (060 §4, case 2).
+        // MEASURED before (2027-01-01): `not(ones(five()))` failed over `rule ones(?x: String)` and
+        // `five() -> Int64`, where `not(ones(1))` held.
+        for c in &cited {
+            let mut trial = scope.trial();
+            let fits = constrain_goal_at_columns(kb, &mut trial, c.functor, &c.goal, &c.columns).is_ok();
+            if fits && !trial.late.is_empty() && !settle_copied_positions(kb, site, &mut trial, rigids).is_empty() {
+                misfits.push(Rc::clone(&c.goal));
+            }
+        }
         // 077 S3b.6b++ — the scope's `check` and `fill` at a type checked only at load, held as
         // a column at the type is ([`constrain_typer_only_at`]).
         for (_, value, ty, demand) in typer_only_tests.iter().filter(|(s, ..)| *s == n) {
@@ -4090,6 +4162,18 @@ fn settle_scoped_goals(
             } else {
                 let subst = scope.subst.clone();
                 disagreements.push(value_misfit(kb, &scope, value, demand.context.clone(), &subst, ty));
+            }
+        }
+        // A side of `|` whose `fill` would give its variable a value of another type is refused, for
+        // nothing tests the value: no rule is chosen for a `fill` by the type of its argument.
+        for (_, value, demand) in fills.iter().filter(|(s, ..)| *s == n) {
+            let ty = at_the_rigid_parameters(kb, rigids, &demand.expected);
+            let mut trial = scope.trial();
+            if constrain_occurrence_at(kb, &mut trial, value, &ty) {
+                scope.commit(trial);
+            } else {
+                let subst = scope.subst.clone();
+                disagreements.push(value_misfit(kb, &scope, value, demand.context.clone(), &subst, &ty));
             }
         }
         // A scope's check, at the clause's rigid parameters as in the body
@@ -4119,9 +4203,21 @@ fn settle_scoped_goals(
             .collect();
         // Nothing is refused here (above): what the reading would refuse is dropped.
         let mut unreported: Vec<ClauseDisagreement> = Vec::new();
-        settle_fact_goals(kb, site, &mut scope, &cited, frame, rigids, false, &mut unreported);
+        settle_fact_goals(kb, site, &mut scope, frame, rigids, false, &mut unreported);
         keys.append(&mut scope.fact_keys);
+        // Proposal 060 §4 — a goal in a scope says which rules it calls, as any goal does.
+        let chosen = choose_rules_of_goals(kb, site, &scope, &cited, frame, rigids, disagreements);
+        let none = no_rule_of_goals(kb, &cited, &misfits, &chosen);
+        keys.extend(chosen.into_iter().chain(none));
         let back = in_the_clause_variables(kb, typing, &scope);
+        let of_scope = types_at_leaves(kb, &scope, cited.iter().map(|c| &c.goal));
+        let copies: Vec<(VarId, VarId)> =
+            cited.iter().flat_map(|c| copies_of_own_params(kb, c.functor, &c.at_the_clause_instance)).collect();
+        let own = open_copies_at_own(kb, &scope.subst, &copies);
+        leaf_types.extend(of_scope.into_iter().map(|(leaf, ty)| {
+            let ty = walk_type_deep_value(kb, &own, &ty);
+            (leaf, walk_type_deep_value(kb, &back, &ty))
+        }));
         for mut written in settle_goal_column_types(kb, site, &scope, &cited, rigids) {
             if !back.is_empty() {
                 let renamed = walk_type_deep_value(kb, &back, &Value::term(written.columns));
@@ -4133,7 +4229,28 @@ fn settle_scoped_goals(
         settled.extend(scope.settled_values(kb));
         read.push(scope);
     }
-    (keys, column_types)
+    (keys, column_types, leaf_types)
+}
+
+/// Each variable of `goals` at the type `typing` gives it, by its node.
+pub(super) type LeafTypes = Vec<(Rc<NodeOccurrence>, Value)>;
+
+fn types_at_leaves<'a>(
+    kb: &mut KnowledgeBase,
+    typing: &ClauseConstraints,
+    goals: impl Iterator<Item = &'a Rc<NodeOccurrence>>,
+) -> LeafTypes {
+    let mut leaves: Vec<(u32, Rc<NodeOccurrence>)> = Vec::new();
+    for goal in goals {
+        for_each_var_leaf(goal, &mut |_, leaf| leaves.extend(leaf.var_key(kb).map(|d| (d, Rc::clone(leaf)))));
+    }
+    leaves
+        .into_iter()
+        .filter_map(|(d, leaf)| {
+            let ty = typing.var_types.get(&d)?.clone();
+            Some((leaf, walk_type_deep_value(kb, &typing.subst, &ty)))
+        })
+        .collect()
 }
 
 /// 077 S3.5d — A SCOPE'S COLUMN TYPES NAME THE CLAUSE'S OWN VARIABLES. A scope is read on a copy
@@ -4348,15 +4465,13 @@ pub(super) fn reported_owner(kb: &mut KnowledgeBase, rid: RuleId, own: Option<Sy
 /// `frame` — the enclosing sort's parameter, which the body stores as the clause's variable, is
 /// its own canonical variable —, and that parameter at the rigid the clause's head bounds read it
 /// at (`rigids`, [`settle_head_bounds`]): it is one type in the clause, its own, and met as its
-/// variable a bound's rigid took it for a parameter the body fixes ("expected `T`, got `?`"). And
-/// the goal's `fact_slots` ([`GoalColumns::fact_slots`]), read the same way.
+/// variable a bound's rigid took it for a parameter the body fixes ("expected `T`, got `?`").
 fn in_the_clause_terms(
     kb: &mut KnowledgeBase,
     frame: &[VarId],
     rigids: &[(VarId, VarId)],
     columns: Vec<(SlotKey, ColumnType)>,
-    fact_slots: &[Value],
-) -> (Vec<(SlotKey, ColumnType)>, Vec<Value>) {
+) -> Vec<(SlotKey, ColumnType)> {
     let rigidify = rigid_parameters(kb, rigids);
     let read = |kb: &mut KnowledgeBase, ty: &Value| {
         let opened = if frame.is_empty() {
@@ -4366,7 +4481,7 @@ fn in_the_clause_terms(
         };
         walk_type_deep_value(kb, &rigidify, &opened)
     };
-    let columns = columns
+    columns
         .into_iter()
         .map(|(slot, ty)| {
             let ty = match ty {
@@ -4375,9 +4490,7 @@ fn in_the_clause_terms(
             };
             (slot, ty)
         })
-        .collect();
-    let fact_slots = fact_slots.iter().map(|slot| read(kb, slot)).collect();
-    (columns, fact_slots)
+        .collect()
 }
 
 /// The parameters `unwritten` of a goal on `functor` that stand at the citing clause's own
@@ -4407,6 +4520,43 @@ pub(super) fn at_the_clause_instance(
     Vec::new()
 }
 
+/// Of `copies`, a goal's on `functor` that stand at the clause's instance
+/// ([`at_the_clause_instance`]), each with the parameter of the relation's sort it is a copy of:
+/// `?w` of `rule counted(1) :- dom(?w)` in `sort Pair[T]`, over `rule dom(?w: Wrap[T])`, is a
+/// `Wrap[T]` at the `T` of `counted`.
+fn copies_of_own_params(kb: &mut KnowledgeBase, functor: Symbol, copies: &[VarId]) -> Vec<(VarId, VarId)> {
+    let Some(owner) = impl_parent_sort_of_op(kb, functor).filter(|_| !copies.is_empty()) else {
+        return Vec::new();
+    };
+    let params: Vec<(Symbol, VarId)> = sort_type_params_as_pairs(kb, owner)
+        .iter()
+        .filter_map(|(param, var)| match kb.get_term(*var) {
+            Term::Var(Var::Global(canonical)) => Some((*param, *canonical)),
+            _ => None,
+        })
+        .collect();
+    copies
+        .iter()
+        .filter_map(|copy| {
+            let (_, own) = params.iter().find(|(param, own)| own.name() == copy.name() || *param == copy.name())?;
+            Some((*copy, *own))
+        })
+        .collect()
+}
+
+/// `at_own` as `subst` leaves its variables: each that is open, at its parameter.
+pub(super) fn open_copies_at_own(kb: &mut KnowledgeBase, subst: &Substitution, at_own: &[(VarId, VarId)]) -> Substitution {
+    let mut open = Substitution::new();
+    for (copy, own) in at_own {
+        if let ViewHead::Var(Var::Global(v)) = walk_type_deep_value(kb, subst, &Value::Var(Var::Global(*copy))).head(kb) {
+            if v != *own && open.resolve_as_value(v).is_none() && !kb.is_canonical_type_param_var(v) {
+                open.bind_value(kb, v, Value::Var(Var::Global(*own)));
+            }
+        }
+    }
+    open
+}
+
 /// 060.1 §9 item 2 — A GOAL ON ANOTHER RELATION OF THE CLAUSE'S OWN CYCLE is held to what any goal
 /// is, once the cycle's columns are read: while they are, such a goal reads nothing
 /// ([`rule_goal_columns_at`]), and its relation's columns are those each clause reads with the
@@ -4428,10 +4578,10 @@ fn refuse_unfixed_cycle_goals(
     // 077 S3b.6b++ — where the copy's nullary names read as their function values go
     // ([`ClauseConstraints::settled_values`]).
     settled: &mut Vec<SettledValue>,
-) -> Vec<GoalColumnTypes> {
+) -> (Vec<GoalColumnTypes>, Vec<FactGoalKey>) {
     let own = site.own(kb);
     if cycle_goals.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let mut copy = st.trial();
     let mut cited: Vec<CitedGoal> = Vec::new();
@@ -4440,12 +4590,11 @@ fn refuse_unfixed_cycle_goals(
             columns,
             unwritten_params,
             declared,
-            fact_slots,
-        }) = rule_goal_columns_at_goal(kb, functor, &goal)
+        }) = rule_goal_columns_at_goal(kb, functor, &goal, st.columns_of)
         else {
             continue;
         };
-        let (columns, fact_slots) = in_the_clause_terms(kb, frame, rigids, columns, &fact_slots);
+        let columns = in_the_clause_terms(kb, frame, rigids, columns);
         let mut trial = copy.trial();
         match constrain_goal_at_columns(kb, &mut trial, functor, &goal, &columns) {
             Ok(()) => {
@@ -4455,7 +4604,6 @@ fn refuse_unfixed_cycle_goals(
                     goal,
                     columns,
                     at_the_clause_instance: at_the_clause_instance(kb, site, functor, unwritten_params),
-                    fact_slots,
                     declared,
                 });
             }
@@ -4500,8 +4648,9 @@ fn refuse_unfixed_cycle_goals(
     // 077 S3.5e — at what each callee's guards say there.
     disagreements.extend(meet_guard_elements(kb, &mut copy, &cited));
     refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
+    let chosen = choose_rules_of_goals(kb, site, &copy, &cited, frame, rigids, disagreements);
     settled.extend(copy.settled_values(kb));
-    settle_goal_column_types(kb, site, &copy, &cited, rigids)
+    (settle_goal_column_types(kb, site, &copy, &cited, rigids), chosen)
 }
 
 /// The positions [`constrain_goal_at_columns`] left on `st` — a call's result, a dot's, a
@@ -4515,7 +4664,7 @@ fn refuse_unfixed_cycle_goals(
 /// in idS.return (op-return): expected String, got Int64"; only a column's misfit was kept, as
 /// a query's late positions said nothing before §9. A cycle goal's copy keeps its column misfits
 /// alone ([`refuse_unfixed_cycle_goals`]).
-fn settle_copied_positions(
+pub(super) fn settle_copied_positions(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
     st: &mut ClauseConstraints,
@@ -4747,11 +4896,16 @@ fn settle_typed_position(
                     let position = walk_type_deep_value(kb, &st.subst, position);
                     operation_reference_type(kb, op, lambda, Some(&position))
                 }
-                None => dot_value_type(kb, site.domain(kb), st, lambda),
+                None => lambda_value_type(kb, site.domain(kb), st, lambda),
             };
             let Some(ty) = ty else {
                 return Settling::Waits;
             };
+            let payload = match at {
+                LambdaAt::OptionValue => some_payload_slot(kb, &st.subst, position, &ty),
+                _ => None,
+            };
+            let position = payload.as_ref().unwrap_or(position);
             // A lambda whose type holds an unknown of the operation typer's own says nothing here
             // ([`opened_for_the_clause`]).
             if let Some(ty) = opened_for_the_clause(kb, &ty, rigids) {
@@ -5042,7 +5196,7 @@ fn settle_lambda_arg(
             context: TypeErrorContext::RuleColumn { relation, column },
             misfit: Misfit::types(kb, &st.subst, &position, ty),
         });
-    } else if let LambdaAt::Value = at {
+    } else if let LambdaAt::Value | LambdaAt::OptionValue = at {
         // A lambda too (`colL([lambda (x: String) -> 2])` at `List[T = (Int64) -> Int64]`): found
         // by 077 S3b.6b++'s measurements (2026-12-15), where the misfit of a lambda at a field or
         // an element was dropped and the clause loaded, at 6b+ too.
@@ -5188,7 +5342,36 @@ pub(super) fn argument_type(
     let fresh = Value::term(kb.alloc(Term::Var(Var::Global(fresh))));
     let mut trial = st.trial();
     constrain_occurrence_at(kb, &mut trial, arg, &fresh);
-    walk_type_deep_value(kb, &trial.subst, &fresh)
+    let found = walk_type_deep_value(kb, &trial.subst, &fresh);
+    // A call whose result type leaves a type argument out is of its result type, and says no more.
+    let called = arg.as_expr().and_then(clause_call_parts).map(|(functor, ..)| functor);
+    match called.and_then(|op| crate::kb::op_info::lookup_operation_info(kb, op)) {
+        Some(op) if is_open_type_variable(kb, &found) => {
+            let result = op.return_type.clone();
+            if sort_alias::leaves_an_argument_out(kb, &result) { result } else { found }
+        }
+        _ => found,
+    }
+}
+
+/// [`argument_type`] for the reader that asks what a value is proven to be: a call whose type the
+/// clause's other positions disagree with, `mk()` in `?v <=> mk(), isShape(?v)` over `operation mk() ->
+/// Circle`, is of its declared result.
+pub(super) fn proven_argument_type(
+    kb: &mut KnowledgeBase,
+    st: &ClauseConstraints,
+    arg: &Rc<NodeOccurrence>,
+) -> Value {
+    let found = argument_type(kb, st, arg);
+    let called = arg.as_expr().and_then(clause_call_parts).map(|(functor, ..)| functor);
+    match called.and_then(|op| crate::kb::op_info::lookup_operation_info(kb, op)) {
+        Some(op) if is_open_type_variable(kb, &found) => {
+            let result = op.return_type.clone();
+            let closed = type_vars_of(kb, &result).is_empty() && !value_contains_projection(kb, &result);
+            if closed { result } else { found }
+        }
+        _ => found,
+    }
 }
 
 /// WI-20261124-YFD7F S0 — each committed `<=>`, `===` or `!==` goal of a relational clause
@@ -5524,7 +5707,9 @@ fn settle_head_bounds(
     span: Option<crate::span::SourceSpan>,
     frame: &[VarId],
 ) -> Vec<(VarId, VarId)> {
-    let stored = kb.rule_type_bounds(rid).to_vec();
+    let mut stored = kb.rule_type_bounds(rid).to_vec();
+    // The value of `rule fill(?x) :- …` has the type of its sort, which its declaration does not write.
+    stored.extend(unproved_values::value_of_fill_rule(kb, rid));
     // 060.1 §9 item 2 — a type parameter the clause declares is rigid in the body as the
     // enclosing sort's parameter is: the clause holds at every instance of it, so its body may not
     // fix it (`rule pinned[T](?x: Wrap[T = T]) :- ?x <=> wrap(v: 5)`, "expected T, got Int64").
@@ -5557,6 +5742,31 @@ fn settle_head_bounds(
     }
     let mut rigidify = Substitution::new();
     let mut rigids: Vec<(VarId, VarId)> = Vec::new();
+    // A pattern at a column whose type the provision gives ([`walk_clause`]) is at the parameters of
+    // the provider's sort, which the clause holds as a written bound's: `rule fill(lbox(?v)) :-
+    // ints(?v)` in `sort LBox[E]` gives no `LBox[E]`.
+    let held: Vec<VarId> = match unproved_values::columns_by_provision(kb, rid) {
+        Some((provider, _)) if !unproved_values::vars_of_provided_patterns(kb, rid).is_empty() => {
+            kb.type_param_syms_of(provider).iter().filter_map(|&p| type_param_global_var(kb, p)).collect()
+        }
+        _ => Vec::new(),
+    };
+    for v in held {
+        let r = kb.fresh_var(v.name());
+        let rigid = Value::term(kb.alloc(Term::Var(Var::Rigid(r))));
+        let mut trial = st.trial();
+        if unify_types(kb, &mut trial.subst, &Value::Var(Var::Global(v)), &rigid) {
+            st.commit(trial);
+        } else {
+            disagreements.push(ClauseDisagreement {
+                span,
+                context: TypeErrorContext::rule(own.unwrap_or_else(|| kb.rule_domain(rid)), RuleField::Head),
+                misfit: Misfit::types(kb, &st.subst, &rigid, &Value::Var(Var::Global(v))),
+            });
+        }
+        rigidify.bind_value(kb, v, rigid);
+        rigids.push((r, v));
+    }
     for (d, bound) in stored {
         // A bound naming a sort the loader could not resolve is reported once and read as
         // unwritten, as an annotation is; one at a spec over its parameter is refused where
@@ -5588,7 +5798,7 @@ fn settle_head_bounds(
         let mut trial = st.trial();
         // 077 S3b.6b++ (decided with the user 2026-12-14) — a bound at a type checked only at
         // load is a demand on what the body gives its variable: no goal tests the value at run
-        // time (`install_typed_head_domain_goals`), so `rule q(?t, ?x: Marker[T = Int64]) :-
+        // time, so `rule q(?t, ?x: Marker[T = Int64]) :-
         // vals(?t, ?x)` is refused where `vals` gives `?x` no type ([`constrain_var_demanded`]).
         let fits = if typer_only_type(kb, &rigid_bound) {
             let demand = Demand {
@@ -5777,7 +5987,7 @@ pub(super) fn unrigidify_clause_types(
 /// the type does not fit: `?x <=> b3(v: 5)` makes the `T` of `<=>` a `Box3[T = Int64]`, which a
 /// bound `Box3[T = T]` is not, and `gt(?x, 1)` pins `?x` at the literal's `Int64`, which a goal
 /// on `fact tag("a")` is not.
-fn constrain_var_at(
+pub(super) fn constrain_var_at(
     kb: &mut KnowledgeBase,
     st: &mut ClauseConstraints,
     d: u32,
@@ -5847,7 +6057,7 @@ fn constrain_var_at(
 
 /// Type the argument `arg` at `ty`: a variable as a declared position, a literal at its own
 /// sort, anything else walked as a term that fills a slot of that type.
-fn constrain_occurrence_at(
+pub(super) fn constrain_occurrence_at(
     kb: &mut KnowledgeBase,
     st: &mut ClauseConstraints,
     arg: &Rc<NodeOccurrence>,
@@ -5865,6 +6075,30 @@ fn constrain_occurrence_at(
     }
     collect_occurrence_type_constraints(kb, arg, Some(ty), BodyPos::Value, true, st);
     !st.subst.contradiction
+}
+
+/// Is the construction `arg` a value of `ty`, its column's type, as a literal written there is asked
+/// ([`constrain_occurrence_at`])? Its own sort is the column's, or a narrower one, or provides it.
+/// The walk over a construction leaves the two apart where they do not meet
+/// ([`constrain_constructed`]), and nothing tests the value when the goal runs (proposal 060 §3):
+/// `a4(other())` over `rule a4(?x: Leaf) :- true`. `true` for any other argument.
+fn construction_fits(kb: &mut KnowledgeBase, st: &ClauseConstraints, arg: &Rc<NodeOccurrence>, ty: &Value) -> bool {
+    let walked = walk_type_deep_value(kb, &st.subst, ty);
+    if !says_nothing_of_a_value(kb, &walked) && unproved_values::holds_a_result_left_open(kb, arg, &walked) {
+        return false;
+    }
+    let name = arg.is_name(kb);
+    let tuple = matches!(arg.as_expr(), Some(Expr::TupleLit { .. }));
+    if !(tuple || constructs_a_value(kb, arg)) || reflect_slot_admits(kb, ty, name) || arg.as_expr().is_some_and(|e| is_quoted_call(kb, e)) {
+        return true;
+    }
+    if says_nothing_of_a_value(kb, &walked) || is_open_type_variable(kb, &walked) {
+        return true;
+    }
+    let actual = argument_type(kb, st, arg);
+    is_open_type_variable(kb, &actual)
+        || meets_typer_only(kb, &mut st.subst.clone(), &actual, &walked)
+        || types_compatible(kb, &mut st.subst.clone(), &actual, &walked)
 }
 
 /// Each argument of the rule goal `goal` on `relation` at the column of its slot; where one
@@ -5918,7 +6152,7 @@ fn constrain_goal_at_columns(
         // does not fit (decided with the user 2026-12-16, "Pass the function"): at `() -> Int64`,
         // `col0(seven)` passes the function, where it was refused at load
         // ([`nullary_function_value_at`]).
-        if matches!(arg.as_expr(), Some(Expr::Lambda { .. }))
+        if arg.as_expr().is_some_and(typed_as_a_body_is)
             || names_a_function_value(kb, arg)
             || lift_nullary_name(kb, st, arg, ty)
         {
@@ -5946,7 +6180,18 @@ fn constrain_goal_at_columns(
             }
             continue;
         }
-        if !constrain_occurrence_at(kb, st, arg, ty) {
+        if column_is_written(kb, relation, slot) {
+            if let Some(misfit) = undeclared_name_at(kb, st, arg, ty) {
+                let context = TypeErrorContext::RuleColumn { relation, column: label };
+                st.found.push(ClauseDisagreement { span: Some(arg.span), context, misfit });
+                continue;
+            }
+        }
+        let found = st.found.len();
+        if !constrain_occurrence_at(kb, st, arg, ty)
+            // A field that does not fit is found already, and says more than the column would.
+            || (st.found.len() == found && column_is_written(kb, relation, slot) && !construction_fits(kb, st, arg, ty))
+        {
             return Err((label, Rc::clone(arg), ty.clone()));
         }
         // 077 S3b.6b++ — a column at a type tests the value there, a parameter of the clause's
@@ -6310,13 +6555,18 @@ fn demands_on_some_type(
     }
 }
 
+/// What a refusal of a value with no proof says to write (proposal 060 §3).
+pub(super) fn narrow_and_pass(var: &str, ty: &str) -> String {
+    let new = if var == "y" { "z" } else { "y" };
+    format!("narrow it: `SortDomain[{ty}].narrowAndFill(?{var}, ?{new})`, and pass `?{new}`")
+}
+
 /// What [`Misfit::Unproved`] advises a clause to write ([`unproved_at_clause_param`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ProofToWrite {
-    /// `SortDomain[T = A].check(?x)`, `A` its sort's parameter, or the head's `?x: A`.
+    /// A `narrow` goal at `A`, its sort's parameter, or the head's `?x: A`.
     Check,
-    /// `SortDomain.check(?x)` under the clause's `SortDomain` guard at the parameter, or the
-    /// head's `?x: B`.
+    /// The same under the clause's `SortDomain` guard at the parameter.
     GuardCheck,
     /// The head's `?x: τ` alone: a check at `τ` is not lowered.
     HeadBound,
@@ -6430,14 +6680,14 @@ fn judge_some_type_value(
 /// its head's (`B` of `rule goB[B](…)`). A goal's column there is the callee's test, which the
 /// dictionary a citation passes answers when the clause runs; at load it proves nothing. So the
 /// value is refused unless the clause reads it at the parameter itself: `SortDomain[T =
-/// A].check(?x)` ([`TestBy::Check`]) or a bound of its own head (`?x: A`, [`TestBy::HeadBound`]).
+/// A].check(?x, [], ?)` ([`TestBy::Check`]) or a bound of its own head (`?x: A`, [`TestBy::HeadBound`]).
 /// Refused at the first goal's column that reads it there, else at the column of some type. A
 /// variable `<=>` makes the value's is its name too: `vals(?t, ?x), ?y <=> ?x, SortDomain[T =
 /// A].check(?y)` proves it. A test at a type that names no parameter (`colT(?x)` at `Tag`) types
 /// the value as before, and a column at `A` beside it is the unification's mismatch, not this.
 ///
 /// Over `fact vals("v", 1)` and `fact vals("s", "a")`, in `sort Fwd[A]`, `rule go2(?t) :- vals(?t,
-/// ?x), Wrap[T = A].el(?x)` is refused; with `SortDomain[T = A].check(?x)` among its goals, or
+/// ?x), Wrap[T = A].el(?x)` is refused; with `SortDomain[T = A].check(?x, [], ?)` among its goals, or
 /// written `rule go2(?x: A, ?t) :- …`, it loads. MEASURED before: it loaded, and `Fwd[A =
 /// Int64].go2(?t)` answered `"v"`, `el`'s column testing the value with the citation's
 /// `SortDomain` (077 S3b.6b++). A column of a type the clause does not hold (`colT(?x)` at `Tag`)
@@ -6506,7 +6756,7 @@ fn unproved_at_clause_param(
         ),
     };
     // A check is read at a parameter itself alone: its sort's, through a bracket
-    // (`block_members::lower_parameter_check_goal`), or the one the clause's `SortDomain` guard
+    // (`block_members::lower_parameter_domain_goal`), or the one the clause's `SortDomain` guard
     // is at, bare ([`clause_domain_guard`]); not at a type built of it.
     let param = match expected.head(kb) {
         ViewHead::Var(_) => clause_params_in(kb, rigids, &expected).first().map(|&(_, param)| param),
@@ -6689,11 +6939,12 @@ fn rule_goal_columns_at(
     own: Option<Symbol>,
     functor: Symbol,
     goal: &Rc<NodeOccurrence>,
+    of: ColumnsOf,
 ) -> Option<GoalColumns> {
     if own.is_some_and(|f| same_rule_goal_cycle(kb, f, functor)) {
         return None;
     }
-    rule_goal_columns_at_goal(kb, functor, goal)
+    rule_goal_columns_at_goal(kb, functor, goal, of)
 }
 
 /// A goal on a relation, with the columns the clause read it at ([`refuse_unfixed_relation_goals`])
@@ -6704,11 +6955,6 @@ pub(super) struct CitedGoal {
     pub(super) goal: Rc<NodeOccurrence>,
     pub(super) columns: Vec<(SlotKey, ColumnType)>,
     at_the_clause_instance: Vec<VarId>,
-    /// 077 S3.4 — on a goal over a relation of FACTS its columns' open slots make parametrized,
-    /// the goal's copy of each slot, in the relation's order, as the goal's brackets left it and
-    /// in the clause's own terms ([`GoalColumns::fact_slots`]); empty for any other goal
-    /// ([`settle_fact_goals`]).
-    pub(super) fact_slots: Vec<Value>,
     /// The goal's copy of each type parameter its relation declares ([`GoalColumns::declared`]).
     declared: Vec<(Symbol, VarId, bool)>,
 }
@@ -6761,7 +7007,6 @@ fn refuse_unfixed_relation_goals(
         columns,
         at_the_clause_instance,
         declared,
-        fact_slots: _,
     } in cited
     {
         if relation_of_facts(kb, *functor) {
@@ -6928,7 +7173,7 @@ fn head_reached(kb: &mut KnowledgeBase, site: ClauseSite<'_>, st: &ClauseConstra
         return Vec::new();
     }
     let reading = own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f));
-    let own_columns = own.filter(|_| !reading).and_then(|f| rule_goal_columns_unopened(kb, f));
+    let own_columns = own.filter(|_| !reading).and_then(|f| rule_goal_columns_unopened(kb, f, st.columns_of));
     let slots: Vec<(SlotKey, TermId)> = match kb.get_term(head) {
         Term::Fn {
             pos_args,
@@ -7008,7 +7253,7 @@ pub(super) fn defined_by_a_value(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -
 }
 
 /// The De Bruijn slots of the variables the head term `head` holds, at any depth.
-fn head_var_keys(kb: &KnowledgeBase, head: TermId, out: &mut Vec<u32>) {
+pub(super) fn head_var_keys(kb: &KnowledgeBase, head: TermId, out: &mut Vec<u32>) {
     match kb.get_term(head) {
         Term::Var(Var::DeBruijn(d)) => out.push(*d),
         Term::Fn { pos_args, named_args, .. } => {
@@ -7079,6 +7324,36 @@ pub(super) fn dot_value_type(
     dot: &Rc<NodeOccurrence>,
 ) -> Option<Value> {
     type_in_the_clause(kb, domain, st, dot, None)
+}
+
+/// [`dot_value_type`] of a value that is typed as an operation's body is ([`typed_as_a_body_is`]). An
+/// `if`, a `match` and a `let` are typed on a copy: typing a call writes on it how it is dispatched,
+/// and the pass that types the rule's body does that, after a call that writes its own type argument
+/// is told from one that reads the clause's requirement (`collect_covered_calls`). MEASURED on the
+/// node itself: `?c <=> (let d = WeakOrd.compare[WeakOrd = DescMoney](?a, ?b)  d)` read the clause's.
+fn lambda_value_type(
+    kb: &mut KnowledgeBase,
+    domain: Symbol,
+    st: &ClauseConstraints,
+    value: &Rc<NodeOccurrence>,
+) -> Option<Value> {
+    if matches!(value.as_expr(), Some(Expr::Lambda { .. })) {
+        return dot_value_type(kb, domain, st, value);
+    }
+    dot_value_type(kb, domain, st, &copy_of_nodes(value))
+}
+
+/// `value` in nodes of its own.
+fn copy_of_nodes(value: &Rc<NodeOccurrence>) -> Rc<NodeOccurrence> {
+    let Some(expr) = value.as_expr() else {
+        return Rc::clone(value);
+    };
+    let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
+    for_each_child(expr, |c| children.push(copy_of_nodes(c)));
+    if children.is_empty() {
+        return value.rebuilt_expr(expr.clone());
+    }
+    crate::kb::simp_rewrite::reassemble(value, &children)
 }
 
 /// [`dot_value_type`] of `value`, which stands where one of type `expected` does.

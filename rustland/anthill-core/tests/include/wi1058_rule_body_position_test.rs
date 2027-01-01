@@ -174,8 +174,8 @@ fn a_subgoal_with_the_wrong_arity_is_refused_naming_the_rule() {
         "namespace test.wi1058.arity\n\
          \x20 import anthill.prelude.Int64\n\
          \x20 import anthill.prelude.PartialEq.{eq}\n\
-         \x20 rule q1058(?x) :- ?x = 1\n\
-         \x20 rule bad1058(?a, ?b) :- q1058(?a, ?b)\n\
+         \x20 rule q1058(?x: Int64) :- ?x = 1\n\
+         \x20 rule bad1058(?a: Int64, ?b) :- q1058(?a, ?b)\n\
          end\n",
     );
     assert!(
@@ -197,8 +197,8 @@ fn a_right_arity_subgoal_and_a_multi_shape_predicate_still_load() {
     load_kb_with(
         "namespace test.wi1058.ok\n\
          \x20 import anthill.prelude.Int64\n\
-         \x20 rule q1058ok(?x) :- ?x = 1\n\
-         \x20 rule good1058(?a) :- q1058ok(?a)\n\
+         \x20 rule q1058ok(?x: Int64) :- ?x = 1\n\
+         \x20 rule good1058(?a: Int64) :- q1058ok(?a)\n\
          \n\
          \x20 fact multi1058(1, 2)\n\
          \x20 fact multi1058(a: 1, b: 2)\n\
@@ -223,9 +223,9 @@ fn a_subgoal_inside_a_negation_is_checked_too() {
     let msg = refusal(
         "namespace test.wi1058.neg\n\
          \x20 import anthill.prelude.Int64\n\
-         \x20 rule q1058n(?x) :- ?x = 1\n\
+         \x20 rule q1058n(?x: Int64) :- ?x = 1\n\
          \x20 fact present1058n(1)\n\
-         \x20 rule bad1058n(?a) :- present1058n(?a), not(q1058n(?a, ?a))\n\
+         \x20 rule bad1058n(?a: Int64) :- present1058n(?a), not(q1058n(?a, ?a))\n\
          end\n",
     );
     assert!(
@@ -257,13 +257,13 @@ fn a_tolerated_branch_and_a_hypothesis_are_not_shape_checked() {
          \x20 import anthill.prelude.Int64\n\
          \x20 fact prop1058t(1, 2)\n\
          \x20 fact seed1058t(1)\n\
-         \x20 rule q1058t(?a) :- ?a = 1\n\
+         \x20 rule q1058t(?a: Int64) :- ?a = 1\n\
          \n\
          \x20 -- a HYPOTHESIS: the antecedent declares `prop1058t/1`, whatever `/2` says\n\
          \x20 rule disch1058(?a) :- seed1058t(?a), (forall(?p), prop1058t(?p) -: prop1058t(?p))\n\
          \n\
          \x20 -- a BARE disjunction branch: it may never need to answer\n\
-         \x20 rule tol1058(?a) :- seed1058t(?a), (q1058t(?a) | q1058t(?a, ?a))\n\
+         \x20 rule tol1058(?a: Int64) :- seed1058t(?a), (q1058t(?a) | q1058t(?a, ?a))\n\
          end\n",
     );
 }
@@ -343,7 +343,7 @@ fn an_undefined_functor_in_a_data_slot_is_refused() {
         "namespace test.wi1058.data2\n\
          \x20 entity known1058(v: anthill.prelude.Int64)\n\
          \x20 fact present1058d2(1)\n\
-         \x20 rule ok1058d(?x) :- present1058d2(known1058(v: ?x))\n\
+         \x20 rule ok1058d(?x: anthill.prelude.Int64) :- present1058d2(known1058(v: ?x))\n\
          end\n",
     );
 }
@@ -373,7 +373,7 @@ fn a_type_application_in_a_rule_body_is_not_a_call() {
          \x20 import anthill.reflect.{is_modifiable}\n\
          \x20 import anthill.prelude.PartialEq.{eq}\n\
          \x20 rule modifiable1058(?t) :- Modifiable[T = ?t]\n\
-         \x20 rule anylist1058(?t, ?b) :- eq(?b, is_modifiable(List[T = ?t]))\n\
+         \x20 rule anylist1058(?t, ?b: Bool) :- eq(?b, is_modifiable(List[T = ?t]))\n\
          \x20 rule arrow1058(?t) :- ?t <=> (Int64 -> Int64)\n\
          end\n",
     );
@@ -401,7 +401,7 @@ fn a_simp_redex_at_an_impossible_arity_is_refused() {
         "namespace test.wi1058.eq\n\
          \x20 import anthill.prelude.{Int64, Bool}\n\
          \x20 import anthill.prelude.Bool.{ite}\n\
-         \x20 rule bad1058e(?x, ?r) :- ?r = ite(?x)\n\
+         \x20 rule bad1058e(?x, ?r) :- ?r <=> ite(?x)\n\
          end\n",
     );
     assert!(
@@ -413,7 +413,7 @@ fn a_simp_redex_at_an_impossible_arity_is_refused() {
         "namespace test.wi1058.eqok\n\
          \x20 import anthill.prelude.{Int64, Bool}\n\
          \x20 import anthill.prelude.Bool.{ite}\n\
-         \x20 rule ok1058e(?c, ?r) :- ?r = ite(?c, 1, 0)\n\
+         \x20 rule ok1058e(?c: Bool, ?r: Int64) :- ?r = ite(?c, 1, 0)\n\
          end\n",
     );
 }

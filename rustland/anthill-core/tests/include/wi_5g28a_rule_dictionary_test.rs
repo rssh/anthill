@@ -88,8 +88,8 @@ namespace wi5g28a.ord
 
   -- a RULE that calls an operation of the requirement on its values, the guard unnamed and
   -- under a name
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
-  rule cmpBare[A](?a: A, ?b: A, ?c) :- require w: WeakOrd[T = A], w.compare(?a, ?b, ?c)
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule cmpBare[A](?a: A, ?b: A, ?c: Int64) :- require w: WeakOrd[T = A], w.compare(?a, ?b, ?c)
 
   sort Driver
     -- rigid `A`, with the requirement at `A`
@@ -226,9 +226,9 @@ namespace wi5g28a.rank
     operation rank(x: Shade) -> Int64 = 5
   end
 
-  rule rankOf[A](?a: A, ?r) :- Rank[T = A], Rank.rank(?a, ?r)
+  rule rankOf[A](?a: A, ?r: Int64) :- Rank[T = A], Rank.rank(?a, ?r)
   -- one requirement at `?a`'s type, and another at `?b`'s
-  rule rankBoth[A, B](?a: A, ?b: B, ?r1, ?r2) :- Rank[T = A], Rank[T = B], Rank.rank(?a, ?r1), Rank.rank(?b, ?r2)
+  rule rankBoth[A, B](?a: A, ?b: B, ?r1: Int64, ?r2: Int64) :- Rank[T = A], Rank[T = B], Rank.rank(?a, ?r1), Rank.rank(?b, ?r2)
 
   sort Driver
     operation viaRule[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}

@@ -97,7 +97,7 @@ namespace test.wi728one
   fact person(name: "alice", age: 30)
 
   -- one free head variable → Relation[(name: String)]: a column, not a membership relation
-  rule person_name(?name) :- person(name: ?name, age: ?)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
 
   operation bad() -> Bool effects Error =
     let r = negate(person_name)
@@ -135,7 +135,7 @@ namespace test.wi728two
   fact person(name: "alice", age: 30)
 
   -- two free head variables → Relation[(name: String, age: Int64)]
-  rule person_row(?name, ?age) :- person(name: ?name, age: ?age)
+  rule person_row(?name: String, ?age: Int64) :- person(name: ?name, age: ?age)
 
   operation bad() -> Bool effects Error =
     let r = negate(person_row)
@@ -328,7 +328,7 @@ namespace test.wi728unitcol
 
   -- ONE free column, of type Unit → the schema is `(t: Unit)`, which a ZERO-column
   -- relation's `Unit` is not. The type tells them apart.
-  rule person_tag(?t) :- person(name: ?, tag: ?t)
+  rule person_tag(?t: Unit) :- person(name: ?, tag: ?t)
 
   operation caught() -> Bool effects Error =
     let r = negate(person_tag)
@@ -367,7 +367,7 @@ namespace test.wi728abs
   end
   fact person(name: "alice", age: 30)
 
-  rule person_name(?name) :- person(name: ?name, age: ?)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
   rule has_zed() :- person(name: "zed", age: ?)
 
   -- `S` is abstract here, so `Membership[T = S]` stays SYMBOLIC (it may ground at a call).
@@ -431,7 +431,7 @@ namespace test.wi728defer
   end
   fact person(name: "alice", age: 30)
 
-  rule person_name(?name) :- person(name: ?name, age: ?)
+  rule person_name(?name: String) :- person(name: ?name, age: ?)
   rule has_zed() :- person(name: "zed", age: ?)
 
   -- PROPAGATES the ctor, so the residual re-reduces at each concrete call.

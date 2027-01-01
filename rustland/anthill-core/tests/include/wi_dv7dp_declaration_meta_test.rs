@@ -36,8 +36,8 @@ namespace test.dv7dp
 
   const LIMIT: Int64 = 7 @[Marker, Key: 7]
 
-  rule small(?n) :- tagged(n: ?n)
-  rule named: small(?n) :- plain(n: ?n) @[Marker, Key: 7]
+  rule small(?n: Int64) :- tagged(n: ?n)
+  rule named: small(?n: Int64) :- plain(n: ?n) @[Marker, Key: 7]
 
   constraint bounded: small(?n) :- ?n > 100 @[Marker, Key: 7]
 
@@ -87,7 +87,7 @@ const DECLARED: &[(&str, &str)] = &[
 // The reader is written in Anthill, so this tests declared field layout, name
 // resolution and query execution together, rather than walking host-side storage.
 //
-// Each name reaches the join through a `Term`-typed FACT, never written in the rule
+// Each name reaches the join through a `Symbol`-typed FACT, never written in the rule
 // body: a rule-body value slot has no reading for a sort, operation or constraint label
 // (`SortInfo(name: Tagged)` is refused the same way — WI-206 gates the sort rung on a
 // `Type` slot, WI-40KSW is its message), while a fact argument is data. The same
@@ -99,9 +99,9 @@ fn load_readers(src: &str, names: &[(&str, &str)]) -> KnowledgeBase {
     let mut src = src.to_owned();
     src.push_str(
         "\nnamespace test.dv7dp.readers\n import anthill.prelude.{Int64}\n \
-         import anthill.reflect.{DeclarationMeta, Term, quoted}\n \
+         import anthill.reflect.{DeclarationMeta, Symbol, quoted}\n \
          import anthill.reflect.MemberKind.{Sort, Enum, Constructor, Const, Constraint, Operation, Rule, Namespace}\n \
-         entity Subject(key: Int64, name: Term)\n",
+         entity Subject(key: Int64, name: Symbol)\n",
     );
     let mut imported = HashSet::new();
     for (i, (name, kind)) in names.iter().enumerate() {
@@ -116,10 +116,10 @@ fn load_readers(src: &str, names: &[(&str, &str)]) -> KnowledgeBase {
         };
         src.push_str(&format!(
             " fact Subject(key: {i}, name: quoted(term: {local}))\n \
-             rule subject{i}(?s) :- Subject(key: {i}, name: ?s)\n \
+             rule subject{i}(?s: Symbol) :- Subject(key: {i}, name: ?s)\n \
              rule read{i}(?m) :- Subject(key: {i}, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?m)\n \
              rule own{i}(?m) :- Subject(key: {i}, name: ?s), DeclarationMeta(name: ?s, kind: {kind}, meta: ?m)\n \
-             rule kinds{i}(?k) :- Subject(key: {i}, name: ?s), DeclarationMeta(name: ?s, kind: ?k, meta: ?)\n"
+             rule kinds{i}(?k: anthill.reflect.MemberKind) :- Subject(key: {i}, name: ?s), DeclarationMeta(name: ?s, kind: ?k, meta: ?)\n"
         ));
     }
     src.push_str("end\n");

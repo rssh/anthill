@@ -1,5 +1,5 @@
 //! WI-20261127-V69PS — proposal 077 §9, S3b step 1: `SortDomain`'S SECOND RULE MEMBER, `check`,
-//! BESIDE `fill`. `SortDomain[T = X].check(?x)` holds where `?x` is an `X`: a bound value is walked
+//! BESIDE `fill`. `SortDomain[T = X].check(?x, [], ?)` holds where `?x` is an `X`: a bound value is walked
 //! constructor by constructor, an unbound part is waited on, and nothing is generated. Its one
 //! clause waits, `check(?x) :- nonvar(?x), checkCase(?x)` (`kernel-language.md` §8.3), and its cases
 //! are `fill`'s, the constructor in the head. It is reached as `fill` is, through the same evidence:
@@ -15,8 +15,10 @@
 //! own `check` stands behind the waiting clause as derived cases do, and its calls of itself are
 //! calls of that clause: it generates nothing either (the second review, 2026-12-10).
 //!
-//! Nothing calls `check` but a goal that names it: a typed column's guard is still the shallow
-//! `__domain_guard` (S3b step 4 makes it the `check`).
+//! Nothing calls `check` but a goal that names it. Since WI-20261221-KRBX3 the load runs it on a value
+//! that a program or a query writes at a typed position, and a variable with no value gets its `fill`
+//! there: so a value the domain leaves out, and a part with no value, come here from facts that write
+//! no type.
 //!
 //! BACK-OUTS, MEASURED 2026-12-10 over wi_tests and anthill-core's unit tests (10 712 and 718 rows),
 //! one switch at a time (`docs/measurements/077-s3b/s3b1-backouts.py`, run by `s3b1-backouts.sh`),
@@ -91,7 +93,7 @@ namespace s3b1
       rule fill(ob) :- true
       end
     provides SortDomain[T = Own] where
-      rule check(?x) :- ?x <=> oa()
+      rule check(?x, ?rest, ?rest) :- ?x <=> oa()
     end
   end
 
@@ -122,11 +124,11 @@ namespace s3b1
     entity box(v: T)
   end
 
-  -- A written `fill` clause with a written bound, and a part its body fills.
+  -- A written `fill` clause that builds its value in the body, and fills a part of it.
   sort Bx
     entity bx(v: Hue)
     provides SortDomainFill[T = Bx] where
-      rule fill(?b: Bx) :- ?b <=> bx(v: ?v), SortDomainFill[T = Hue].fill(?v)
+      rule fill(?b) :- ?b <=> bx(v: ?v), SortDomainFill[T = Hue].fill(?v)
     end
   end
 
@@ -149,8 +151,8 @@ namespace s3b1
       rule fill(wl(v: ?v, next: ?n)) :- SortDomainFill[T = Hue].fill(?v), fill(?n)
       end
     provides SortDomain[T = Wc] where
-      rule check(ws) :- true
-      rule check(wl(v: ?v, next: ?n)) :- SortDomain[T = Hue].check(?v), check(?n)
+      rule check(ws, ?rest, ?rest) :- true
+      rule check(wl(v: ?v, next: ?n), ?rest, ?open) :- SortDomain[T = Hue].check(?v, ?o, ?open), check(?n, ?rest, ?o)
     end
   end
 
@@ -164,19 +166,19 @@ namespace s3b1
   import s3b1.Tr.{leaf, node}
   import s3b1.Wc.{ws, wl}
 
-  rule chkC(?x) :- SortDomain[T = Colour].check(?x)
-  rule chkH(?x) :- SortDomain[T = Hue].check(?x)
-  rule chkO(?x) :- SortDomain[T = Own].check(?x)
-  rule chkP(?x) :- SortDomain[T = Pal].check(?x)
-  rule chkN(?x) :- SortDomain[T = Nat].check(?x)
-  rule chkBH(?x) :- SortDomain[T = Box[T = Hue]].check(?x)
-  rule chkBx(?x) :- SortDomain[T = Bx].check(?x)
-  rule chkTH(?x) :- SortDomain[T = Tr[T = Hue]].check(?x)
-  rule chkLB(?x) :- SortDomain[T = List[T = Bool]].check(?x)
-  rule chkB(?x) :- SortDomain[T = Bool].check(?x)
-  rule chkI(?x) :- SortDomain[T = Int64].check(?x)
-  rule chkT(?x) :- SortDomain[T = (a: Hue, b: Hue)].check(?x)
-  rule chkWc(?x) :- SortDomain[T = Wc].check(?x)
+  rule chkC(?x) :- SortDomain[T = Colour].check(?x, [], ?)
+  rule chkH(?x) :- SortDomain[T = Hue].check(?x, [], ?)
+  rule chkO(?x) :- SortDomain[T = Own].check(?x, [], ?)
+  rule chkP(?x) :- SortDomain[T = Pal].check(?x, [], ?)
+  rule chkN(?x) :- SortDomain[T = Nat].check(?x, [], ?)
+  rule chkBH(?x) :- SortDomain[T = Box[T = Hue]].check(?x, [], ?)
+  rule chkBx(?x) :- SortDomain[T = Bx].check(?x, [], ?)
+  rule chkTH(?x) :- SortDomain[T = Tr[T = Hue]].check(?x, [], ?)
+  rule chkLB(?x) :- SortDomain[T = List[T = Bool]].check(?x, [], ?)
+  rule chkB(?x) :- SortDomain[T = Bool].check(?x, [], ?)
+  rule chkI(?x) :- SortDomain[T = Int64].check(?x, [], ?)
+  rule chkT(?x) :- SortDomain[T = (a: Hue, b: Hue)].check(?x, [], ?)
+  rule chkWc(?x) :- SortDomain[T = Wc].check(?x, [], ?)
 
   -- The waiting clause runs once a later goal binds the value.
   rule lateHr(?b) :- chkBH(?b), ?b <=> box(v: ?w), ?w <=> hr()
@@ -185,8 +187,30 @@ namespace s3b1
   rule lateTb(?t) :- chkTH(?t), ?t <=> leaf(v: ?w), ?w <=> hb()
 
   -- `check` at a requirement, woven as `fill` is.
-  rule viaReq[A](?x: A) :- SortDomain[T = A], SortDomain.check(?x)
+  rule viaReq[A](?x: A) :- SortDomain[T = A], SortDomain.check(?x, [], ?)
   rule useReq(?x: Hue) :- viaReq(?x)
+
+  -- Values with a part that has none, and the part: a goal after the `check` gives it one. The
+  -- facts write no type, so neither gets a `fill` or a test there.
+  fact ofC(?)
+  fact ofN(s(p: ?p), ?p)
+  fact ofBx(bx(v: ?v), ?v)
+  fact ofTr(node(l: leaf(v: hr), r: leaf(v: ?v)), ?v)
+  fact ofWv(wl(v: ?v, next: ws), ?v)
+  fact ofWn(wl(v: hr, next: ?n), ?n)
+  fact ofL([?a, true], ?a)
+  fact out(hb)
+  fact outN(w)
+  rule waitC(1) :- ofC(?x), chkC(?x)
+  rule waitN(1) :- ofN(?x, ?), chkN(?x)
+  rule waitBx(1) :- ofBx(?x, ?), chkBx(?x)
+  rule waitTr(1) :- ofTr(?x, ?), chkTH(?x)
+  rule waitWn(1) :- ofWn(?x, ?), chkWc(?x)
+  rule waitL(1) :- ofL(?x, ?), chkLB(?x)
+  rule outOfN(1) :- ofN(?x, ?p), chkN(?x), outN(?p)
+  rule outOfBx(1) :- ofBx(?x, ?p), chkBx(?x), out(?p)
+  rule outOfTr(1) :- ofTr(?x, ?p), chkTH(?x), out(?p)
+  rule outOfWv(1) :- ofWv(?x, ?p), chkWc(?x), out(?p)
 end
 "#;
 
@@ -206,10 +230,10 @@ fn counts(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
 fn a_derived_domains_check_walks_a_bound_value_and_waits_on_an_unbound_one() {
     let mut kb = kb();
     assert_eq!(counts(&mut kb, "s3b1.chkC(s3b1.Colour.red)"), (1, 1));
-    assert_eq!(counts(&mut kb, "s3b1.chkC(?x)"), (0, 1), "one waiting answer, nothing generated");
+    assert_eq!(counts(&mut kb, "s3b1.waitC(?)"), (0, 1), "one waiting answer, nothing generated");
     assert_eq!(counts(&mut kb, "s3b1.chkLB([true, false])"), (1, 1));
     assert_eq!(
-        counts(&mut kb, "s3b1.chkLB([?a, true])"),
+        counts(&mut kb, "s3b1.waitL(?)"),
         (0, 1),
         "the walk checks `true` and waits on `?a`"
     );
@@ -257,13 +281,12 @@ fn a_written_domains_check_agrees_with_its_fill() {
 fn a_copied_cases_fill_goals_are_check_goals() {
     let mut kb = kb();
     assert_eq!(counts(&mut kb, "s3b1.chkN(s3b1.Nat.s(p: s3b1.Nat.s(p: s3b1.Nat.z)))"), (1, 1));
-    assert_eq!(counts(&mut kb, "s3b1.chkN(s3b1.Nat.s(p: s3b1.Nat.w))"), (0, 0));
-    assert_eq!(counts(&mut kb, "s3b1.chkN(s3b1.Nat.s(p: ?q))"), (0, 1), "waits on `?q`");
+    assert_eq!(counts(&mut kb, "s3b1.outOfN(?)"), (0, 0), "`w` is in no `Nat` of its domain");
+    assert_eq!(counts(&mut kb, "s3b1.waitN(?)"), (0, 1), "waits on the part");
     let ok = "s3b1.chkTH(s3b1.Tr.node(l: s3b1.Tr.leaf(v: s3b1.Hue.hr), r: s3b1.Tr.leaf(v: s3b1.Hue.hg)))";
-    let bad = "s3b1.chkTH(s3b1.Tr.node(l: s3b1.Tr.leaf(v: s3b1.Hue.hr), r: s3b1.Tr.leaf(v: s3b1.Hue.hb)))";
     assert_eq!(counts(&mut kb, ok), (1, 1));
-    assert_eq!(counts(&mut kb, bad), (0, 0));
-    assert_eq!(counts(&mut kb, "s3b1.chkTH(s3b1.Tr.leaf(v: ?q))"), (0, 1), "waits on `?q`");
+    assert_eq!(counts(&mut kb, "s3b1.outOfTr(?)"), (0, 0), "a leaf of `hb`");
+    assert_eq!(counts(&mut kb, "s3b1.waitTr(?)"), (0, 1), "waits on the part");
 }
 
 /// A COPIED CASE WHOSE CLAUSE WRITES A BOUND (`?b: Bx`) is the sort's own domain relation, as the
@@ -276,8 +299,8 @@ fn a_copied_cases_fill_goals_are_check_goals() {
 fn a_copied_cases_written_bound_is_a_guard_alone() {
     let mut kb = kb();
     assert_eq!(counts(&mut kb, "s3b1.chkBx(s3b1.Bx.bx(v: s3b1.Hue.hr))"), (1, 1));
-    assert_eq!(counts(&mut kb, "s3b1.chkBx(s3b1.Bx.bx(v: s3b1.Hue.hb))"), (0, 0));
-    assert_eq!(counts(&mut kb, "s3b1.chkBx(s3b1.Bx.bx(v: ?q))"), (0, 1), "waits on `?q`");
+    assert_eq!(counts(&mut kb, "s3b1.outOfBx(?)"), (0, 0), "a box of `hb`");
+    assert_eq!(counts(&mut kb, "s3b1.waitBx(?)"), (0, 1), "waits on the part");
 }
 
 /// A BLOCK'S OWN `check` IS ITS `check`, not one derived from its `fill`: `Own`'s holds for `oa`
@@ -303,11 +326,11 @@ fn a_blocks_own_check_waits_on_an_unbound_value() {
     let wl = "s3b1.Wc.wl";
     assert_eq!(counts(&mut kb, &format!("s3b1.chkWc({wl}(v: s3b1.Hue.hr, next: s3b1.Wc.ws))")), (1, 1));
     assert_eq!(
-        counts(&mut kb, &format!("s3b1.chkWc({wl}(v: s3b1.Hue.hb, next: s3b1.Wc.ws))")),
+        counts(&mut kb, "s3b1.outOfWv(?)"),
         (0, 0),
         "`hb` is no value of `Hue`'s written domain"
     );
-    assert_eq!(counts(&mut kb, &format!("s3b1.chkWc({wl}(v: s3b1.Hue.hr, next: ?n))")), (0, 1), "`?n` waits");
+    assert_eq!(counts(&mut kb, "s3b1.waitWn(?)"), (0, 1), "the part waits");
 }
 
 /// `Wg`, a conditional block that writes its own recursive `check`.
@@ -323,15 +346,19 @@ namespace s3b1g
       rule fill(gl(v: ?v, next: ?n)) :- SortDomainFill[T = T].fill(?v), fill(?n)
       end
     provides SortDomain[T = Wg[T = T]] :- SortDomain[T = T] where
-      rule check(gs) :- true
-      rule check(gl(v: ?v, next: ?n)) :- SortDomain[T = T].check(?v), check(?n)
+      rule check(gs, ?rest, ?rest) :- true
+      rule check(gl(v: ?v, next: ?n), ?rest, ?open) :- SortDomain[T = T].check(?v, ?o, ?open), check(?n, ?rest, ?o)
     end
   end
   import s3b1g.Wg.{gs, gl}
-  rule chkWg(?x) :- SortDomain[T = Wg[T = Bool]].check(?x)
+  rule chkWg(?x) :- SortDomain[T = Wg[T = Bool]].check(?x, [], ?)
   fact heldW(gl(v: true, next: gs))
   fact heldW(gl(v: 5, next: gs))
   rule viaHeld(?x) :- heldW(?x), chkWg(?x)
+  fact openW(gl(v: true, next: ?))
+  fact anyW(?)
+  rule waitOpen(1) :- openW(?x), chkWg(?x)
+  rule waitWhole(1) :- anyW(?x), chkWg(?x)
 end
 "#;
 
@@ -340,10 +367,8 @@ end
 /// hands the cases the element's dictionary. `Wg[T = Bool]`'s holds for `gl(v: true, next: gs)`,
 /// refutes `gl(v: 5, …)`, and waits on an unbound part and on an unbound value. A program of its
 /// own, so a refused load fails this row alone. `gl(v: 5, …)` reaches the `check` through
-/// `heldW`, whose column holds both values: since 077 S3b step 2 a `check` narrows its relation's
-/// column wherever the relation is read, so the query `chkWg(gl(v: 5, …))` is refused at the
-/// column, as a rule body's goal is (MEASURED: before step 2 the query typed, and answered
-/// nothing). FAILS under [D] (`gl(v: true, …)` is refuted:
+/// `heldW`, which holds both values, and in the query `chkWg(gl(v: 5, …))`: `chkWg` writes no type,
+/// so the query is not refused (proposal 060 §3), and has no answer. FAILS under [D] (`gl(v: true, …)` is refuted:
 /// `Bool` has no case), [H] (`gl(v: 5, …)` holds: handed nothing, the cases read the dictionary off
 /// the value's type — a type read off a value), [K] (no waiting clause: the first goal answers
 /// nothing), [WC] (`?n` is `gs`, definite, and 98 conditional answers), [W] (`?n` is generated:
@@ -361,13 +386,9 @@ fn a_conditional_blocks_own_check_waits_too() {
         [("gl(v: true, next: gs)".to_string(), true)],
         "`gl(v: 5, …)` refuted"
     );
-    crate::common::assert_refused_naming(
-        &crate::common::query_pattern_refusals(&mut kb, &format!("s3b1g.chkWg({gl}(v: 5, next: {gs}))")),
-        &["type mismatch in gl.v (entity-field): expected Bool, got Int64"],
-        "the query at the column the `check` narrows",
-    );
-    assert_eq!(counts(&mut kb, &format!("s3b1g.chkWg({gl}(v: true, next: ?n))")), (0, 1), "`?n` waits");
-    assert_eq!(counts(&mut kb, "s3b1g.chkWg(?x)"), (0, 1), "waits whole");
+    assert_eq!(counts(&mut kb, &format!("s3b1g.chkWg({gl}(v: 5, next: {gs}))")), (0, 0));
+    assert_eq!(counts(&mut kb, "s3b1g.waitOpen(?)"), (0, 1), "the part waits");
+    assert_eq!(counts(&mut kb, "s3b1g.waitWhole(?)"), (0, 1), "waits whole");
 }
 
 /// A HELPER RULE IN A `SortDomain` BLOCK IS REFUSED WHERE THE BLOCK IS ADMITTED, before its domain
@@ -436,7 +457,7 @@ fn a_check_at_a_sort_with_no_constructors_is_refused() {
         format!(
             "namespace s3b1b\n  import anthill.reflect.{{SortDomain}}\n  sort Colour\n    entity red\n  end\n  \
              sort Base\n  end\n  sort Boom\n    requires Base\n    entity boom\n  end\n  \
-             rule chk(?x) :- SortDomain[{at}].check(?x)\nend\n"
+             rule chk(?x) :- SortDomain[{at}].check(?x, [], ?)\nend\n"
         )
     };
     crate::common::assert_refused_naming(
@@ -471,20 +492,24 @@ fn a_tuples_check_is_its_components() {
 fn a_check_at_a_parameter_no_field_reads() {
     let program = "namespace s3b1p\n  import anthill.prelude.{Int64}\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  \
                    sort Ph[T]\n    entity ph\n  end\n  import s3b1p.Ph.{ph}\n  \
-                   rule chkPh(?x) :- SortDomain[T = Ph[T = Int64]].check(?x)\nend\n";
+                   rule chkPh(?x) :- SortDomain[T = Ph[T = Int64]].check(?x, [], ?)\nend\n";
     let mut kb = crate::common::load_kb_with(program);
     assert_eq!(counts(&mut kb, "s3b1p.chkPh(s3b1p.Ph.ph)"), (1, 1));
     assert_eq!(counts(&mut kb, "s3b1p.chkPh(?x)"), (0, 1), "one waiting answer");
 }
 
-/// `check` AT A REQUIREMENT is woven as `fill` is, through the requirement's dictionary:
-/// `useReq(hb)` is refuted by `Hue`'s written domain, before the fill after the body. FAILS under
-/// [V] (`apply_member` finds no `check` filed for `Hue`, and the goal faults).
+/// `check` AT A REQUIREMENT is woven as `fill` is, through the requirement's dictionary: `useReq(hr)`
+/// holds, and `useReq(hb)` is refused where it is written, `Hue`'s written domain leaving `hb` out.
+/// FAILS under [V] (`apply_member` finds no `check` filed for `Hue`, and the goal faults).
 #[test]
 fn check_at_a_requirement_is_woven_as_fill_is() {
     let mut kb = kb();
     assert_eq!(counts(&mut kb, "s3b1.useReq(s3b1.Hue.hr)"), (1, 1));
-    assert_eq!(counts(&mut kb, "s3b1.useReq(s3b1.Hue.hb)"), (0, 0));
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "s3b1.useReq(s3b1.Hue.hb)"),
+        &["got `hb`, which the `fill` rules of `Hue` leave out"],
+        "`hb`",
+    );
 }
 
 /// A `SortDomain` BLOCK THAT WRITES `check` AND NO `fill` IS REFUSED at load, as a block with no
@@ -495,7 +520,7 @@ fn check_at_a_requirement_is_woven_as_fill_is() {
 #[test]
 fn a_blocks_check_is_refused_without_fill_or_at_another_arity() {
     let no_fill = "namespace s3b1r\n  import anthill.reflect.{SortDomain, SortDomainFill}\n  sort K\n    entity ka\n    \
-                   provides SortDomain[T = K] where\n      rule check(?x) :- true\n    end\n  end\nend\n";
+                   provides SortDomain[T = K] where\n      rule check(?x, ?rest, ?rest) :- true\n    end\n  end\nend\n";
     let errors = crate::common::load_errors_of(no_fill);
     assert_eq!(errors.len(), 1, "one fault, one refusal: {errors:#?}");
     assert!(errors[0].contains("writes its `check` in a `SortDomain` block, and no `fill`"), "{errors:?}");
@@ -505,7 +530,7 @@ fn a_blocks_check_is_refused_without_fill_or_at_another_arity() {
                end\n  end\nend\n";
     let errors = crate::common::load_errors_of(two);
     assert!(
-        errors.iter().any(|e| e.contains("its `check`") && e.contains("takes one argument")),
+        errors.iter().any(|e| e.contains("its `check`") && e.contains("takes three arguments")),
         "{errors:?}"
     );
 }

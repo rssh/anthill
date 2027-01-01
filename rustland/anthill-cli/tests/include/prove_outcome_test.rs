@@ -44,7 +44,7 @@ fn sat_proof_with_model_flag_emits_get_model_in_smt() {
           import anthill.prelude.PartialOrd.{gt}
           entity Cfg(scale: Int64)
           fact Cfg(scale: 5)
-          rule sat_witness(?marker)
+          rule sat_witness(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 0), eq(?marker, ?s)
           proof sat_witness by z3(logic: "LIA", model: true) end
         end
@@ -82,7 +82,7 @@ fn unsat_proof_with_cores_flag_emits_get_unsat_core() {
           import anthill.prelude.PartialOrd.{gt}
           entity Cfg(scale: Int64)
           fact Cfg(scale: 5)
-          rule cores_witness(?marker)
+          rule cores_witness(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
           proof cores_witness by z3(logic: "LIA", cores: true) end
         end
@@ -120,7 +120,7 @@ fn no_outcome_flags_keeps_legacy_smt() {
           import anthill.prelude.PartialOrd.{gt}
           entity Cfg(scale: Int64)
           fact Cfg(scale: 5)
-          rule legacy(?marker)
+          rule legacy(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 99), eq(?marker, ?s)
           proof legacy by z3(logic: "LIA") end
         end
@@ -162,7 +162,7 @@ fn sat_verdict_with_model_populates_cli_output() {
           import anthill.prelude.PartialOrd.{gt}
           entity Cfg(scale: Int64)
           fact Cfg(scale: 5)
-          rule sat_live(?marker)
+          rule sat_live(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 0), eq(?marker, ?s)
           proof sat_live by z3(logic: "LIA", model: true) end
         end
@@ -196,7 +196,7 @@ fn cache_entry_carries_model_text() {
           import anthill.prelude.PartialOrd.{gt}
           entity Cfg(scale: Int64)
           fact Cfg(scale: 7)
-          rule sat_for_cache(?marker)
+          rule sat_for_cache(?marker: anthill.prelude.Int64)
             :- Cfg(scale: ?s), gt(?s, 0), eq(?marker, ?s)
           proof sat_for_cache by z3(logic: "LIA", model: true) end
         end

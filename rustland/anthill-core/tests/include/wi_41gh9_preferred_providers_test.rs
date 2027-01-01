@@ -674,7 +674,7 @@ fn under_unranked_the_facts_choose_nothing() {
                sort ByHeat\n    provides Rank[T = Int64]\n    operation rank(x: Int64) -> Int64 = 30\n  end\n  \
                sort ByName\n    provides Rank[T = Int64]\n    operation rank(x: Int64) -> Int64 = 20\n  end\n  \
                fact PreferredProvider(spec: Rank, provider: ByHeat, over: ByName)\n  \
-               rule rk[A](?a: A, ?c) :- Rank[T = A], Rank.rank(?a, ?c)\n  \
+               rule rk[A](?a: A, ?c: Int64) :- Rank[T = A], Rank.rank(?a, ?c)\n  \
                sort Driver\n    \
                operation viaRule[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
                requires Rank[T = A], anthill.reflect.SortDomain[T = A] = rk(x).head.c\n    \

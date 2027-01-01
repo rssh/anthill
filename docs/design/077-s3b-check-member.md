@@ -1225,7 +1225,7 @@ of the column's type (found applying the spec text, below).
 **A count**, for the rows: `resolve::trusted_columns_by_this_thread`, one per trusted column the
 search opens.
 
-**Rows**: `wi_v69ps_s3b3_trust_widened_test` (16), each driving goals and asserting the answers and
+**Rows**: `wi_v69ps_s3b3_typechecked_arguments_test` (16), each driving goals and asserting the answers and
 how many columns opened trusted, with a control beside the kind. One row of the suite moved:
 YR3N7's `a_checked_list_costs_what_a_clause_per_constructor_costs` measured a typed list's check
 through rule goals that pass the literal list (`t1 :- only_lp([Product(1, 2)])`). Those goals are
@@ -4935,7 +4935,7 @@ drives what the step does now, and says at its site what it asserted before.
   - `wi_v69ps_s3b6p_implicit_domain_test` (2 rows): `goF` reads at `(A) -> A` over `inc` and
     `shout`, in place of `goM` at `Marker[A]`; `cntF` in place of `cntM`, with the same two
     refusals.
-  - `wi_v69ps_s3b3_trust_widened_test` (2 controls): `Figure` is typer-only, so its column runs no
+  - `wi_v69ps_s3b3_typechecked_arguments_test` (2 controls): `Figure` is typer-only, so its column runs no
     test and nothing is trusted (0, where 1 and 2 were). No sort is left at which a domain holds
     every value of a narrower type. A binder's trust keeps its own row (`allColours`).
   - `wi_dapcn_s35d_sort_with_no_constructors_test` (2 rows, 1 renamed): `Base`'s `fill` answers
@@ -5077,7 +5077,7 @@ it should not depend from type parameters".
 - MEASURED, the first version counted every relation of the sort's scope: a provision block's
   rule too (`provides SortDomain[T = Shape] where rule fill(circle(r: 1)) :- true end`, held as
   `fill#SortDomain`), so `Shape`'s written domain was declined and
-  `wi_v69ps_s3b3_trust_widened_test`'s two rows at it answered `circle(r: 2)`. A block's rule is
+  `wi_v69ps_s3b3_typechecked_arguments_test`'s two rows at it answered `circle(r: 2)`. A block's rule is
   the provision's (`KnowledgeBase::is_block_rule`), and is not counted.
 - The library: `anthill.logic.Classical` and `anthill.logic.Constructive` (no constructors, no
   type parameters, rules only) had the test at load alone; they have no domain now. Nothing in the

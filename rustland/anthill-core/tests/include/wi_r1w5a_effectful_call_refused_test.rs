@@ -59,7 +59,7 @@
 //! | a function handed to an operation whose row stays open (`refuse_performed_effects`' second half) | none since WI-20261014-N2YEK (measured 2026-11-05, the whole `wi_tests` binary): its two rows, `writesOwnParam` and `storeWriter`, are refused at the argument, the slot's row variable taking no write to the callback's own parameter ([`a_callback_writing_its_own_parameter_is_refused_at_the_argument`]). Undriven, not shown unreachable |
 //! | only a parameter the call applies (`applied_function_args`) | `a_function_the_call_does_not_apply_loads` |
 //! | once per place, not per atom (`push_rule_body_effect`'s span test) | `two_functions_handed_in_one_goal_are_two_refusals` |
-//! | a side of `<=>` that holds a lambda typing the other (`LatePosition::LambdaValue`) | `an_effectful_call_written_in_a_rule_body_is_refused_at_load` at `handsBound`, `handsBoundList`, `handsGiven` (`giveF`'s column is no function then); `a_column_that_holds_the_function_is_not_handed_it` |
+//! | a side of `<=>` that holds a lambda typing the other (`LatePosition::LambdaValue`) | `an_effectful_call_written_in_a_rule_body_is_refused_at_load` at `handsBound`, `handsBoundList` |
 //! | what a type holds read past its arrow — fields, type arguments (`effects_held`) | `an_effectful_call_written_in_a_rule_body_is_refused_at_load` at `handsBoundList`, `handsHolder` |
 //! | a field's row read at the type's argument (`/code-review`'s finding, measured on the CLI before the fix) | `an_effectful_call_written_in_a_rule_body_is_refused_at_load` at `handsParamHolder`, `handsWrittenHolder` |
 //! | a column that holds the function not handed it (`refuse_handed_functions`' `given`) | `a_column_that_holds_the_function_is_not_handed_it` |
@@ -137,7 +137,7 @@ namespace test.r1w5a.eff
 
   -- A relation that applies the function in its column; it loads, the function its caller
   -- hands it is judged where it is handed.
-  rule applies[Rho](?f: () -> String @ {Rho}, ?r) :- applyThunk(?f, ?r)
+  rule applies[Rho](?f: () -> String @ {Rho}, ?r: String) :- applyThunk(?f, ?r)
   rule holds(?b, ?r) :- ?r <=> "x"
   -- A relation whose column holds such a function: it gives it, and can apply none.
   rule giveF(?f) :- ?f <=> (lambda () -> now())
@@ -156,7 +156,7 @@ end
 /// Each clause, loaded beside [`PROGRAM`], is refused once, naming the call and the effect.
 /// 7D48J's rows (2026-10-16) and this ticket's 2026-10-21 row, then the placements a call
 /// takes in a rule body.
-const REFUSED: [(&str, &str, &str); 34] = [
+const REFUSED: [(&str, &str, &str); 33] = [
     // A field written over the sort's own row parameter is read at the argument the value's
     // type gives it.
     (
@@ -172,22 +172,22 @@ const REFUSED: [(&str, &str, &str); 34] = [
     // A side of `<=>` or `=` gives the other its type, bare or in parentheses
     // (WI-20261023-2F9HY).
     (
-        "rule handsBound(?r) :- ?f <=> (lambda () -> now()), applies(?f, ?r)",
+        "rule handsBound(?r: String) :- ?f <=> (lambda () -> now()), applies(?f, ?r)",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
     (
-        "rule handsBoundBare(?r) :- ?f <=> lambda () -> now(), applies(?f, ?r)",
+        "rule handsBoundBare(?r: String) :- ?f <=> lambda () -> now(), applies(?f, ?r)",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
     (
-        "rule handsEq(?r) :- ?f = (lambda () -> now()), applies(?f, ?r)",
+        "rule handsEq(?r: String) :- ?f = (lambda () -> now()), applies(?f, ?r)",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
     (
-        "rule handsEqBare(?r) :- ?f = lambda () -> now(), applies(?f, ?r)",
+        "rule handsEqBare(?r: String) :- ?f = lambda () -> now(), applies(?f, ?r)",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
@@ -202,22 +202,17 @@ const REFUSED: [(&str, &str, &str); 34] = [
         "Clock",
     ),
     (
-        "rule handsGiven(?r) :- giveF(?f), applies(?f, ?r)",
+        "rule handsLambda(?r: String) :- applies(lambda () -> now(), ?r)",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
     (
-        "rule handsLambda(?r) :- applies(lambda () -> now(), ?r)",
+        "rule handsColumn(?r: String) :- clockThunk(?f), applies(?f, ?r)",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
     (
-        "rule handsColumn(?r) :- clockThunk(?f), applies(?f, ?r)",
-        "a function handed to `test.r1w5a.eff.applies`",
-        "Clock",
-    ),
-    (
-        "rule handsValue(?r) :- applies(clockThunk(), ?r)",
+        "rule handsValue(?r: String) :- applies(clockThunk(), ?r)",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
@@ -227,40 +222,40 @@ const REFUSED: [(&str, &str, &str); 34] = [
         "Clock",
     ),
     (
-        "rule handsUnderNot(?r) :- not(applies(lambda () -> now(), ?r))",
+        "rule handsUnderNot(?r: String) :- not(applies(lambda () -> now(), ?r))",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
     (
-        "rule handsInOr(?r) :- or(applies(lambda () -> now(), ?r), ?r <=> \"y\")",
+        "rule handsInOr(?r: String) :- or(applies(lambda () -> now(), ?r), ?r <=> \"y\")",
         "a function handed to `test.r1w5a.eff.applies`",
         "Clock",
     ),
     (
-        "rule hofWR(?v) :- mkVia(lambda () -> Cell.new(3), ?c), \
+        "rule hofWR(?v: Int64) :- mkVia(lambda () -> Cell.new(3), ?c), \
          useVia(?c, lambda (x) -> Cell.set(x, 9), ?u), Cell.get(?c, ?v)",
         "the call `test.r1w5a.eff.mkVia`",
         "Modify[T = result]",
     ),
     (
-        "rule hofRW(?v) :- mkVia(lambda () -> Cell.new(3), ?c), Cell.get(?c, ?v), \
+        "rule hofRW(?v: Int64) :- mkVia(lambda () -> Cell.new(3), ?c), Cell.get(?c, ?v), \
          useVia(?c, lambda (x) -> Cell.set(x, 9), ?u)",
         "the call `test.r1w5a.eff.mkVia`",
         "Modify[T = result]",
     ),
     (
-        "rule mk(?c) :- mkVia(lambda () -> Cell.new(3), ?c)",
+        "rule mk(?c: Cell[Int64]) :- mkVia(lambda () -> Cell.new(3), ?c)",
         "the call `test.r1w5a.eff.mkVia`",
         "Modify[T = result]",
     ),
     (
-        "rule reifyErr(?r, ?v) :- mkVia(lambda () -> Cell.new(3), ?c), \
+        "rule reifyErr(?r: Result[Boom, Int64], ?v: Int64) :- mkVia(lambda () -> Cell.new(3), ?c), \
          Error.reify(lambda () -> boomNow(), ?r), Cell.get(?c, ?v)",
         "the call `test.r1w5a.eff.mkVia`",
         "Modify[T = result]",
     ),
     (
-        "rule viaHof(?r) :- applyThunk(lambda () -> now(), ?r)",
+        "rule viaHof(?r: String) :- applyThunk(lambda () -> now(), ?r)",
         "the call `test.r1w5a.eff.applyThunk`",
         "Clock",
     ),
@@ -269,7 +264,7 @@ const REFUSED: [(&str, &str, &str); 34] = [
         "the call `test.r1w5a.eff.plainStamp`",
         "Clock",
     ),
-    ("rule direct(?r) :- now(?r)", "the call `anthill.prelude.Time.now`", "Clock"),
+    ("rule direct(?r: String) :- now(?r)", "the call `anthill.prelude.Time.now`", "Clock"),
     ("rule notNow() :- not(now(\"2000\"))", "the call `anthill.prelude.Time.now`", "Clock"),
     (
         "rule notStamp() :- not(plainStamp(\"2000\"))",
@@ -279,12 +274,12 @@ const REFUSED: [(&str, &str, &str); 34] = [
     ("rule notStamp3() :- not(stamp(3))", "the call `test.r1w5a.eff.stamp`", "Clock"),
     ("rule boolGoal() :- loudFlag(1)", "the call `test.r1w5a.eff.loudFlag`", "Clock"),
     (
-        "rule viaReify(?r) :- Error.reify(lambda () -> stampOr(1), ?r)",
+        "rule viaReify(?r: Result[Boom, String]) :- Error.reify(lambda () -> stampOr(1), ?r)",
         "the call `anthill.prelude.Error.reify`",
         "Clock",
     ),
     (
-        "rule viaMap(?r) :- List.mapElems(cons(1, nil()), lambda (x) -> now(), ?r)",
+        "rule viaMap(?r: List[String]) :- List.mapElems(cons(1, nil()), lambda (x) -> now(), ?r)",
         "the call `anthill.prelude.List.mapElems`",
         "Clock",
     ),
@@ -369,17 +364,17 @@ fn an_effectful_call_written_in_a_rule_body_is_refused_at_load() {
 fn a_callback_writing_its_own_parameter_is_refused_at_the_argument() {
     for (clause, slot, label) in [
         (
-            "rule writesOwnParam(?c: Cell[Int64], ?u) :- useVia(?c, lambda (x) -> Cell.set(x, 9), ?u)",
+            "rule writesOwnParam(?c: Cell[Int64], ?u: Unit) :- useVia(?c, lambda (x) -> Cell.set(x, 9), ?u)",
             "useVia.k (op-arg)",
             "Modify[T = x]",
         ),
         (
-            "rule storeWriter(?s, ?r) :- withStore(?s, lambda (s) -> Store.flush(s, []), ?r)",
+            "rule storeWriter(?s: Store, ?r: Bool) :- withStore(?s, lambda (s) -> Store.flush(s, []), ?r)",
             "withStore.f (op-arg)",
             "Modify[T = s]",
         ),
         (
-            "rule hofWR(?v) :- mkVia(lambda () -> Cell.new(3), ?c), \
+            "rule hofWR(?v: Int64) :- mkVia(lambda () -> Cell.new(3), ?c), \
              useVia(?c, lambda (x) -> Cell.set(x, 9), ?u), Cell.get(?c, ?v)",
             "useVia.k (op-arg)",
             "Modify[T = x]",
@@ -410,7 +405,7 @@ fn two_functions_handed_in_one_goal_are_two_refusals() {
 fn a_function_the_call_does_not_apply_loads() {
     load_kb_with(&with(
         "operation op2[R1, R2](f: () -> Int64 @ {R1}, g: () -> Int64 @ {R2}) -> Int64 effects {R1} = f()\n  \
-         rule unapplied(?f: () -> Int64, ?x) :- op2(?f, lambda () -> stamp(), ?x)",
+         rule unapplied(?f: () -> Int64, ?x: Int64) :- op2(?f, lambda () -> stamp(), ?x)",
     ));
 }
 
@@ -420,8 +415,8 @@ fn a_function_the_call_does_not_apply_loads() {
 #[test]
 fn a_call_beneath_an_entered_call_is_refused_once() {
     for clause in [
-        "rule viaEq(?r) :- plainStamp() = ?r",
-        "rule viaArith(?n) :- ?n = stamp() + 1",
+        "rule viaEq(?r: String) :- plainStamp() = ?r",
+        "rule viaArith(?n: Int64) :- ?n = stamp() + 1",
     ] {
         let errs = load_errors_of(&with(clause));
         assert_eq!(effect_refusals(&errs).len(), 1, "{clause}: refused once: {errs:?}");
@@ -448,7 +443,7 @@ fn an_equations_guard_is_refused_by_the_rewrite_gate_alone() {
 /// local cell's `Modify`), and the rule runs it.
 #[test]
 fn a_callee_keeping_its_cell_to_itself_runs() {
-    let mut kb = load_kb_with(&with("rule viaRule(?r) :- localCell(3, ?r)"));
+    let mut kb = load_kb_with(&with("rule viaRule(?r: Int64) :- localCell(3, ?r)"));
     let rows = query_unary(&mut kb, "test.r1w5a.eff.viaRule");
     assert!(
         matches!(rows.as_slice(), [(v, true)] if v.literal_int64(&kb) == Some(9)),
@@ -473,14 +468,14 @@ fn a_let_keeping_its_cell_to_itself_loads() {
 }
 
 /// A relation whose column holds the function gives it, and is not handed it: `giveF(?f)` is
-/// no refusal, where `applies(?f, ?r)` beside it is.
+/// no refusal. `applies(?f, ?r)` beside it is refused at load: `giveF` writes no type, so nothing fixes
+/// the effect row that `applies` is at (proposal 060 §3).
 #[test]
 fn a_column_that_holds_the_function_is_not_handed_it() {
     load_kb_with(&with("rule receives(?r) :- giveF(?f), ?r <=> \"y\""));
-    let errs = load_errors_of(&with("rule handsGiven(?r) :- giveF(?f), applies(?f, ?r)"));
-    let refusals = effect_refusals(&errs);
+    let errs = load_errors_of(&with("rule handsGiven(?r: String) :- giveF(?f), applies(?f, ?r)"));
     assert!(
-        refusals.len() == 1 && refusals[0].contains("handed to `test.r1w5a.eff.applies`"),
+        errs.len() == 1 && errs[0].contains("nothing fixes `applies`'s type parameter `Rho`"),
         "{errs:?}"
     );
 }
@@ -490,9 +485,9 @@ fn a_column_that_holds_the_function_is_not_handed_it() {
 #[test]
 fn a_pure_function_handed_over_loads() {
     load_kb_with(&with(
-        "rule handsPure(?r) :- applies(lambda () -> \"x\", ?r)\n  \
-         rule handsPureColumn(?r) :- pureThunk(?f), applies(?f, ?r)\n  \
-         rule pureCallback(?c: Cell[Int64], ?u) :- useVia(?c, lambda (x) -> (), ?u)\n  \
+        "rule handsPure(?r: String) :- applies(lambda () -> \"x\", ?r)\n  \
+         rule handsPureColumn(?r: String) :- pureThunk(?f), applies(?f, ?r)\n  \
+         rule pureCallback(?c: Cell[Int64], ?u: Unit) :- useVia(?c, lambda (x) -> (), ?u)\n  \
          rule pureHolder(?r) :- ?b <=> pbox(f: lambda () -> \"x\"), holds(?b, ?r)\n  \
          rule pureParamHolder(?r) :- ?b <=> box2(f: lambda () -> \"x\"), holds(?b, ?r)",
     ));
@@ -504,7 +499,7 @@ fn a_pure_function_handed_over_loads() {
 fn a_function_value_and_an_open_row_load() {
     let mut kb = load_kb_with(&with(
         "rule fnValue(?f) :- ?f <=> (lambda () -> now())\n  \
-         rule viaVar(?f: () -> String, ?r) :- applyThunk(?f, ?r)",
+         rule viaVar(?f: () -> String, ?r: String) :- applyThunk(?f, ?r)",
     ));
     let rows = query_unary(&mut kb, "test.r1w5a.eff.fnValue");
     assert!(matches!(rows.as_slice(), [(_, true)]), "one definite answer: {rows:?}");
@@ -637,7 +632,7 @@ end
         )
     };
     for clause in [
-        "rule viaGoal(?r) :- trigger(other(v: 2), ?r)",
+        "rule viaGoal(?r: String) :- trigger(other(v: 2), ?r)",
         "rule viaValue(?r) :- ?r <=> trigger(other(v: 2))",
     ] {
         assert_refused_naming(

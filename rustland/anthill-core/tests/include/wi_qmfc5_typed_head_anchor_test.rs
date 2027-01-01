@@ -26,7 +26,7 @@
 //! wrote `seed(?x)` there, which chose `Leaf`, and cited `anchored(?x, ?r)`; that body is
 //! refused now, "expected A, got Leaf", and so is that citation, "a type nothing fixes". Each
 //! row's citation fixes `A` by its argument instead, as an operation's call does —
-//! `answer(?r) :- anchored(leaf(), ?r)` — and the clause reads only its requirement,
+//! `answer(?r: Int64) :- anchored(leaf(), ?r)` — and the clause reads only its requirement,
 //! `d.tag(?r)`. The rewritten rows pass with the change backed out too: the argument fixes
 //! what the body did.
 //!
@@ -332,16 +332,16 @@ fn has_find_dictionary_goal(kb: &KnowledgeBase, qn: &str) -> bool {
 fn a_concrete_typed_head_grounds_the_requirement() {
     assert_eq!(
         answer(&program(
-            "  rule answer(?r) :- anchored(leaf(), ?r)\n  \
-             rule anchored[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n"
+            "  rule answer(?r: Int64) :- anchored(leaf(), ?r)\n  \
+             rule anchored[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n"
         )),
         7,
     );
     // AT A CONCRETE HEAD the instance is written on the call, and needs no requirement.
     assert_eq!(
         answer(&program(
-            "  rule answer(?r) :- anchored(?x, ?r)\n  \
-             rule anchored(?x: Leaf, ?r) :- seed(?x), Desc[T = Leaf].tag(?r)\n"
+            "  rule answer(?r: Int64) :- anchored(?x, ?r)\n  \
+             rule anchored(?x: Leaf, ?r: Int64) :- seed(?x), Desc[T = Leaf].tag(?r)\n"
         )),
         7,
     );
@@ -352,8 +352,8 @@ fn a_concrete_typed_head_grounds_the_requirement() {
 fn an_introducer_bound_grounds_it_too() {
     assert_eq!(
         answer(&program(
-            "  rule answer(?r) :- anchored(leaf(), ?r)\n  \
-             rule anchored[A](?x: A, ?r) :- require d: Desc[A], d.tag(?r)\n"
+            "  rule answer(?r: Int64) :- anchored(leaf(), ?r)\n  \
+             rule anchored[A](?x: A, ?r: Int64) :- require d: Desc[A], d.tag(?r)\n"
         )),
         7,
     );
@@ -364,8 +364,8 @@ fn an_introducer_bound_grounds_it_too() {
 fn the_other_carrier_anchors_to_its_own_supplier() {
     assert_eq!(
         answer(&program(
-            "  rule answer(?r) :- anchored(other(), ?r)\n  \
-             rule anchored[A](?y: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n"
+            "  rule answer(?r: Int64) :- anchored(other(), ?r)\n  \
+             rule anchored[A](?y: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n"
         )),
         9,
     );
@@ -377,7 +377,7 @@ fn the_other_carrier_anchors_to_its_own_supplier() {
 #[test]
 fn a_nullary_call_naming_no_instance_is_refused() {
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&program("  rule answer(?r) :- Desc.tag(?r)\n")),
+        &crate::common::load_errors_of(&program("  rule answer(?r: Int64) :- Desc.tag(?r)\n")),
         &["test.qmfc5.Desc.tag", "`Desc[T = …].tag(…)`"],
         "a nullary call that names no instance",
     );
@@ -393,7 +393,7 @@ fn a_nullary_call_naming_no_instance_is_refused() {
 fn the_untyped_twin_stays_refused() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&program(
-            "  rule answer(?r) :- anchored(?x, ?r)\n  \
+            "  rule answer(?r: Int64) :- anchored(?x, ?r)\n  \
              rule anchored(?x, ?r) :- seed(?x), Desc.tag(?r)\n",
         )),
         &["test.qmfc5.Desc.tag", "`Desc[T = …].tag(…)`"],
@@ -406,8 +406,8 @@ fn the_untyped_twin_stays_refused() {
 fn a_typed_head_beside_a_witness_call_is_unchanged() {
     assert_eq!(
         answer(&program(
-            "  rule answer(?r) :- anchored(?x, ?r)\n  \
-             rule anchored(?x: Leaf, ?r) :- seed(?x), Desc.describe(?x, ?r)\n"
+            "  rule answer(?r: Int64) :- anchored(?x, ?r)\n  \
+             rule anchored(?x: Leaf, ?r: Int64) :- seed(?x), Desc.describe(?x, ?r)\n"
         )),
         7,
     );
@@ -424,7 +424,7 @@ fn a_typed_head_beside_a_witness_call_is_unchanged() {
 /// refused naming `A` — it answered nothing while the guard read the value when it ran.
 #[test]
 fn a_bound_that_does_not_provide_is_refused_by_its_own_message() {
-    let anchored = "  rule anchored[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n";
+    let anchored = "  rule anchored[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n";
     let mut kb = crate::common::load_kb_with(&program(anchored));
     crate::common::assert_refused_naming(
         &crate::common::query_pattern_refusals(&mut kb, "test.qmfc5.anchored(test.qmfc5.Plain.plain(), ?r)"),
@@ -452,8 +452,8 @@ fn a_bound_that_does_not_provide_is_refused_by_its_own_message() {
 fn the_written_bracket_chooses_between_two_anchors() {
     let clause = |call: &str| {
         program(&format!(
-            "  rule answer(?r) :- anchored(leaf(), other(), ?r)\n  \
-             rule anchored[A, B](?x: A, ?y: B, ?r) :- require d1: Desc[T = A], \
+            "  rule answer(?r: Int64) :- anchored(leaf(), other(), ?r)\n  \
+             rule anchored[A, B](?x: A, ?y: B, ?r: Int64) :- require d1: Desc[T = A], \
              require d2: Desc[T = B], {call}\n"
         ))
     };
@@ -466,8 +466,8 @@ fn the_written_bracket_chooses_between_two_anchors() {
 #[test]
 fn two_anchors_the_bracket_cannot_choose_between_are_still_refused() {
     let errs = refusal(&program(
-        "  rule answer(?r) :- anchored(leaf(), other(), ?r)\n  \
-         rule anchored[A, B](?x: A, ?y: B, ?r) :- Desc[T = A], Desc[T = B], Desc.tag(?r)\n",
+        "  rule answer(?r: Int64) :- anchored(leaf(), other(), ?r)\n  \
+         rule anchored[A, B](?x: A, ?y: B, ?r: Int64) :- Desc[T = A], Desc[T = B], Desc.tag(?r)\n",
     ));
     assert!(errs.contains("`require s: Desc[…]`") && errs.contains("`s.tag(…)`"), "got:\n{errs}");
 }
@@ -480,8 +480,8 @@ fn two_anchors_the_bracket_cannot_choose_between_are_still_refused() {
 #[test]
 fn the_check_tier_emits_the_same_goal_the_bind_tier_does() {
     let src = program(
-        "  rule answer(?r) :- anchored(leaf(), ?r)\n  \
-         rule anchored[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n",
+        "  rule answer(?r: Int64) :- anchored(leaf(), ?r)\n  \
+         rule anchored[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n",
     );
     assert_eq!(answer(&src), 7);
     let kb = crate::common::load_kb_with(&src);
@@ -503,8 +503,8 @@ fn the_check_tier_emits_the_same_goal_the_bind_tier_does() {
 #[test]
 fn a_refining_carrier_answers_the_same_in_both_tiers() {
     let program = refining(
-        "  rule answer(?r) :- checked(sub(), ?r)\n  \
-         rule checked[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n",
+        "  rule answer(?r: Int64) :- checked(sub(), ?r)\n  \
+         rule checked[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n",
     );
     let mut kb = crate::common::load_kb_with(&program);
     let got = crate::common::query_unary(&mut kb, "test.qmfc5r.answer");
@@ -519,11 +519,11 @@ fn a_refining_carrier_answers_the_same_in_both_tiers() {
     let errs = crate::common::load_errors_of(&refining(
         "  rule checked(?x: Leaf, ?r) :- seed(?x), Desc.tag(?r)\n",
     ));
-    // The column's mismatch, and `Desc.tag()`, which names no instance whatever `?x` is (its
+    // `seed` writes no type and a value at `Leaf` cannot be tested; and `Desc.tag()`, which names no instance whatever `?x` is (its
     // signature writes nothing of `Desc`'s parameter), as in an operation body.
     assert!(
         errs.len() == 2
-            && errs.iter().any(|e| e.contains("type mismatch in seed._1 (rule-column): expected Sub, got Leaf"))
+            && errs.iter().any(|e| e.contains("`Leaf` provides no `SortDomain`") && e.contains("it comes from `seed`"))
             && errs.iter().any(|e| e.contains("`Desc[T = …].tag(…)`")),
         "{errs:#?}"
     );
@@ -533,7 +533,7 @@ fn a_refining_carrier_answers_the_same_in_both_tiers() {
 #[test]
 fn a_conditional_provision_is_decided_at_run_time_not_at_load() {
     let src = conditional(
-        "  rule checked[A](?x: A, ?r) :- require s: Sh[T = A], s.tag(?r)\n",
+        "  rule checked[A](?x: A, ?r: Int64) :- require s: Sh[T = A], s.tag(?r)\n",
     );
     let kb = crate::common::load_kb_with(&src);
     assert!(
@@ -548,8 +548,8 @@ fn a_conditional_provision_is_decided_at_run_time_not_at_load() {
 fn a_witness_supplied_provision_anchors_too() {
     assert_eq!(
         rival_answer(
-            "  rule answer(?r) :- anchored(leaf(), ?r)\n  \
-             rule anchored[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n"
+            "  rule answer(?r: Int64) :- anchored(leaf(), ?r)\n  \
+             rule anchored[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n"
         ),
         9,
     );
@@ -562,7 +562,7 @@ fn a_witness_supplied_provision_anchors_too() {
 #[test]
 fn equation_headed_anchor_keeps_its_body() {
     let src = program(
-        "  rule answer(?r) :- f(leaf(), ?r)\n  \
+        "  rule answer(?r: Int64) :- f(leaf(), ?r)\n  \
          operation f(x: Leaf) -> Int64\n  \
          rule fe: f[A](?x: A) <=> 1 :- Desc[T = A] @[simp]\n",
     );
@@ -592,8 +592,8 @@ fn a_self_representing_spec_whose_provider_pins_a_sibling_concretely_answers() {
     operation touch(c: Box, x: Int64) -> Int64 = 7
     operation tag() -> Int64 = 7
   end
-  rule answer(?r) :- anchored(box(), ?r)
-  rule anchored(x: Cap[P = Int64], ?r) :- Cap.touch(x, 0, ?r)
+  rule answer(?r: Int64) :- anchored(box(), ?r)
+  rule anchored(x: Cap[P = Int64], ?r: Int64) :- Cap.touch(x, 0, ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
@@ -607,8 +607,8 @@ end
 fn two_head_variables_of_one_data_sort_are_still_two_dictionaries() {
     assert_eq!(
         answer(&program(
-            "  rule answer(?r) :- anchored(leaf(), leaf(), ?r)\n  \
-             rule anchored[A, B](?x: A, ?y: B, ?r) :- require d1: Desc[T = A], \
+            "  rule answer(?r: Int64) :- anchored(leaf(), leaf(), ?r)\n  \
+             rule anchored[A, B](?x: A, ?y: B, ?r: Int64) :- require d1: Desc[T = A], \
              require d2: Desc[T = B], d2.tag(?r)\n"
         )),
         7,
@@ -622,8 +622,8 @@ fn two_head_variables_of_one_data_sort_are_still_two_dictionaries() {
 #[test]
 fn a_parameterized_data_sort_at_two_instantiations_is_refused() {
     let mut kb = crate::common::load_kb_with(&boxed(
-        "  rule answer(?r) :- anchored(box(v: leaf()), box(v: other()), ?r)\n  \
-         rule anchored[A, B](?x: A, ?y: B, ?r) :- require d1: Desc[T = A], \
+        "  rule answer(?r: Int64) :- anchored(box(v: leaf()), box(v: other()), ?r)\n  \
+         rule anchored[A, B](?x: A, ?y: B, ?r: Int64) :- require d1: Desc[T = A], \
          require d2: Desc[T = B], d1.tag(?r)\n",
     ));
     let got = crate::common::query_unary(&mut kb, "test.qmfc5b.answer");
@@ -637,36 +637,29 @@ fn a_parameterized_data_sort_at_two_instantiations_is_refused() {
 #[test]
 fn a_spec_that_receives_on_a_non_carrier_parameter_is_refused() {
     let mut kb = crate::common::load_kb_with(&mismatched(
-        "  rule answer(?r) :- anchored(?x, ?r)\n  \
-         rule anchored(?x: Leaf, ?r) :- seed(?x), Sp[C = Leaf, P = Int64].tag(?r)\n",
+        "  rule answer(?r: Int64) :- anchored(?x, ?r)\n  \
+         rule anchored(?x: Leaf, ?r: Int64) :- seed(?x), Sp[C = Leaf, P = Int64].tag(?r)\n",
     ));
     let got = crate::common::query_unary(&mut kb, "test.qmfc5m.answer");
     assert!(matches!(got.as_slice(), [(Value::Int(7), true)]), "`Leaf`'s `tag`: {got:?}");
 }
 
 /// TWO VALUES AT ONE PARAMETER ARE ONE TYPE: a `Leaf` and an `Other` at one `A` is no type at
-/// all. Two `leaf()`s answer through the one requirement, 7; a `leaf()` and an `other()` have no
-/// answer. PINNED, NOT THE SPEC: kernel-language §5.3 refuses at load a rule goal's argument that
-/// does not fit the callee's column, and a construction written as the argument is not checked so
-/// — `rule c() :- a4(other())` over `rule a4(?x: Leaf) :- true` loads, as it did before 077 S3.4
-/// (MEASURED on the 2026-12-02 build), while `rule c(?y) :- a4(?y), ?y <=> other()` is refused.
-/// Closing that must change the second assertion to a refusal. (It was refused at load, two
-/// bindings of one introducer the bracket could not separate; then, the body fixing `A` with
-/// `seed(?x), seedo(?y)`, it loaded and had no answer at `A = Leaf`; since 077 S3.4 such a body
-/// is refused.)
+/// all. Two `leaf()`s answer through the one requirement, 7; a `leaf()` and an `other()` are refused
+/// at load, as every argument that does not fit its column (proposal 060 §3). Until then a
+/// construction written as the argument was not checked, and the program had no answer.
 #[test]
 fn two_variables_bounded_by_the_spec_are_still_two_dictionaries() {
-    let anchored = "  rule anchored[A](?x: A, ?y: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n";
+    let anchored = "  rule anchored[A](?x: A, ?y: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)\n";
     assert_eq!(
-        answer(&program(&format!("  rule answer(?r) :- anchored(leaf(), leaf(), ?r)\n{anchored}"))),
+        answer(&program(&format!("  rule answer(?r: Int64) :- anchored(leaf(), leaf(), ?r)\n{anchored}"))),
         7,
     );
-    let mut kb = crate::common::load_kb_with(&program(&format!(
-        "  rule answer(?r) :- anchored(leaf(), other(), ?r)\n{anchored}"
-    )));
-    assert!(
-        crate::common::query_unary(&mut kb, "test.qmfc5.answer").is_empty(),
-        "a `Leaf` and an `Other` at one `A` answer nothing",
+    let src = program(&format!("  rule answer(?r: Int64) :- anchored(leaf(), other(), ?r)\n{anchored}"));
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&src),
+        &["anchored._2 (rule-column): expected Leaf, got Other"],
+        "a `Leaf` and an `Other` at one `A`",
     );
 }
 
@@ -687,8 +680,8 @@ namespace test.qmfc5.ns
     operation tag() -> Int64 = 7
   end
   fact seed(leaf())
-  rule answer(?r) :- anchored(leaf(), ?r)
-  rule anchored[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)
+  rule answer(?r: Int64) :- anchored(leaf(), ?r)
+  rule anchored[A](?x: A, ?r: Int64) :- require d: Desc[T = A], d.tag(?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
@@ -714,7 +707,7 @@ fn two_param(spec_body: &str, tail: &str) -> String {
     operation tag() -> Int64 = 7
   end
 
-{tail}  rule answer(?r) :- anchored(red(), ?r)
+{tail}  rule answer(?r: Int64) :- anchored(red(), ?r)
 end
 "#
     )
@@ -730,7 +723,7 @@ fn a_multi_parameter_spec_answers_when_its_carrier_parameter_is_identifiable() {
     let got = crate::common::query_unary(
         &mut crate::common::load_kb_with(&two_param(
             TWO_PARAM_SPEC,
-            "  rule anchored[A](x: A, ?r) :- require s: Sp[C = A, P = Int64], s.tag(?r)\n",
+            "  rule anchored[A](x: A, ?r: Int64) :- require s: Sp[C = A, P = Int64], s.tag(?r)\n",
         )),
         "test.qmfc5.mp.answer",
     );
@@ -742,7 +735,7 @@ fn a_multi_parameter_spec_answers_when_its_carrier_parameter_is_identifiable() {
 fn the_control_the_same_shape_at_ONE_parameter_answers() {
     let src = two_param(
         "    sort C = ?\n    operation tag() -> Int64\n    operation crecv(x: C) -> Int64 = 0\n",
-        "  rule anchored[A](x: A, ?r) :- require s: Sp[C = A], s.tag(?r)\n",
+        "  rule anchored[A](x: A, ?r: Int64) :- require s: Sp[C = A], s.tag(?r)\n",
     )
     .replace("provides Sp[C = Red, P = Int64]", "provides Sp[C = Red]");
     let got = crate::common::query_unary(

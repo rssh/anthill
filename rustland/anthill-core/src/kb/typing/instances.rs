@@ -1979,7 +1979,7 @@ fn provision_carrier_slot(
 }
 
 /// The variable a binder pattern binds, where it binds one plainly (`x`, `x: T`).
-fn pattern_var(pattern: &Rc<NodeOccurrence>) -> Option<Symbol> {
+pub(super) fn pattern_var(pattern: &Rc<NodeOccurrence>) -> Option<Symbol> {
     match pattern.as_pattern()? {
         Pattern::Var { name } => Some(*name),
         _ => None,

@@ -135,13 +135,13 @@ fn a_typechecked_value_needs_no_test() {
 #[test]
 fn a_check_at_a_type_with_no_test() {
     for ty in ["Handle", "(Int64) -> Int64", "Slot", "List[Handle]"] {
-        let errors = load_errors_of(&program(&format!("rule go() :- raw(?x), SortDomain[{ty}].check(?x)")));
+        let errors = load_errors_of(&program(&format!("rule go() :- raw(?x), SortDomain[{ty}].check(?x, [], ?)")));
         assert!(
             errors.iter().any(|e| e.contains("provides no `anthill.reflect.SortDomain`") || e.contains("no provider answers")),
             "a `check` at `{ty}` is refused: {errors:?}"
         );
     }
-    let colour = "rule go(?x) :- raw(?x), SortDomain[Colour].check(?x)";
+    let colour = "rule go(?x) :- raw(?x), SortDomain[Colour].check(?x, [], ?)";
     assert_eq!(rows(colour, "go(?x)"), unconditional(&["red"]));
 }
 
@@ -179,11 +179,11 @@ fn a_sort_with_no_constructors_that_writes_only_its_fill() {
         &format!("{alone}rule go() :- raw(?x), anyLevel(?x)"),
         &["`Level` provides no `SortDomain`", "it comes from `raw`"],
     );
-    let errors = load_errors_of(&program(&format!("{alone}rule go(?x) :- SortDomain[Level].check(?x)")));
+    let errors = load_errors_of(&program(&format!("{alone}rule go(?x) :- SortDomain[Level].check(?x, [], ?)")));
     assert!(errors.iter().any(|e| e.contains("SortDomain")), "{errors:?}");
     refused(&level("\n    provides SortDomain[Level]"), &["provides `SortDomain` by the `check` it writes"]);
     // THE CONTROL: with a `check` block beside it, the sort has a test.
-    let both = level("\n    provides SortDomain[Level] where\n      rule check(?x) :- ?x <=> low\n    end");
+    let both = level("\n    provides SortDomain[Level] where\n      rule check(?x, ?rest, ?rest) :- ?x <=> low\n    end");
     let tested = format!("{both}rule go(?x: Level) :- raw(?x)");
     assert_eq!(rows(&tested, "go(?x)"), unconditional(&["low"]));
 }
@@ -266,9 +266,9 @@ fn a_test_at_a_type_parameter_writes_its_requirement() {
     // A written `check` does not say it either: a goal that calls the rule reads the head and the
     // requirements. In the body, inside `not(…)`, and beside a typed variable of the head.
     for rule in [
-        "isT(?x) :- SortDomain[T].check(?x)",
-        "isT(?x) :- not(SortDomain[T].check(?x))",
-        "isT(?x: Int64, ?y: T) :- SortDomain[T].check(?y)",
+        "isT(?x) :- SortDomain[T].check(?x, [], ?)",
+        "isT(?x) :- not(SortDomain[T].check(?x, [], ?))",
+        "isT(?x: Int64, ?y: T) :- SortDomain[T].check(?y, [], ?)",
     ] {
         refused(&format!("sort W[T]\n    rule {rule}\n  end"), &["the requirement `SortDomain[T]`", "`SortDomain[T].check(…)`"]);
     }
@@ -276,8 +276,8 @@ fn a_test_at_a_type_parameter_writes_its_requirement() {
         ("", "fromRaw[Colour](?x)"),
         ("sort W[T]\n    rule el(?x: T) :- SortDomain[T], raw(?x)\n  end\n  ", "W[Colour].el(?x)"),
         ("sort W[T]\n    requires SortDomain[T]\n    rule el(?x: T) :- raw(?x)\n  end\n  ", "W[Colour].el(?x)"),
-        ("sort W[T]\n    rule isT(?x) :- SortDomain[T], SortDomain[T].check(?x)\n  end\n  ", "W[Colour].isT(?x), raw(?x)"),
-        ("sort W[T]\n    requires SortDomain[T]\n    rule isT(?x) :- SortDomain[T].check(?x)\n  end\n  ", "W[Colour].isT(?x), raw(?x)"),
+        ("sort W[T]\n    rule isT(?x) :- SortDomain[T], SortDomain[T].check(?x, [], ?)\n  end\n  ", "W[Colour].isT(?x), raw(?x)"),
+        ("sort W[T]\n    requires SortDomain[T]\n    rule isT(?x) :- SortDomain[T].check(?x, [], ?)\n  end\n  ", "W[Colour].isT(?x), raw(?x)"),
     ] {
         let rest = format!("{rest}rule go(?x: Colour) :- {goal}");
         assert_eq!(rows(&rest, "go(?x)"), unconditional(&["red"]), "{rest}");

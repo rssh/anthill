@@ -38,6 +38,7 @@ use anthill_core::kb::term_view::TermView;
 
 const SRC: &str = r#"
 namespace test.wi737
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{Int64, List, Unit, Bool}
   import anthill.prelude.List.{length}
   import anthill.prelude.PartialEq.{neq}
@@ -72,19 +73,19 @@ namespace test.wi737
   -- delays forever. `num(v: ?x)` still binds `?x`, so this drained THREE rows
   -- with perfectly bound columns — the residual was the only evidence the body
   -- was never decided, and materialization threw it away.
-  rule floundered_member(?x) :- num(v: ?x), neq(?y, ?x)
+  rule floundered_member(?x: Int64) :- num(v: ?x), SortDomainFill[Int64].fill(?y), neq(?y, ?x)
   operation memberCount() -> Int64 effects Error = length(floundered_member.takeN(10))
 
   -- SYMPTOM 2b: the 0-COLUMN membership relation — the path that returned `unit`
   -- from the early return, before any column was inspected. This is why the gate
   -- sits BEFORE the `columns.is_empty()` return, not inside the column loop.
-  rule flounders() :- neq(?y, 1)
+  rule flounders() :- SortDomainFill[Int64].fill(?y), neq(?y, 1)
   operation membershipCount() -> Int64 effects Error = length(flounders.takeN(10))
 
   -- CONTROL: the SAME two free columns as `unbound_pair`, minus the guard —
   -- a plain fact join, which decides. Isolates the raise to the FLOUNDER, not to
   -- "the relation has free columns" (which `negate`'s guard keys on) nor to arity.
-  rule pair_any(?x, ?y) :- num(v: ?x), num(v: ?y)
+  rule pair_any(?x: Int64, ?y: Int64) :- num(v: ?x), num(v: ?y)
   operation pairAnyCount() -> Int64 effects Error = length(pair_any.takeN(20))
 
   -- CONTROL, the sharpest: the SAME `neq` guard as `unbound_pair`, but over two
@@ -108,8 +109,8 @@ namespace test.wi737
 
   -- MIXED: clause 1 decides (3 rows), clause 2 flounders. The raise is LAZY —
   -- it fires only if the drain actually pumps that far.
-  rule mixed(?x) :- num(v: ?x)
-  rule mixed(?x) :- num(v: ?x), neq(?y, ?x)
+  rule mixed(?x: Int64) :- num(v: ?x)
+  rule mixed(?x: Int64) :- num(v: ?x), SortDomainFill[Int64].fill(?y), neq(?y, ?x)
   operation mixedBounded() -> Int64 effects Error = length(mixed.takeN(3))
   operation mixedFull() -> Int64 effects Error = length(mixed.takeN(10))
 end

@@ -133,8 +133,8 @@ fn the_sort_takes_no_type_parameter_of_the_operation() {
 fn a_sort_member_and_a_parameter_of_one_name_are_two_names() {
     let sort = "  sort Pos\n    entity c(v: Int64)\n  end\n";
     let op = "  operation Pos(c: Int64) -> Int64 = c + 1\n";
-    let uses = "  fact holds(c(v: 7))\n  rule bare(?x) :- holds(c(v: ?x))\n  \
-                rule path(?x) :- holds(test.tgaad.mem.Pos.c(v: ?x))\n  \
+    let uses = "  fact holds(c(v: 7))\n  rule bare(?x: anthill.prelude.Int64) :- holds(c(v: ?x))\n  \
+                rule path(?x: anthill.prelude.Int64) :- holds(test.tgaad.mem.Pos.c(v: ?x))\n  \
                 operation go() -> Int64 = Pos(41)\n";
     for (order, decls) in both_orders(sort, op) {
         let src = program("mem", &format!("{decls}{uses}"));
@@ -193,7 +193,7 @@ fn the_operations_result_beside_a_sorts_relation_named_result() {
 fn a_nested_sort_beside_a_parameter_of_its_name() {
     let sort = "  sort Pos\n    sort c\n      entity e(v: Int64)\n    end\n  end\n";
     let op = "  operation Pos(c: Int64) -> Int64 = c + 1\n";
-    let uses = "  fact holds(Pos.c.e(v: 4))\n  rule nested(?x) :- holds(Pos.c.e(v: ?x))\n  \
+    let uses = "  fact holds(Pos.c.e(v: 4))\n  rule nested(?x: anthill.prelude.Int64) :- holds(Pos.c.e(v: ?x))\n  \
                 operation go() -> Int64 = Pos(1)\n";
     for (order, decls) in both_orders(sort, op) {
         let src = program("nest", &format!("{decls}{uses}"));
@@ -345,7 +345,7 @@ fn an_operations_named_slot_forwards_beside_the_sort() {
 fn a_callback_parameter_beside_a_sort_member_of_its_name() {
     let sort = "  sort Pos\n    entity f(v: Int64)\n  end\n";
     let op = "  operation Pos(f: (Int64) -> Int64, a: Int64) -> Int64 = f(a)\n";
-    let uses = "  fact holds(f(v: 2))\n  rule bare(?x) :- holds(f(v: ?x))\n  \
+    let uses = "  fact holds(f(v: 2))\n  rule bare(?x: anthill.prelude.Int64) :- holds(f(v: ?x))\n  \
                 operation go() -> Int64 = Pos(lambda (n) -> n + 1, 4)\n";
     for (order, decls) in both_orders(sort, op) {
         let src = program("cbk", &format!("{decls}{uses}"));

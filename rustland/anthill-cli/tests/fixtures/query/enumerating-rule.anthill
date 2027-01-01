@@ -13,6 +13,6 @@ namespace probe.wi767
   fact Local(name: "a", val: "one")
   fact Local(name: "b", val: "two")
 
-  rule loc(?n)
+  rule loc(?n: String)
     :- Local(name: ?n, val: "one")
 end

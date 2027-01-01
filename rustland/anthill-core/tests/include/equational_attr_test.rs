@@ -42,14 +42,14 @@ fn bare_equational_rule_is_excluded_from_rules_by_functor() {
     let baseline = equational_indexed_count(load_with(
         r#"
         namespace test.eqattr.bare
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
         end
     "#,
     ));
     let with_law = equational_indexed_count(load_with(
         r#"
         namespace test.eqattr.bare
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
           rule {
             my_law: foo(?a, ?b) <=> foo(?b, ?a)
           }
@@ -69,7 +69,7 @@ fn simp_attributed_equational_rule_is_indexed() {
     let baseline = equational_indexed_count(load_with(
         r#"
         namespace test.eqattr.simp_baseline
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: Int64) :- ?x = 1
         end
     "#,
     ));
@@ -77,7 +77,7 @@ fn simp_attributed_equational_rule_is_indexed() {
         r#"
         namespace test.eqattr.simp_with
           import anthill.prelude.{Int64}
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: Int64) :- ?x = 1
           operation bar(a: Int64) -> Int64 = a
           rule my_def: foo(?a) <=> bar(?a) @[simp]
         end
@@ -101,14 +101,14 @@ fn hint_attributed_equational_rule_stays_unindexed_in_v0() {
     let baseline = equational_indexed_count(load_with(
         r#"
         namespace test.eqattr.hint
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
         end
     "#,
     ));
     let with_hint = equational_indexed_count(load_with(
         r#"
         namespace test.eqattr.hint
-          rule Marker(?x) :- ?x = 1
+          rule Marker(?x: anthill.prelude.Int64) :- ?x = 1
           rule {
             my_lemma: comm(?a, ?b) <=> comm(?b, ?a)
             @[hint]
@@ -131,7 +131,7 @@ fn horn_rule_is_indexed_regardless_of_attributes() {
     let kb = load_with(
         r#"
         namespace test.eqattr.horn
-          rule horny(?x, ?y)
+          rule horny(?x: anthill.prelude.Int64, ?y: anthill.prelude.Int64)
             :- ?x = 1,
                ?y = 2
         end

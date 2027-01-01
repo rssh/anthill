@@ -50,11 +50,11 @@ namespace s35e.outs
     operation tag(x: IT) -> Int64 = 1
   end
   rule outs[A](?x: A, ?o: List[T = ?e]) :- Tagger[C = A, Out = ?e], ?o <=> []
-  rule viaRule(?o) :- outs(it(n: 1), ?o)
-  rule viaLate(?o) :- outs(?x, ?o), ?x <=> it(n: 1)
+  rule viaRule(?o: List[Int64]) :- outs(it(n: 1), ?o)
+  rule viaLate(?o: List[Int64]) :- outs(?x, ?o), ?x <=> it(n: 1)
   rule mk(?x: IT) :- ?x <=> it(n: 1)
-  rule viaLate2(?o) :- outs(?x, ?o), mk(?x)
-  rule viaFive(?o) :- outs(it(n: 1), ?o), ?o <=> [5]
+  rule viaLate2(?o: List[Int64]) :- outs(?x, ?o), mk(?x)
+  rule viaFive(?o: List[Int64]) :- outs(it(n: 1), ?o), ?o <=> [5]
 end
 "#;
 
@@ -103,106 +103,6 @@ fn a_guards_element_is_what_the_carriers_provision_says() {
     }
 }
 
-// ── R0: a fill passed nothing at an open type faults ──────────────────────────────────────────
-
-/// A FILL PASSED NOTHING READS ITS BOUND AS THE CLAUSE FIXED IT, and faults where it is still open
-/// (R0). A written `apply_domain(?d, 5, ?t, ?b)` is passed no dictionary and fixes no `?t`: the
-/// goal is undecided, on the fault (which prints no bare variable as the type). Before S3.5e it
-/// read `Int64` off `5` and held. At a type the goal writes, the fill decides: `5` is an `Int64`,
-/// `"s"` is not.
-/// FAILS with the fill reading the type off the value again (R0): the goal holds (MEASURED
-/// 2026-12-09). The two controls pass either way, by design.
-#[test]
-fn a_fill_passed_nothing_at_an_open_type_faults() {
-    let src = "namespace s35e.fill\n  import anthill.prelude.Int64\nend\n";
-    let (sols, faults) = resolve_with_messages(src, "anthill.kernel.apply_domain(?d, 5, ?t, ?b)");
-    assert_eq!(
-        (sols.iter().filter(|s| s.is_definite()).count(), sols.len()),
-        (0, 1),
-        "undecided: the goal comes back as its own residual",
-    );
-    assert!(
-        faults.iter().any(|m| m.contains("of a typed column is open where its value `5` is filled")),
-        "the fault names the open type: {faults:?}",
-    );
-    let (sols, faults) = resolve_with_messages(src, "anthill.kernel.apply_domain(?d, 5, anthill.prelude.Int64, ?b)");
-    assert_eq!((sols.iter().filter(|s| s.is_definite()).count(), faults), (1, Vec::<String>::new()), "`5` is an `Int64`");
-    let (sols, _) = resolve_with_messages(src, "anthill.kernel.apply_domain(?d, \"s\", anthill.prelude.Int64, ?b)");
-    assert!(sols.is_empty(), "`\"s\"` is no `Int64`");
-}
-
-/// A FILL AT A TYPE WITH AN OPEN VARIABLE FAULTS, NAMING THE TYPE (R0). The typed-head
-/// `apply_domain(?d, [1, 2], List[T = ?t], ?b)` is passed no dictionary, and nothing fixes `?t`:
-/// the goal is undecided, on the fault naming `List[T = ?t]`. Before S3.5e the fill read `Int64` off
-/// `[1, 2]`, and the goal held.
-/// FAILS with the fill reading the type off the value again (R0): the goal holds (MEASURED
-/// 2026-12-09). Passes with the check binding the bound's variables into σ again (R2), as every row
-/// does: the query's `?t` is a placeholder (S3.5c), which no pin binds.
-#[test]
-fn a_fill_at_a_type_with_an_open_variable_names_it() {
-    let src = "namespace s35e.check\n  import anthill.prelude.{Int64, List}\nend\n";
-    let (sols, faults) =
-        resolve_with_messages(src, "anthill.kernel.apply_domain(?d, [1, 2], anthill.prelude.List[T = ?t], ?b)");
-    assert_eq!(
-        (sols.iter().filter(|s| s.is_definite()).count(), sols.len()),
-        (0, 1),
-        "undecided: the goal comes back as its own residual",
-    );
-    assert!(
-        faults
-            .iter()
-            .any(|m| m.contains("the type `List[T = ") && m.contains("of a typed column is open where its value `[1, 2]` is filled")),
-        "the fault names the open type: {faults:?}",
-    );
-}
-
-// ── R1: a written `domain` goal binds no type ─────────────────────────────────────────────────
-
-const DOMAINS: &str = r#"
-namespace s35e.domains
-  import anthill.prelude.{List, Int64, String}
-  import anthill.kernel.{domain}
-  rule twoTypes(?r) :- domain([1, 2], List[T = ?t]), domain(["a"], List[T = ?t]), ?r <=> 1
-  rule atString(?r) :- domain([1, 2], List[T = String]), ?r <=> 1
-end
-"#;
-
-/// A WRITTEN `domain` GOAL CHECKED ITS VALUE AT SOME INSTANCE OF ITS TYPE, AND BOUND NONE OF ITS
-/// VARIABLES (R1, taken by default 10): `domain([1, 2], List[T = ?t])` held and left `?t` as it
-/// was, so `domain(["a"], List[T = ?t])` held after it too, and `twoTypes` answered.
-///
-/// 077 S3b step 2 (user, 2026-12-10, "Refused, no repair"): the kernel's `domain` is not written in
-/// a program. A goal at a type that holds a variable names no `check`: `twoTypes`'s two goals are
-/// refused at their places, saying their type holds a variable. `atString`'s names its `check`,
-/// which refutes `[1, 2]` as the written goal did: `atString` answers nothing (the control). The
-/// builtin still decides a typed head's guard at some instance and binds nothing (S3.5e (B)).
-/// FAILS with the refusal backed out (`refuse_written_type_test`): the program loads.
-#[test]
-fn a_domain_goal_at_a_type_with_a_variable_is_refused() {
-    let errors = crate::common::load_errors_of(DOMAINS);
-    let at = |line_col: &str, says: &str| {
-        errors.iter().any(|e| e.starts_with(line_col) && e.contains(says))
-    };
-    let no_repair = "got `anthill.kernel.domain`, the kernel's own test, which a program does not \
-                     write, at `List[T = ?t]`, which holds a variable";
-    assert!(
-        errors.len() == 3
-            && at("5:24: ", no_repair)
-            && at("5:54: ", no_repair)
-            && at("6:24: ", "`SortDomain[T = List[T = String]].check([1, 2])`"),
-        "two refusals with no repair, one naming its `check`: {errors:#?}"
-    );
-    let checked = DOMAINS
-        .replace("  import anthill.kernel.{domain}\n", "  import anthill.reflect.{SortDomain}\n")
-        .replace(
-            "  rule twoTypes(?r) :- domain([1, 2], List[T = ?t]), domain([\"a\"], List[T = ?t]), ?r <=> 1\n",
-            "",
-        )
-        .replace("domain([1, 2], List[T = String])", "SortDomain[T = List[T = String]].check([1, 2])");
-    let mut kb = load_kb_with(&checked);
-    assert_eq!(shown_rows(&mut kb, "s35e.domains.atString"), []);
-}
-
 // ── R6: a law a proof uses is at the types the typer gave ─────────────────────────────────────
 
 const LAW_HEAD: &str = r#"
@@ -237,7 +137,7 @@ const RISKY: &str = "  operation risky(a: Int64, b: Int64) -> Int64 effects { Bo
 /// nothing. Without the branch it owes `Boom` (`bare`), as it does where the branch knows another
 /// fact (`otherFact`) and where the divisor is `0` (`atZero`).
 /// FAILS with the guard met as written alone (GC, `gamma_candidates_at_values`), and with a type
-/// test that holds by its parameter's type left undecided (TD, `domain_holds_by_the_operands_type`):
+/// test that holds by its parameter's type left undecided (TD, `literal_test_holds_by_the_operands_type`):
 /// `atParam` owes `Boom` (MEASURED 2026-12-09). The controls owe it either way, by design. Passes
 /// with the argument's type not carried onto the goal (AS): `risky`'s own parameter types give the
 /// goal's places `Int64` (CD); the generic callee below is AS's row.

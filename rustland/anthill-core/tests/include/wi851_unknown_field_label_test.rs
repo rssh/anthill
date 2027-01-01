@@ -114,7 +114,7 @@ fn rule_head() {
 #[test]
 fn rule_body_atom() {
     assert_refused(
-        &with_box("  rule r(?x) :- mk(a: ?x, bogus: ?y)"),
+        &with_box("  rule r(?x: Int64) :- mk(a: ?x, bogus: ?y)"),
         "mk",
         "bogus",
         "a rule-body pattern's unknown field label",

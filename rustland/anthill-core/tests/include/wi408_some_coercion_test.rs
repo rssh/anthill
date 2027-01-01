@@ -211,15 +211,15 @@ namespace wi408.facts
   fact Item(name: "b", deps: none)
 
   -- explicit some pattern: matches the loader-wrapped fact
-  rule first_dep_explicit(?d)
+  rule first_dep_explicit(?d: String)
     :- Item(name: "a", deps: some(cons(head: ?d, tail: ?)))
 
   -- bare cons pattern in the Option slot: wraps at load, matches the same
-  rule first_dep_bare(?d)
+  rule first_dep_bare(?d: String)
     :- Item(name: "a", deps: cons(head: ?d, tail: ?))
 
   -- var pattern binds the whole Option value
-  rule deps_of(?n, ?o) :- Item(name: ?n, deps: ?o)
+  rule deps_of(?n: String, ?o: Option[List[String]]) :- Item(name: ?n, deps: ?o)
 end
 "#;
     let kb = &mut crate::common::load_kb_with(src);

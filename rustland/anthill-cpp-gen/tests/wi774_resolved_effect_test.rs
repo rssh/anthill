@@ -34,6 +34,7 @@ fn bodied_effect_mapping_does_not_abort_the_gate_diagnostic() {
           import anthill.prelude.Console.{ConsoleOutput}
           import anthill.prelude.Option.{some, none}
           import anthill.realization.{EffectMapping, ReceiverForm}
+          import anthill.realization.ReceiverForm.{MutRef}
 
           sort Logger
             operation shout(msg: String) -> Unit

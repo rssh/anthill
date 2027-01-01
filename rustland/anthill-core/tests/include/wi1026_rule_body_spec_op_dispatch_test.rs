@@ -227,7 +227,7 @@ pub(crate) fn answer(ns: &str, src: &str) -> i64 {
 #[test]
 fn a_qualified_rule_body_reaches_the_supplied_impl() {
     let ns = "test.wi1026.qualified";
-    let src = one_supplier(ns, "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n");
+    let src = one_supplier(ns, "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n");
     assert_eq!(
         answer(ns, &src),
         7,
@@ -245,7 +245,7 @@ fn a_qualified_rule_body_reaches_the_supplied_impl() {
 #[test]
 fn a_dot_spelled_rule_body_reaches_the_supplied_impl() {
     let ns = "test.wi1026.dot";
-    let src = one_supplier(ns, "  rule answer(?r) :- leaf().describe(?r)\n");
+    let src = one_supplier(ns, "  rule answer(?r: anthill.prelude.Int64) :- leaf().describe(?r)\n");
     assert_eq!(
         answer(ns, &src),
         7,
@@ -261,7 +261,7 @@ fn a_dot_spelled_rule_body_reaches_the_supplied_impl() {
 #[test]
 fn a_qualified_rule_body_tie_is_refused_at_load() {
     let ns = "test.wi1026.tie";
-    let src = two_suppliers(ns, "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n");
+    let src = two_suppliers(ns, "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n");
     let msg = crate::common::try_load_kb_with(&src)
         .err()
         .unwrap_or_else(|| panic!("expected a load refusal; the program loaded clean:\n{src}"))
@@ -321,7 +321,7 @@ fn the_rule_body_refusal_is_located_and_shares_one_body() {
     let ns = "test.wi1026.faces";
     let (rule_loc, rule_body) = split(&two_suppliers(
         ns,
-        "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n",
+        "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n",
     ));
     let (op_loc, op_body) = split(&two_suppliers(
         ns,
@@ -349,7 +349,7 @@ fn a_carrier_with_no_supplier_still_runs_the_default_in_a_rule_body() {
         ns,
         "    provides Desc[T = Leaf]\n",
         "",
-        "  rule answer(?r) :- Desc.describe(leaf(), ?r)\n",
+        "  rule answer(?r: anthill.prelude.Int64) :- Desc.describe(leaf(), ?r)\n",
     );
     assert_eq!(
         answer(ns, &src),
@@ -396,7 +396,7 @@ fn a_dot_spelled_operation_body_ties_exactly_as_the_rule_body_does() {
     );
     let rule = expect_tie(
         "test.wi1026.dottie",
-        "  rule answer(?r) :- leaf().describe(?r)\n",
+        "  rule answer(?r: anthill.prelude.Int64) :- leaf().describe(?r)\n",
     );
     // Same namespace in both, so the qualified names inside match: the two SITES agree
     // on the verdict, which is the claim this test exists to make. Compared after the

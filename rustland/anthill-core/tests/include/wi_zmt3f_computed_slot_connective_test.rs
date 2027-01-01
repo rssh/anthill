@@ -73,7 +73,8 @@ namespace zmt3f
   rule row1(?k) :- not(true) = false, ?k <=> 1
   rule row2(?r) :- ?r <=> not(true)
   rule row3(?k) :- not(true) === false, ?k <=> 1
-  rule row4(?m) :- b(v: ?p), b(v: ?r), or(not(?p), not(?r)) = true, or(?p, ?r) = true,
+  rule bv(?v: Bool) :- b(v: ?v)
+  rule row4(?m: (Bool, Bool)) :- bv(?p), bv(?r), or(not(?p), not(?r)) = true, or(?p, ?r) = true,
                    ?m <=> (?p, ?r)
 
   rule bang(?k) :- !true = false, ?k <=> 1

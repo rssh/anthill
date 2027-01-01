@@ -57,7 +57,7 @@ fn wide_spec_program() -> String {
     operation elem(c: Bag) -> Int64 = 1
   end
 
-  rule pick(?r) :- first(bag(n: 1)) = ?r
+  rule pick(?r: Int64) :- first(bag(n: 1)) = ?r
   operation pickOp() -> Int64 = first(bag(n: 1))
 end
 "
@@ -96,7 +96,7 @@ fn the_librarys_stream_dictionary_is_read_in_one_call_over_library_and_program()
   import anthill.prelude.List.{cons, nil}
   import anthill.prelude.Stream.{head}
 
-  rule pick7(?r) :- head(cons(7, nil)) = ?r
+  rule pick7(?r: Int64) :- head(cons(7, nil)) = ?r
   operation pick7Op() -> Int64 = head(cons(7, nil))
 end
 ";

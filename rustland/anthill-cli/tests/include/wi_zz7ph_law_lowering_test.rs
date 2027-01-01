@@ -41,6 +41,7 @@ namespace test.zz7ph.{name}
   import anthill.prelude.PartialEq.{{eq, neq}}
   import anthill.prelude.PartialOrd.{{gte, gt}}
   import anthill.prelude.{{Int64, Float}}
+  import anthill.reflect.{{SortDomainFill}}
 
   sort Scope
     sort T = ?
@@ -237,7 +238,7 @@ fn a_variable_that_nothing_gives_a_sort_is_refused_under_an_abstract_parameter()
         &in_scope(
             "unb",
             requires,
-            "rule p: gte(?a, ?a) :- gte(?a, ?b)",
+            "rule p: gte(?a, ?a) :- true",
             r#"z3(logic: "LRA")"#,
         ),
     );
@@ -259,7 +260,7 @@ fn a_variable_that_nothing_gives_a_sort_is_refused_under_an_abstract_parameter()
         &in_scope(
             "bnd",
             requires,
-            "rule p: gte(?a: T, ?a) :- gte(?a, ?b)",
+            "rule p: gte(?a: T, ?a) :- SortDomainFill[T].fill(?b), gte(?a, ?b)",
             r#"z3(logic: "LRA")"#,
         ),
     );
@@ -288,9 +289,11 @@ fn a_variable_that_nothing_gives_a_sort_is_refused_under_an_abstract_parameter()
         "nop",
         r#"
 namespace test.zz7ph.nop
+  import anthill.prelude.Float
   import anthill.prelude.PartialOrd.{gte}
+  import anthill.reflect.{SortDomainFill}
   sort Scope
-    rule p: gte(?a, ?a) :- gte(?a, ?b)
+    rule p: gte(?a, ?a) :- SortDomainFill[Float].fill(?b), gte(?a, ?b)
     proof p by z3(logic: "LRA") end
   end
 end
@@ -310,8 +313,7 @@ end
 
 /// A VARIABLE AN OPERATION'S SIGNATURE GIVES A SORT IS NOT REFUSED, under an abstract
 /// parameter or not: `?x` compared with a `Float` literal is a `Real`. And a bound that
-/// is a scalar is read too — `?x: Float` was refused before any bound was read
-/// ("unhandled body goal functor 'anthill.kernel.__domain_guard'"). The scope has the
+/// is a scalar is read too — `?x: Float` was refused before any bound was read. The scope has the
 /// parameter and requires nothing, so nothing is declared.
 #[test]
 fn a_scalar_is_a_real_by_its_literal_or_its_bound() {
@@ -522,7 +524,7 @@ end
 ///
 /// Since 077 S3.5d the program is refused at load, before anything is lowered: `outer` cites
 /// `both`'s columns, typed at `PScope`'s `T`, at a type nothing in `outer` fixes, and holds no
-/// `SortDomain` there (060.1 §9 item 5). Until then the lowering refused it, "`PScope.both`:
+/// `SortDomainFill` there (060.1 §9 item 5). Until then the lowering refused it, "`PScope.both`:
 /// nothing gives `?var_…`", which stays as its guard: a loaded rule outside the scope fixes the
 /// type it reads `both` at. FAILS with S3.5d's rule refusal backed out: the lowering's refusal
 /// is the one reported.
@@ -550,7 +552,7 @@ end
     assert!(
         refused[0].contains(
             "`outer` cites `test.zz7ph.inl.PScope.both` at a type nothing in it fixes, and holds \
-             no `SortDomain` there"
+             no `SortDomainFill` there"
         ) && refused[0].contains("write the type in the goal's bracket"),
         "{}",
         refused[0]
@@ -568,6 +570,7 @@ fn a_sort_goes_down_through_a_nested_call_and_comes_from_an_entitys_field() {
         "down",
         r#"
 namespace test.zz7ph.down
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.PartialOrd.{gt, lt}
   import anthill.prelude.{Float}
 
@@ -577,10 +580,10 @@ namespace test.zz7ph.down
   sort Scope
     sort T = ?
 
-    rule nested :- lt(?d + ?step, 3.0), gt(?d + ?step, 5.0)
+    rule nested :- SortDomainFill[Float].fill(?d), SortDomainFill[Float].fill(?step), lt(?d + ?step, 3.0), gt(?d + ?step, 5.0)
     proof nested by z3 end
 
-    rule field :- Limits(max: ?m, min: ?n), gt(?d, ?m), lt(?d, ?n)
+    rule field :- Limits(max: ?m, min: ?n), SortDomainFill[Float].fill(?d), gt(?d, ?m), lt(?d, ?n)
     proof field by z3 end
   end
 end
@@ -1195,7 +1198,7 @@ fn the_verdicts_are_of_the_carrier() {
         &in_scope(
             "v_refl",
             "requires anthill.prelude.PartialOrd[T = T]",
-            "rule p: gte(?a: T, ?a) :- gte(?a, ?b)",
+            "rule p: gte(?a: T, ?a) :- SortDomainFill[T].fill(?b), gte(?a, ?b)",
             r#"z3(logic: "LRA")"#,
         ),
     );

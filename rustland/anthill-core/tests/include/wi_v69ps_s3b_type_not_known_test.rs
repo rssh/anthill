@@ -243,7 +243,7 @@ namespace test.tnk.rule
   operation tvr[B]() -> Type requires TypeValue[B] = TypeValue.type_value[B]()
   operation pure(n: Int64) -> Int64 = n + 1
   rule viaTvr(?x) :- ?x <=> tvr()
-  rule pureThunk(?r) :- Error.reify(lambda () -> pure(1), ?r)
+  rule pureThunk(?r) :- ?r <=> Error.reify(lambda () -> pure(1))
 end
 "#,
     );

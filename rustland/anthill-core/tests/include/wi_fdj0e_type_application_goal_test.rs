@@ -5,7 +5,7 @@
 //! On 524eee80 the goal `WeakOrd[T = Int64]` was the atom `WeakOrd(T: Int64)` matched against
 //! clauses headed by the sort — only a written `fact WeakOrd[T = Int64]` — and never against the
 //! provisions: the query answered nothing for `Int64`, `String`, `Pair[A = Int64, B = Int64]`,
-//! and `rule guarded(?c) :- WeakOrd[T = Int64], WeakOrd.compare(1, 5, ?c)` answered nothing,
+//! and `rule guarded(?c: anthill.prelude.Int64) :- WeakOrd[T = Int64], WeakOrd.compare(1, 5, ?c)` answered nothing,
 //! where the guard at a declared parameter read the provisions. And `fact WeakOrd[T = Red]`
 //! loaded, so the goal answered true at `Red` where `requires WeakOrd[T = Red]` was refused.
 //!
@@ -62,10 +62,10 @@ const ORDERED: &str = r#"namespace test.fdj0e.ord
   rule float(?r) :- WeakOrd[T = Float], ?r <=> 1
   rule notFloat(?r) :- not(WeakOrd[T = Float]), ?r <=> 1
   rule notInt(?r) :- not(WeakOrd[T = Int64]), ?r <=> 1
-  rule guarded(?c) :- WeakOrd[T = Int64], WeakOrd.compare(1, 5, ?c)
-  rule plain(?c) :- WeakOrd.compare(1, 5, ?c)
-  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
-  rule cited(?c) :- cmp(1, 5, ?c)
+  rule guarded(?c: Int64) :- WeakOrd[T = Int64], WeakOrd.compare(1, 5, ?c)
+  rule plain(?c: Int64) :- WeakOrd.compare(1, 5, ?c)
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule cited(?c: Int64) :- cmp(1, 5, ?c)
   rule open(?r) :- WeakOrd[T = ?t], ?r <=> 1
   rule bare(?r) :- WeakOrd, ?r <=> 1
   rule late(?t) :- WeakOrd[T = ?t], ?t <=> Int64
@@ -130,9 +130,9 @@ const STORE: &str = r#"namespace test.fdj0e.store
     provides Store[State = Buf[T = Int64]]
     operation peek(s: Buf[T = Int64]) -> Int64 = s.v
   end
-  rule viaS(?r) :- Store[State = Buf[T = String]], Store.peek(buf(v: 1), ?r)
-  rule viaB(?r) :- Store[State = Buf[T = Bool]], Store.peek(buf(v: 1), ?r)
-  rule viaI(?r) :- Store[State = Buf[T = Int64]], Store.peek(buf(v: 1), ?r)
+  rule viaS(?r: Int64) :- Store[State = Buf[T = String]], Store.peek(buf(v: 1), ?r)
+  rule viaB(?r: Int64) :- Store[State = Buf[T = Bool]], Store.peek(buf(v: 1), ?r)
+  rule viaI(?r: Int64) :- Store[State = Buf[T = Int64]], Store.peek(buf(v: 1), ?r)
 end
 "#;
 
@@ -182,8 +182,8 @@ const ELEMENTS: &str = r#"namespace test.fdj0e.el
   rule redBool(?r) :- Sp[C = Red, P = Bool], ?r <=> 1
   rule tealHolds(?r) :- Sp[C = Teal], ?r <=> 1
   rule floatHolds(?r) :- Sp[C = Float], ?r <=> 1
-  rule gg[A](?x: A, ?r) :- Sp[C = A], Sp.crecv(?x, ?r)
-  rule ggTeal(?r) :- gg(teal, ?r)
+  rule gg[A](?x: A, ?r: Int64) :- Sp[C = A], Sp.crecv(?x, ?r)
+  rule ggTeal(?r: Int64) :- gg(teal, ?r)
 end
 "#;
 
@@ -229,7 +229,7 @@ fn no_provider_fails_the_goal_and_the_guard() {
         &["nothing provides `Sp[C = Float]`"],
         "the query at `Float`",
     );
-    let refused = try_load_kb_with(&with_tail(ELEMENTS, "  rule ggFloat(?r) :- gg(1.5, ?r)\n"))
+    let refused = try_load_kb_with(&with_tail(ELEMENTS, "  rule ggFloat(?r: Int64) :- gg(1.5, ?r)\n"))
         .err()
         .expect("the rule-body goal at `Float` is refused at load");
     assert!(refused.iter().any(|e| e.contains("nothing provides `Sp[C = Float]`")), "{refused:?}");
@@ -382,7 +382,7 @@ fn no_clause_of_the_standard_library_is_headed_by_a_type() {
 /// application, load and answer as before.
 #[test]
 fn a_sort_as_data_is_not_a_head() {
-    let src = heads("fact holds(WeakOrd[T = Red])\n  fact Box(v: 1)\n  rule seen(?r) :- holds(WeakOrd[T = Red]), Box(v: ?r)");
+    let src = heads("fact holds(WeakOrd[T = Red])\n  fact Box(v: 1)\n  rule seen(?r: anthill.prelude.Int64) :- holds(WeakOrd[T = Red]), Box(v: ?r)");
     assert_eq!(rows(&src, "test.fdj0e.head.seen"), definite("1"));
 }
 

@@ -310,7 +310,7 @@ fn a_rule_reaching_the_tie_through_an_operation_is_refused() {
         ns,
         OWN_UNRUNNABLE,
         RIVAL_FACT,
-        "\n  rule answer(?r) :- probe(?r)\n",
+        "\n  rule answer(?r: Int64) :- probe(?r)\n",
     ));
     assert!(
         msg.contains("ambiguous dispatch") && msg.contains("Desc.describe"),
@@ -447,7 +447,7 @@ fn an_own_member_alone_still_dispatches() {
 #[test]
 fn a_rule_over_one_supplier_still_answers() {
     let ns = "test.wi1027.ruleok";
-    let src = program(ns, "", RIVAL_FACT, "\n  rule answer(?r) :- probe(?r)\n");
+    let src = program(ns, "", RIVAL_FACT, "\n  rule answer(?r: Int64) :- probe(?r)\n");
     let mut kb = crate::common::load_kb_with(&src);
     // `matches!` rather than `assert_eq!`: `Value` has no `PartialEq` (it carries
     // closures), which is why `query_unary` hands back raw values for the caller to

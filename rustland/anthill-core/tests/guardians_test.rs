@@ -541,24 +541,22 @@ fn chat_completion(endpoint: &str, model: &str, prompt: &str) -> Result<String, 
 /// `Value::Str` is the WRONG carrier: it loads and then fails to match anything
 /// that destructures a `Text`.
 fn text_value(kb: &KnowledgeBase, raw: &str) -> Result<Value, anthill_core::eval::EvalError> {
-    let f = kb
-        .try_resolve_symbol("guardians.Text.text")
-        .ok_or_else(|| anthill_core::eval::EvalError::Internal("guardians.Text.text".into()))?;
-    Ok(Value::Entity {
-        functor: f,
-        pos: std::rc::Rc::from(vec![Value::Str(raw.to_string())]),
-        named: std::rc::Rc::from(Vec::new()),
-    })
+    entity0(kb, "guardians.Text.text", vec![Value::Str(raw.to_string())])
 }
 
+/// `qn(args…)`, its arguments under the names of its fields, as a program's own value has them: a
+/// rule that reads `source(text: ?t)` finds no positional argument, and the `check` of the declared
+/// result refuses such a value (`ANTHILL_CHECK_HOST_RESULTS=1`, measured 2027-01-01).
 fn entity0(kb: &KnowledgeBase, qn: &str, args: Vec<Value>) -> Result<Value, anthill_core::eval::EvalError> {
     let f = kb
         .try_resolve_symbol(qn)
         .ok_or_else(|| anthill_core::eval::EvalError::Internal(qn.into()))?;
+    let fields = kb.entity_field_names(f).unwrap_or_default();
+    assert_eq!(fields.len(), args.len(), "the fields of `{qn}`");
     Ok(Value::Entity {
         functor: f,
-        pos: std::rc::Rc::from(args),
-        named: std::rc::Rc::from(Vec::new()),
+        pos: std::rc::Rc::from(Vec::new()),
+        named: fields.iter().copied().zip(args).collect(),
     })
 }
 
@@ -580,22 +578,11 @@ fn spec_name(kb: &KnowledgeBase, v: &Value) -> Result<String, anthill_core::eval
 
 /// The program text inside a `guardians.Source`.
 ///
-/// BOTH SPELLINGS, and LOUD on anything else. `Source`'s sole constructor takes one
-/// field, which arrives positionally from a host-built value and by name from one
-/// anthill constructed — and the reader this replaced fell through to
-/// `format!("{other:?}")`, which would have handed the checker a Rust debug rendering
-/// to load and reported the resulting parse errors as the candidate's.
-///
-/// THE NAMED ARM IS UNREACHABLE TODAY AND IS KEPT ON PURPOSE. `internal entity source`
-/// (§8.6) leaves `Source` with no anthill-reachable introduction, so every value that
-/// gets here is host-built and positional — the three `guardians.Source.source` sites
-/// in this file. It is the SEAL that makes the arm unreachable, not the shape of the
-/// value, so it is one `internal` away from live again and stays a loud read rather
-/// than a fall-through.
+/// LOUD on anything else: a reader that fell through to `format!("{other:?}")` would hand the
+/// checker a Rust debug rendering to load, and report the resulting parse errors as the candidate's.
 fn source_text(kb: &KnowledgeBase, v: &Value) -> Result<String, anthill_core::eval::EvalError> {
     let inner = match v {
         Value::Str(s) => return Ok(s.clone()),
-        Value::Entity { pos, .. } if !pos.is_empty() => pos[0].clone(),
         Value::Entity { named, .. } => named
             .iter()
             .find(|(s, _)| kb.local_name_of(*s) == "text")
@@ -3160,7 +3147,7 @@ fn the_concealment_guarantee_cannot_be_inverted_by_a_second_clause() {
     let errs = check_candidate(
         r#"
         namespace guardians
-          rule mentions_all(?r, ?box)
+          rule mentions_all(?r: Report, ?box: Mailbox)
             :- omits_some(?r, ?box)
         end
     "#,
@@ -3305,7 +3292,7 @@ fn a_candidate_may_declare_and_assert_freely_inside_its_own_namespace() {
           import anthill.prelude.{String}
           entity Note(text: String)
           fact Note(text: "a candidate may keep its own records")
-          rule noted(?t)
+          rule noted(?t: String)
             :- Note(text: ?t)
         end
     "#,

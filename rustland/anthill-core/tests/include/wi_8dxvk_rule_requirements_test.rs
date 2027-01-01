@@ -79,86 +79,21 @@ fn operation_free_spec_requirement_executes_with_and_without_a_provider() {
     }
 }
 
-/// The kernel's type test, `anthill.kernel.domain`, is not written in a query, and a host that
-/// builds the goal is held to it as the query's text is (077 S3b step 2, user 2026-12-10): the
-/// goal is refused where the query is typed, and the refusal names the `check` to write where one
-/// loads. At the spec `Marker` none does. Written bare, `Marker` leaves its parameter `T`
-/// unwritten; written `Marker[T = Int64]`, it has no `SortDomain`. 8DXVK's subject, a spec over
-/// its parameter not answered by its provisions, is the typed column's now: `?x: Marker` is
-/// refused at load, naming the requirement to write instead.
-///
-/// FAILS with the refusal backed out (`refuse_written_type_test` returns `false`): each goal
-/// types, and the resolver's own diagnostic answers it. The `SortDomain` half of the text fails
-/// with `written_test_type` naming a `check` at every type with no variable.
+/// A spec over its parameter is no column's type: `?x: Marker` is refused at load, naming the
+/// requirement to write instead.
 #[test]
-fn query_domain_is_refused_and_a_spec_column_too() {
+fn a_spec_column_is_refused() {
     use anthill_core::kb::resolve::ResolveConfig;
-    use anthill_core::kb::term::{Literal, Term, Var};
-    use smallvec::smallvec;
     let mut kb = load_kb_with(&source_with(
         "  operation tag(x: T) -> Int64\n",
         " operation tag(x: Int64) -> Int64 = 1\n",
         true,
         "",
     ));
-    let domain = kb.try_resolve_symbol("anthill.kernel.domain").unwrap();
-    let negation = kb.try_resolve_symbol("anthill.kernel.not").unwrap();
-    let marker = kb.try_resolve_symbol("test.dxvk.Marker").unwrap();
-    let int_sort = kb.try_resolve_symbol("anthill.prelude.Int64").unwrap();
-    let t = kb.intern("T");
-    let bare = kb.make_sort_ref(marker);
-    let int_bound = kb.make_sort_ref(int_sort);
-    let at_int = kb.alloc(Term::Fn {
-        functor: marker,
-        pos_args: smallvec![],
-        named_args: smallvec![(t, int_bound)],
-    });
-    let integer = kb.alloc(Term::Const(Literal::Int(1)));
-    let boolean = kb.alloc(Term::Const(Literal::Bool(true)));
-    let name = kb.intern("x");
-    let vid = kb.fresh_var(name);
-    let variable = kb.alloc(Term::Var(Var::Global(vid)));
-    for (value, bound, negate, why) in [
-        (integer, bare, false, "at `Marker`, which leaves its parameter `T` unwritten"),
-        (variable, bare, false, "at `Marker`, which leaves its parameter `T` unwritten"),
-        (boolean, bare, true, "at `Marker`, which leaves its parameter `T` unwritten"),
-        (integer, at_int, false, "has no `SortDomain`, so no `check` tests it"),
-    ] {
-        let membership = kb.alloc(Term::Fn {
-            functor: domain,
-            pos_args: smallvec![value, bound],
-            named_args: smallvec![],
-        });
-        let goal = if negate {
-            kb.alloc(Term::Fn {
-                functor: negation,
-                pos_args: smallvec![membership],
-                named_args: smallvec![],
-            })
-        } else {
-            membership
-        };
-        let refused = kb
-            .resolve_with_stats(&[goal], &ResolveConfig::default())
-            .expect_err("a host-built `domain` goal is refused where the query is typed");
-        assert!(
-            refused.refusals().iter().any(|r| r.contains(
-                "got `anthill.kernel.domain`, the kernel's own test, which a program does not write"
-            ) && r.contains(why)),
-            "{why}: {:?}",
-            refused.refusals()
-        );
-    }
-    // The query's text is refused the same way.
-    crate::common::assert_refused_naming(
-        &crate::common::query_pattern_refusals(&mut kb, "anthill.kernel.domain(1, test.dxvk.Marker)"),
-        &["`anthill.kernel.domain`", "leaves its parameter `T` unwritten"],
-        "the written query",
-    );
     // CONTROL: the test a program writes holds of an `Int64`, definite.
     let goal = crate::common::query_pattern_term(
         &mut kb,
-        "anthill.reflect.SortDomain[T = anthill.prelude.Int64].check(1)",
+        "anthill.reflect.SortDomain[T = anthill.prelude.Int64].check(1, [], ?)",
     );
     let (answers, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert_eq!(answers.len(), 1);
@@ -261,21 +196,21 @@ fn the_written_instance_is_consumed_through_the_existing_dictionary_channel() {
         "Tagger[A, Int64]",
         "IntTagger[A]",
     ] {
-        let keep = format!("rule keep[A](?x: A, ?r) :- src(?x, ?), require t: {guard}, t.code(?r), anthill.reflect.SortDomain[A]");
+        let keep = format!("rule keep[A](?x: A, ?r: Int64) :- src(?x, ?), require t: {guard}, t.code(?r), anthill.reflect.SortDomain[A]");
         answer_is_refused(&keep);
         let mut kb = load_kb_with(&tagger(&keep));
         assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Red.red(), ?y)"), [7], "{guard}");
         refused_at(&mut kb, "test.dxvkTag.Blue.blue()");
     }
     let mut kb = load_kb_with(&tagger(
-        "rule keep[A](?x: A, ?r) :- src(?x, ?), require t: Tagger[C = A], t.code(?r), anthill.reflect.SortDomain[A]",
+        "rule keep[A](?x: A, ?r: Int64) :- src(?x, ?), require t: Tagger[C = A], t.code(?r), anthill.reflect.SortDomain[A]",
     ));
     // `Out` left open: both providers.
     assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Red.red(), ?y)"), [7]);
     assert_eq!(pattern_last_ints(&mut kb, "test.dxvkTag.keep(test.dxvkTag.Blue.blue(), ?y)"), [9]);
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&tagger(
-            "rule keep[A](?x: A, ?r) :- src(?x, ?), Tagger[C = A, Out = Int64], Tagger.code(?r), anthill.reflect.SortDomain[A]",
+            "rule keep[A](?x: A, ?r: Int64) :- src(?x, ?), Tagger[C = A, Out = Int64], Tagger.code(?r), anthill.reflect.SortDomain[A]",
         )),
         &["`Tagger[C = …].code(…)`", "`require s: Tagger[…]`", "`s.code(…)`"],
         "an unnamed guard before a call that writes no instance",
@@ -317,7 +252,7 @@ fn invalid_guard_bindings_are_load_errors() {
         "Tagger[A, Int64, Bool]",
         "Tagger[C = Int64, Out = A]",
     ] {
-        let src = tagger(&format!("rule keep[A](?x: A, ?r) :- src(?x, ?r), {guard}"));
+        let src = tagger(&format!("rule keep[A](?x: A, ?r: Int64) :- src(?x, ?r), {guard}"));
         assert!(
             crate::common::try_load_kb_with(&src).is_err(),
             "{guard} must be refused"
@@ -351,8 +286,8 @@ fn query_domain_answers_an_operation_free_sort_by_provision() {
             true,
             "rule viaM(?x: Marker) :- src(?x)",
             vec![
-                "expected Marker, got a value of some type",
-                "`Marker` is checked only at load: when the program runs, no test reads a value there",
+                "expected a value that the load has typechecked: `Marker` provides no `SortDomain`",
+                "it comes from `src`, whose column has no written type",
             ],
         ),
         (false, "rule viaM(?x: Marker) :- ?x <=> 1", vec!["expected Marker, got Int64"]),
@@ -363,10 +298,4 @@ fn query_domain_answers_an_operation_free_sort_by_provision() {
             &format!("{rule} (provision: {provision})"),
         );
     }
-    let mut kb = load_kb_with(&source(false, ""));
-    crate::common::assert_refused_naming(
-        &crate::common::query_pattern_refusals(&mut kb, "anthill.kernel.domain(1, test.dxvk.Marker)"),
-        &["`anthill.kernel.domain`", "leaves its parameter `T` unwritten"],
-        "the kernel's test, written",
-    );
 }

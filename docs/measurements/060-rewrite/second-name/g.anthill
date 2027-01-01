@@ -1,0 +1,20 @@
+namespace m
+  import anthill.prelude.{List, Int64, Bool, String}
+  import anthill.prelude.List.{nil, cons}
+  import anthill.reflect.{SortDomain, SortDomainFill}
+  rule vals(?v) :- ?v <=> "s"
+  rule vals(?v) :- ?v <=> false
+  rule vals(?v) :- ?v <=> 7
+  operation half(n: Int64) -> Int64 = n + 1
+  operation code(b: Bool) -> Int64 = if b then 1 else 2
+  rule any(?x: Int64) :- true
+  rule anyL(?x: List[Int64]) :- true
+  rule free(?a, ?b) :- ?a <=> 1, ?b <=> 2
+  rule free(?a, ?a) :- true
+  -- a typed head whose argument has no value, and gets one later
+  rule h1(?z) :- free(?a, ?b), any(?b), half(?b, ?z), vals(?a)
+  rule h2(?z) :- free(?a, ?b), half(?b, ?z), any(?b), vals(?a)
+  rule h3(?z) :- free(?a, ?b), anyL([?b]), half(?b, ?z), vals(?a)
+  rule h4(?z) :- free(?a, ?b), SortDomainFill[Int64].fill(?b), half(?b, ?z), vals(?a)
+  rule h5(?z) :- free(?a, ?b), SortDomain[Int64].check(?b), half(?b, ?z), vals(?a)
+end

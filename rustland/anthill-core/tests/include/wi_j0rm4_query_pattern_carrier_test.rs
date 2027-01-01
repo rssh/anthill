@@ -76,7 +76,7 @@ namespace j0rm4
   entity Top(a: Int64, b: Int64, c: Int64)
   fact Top(a: 1, b: 2, c: 3)
   fact Top(a: 4, b: 5, c: 6)
-  rule two(?a) :- Top(a: ?a, b: ?, c: ?)
+  rule two(?a: anthill.prelude.Int64) :- Top(a: ?a, b: ?, c: ?)
 end
 "#;
 

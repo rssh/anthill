@@ -111,8 +111,8 @@ const SRC: &str = r#"namespace fdpj8_aw
 
   operation plain(n: Int64) -> Int64 = n
 
-  rule woven[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)
-  rule unwoven(?r) :- eq(?r, plain(3))
+  rule woven[A](?x: A, ?r: Int64) :- Desc[T = A], Desc.describe(?x, ?r)
+  rule unwoven(?r: Int64) :- eq(?r, plain(3))
 end
 "#;
 

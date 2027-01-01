@@ -97,12 +97,16 @@ namespace wicynpe
 
   -- 35E14: the typed head's generator runs AFTER the call
   rule late(x: Colour) :- Colour.score(x, 3)
-  rule unbound(?r) :- Colour.score(?v, ?r)
+  rule anyInt(?x: Int64) :- true
+  operation sign(x: Int64) -> Int64 = match x
+    case 0 -> 0
+    case _ -> 1
+  rule unbound(?r: Int64) :- anthill.reflect.SortDomainFill[Int64].fill(?v), sign(?v, ?r)
 
   -- a goal waiting on `?z`, which nothing binds, among siblings that make progress one
   -- at a time; and the same siblings without it
-  rule chain(?a) :- Int64.gt(?z, 0), ?a <=> ?b + 1, ?b <=> ?c + 1, ?c <=> 1
-  rule chainBare(?a) :- ?a <=> ?b + 1, ?b <=> ?c + 1, ?c <=> 1
+  rule chain(?a) :- anthill.reflect.SortDomainFill[Int64].fill(?z), anthill.reflect.SortDomainFill[Int64].fill(?b), anthill.reflect.SortDomainFill[Int64].fill(?c), Int64.gt(?z, 0), ?a <=> ?b + 1, ?b <=> ?c + 1, ?c <=> 1
+  rule chainBare(?a) :- anthill.reflect.SortDomainFill[Int64].fill(?z), anthill.reflect.SortDomainFill[Int64].fill(?b), anthill.reflect.SortDomainFill[Int64].fill(?c), ?a <=> ?b + 1, ?b <=> ?c + 1, ?c <=> 1
 
   -- a hypothesis about a call stuck on an eigenvariable
   rule hypo(1) :- (forall(?c), Colour.score(?c, 3) -: Colour.score(?c, 3))
@@ -113,19 +117,19 @@ namespace wicynpe
   rule op: opaque(?b) <=> 3 :- ?b = "m" @[simp]
 
   -- CONTROLS
-  rule early(?x) :- ?x <=> blue(), Colour.score(?x, 3)
+  rule early(?x: Colour) :- ?x <=> blue(), Colour.score(?x, 3)
   rule lateEq(x: Colour) :- Colour.score(x) = 3
-  rule convTagReq(?r) :- Conv[A = Meters, B = String].tag("km", ?r)
+  rule convTagReq(?r: Int64) :- Conv[A = Meters, B = String].tag("km", ?r)
 end
 "#;
 
 /// The clauses that wrote the unreduced call, each refused at load: `Conv`'s carrier is fixed by
 /// nothing at the call. Their goals are asked below as queries.
 const UNREDUCED_CLAUSES: &[&str] = &[
-    "  rule convTag(?r) :- ?s <=> \"km\", Conv.tag(?s, ?r)\n",
-    "  rule convTagFails(?r) :- ?s <=> \"km\", Conv.tag(?s, ?r), 1 = 2\n",
-    "  rule parked(?a) :- ?s <=> \"km\", ?c <=> Conv.tag(?s), ?a <=> ?b + 1, ?b <=> ?c + 1, ?c <=> 1\n",
-    "  rule absent(1) :- ?s <=> \"km\", Int64.div(1, ?z) = Conv.tag(?s), ?z <=> 0\n",
+    "  rule convTag(?r: Int64) :- ?s <=> \"km\", Conv.tag(?s, ?r)\n",
+    "  rule convTagFails(?r: Int64) :- ?s <=> \"km\", Conv.tag(?s, ?r), 1 = 2\n",
+    "  rule parked(?a) :- ?s <=> \"km\", ?c <=> Conv.tag(?s), anyInt(?b), anyInt(?c), ?a <=> ?b + 1, ?b <=> ?c + 1, ?c <=> 1\n",
+    "  rule absent(1) :- ?s <=> \"km\", anyInt(?z), Int64.div(1, ?z) = Conv.tag(?s), ?z <=> 0\n",
 ];
 
 /// `Conv.tag("km")`, as a query goal: it answers `Meters`' 3 (WI-20261122-CXR5B).
@@ -192,7 +196,7 @@ fn a_bodied_call_waits_for_its_argument() {
     assert_eq!(rows(&mut kb, "late"), vec![("blue".to_string(), true)]);
 }
 
-/// 35E14's `unbound`: nothing ever binds `?v`, so the call never runs and the answer is
+/// 35E14's `unbound`: nothing ever binds `?v`, for the `fill` of `Int64` gives no values, so the call never runs and the answer is
 /// CONDITIONAL, carrying the call in its residual — not "no solutions".
 #[test]
 fn a_call_that_never_gets_its_argument_is_a_conditional_answer() {
@@ -200,7 +204,7 @@ fn a_call_that_never_gets_its_argument_is_a_conditional_answer() {
     let (sols, stats) = resolve(&mut kb, "unbound");
     assert_eq!(sols.len(), 1, "one conditional answer");
     assert!(!sols[0].is_definite(), "the call never ran: the answer is conditional");
-    assert!(residual_holds_call(&kb, &sols[0], "score"), "the residual carries the call");
+    assert!(residual_holds_call(&kb, &sols[0], "sign"), "the residual carries the call");
     assert!(
         sols[0].undecided.is_empty(),
         "a call waiting on a variable is BLOCKED, not undecided; got {:?}",
@@ -285,6 +289,7 @@ fn a_call_waiting_beside_an_unreduced_one_is_asked_again() {
     let mut kb = kb();
     let absent = |z: &'static str| {
         [
+            "wicynpe.anyInt(?z)",
             "anthill.prelude.Int64.div(1, ?z) = wicynpe.opaque(\"km\")",
             z,
         ]
@@ -307,11 +312,13 @@ fn a_call_waiting_beside_an_unreduced_one_is_asked_again() {
 /// difference between the clause with it and without it. Counted, not timed. Asked from
 /// scratch on every turn, it was asked 4 times — once, then again after each sibling's
 /// progress. The answers are the control: `chainBare` binds `?a = 3`, and `chain` is
-/// conditional on the goal that never ran.
+/// conditional on `gt` too.
 #[test]
 fn a_suspended_goal_is_asked_once() {
     let mut kb = kb();
-    assert_eq!(crate::common::one_definite_int(&mut kb, "wicynpe.chainBare"), Some(3));
+    // `fill(?z)` waits in both, as `?z` has no value (WI-20261221-KRBX3), and its cost is in both.
+    let bare = crate::common::shown_rows(&mut kb, "wicynpe.chainBare");
+    assert_eq!(bare, [("3".to_owned(), false)]);
     let (sols, _) = resolve(&mut kb, "chain");
     assert_eq!(sols.len(), 1);
     assert!(!sols[0].is_definite(), "`?z` is never bound");
@@ -326,8 +333,8 @@ fn a_suspended_goal_is_asked_once() {
 #[test]
 fn a_parked_goal_is_never_asked_again() {
     let mut kb = kb();
-    let bare = ["?a <=> ?b + 1", "?b <=> ?c + 1", "?c <=> 1"];
-    let parked = ["?c <=> wicynpe.opaque(\"km\")", bare[0], bare[1], bare[2]];
+    let bare = ["wicynpe.anyInt(?b)", "wicynpe.anyInt(?c)", "?a <=> ?b + 1", "?b <=> ?c + 1", "?c <=> 1"];
+    let parked = ["?c <=> wicynpe.opaque(\"km\")", bare[0], bare[1], bare[2], bare[3], bare[4]];
     let (sols, _) = goals(&mut kb, &bare);
     assert_eq!(sols.len(), 1);
     assert!(sols[0].is_definite(), "without the parked goal the siblings answer");

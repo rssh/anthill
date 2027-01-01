@@ -280,7 +280,7 @@ namespace test.wi205_rulebody
     let _ = Cell.set(c, n + 6)
     Cell.get(c)
 
-  rule viaCell(?r) :- localCell(3, ?r)
+  rule viaCell(?r: Int64) :- localCell(3, ?r)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);

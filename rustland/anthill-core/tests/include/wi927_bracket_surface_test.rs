@@ -77,7 +77,7 @@ end
 #[test]
 fn a_named_bracket_on_an_eponymous_sort_is_a_type_application() {
     let ctl = errors(&control(
-        "  rule ok(?x) :- eq(?x, takes_type927(Holder[T = Int64]))",
+        "  rule ok(?x: Bool) :- eq(?x, takes_type927(Holder[T = Int64]))",
     ));
     assert!(
         ctl.is_empty(),
@@ -85,7 +85,7 @@ fn a_named_bracket_on_an_eponymous_sort_is_a_type_application() {
     );
 
     let errs = errors(&eponymous(
-        "  rule ok(?x) :- eq(?x, takes_type927(Box[T = Int64]))",
+        "  rule ok(?x: Bool) :- eq(?x, takes_type927(Box[T = Int64]))",
     ));
     assert!(
         errs.is_empty(),
@@ -100,7 +100,7 @@ fn a_positional_bracket_is_not_desugared_into_a_field() {
     // field with the type argument, so the type-arg check downstream complained
     // about a label the author never wrote.
     let ctl = errors(&control(
-        "  rule ok(?x) :- eq(?x, takes_type927(Holder[Int64]))",
+        "  rule ok(?x: Bool) :- eq(?x, takes_type927(Holder[Int64]))",
     ));
     assert!(
         ctl.is_empty(),
@@ -108,7 +108,7 @@ fn a_positional_bracket_is_not_desugared_into_a_field() {
     );
 
     let errs = errors(&eponymous(
-        "  rule ok(?x) :- eq(?x, takes_type927(Box[Int64]))",
+        "  rule ok(?x: Bool) :- eq(?x, takes_type927(Box[Int64]))",
     ));
     assert!(
         errs.is_empty(),
@@ -124,7 +124,7 @@ fn a_positional_bracket_is_not_desugared_into_a_field() {
 /// The checking is not what was removed — only the second, wrong reading of it.
 #[test]
 fn a_stray_type_argument_stays_loud_and_names_a_type_parameter() {
-    let errs = errors(&eponymous("  rule bad(?x) :- eq(?x, Box[W = Int64])"));
+    let errs = errors(&eponymous("  rule bad(?x: Type) :- eq(?x, Box[W = Int64])"));
     assert!(
         errs.iter()
             .any(|e| e.contains("no type parameter named 'W'")),

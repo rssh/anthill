@@ -11,34 +11,14 @@
 //! with neither column written — `?l` inferred `List[T = ?e]`, checked — 1997 / 7122 / 26747.
 //! At n = 400 `memT` was 18.55 s / 7.67 GB.
 //!
-//! THE CHANGE. S1: every fillable typed column gets the `SortDomain` read a caller routes to —
-//! a ground bound's too, its fill reading the dictionary built at load. S2: a rule-body goal
-//! hands such a read `__trusted(d)` where the caller has ESTABLISHED the argument at the
-//! column's bound (`typing::trusted_columns`, the evidence rule). S3: a clause opened with a
-//! trusted read drops that column's guard and fill (`resolve::typed_column_goal_positions`).
-//! MEASURED after, n = 100 / 200 / 400 (`memT` 0.76 s / 139 MB at 400): `memT` 1704 / 3404 /
-//! 6804, `memU` 1700 / 3400 / 6800, `memX` 1200 / 2400 / 4800 — its `Int64` column is trusted
-//! in the recursion too; `memT` is within 1.1 of the 1596 the unchecked `memX` took at n = 100
-//! before the change.
+//! THE CHANGE. A goal passed its callee the mark that the argument was established, and the callee
+//! then ran no test for that column. Since WI-20261221-KRBX3 (proposal 060, "The rule") no call
+//! runs a test for a column at all: the load proves each argument, and the caller gives a variable
+//! its values. So the mark is gone, and what this file states of the steps holds for every call.
 //!
-//! BACK-OUTS, each RUN (2026-11-27), on this file:
-//!  * [T] no `__trusted` slot passed (`trusted_slot` answers `None`): the two linearity rows
-//!    of `memT` and `memU` fail — quadratic again; every other row passes.
-//!  * [D] the slot passed but nothing dropped at the open: the same two rows fail.
-//!  * [S] the evidence read off the goal argument's typer stamp, not the check's type: three
-//!    rows failed — `the_type_the_check_established_is_the_evidence` (`strs(["a"])` answered),
-//!    `a_part_of_another_branch_is_not_trusted` (the right branch's `?t` is stamped
-//!    `List[T = Bool]`, and trusted), and `memU`'s linearity (its tail's stamp names another
-//!    variable than its bound). Since 077 S3.4 the first one's clause is refused at load (its
-//!    body fixes its guarded `E`), and the other two measure [S].
-//!  * [C] a clause holding a cut trusts as any other: `a_cut_keeps_the_callee_fill_before_it`
-//!    fails — four answers where the callee's fill committed to one.
-//!  * [P] every `<=>` of the body counted as on the path: `a_part_of_another_branch_is_not_
-//!    trusted` fails — the right branch's `len1` leaves its cell open, not filled.
-//! Passing under every axis BY DESIGN: the unchecked `memX`'s linearity (no list check to
-//! skip), generation through a trusted call (the caller's fill fills), a query's argument
-//! checked once where it enters, and the refusal of `[[]]` at `List[T = Int64]` (the caller's
-//! check runs).
+//! BACK-OUT: the steps of `memT`, `memU` and `memX` were quadratic where each call walked its list,
+//! as the ticket measured them. What else the file states held before that ticket and holds now,
+//! BY DESIGN: a query's argument is typechecked, and the values of a list come from the caller.
 
 use crate::common::{assert_refused_naming, load_errors_of, load_kb_with, query_pattern_term};
 use anthill_core::kb::resolve::ResolveConfig;
@@ -64,9 +44,9 @@ namespace yfd7ft
     entity pr(a: A)
   end
   fact flt(2.5)
-  rule inc(?x: Int64, ?y) :- add(?x, 1, ?y)
-  rule viaBranch(?p: Pair[A = Int64], ?y) :- (?p <=> pr(a: ?v), flt(?v), inc(?v, ?y)) | ?y <=> 0
-  rule anyBranch(?y) :- viaBranch(?, ?y)
+  rule inc(?x: Int64, ?y: Int64) :- add(?x, 1, ?y)
+  rule viaBranch(?p: Pair[A = Int64], ?y: Int64) :- (?p <=> pr(a: ?v), flt(?v), anthill.reflect.SortDomain[Int64].narrowAndFill(?v, ?w), inc(?w, ?y)) | ?y <=> 0
+  rule anyBranch(?y: Int64) :- viaBranch(?, ?y)
   rule noBranch(?z) :- not(anyBranch(3.5)), ?z <=> 1
 
   sort Colour
@@ -128,11 +108,9 @@ fn assert_linear(kb: &mut KnowledgeBase, rel: &str) -> [u64; 3] {
     s
 }
 
-/// THE TICKET'S ROW — the typed `memT` walks its list ONCE: the steps double with the list,
-/// and stay within a small factor of `memX`'s, whose `?l` writes no type. FAILS under [T] and
-/// [D]: 7 322 / 27 147 / … at n = 50 / 100, quadratic. And under 077 S3b.4's T, a trusted call
-/// that runs its column's `check`: 10 099 / 37 674 / 145 324 at n = 50 / 100 / 200. And under
-/// 077 S3b.5's [X], where `memX` is quadratic (the row below).
+/// THE TICKET'S ROW — the typed `memT` walks its list ONCE: the steps double with the list, and stay
+/// within a small factor of `memX`'s, whose `?l` writes no type. Quadratic where each call tests its
+/// column: 7 322 / 27 147 at n = 50 / 100 before the ticket.
 #[test]
 fn a_typed_recursion_on_its_own_tail_is_linear() {
     let mut kb = load_kb_with(PROGRAM);
@@ -144,36 +122,23 @@ fn a_typed_recursion_on_its_own_tail_is_linear() {
     );
 }
 
-/// A column whose type the clause leaves open — `?l` inferred `List[T = ?e]`, checked — is
-/// trusted in the clause's own recursion at its own variables: `memU` is linear too. FAILS
-/// under [T] and [D], and under 077 S3b.4's T (9 895 / 37 270 / 144 520 at n = 50 / 100 / 200).
+/// `memU`, which writes no type, is linear too.
 #[test]
 fn an_inferred_column_with_a_variable_is_linear() {
     let mut kb = load_kb_with(PROGRAM);
     assert_linear(&mut kb, "memU");
 }
 
-/// `memX`, whose `?l` writes no type, is linear. It was the control, with no list check to skip,
-/// until 077 S3b step 5: its typing types `?l` at `List[T = Int64]`, a check-only column, whose
-/// check walks the list. Its recursion on its tail is trusted, a check-only callee by a check-only
-/// caller, and runs no check again. FAILS under that step's [X] (a check-only column is evidence
-/// for no callee, and each tail is checked again: quadratic).
+/// And so is `memX`, which types its first column alone.
 #[test]
 fn a_list_column_the_clause_does_not_type_is_linear() {
     let mut kb = load_kb_with(PROGRAM);
     assert_linear(&mut kb, "memX");
 }
 
-/// THE EVIDENCE IS THE CHECK'S TYPE, never the typer's stamp at the goal. The clause that
-/// measured it is refused at load now, so no caller's check can admit what its goal's column
-/// does not. `strs[E](?l: List[T = E]) :- PartialEq[T = E], ints(?l)` checked its column at
-/// `List[T = E]`, which admitted `["a"]`, while its goal `ints(?l)` was typed at `ints`'s `List[T
-/// = Int64]`; `ints` was handed a check, and refused `["a"]` (under [S] `ints` was trusted, and
-/// `strs(["a"])` answered). The goal fixes `E`, which is rigid in the body since 077 S3.4, as an
-/// operation's type parameter is under its `requires` (kernel-language §5.3): "expected E, got
-/// Int64". (It wrote `?l: List[T = ?e]` until 060.1 §9 item 3 quantified a bound's variable, and
-/// then guarded `E`, which left it free.) FAILS with that change backed out (measured 2026-12-05):
-/// the clause loads.
+/// A BODY THAT FIXES THE TYPE PARAMETER OF ITS RULE IS REFUSED. `strs[E](?l: List[T = E]) :-
+/// PartialEq[T = E], ints(?l)` passes `?l`, a list of any `E`, where `ints` writes `List[T = Int64]`:
+/// "expected E, got Int64" (077 S3.4).
 #[test]
 fn the_type_the_check_established_is_the_evidence() {
     let strs = "  rule strs[E](?l: List[T = E]) :- PartialEq[T = E], ints(?l)\n";
@@ -186,33 +151,28 @@ fn the_type_the_check_established_is_the_evidence() {
     );
 }
 
-/// CONTROL — GENERATION IS OWNED UPSTREAM. `outerPair`'s column is established by its own
-/// check and fill, so `pair` is trusted and fills nothing; `outerPair`'s fill fills the two
-/// cells `pair`'s body leaves open: the four lists, as `pair` alone answers them.
+/// CONTROL — THE CALLER GIVES THE VALUES. `outerPair(?l)` has the four lists that `pair` alone has:
+/// `pair`'s body leaves two cells open, and the `fill` goal of the query gives them values.
 #[test]
-fn a_trusted_call_leaves_its_generation_to_the_caller() {
+fn a_call_leaves_the_values_to_the_caller() {
     let mut kb = load_kb_with(PROGRAM);
     assert_eq!(run(&mut kb, "yfd7ft.pair(?l)").0, 4, "two cells of `Bool`");
     assert_eq!(run(&mut kb, "yfd7ft.outerPair(?l)").0, 4, "the caller's fill fills them");
 }
 
-/// A CUT commits past what its clause left open. `firstPair`'s `!` follows `pair(?l)`, which
-/// FILLED `?l` before it — the cut commits to the first list, `[true, true]`. Trusted, `pair`
-/// would leave both cells open, the cut commit to that, and `firstPair`'s own fill, after the
-/// cut, enumerate all four. A clause holding a cut trusts nothing. FAILS under [C]: four answers.
+/// A CUT commits to the answers of the goals before it. `firstPair`'s `!` follows `pair(?l)`, and the
+/// values of `?l` come before the cut (proposal 060 §3): it commits to the first list, `[true, true]`.
 #[test]
 fn a_cut_keeps_the_callee_fill_before_it() {
     let mut kb = load_kb_with(PROGRAM);
     assert_eq!(run(&mut kb, "yfd7ft.firstPair(?l)").0, 1, "the cut commits to the first list");
 }
 
-/// A PART OF ANOTHER BRANCH IS NOT TRUSTED (WI-20261124-C6VN0: a branch types on its own).
-/// `?t` is the tail of `?l` in the left branch only; in the right one it is a variable no check
-/// of the clause covers, so `len1(?t)` is handed a check and FILLS its cell, which `if` reads:
-/// `2` from the left branch, `1` and `0` from the right, each definite. FAILS under [P]: `len1`
-/// trusted leaves the cell open, and `if` waits on it.
+/// A PART OF ANOTHER BRANCH (WI-20261124-C6VN0: a branch types on its own). `?t` is the tail of `?l` in
+/// the left branch only; in the right one it is another variable, whose cell `if` reads: `2` from the
+/// left branch, `1` and `0` from the right, each unconditional.
 #[test]
-fn a_part_of_another_branch_is_not_trusted() {
+fn a_part_of_another_branch_has_its_values() {
     let mut kb = load_kb_with(PROGRAM);
     let goal = query_pattern_term(&mut kb, "yfd7ft.other([true], ?n)");
     let (solutions, _) = kb.resolve_typed_with_stats(&goal, &config());
@@ -220,11 +180,8 @@ fn a_part_of_another_branch_is_not_trusted() {
     assert!(solutions.iter().all(|s| s.is_definite()), "each definite");
 }
 
-/// CONTROL — A VALUE FROM OUTSIDE IS CHECKED ONCE, where it enters: a query passes no trusted
-/// slot, so a list whose tail is no list is refused at the top, though every recursive call is
-/// trusted. Where it enters is where the query is read since 077 S3.5c item 6: a query is typed as
-/// a rule body is, and the junk is refused there, as in a clause at load. Before item 6 `memT`'s
-/// own check refused it at run time, which no written goal reaches now.
+/// CONTROL — A VALUE FROM OUTSIDE: a list whose tail is no list is refused where the query is read, as
+/// in a rule at load (077 S3.5c item 6).
 #[test]
 fn a_query_argument_is_checked_where_it_enters() {
     let mut kb = load_kb_with(PROGRAM);
@@ -261,9 +218,7 @@ fn a_query_argument_is_checked_where_it_enters() {
 }
 
 /// CONTROL — `[[]]` against `List[T = Int64]` is refused, where the query is read, as in a clause
-/// (077 S3.5c item 6, decided with the user 2026-12-07). Before, the query typed and answered
-/// nothing: the guard's closed reading cannot tell `[[]]` from `[]`, and the fill, which can, ran
-/// at the top call. That fill stays, as the guard; no written goal reaches it with `[[]]` now.
+/// (077 S3.5c item 6, decided with the user 2026-12-07).
 #[test]
 fn a_nested_empty_list_is_refused_at_a_list_of_int() {
     let mut kb = load_kb_with(PROGRAM);
@@ -277,25 +232,18 @@ fn a_nested_empty_list_is_refused_at_a_list_of_int() {
     }
 }
 
-/// CONTROL — A TRUSTED CALLEE'S PART BOUND TO ANOTHER TYPE IS STILL REFUTED, never faulted.
-/// `flt(?v)` in a `|` branch puts a `Float` into `?v`, the `Int64` field of `?p` — the branch's
-/// own typing reads `?v` there, and the clause loads. `inc` is trusted at `?v` and runs no guard,
-/// and `add(2.5, 1, ?y)` would FAULT. It never runs: `viaBranch`'s own guard was waiting on
-/// `?p`'s open cell, and refutes `pr(a: 2.5)` when `flt` binds it, before the next goal — the
-/// topmost check of a value waits on every cell a trusted callee binds. So `not(anyBranch(3.5))`
-/// is DEFINITE. Passes under every axis BY DESIGN; recorded because the review asked whether a
-/// branch defeats the evidence rule (MEASURED 2026-11-27, the inlined `add` alike).
+/// CONTROL — A PART THAT A BRANCH GETS FROM AN UNTYPED FACT IS NARROWED BEFORE IT IS PASSED. `flt(?v)`
+/// puts a `Float` into `?v`, and `narrowAndFill(?v, ?w)` takes no `Float` at `Int64`: `add(2.5, 1, ?y)`
+/// never runs, and `not(anyBranch(3.5))` holds unconditionally.
 #[test]
-fn a_part_a_branch_binds_to_another_type_is_refuted_by_the_waiting_guard() {
+fn a_part_of_another_type_is_refused_by_narrow() {
     let mut kb = load_kb_with(PROGRAM);
     assert_eq!(crate::common::one_definite_int(&mut kb, "yfd7ft.noBranch"), Some(1), "refuted, not faulted");
 }
 
-/// S1 CONTROL — a GROUND bound fills through the dictionary built at load in every spelling of
-/// its type: parameters written by position, an alias inside, an alias of a list, a tuple, a
-/// defaulted parameter — and a query's typed variable at the defaulted sort, written bare.
-/// `ground_domain_dictionary` refuses to fall back to the type, so a spelling it could not build
-/// fails the load here. Passes under every axis BY DESIGN (no answer moves with S1).
+/// CONTROL — a typed column gives each value of its type in every spelling of it: parameters written
+/// by position, an alias inside, an alias of a list, a tuple, a defaulted parameter — and a query's
+/// typed variable at the defaulted sort, written bare.
 #[test]
 fn a_ground_bound_builds_its_dictionary_in_every_spelling() {
     let mut kb = load_kb_with(PROGRAM);

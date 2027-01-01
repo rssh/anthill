@@ -100,7 +100,7 @@ namespace s3b6c
   fact named("ms", ms)
   fact named("fb", fb)
   sort Fwd3[C]
-    rule go3(?t) :- SortDomain[C], named(?t, ?f), SortDomain[C].check(?f), Wrap[C].el(?f)
+    rule go3(?t) :- SortDomain[C], named(?t, ?f), SortDomain[C].narrowAndFill(?f, ?g), Wrap[C].el(?g)
   end
   operation cntC[X]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[X] = Fwd3[X].go3.takeN(5).length()
 PART
@@ -178,7 +178,7 @@ fn a_reference_of_another_function_type_is_refused_where_it_meets_its_position()
         refused("  rule p() :- colL([fs])", &["p.body (rule)", FS]),
         refused("  rule p() :- ?l <=> [fs], colL(?l)", &["p.body (rule)", FS]),
         refused("  rule p() :- ?g <=> fs, col2(?g)", &["p.body (rule)", "expected String -> Int64, got Int64 -> Int64"]),
-        refused("  rule p() :- SortDomain[(Int64) -> Int64].check(fs)", &["check._1 (rule-column)", FS]),
+        refused("  rule p() :- SortDomain[(Int64) -> Int64].check(fs, [], ?)", &["check._1 (rule-column)", FS]),
         refused("  rule p() :- SortDomainFill[(Int64) -> Int64].fill(fs)", &["fill._1 (rule-column)", FS]),
         refused("  rule p() :- Wrap[(Int64) -> Int64].el(fs)", &["el._1 (rule-column)", FS]),
         refused(
@@ -225,7 +225,7 @@ fn a_function_value_at_a_position_that_is_no_function_type_is_refused() {
     const FI: &str = "expected Int64, got Int64 -> Int64";
     all_hold([
         refused("  rule p() :- col3(fi)", &["col3._1 (rule-column)", FI]),
-        refused("  rule p() :- SortDomain[Int64].check(fi)", &["check._1 (rule-column)", FI]),
+        refused("  rule p() :- SortDomain[Int64].check(fi, [], ?)", &["check._1 (rule-column)", FI]),
         refused("  rule p() :- col3(lambda (x: Int64) -> x)", &["col3._1 (rule-column)", FI]),
     ]);
 }
@@ -328,7 +328,7 @@ fn a_nullary_operations_function_value_of_another_function_type_is_refused() {
     all_hold([
         refused("  rule p() :- colS0(seven)", &["colS0._1 (rule-column): expected () -> String, got () -> Int64"]),
         refused(
-            "  rule p() :- SortDomain[(Int64) -> Int64].check(seven)",
+            "  rule p() :- SortDomain[(Int64) -> Int64].check(seven, [], ?)",
             &["check._1 (rule-column): expected Int64 -> Int64, got () -> Int64"],
         ),
     ]);
@@ -359,23 +359,22 @@ fn a_nullary_operations_name_is_its_call_anywhere_else() {
     ]);
 }
 
-/// A FACT THAT HOLDS AN OPERATION HOLDS ITS FUNCTION VALUE, at the operation's type: `one`'s second
-/// column is `(Int64) -> Int64`, so a clause that reads it as an `Int64` is refused. Until 6b++ the
-/// column had no type, and `?f <=> 5` loaded and answered nothing. The fact writes no type for the
-/// column, so its value is not typechecked for a goal that takes a function: `col2(?f)` is refused
-/// since proposal 077.1 stage 3, a function having no test. A rule that writes the column's type
+/// A FACT THAT HOLDS AN OPERATION HOLDS ITS FUNCTION VALUE, and writes no type for its column: so
+/// `?f <=> 5` loads and holds of nothing, and a goal at a typed column is refused, at `Int64`
+/// (`col3`) as at a function type (`col2`), which has no test (proposals 060 §2, 077.1 stage 3). A rule that writes the column's type
 /// gives the value (`oneT`).
 ///
-/// FAILS under [RF]: the first two clauses load.
+/// FAILS where a goal reads the types that the facts give (060 §3): the first two rules are refused.
 #[test]
 fn a_fact_that_holds_an_operation_holds_its_function_value() {
     let one = "  fact one(\"a\", fi)\n";
     all_hold([
+        loads_and(&format!("{one}  rule p(?t) :- one(?t, ?f), ?f <=> 5"), |kb| answers(kb, "p", &[])),
+        loads_and(&format!("{one}  rule p(?t) :- one(?t, ?f), ?f <=> fi"), |kb| answers(kb, "p", &["\"a\""])),
         refused(
-            &format!("{one}  rule p(?t, ?f) :- one(?t, ?f), ?f <=> 5"),
-            &["one._2 (rule-column): expected Int64 -> Int64, got Int64"],
+            &format!("{one}  rule p(?t) :- one(?t, ?f), col3(?f)"),
+            &["expected a value whose type is proven, a `Int64`", "it" , "comes from `one`, whose column has no written type"],
         ),
-        refused(&format!("{one}  rule p(?t) :- one(?t, ?f), col3(?f)"), &["expected Int64", "Int64 -> Int64"]),
         refused(
             &format!("{one}  rule q(?t) :- one(?t, ?f), col2(?f)"),
             &[
@@ -385,7 +384,7 @@ fn a_fact_that_holds_an_operation_holds_its_function_value() {
         ),
         loads_and(
             "  rule oneT(?t: String, ?f: (Int64) -> Int64) :- ?t <=> \"a\", ?f <=> fi\n  \
-             rule q(?t) :- oneT(?t, ?f), col2(?f)",
+             rule q(?t: anthill.prelude.String) :- oneT(?t, ?f), col2(?f)",
             |kb| answers(kb, "q", &["\"a\""]),
         ),
     ]);
@@ -412,14 +411,12 @@ fn a_reference_at_a_function_type_with_a_marker_part_holds_when_the_program_runs
 /// operation's parameter so. Before the stage the run-time test told `(Base) -> Int64` from the
 /// others, and only a type with a marker inside was refused.
 ///
-/// At `(Marker[Int64]) -> Int64` the refusal is the older one, of a value of some type at a type
-/// with a part checked only at load, so `(Base) -> Int64` is the row that measures the stage: its
-/// four values FAIL under [V] of `wi_c0gk0_no_test_without_sort_domain_test`.
+/// The four values at each type FAIL under [V] of `wi_c0gk0_no_test_without_sort_domain_test`.
 #[test]
 fn a_value_with_no_written_type_is_refused_at_a_function_type() {
     const OP: &str = "operation o() -> Int64 effects {Error, Error[EmptyStream]} = ";
     for (at, shown, says, at_field) in [
-        ("(Marker[Int64]) -> Int64", "Marker[T = Int64] -> Int64", "got a value of some type: `named._2`", "named._2"),
+        ("(Marker[Int64]) -> Int64", "Marker[T = Int64] -> Int64", "expected a value that the load has typechecked: `Marker[T = Int64] -> Int64`", "ha.f"),
         ("(Base) -> Int64", "Base -> Int64", "expected a value that the load has typechecked: `Base -> Int64`", "ha.f"),
     ] {
         let some = |part: String, position: &str| refused(&part, &[position, says]);
@@ -430,7 +427,7 @@ fn a_value_with_no_written_type_is_refused_at_a_function_type() {
             some(format!("  rule colA(?f: {at}) :- true\n  rule p(?t) :- named(?t, ?f), colA(?f)"), "colA._1 (rule-column)"),
             some(format!("  sort HA\n    entity ha(f: {at})\n  end\n  rule p(?h) :- named(?, ?f), ?h <=> ha(f: ?f)"), at_field),
             refused(
-                &format!("  rule p(?t) :- named(?t, ?f), SortDomain[{at}].check(?f)"),
+                &format!("  rule p(?t) :- named(?t, ?f), SortDomain[{at}].check(?f, [], ?)"),
                 &["no provider answers `anthill.reflect.SortDomain[T = "],
             ),
             passed(format!("  rule p(?t) :- Fwd3[{at}].go3(?t)"), "Fwd3.go3"),
@@ -449,10 +446,10 @@ fn a_rule_that_writes_the_columns_type_gives_the_value() {
     let rules = "  rule atBase(?t: String, ?f: (Base) -> Int64) :- ?t <=> \"fb\", ?f <=> fb\n  \
                  rule atM(?t: String, ?f: (Marker[Int64]) -> Int64) :- ?t <=> \"mi\", ?f <=> mi\n";
     all_hold([
-        loads_and(&format!("{rules}  rule p(?t) :- atBase(?t, ?f), Wrap[(Base) -> Int64].el(?f)"), |kb| {
+        loads_and(&format!("{rules}  rule p(?t: anthill.prelude.String) :- atBase(?t, ?f), Wrap[(Base) -> Int64].el(?f)"), |kb| {
             answers(kb, "p", &["\"fb\""])
         }),
-        loads_and(&format!("{rules}  rule p(?t) :- atM(?t, ?f), colM(?f)"), |kb| answers(kb, "p", &["\"mi\""])),
+        loads_and(&format!("{rules}  rule p(?t: anthill.prelude.String) :- atM(?t, ?f), colM(?f)"), |kb| answers(kb, "p", &["\"mi\""])),
         refused(
             &format!("{rules}  rule p(?t) :- atBase(?t, ?f), colM(?f)"),
             &["colM._1 (rule-column): expected Marker[T = Int64] -> Int64, got Base -> Int64"],

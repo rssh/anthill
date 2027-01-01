@@ -61,7 +61,7 @@ fn two_carrier(ns: &str, bracket: &str) -> String {
   fact item(red())
   fact item(blue())
 
-  rule g[A](?x: A, ?r) :- require s: {bracket}, s.tag(?r)
+  rule g[A](?x: A, ?r: Int64) :- require s: {bracket}, s.tag(?r)
 end
 "#
     )
@@ -231,7 +231,7 @@ fn a_variable_at_a_provider_tie_is_refused_rather_than_aborting() {
     provides MidB[N = Int64]
   end
 
-  rule dict[A](?x: A, ?r) :- {bracket}, Spec.probe(?x, ?r)
+  rule dict[A](?x: A, ?r: Int64) :- {bracket}, Spec.probe(?x, ?r)
 end
 "#
         );

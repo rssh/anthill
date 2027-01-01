@@ -495,13 +495,11 @@ fn a_guarded_arm_whose_pattern_does_not_match_never_runs_its_guard() {
 /// b.guard.is_some()`), `rank(?h) = 1` answers **1 definite** solution binding `?h` to
 /// `warm` — a positive, decided claim that `rank(warm) = 1`, which the SECOND half of this
 /// row shows the evaluator contradicting: `never()` is false and `cool()` does not match,
-/// so `Ops.rank(warm())` RAISES. With the decline both queries suspend (one floundered
-/// answer, nothing bound).
+/// so `Ops.rank(warm())` RAISES. With the decline the call waits for `?h`.
 ///
-/// THE `cool` QUERY SUSPENDS TOO, and that is the deliberate price: the decline is over
-/// the whole match, not the guarded arm, because "no earlier arm was taken" is itself
-/// undecidable once an earlier arm carries a guard. Completeness lost, soundness kept —
-/// `folded_call_match`'s own doc states that trade for the shapes it already declined.
+/// Since WI-20261221-KRBX3 stage S4 `?h` then gets the values of its type, and the evaluator
+/// decides each: `rank(cool) = 2` holds, and no value has the rank 1. Before it both queries
+/// were one suspension.
 #[test]
 fn a_guarded_arm_is_not_case_split_into_an_unconditional_alternative() {
     let src = r#"
@@ -521,18 +519,20 @@ namespace test.qv5arel
         case cool() -> 2
   end
 
-  rule warm1(?h) :- Ops.rank(?h) = 1
-  rule cool2(?h) :- Ops.rank(?h) = 2
+  rule warm1(?h: Hue) :- Ops.rank(?h) = 1
+  rule cool2(?h: Hue) :- Ops.rank(?h) = 2
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
-    for q in ["test.qv5arel.warm1", "test.qv5arel.cool2"] {
-        let decided = crate::common::definite_unary(&mut kb, q);
-        assert!(
-            decided.is_empty(),
-            "{q}: a guarded arm must not be case-split into an unconditional \
-             alternative — a DEFINITE answer here is the relational reading deciding \
-             what the evaluator declines. Got {decided:?}",
+    for (rel, expected) in [("warm1", &[][..]), ("cool2", &["cool"])] {
+        let decided: Vec<String> = crate::common::shown_rows(&mut kb, &format!("test.qv5arel.{rel}"))
+            .into_iter()
+            .filter(|(_, definite)| *definite)
+            .map(|(hue, _)| hue)
+            .collect();
+        assert_eq!(
+            decided, expected,
+            "{rel}: a guarded arm must not be case-split into an unconditional alternative",
         );
     }
 

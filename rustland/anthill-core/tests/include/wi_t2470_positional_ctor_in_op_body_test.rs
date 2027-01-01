@@ -240,7 +240,7 @@ namespace test.t2470
   rule gpat(1)  :- C.punmix(two(a: 1, b: 7)) = 7
   rule gpat0(1) :- C.punmix(two(a: 1, b: 7)) = 0
   rule gmg(1)   :- C.mpick(red()) = some(1)
-  rule gm(?c)   :- C.mpick(?c)    === some(1)
+  rule gm(?c: C)   :- C.mpick(?c)    === some(1)
 end
 "#;
 

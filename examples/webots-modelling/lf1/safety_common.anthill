@@ -145,7 +145,7 @@ namespace anthill.examples.lf1.safety.common
     pose:  Pose
   )
 
-  rule observed_pose_at(?k, ?drone, ?pose)
+  rule observed_pose_at(?k: Int64, ?drone: Drone, ?pose: Pose)
     :- ObservedPose(k: ?k, drone: ?drone, pose: ?pose)
 
   -- =================================================================
@@ -156,7 +156,7 @@ namespace anthill.examples.lf1.safety.common
   -- by the protocol's transition relation — i.e. there is some k
   -- where real_pose_at(k, Leader) = leader_real and
   --       real_pose_at(k, Follower) = follower_real.
-  rule reachable_real(?leader_real, ?follower_real)
+  rule reachable_real(?leader_real: Pose, ?follower_real: Pose)
     :- real_pose_at(?k, Leader, ?leader_real),
        real_pose_at(?k, Follower, ?follower_real)
 
@@ -167,7 +167,7 @@ namespace anthill.examples.lf1.safety.common
   -- base clause and the step), so a call of it is refused: read as the
   -- base case alone, a claim written over every k was proved of k = 0
   -- (WI-20261012-KF2SD). The claim over every k is the inductive one.
-  rule initial_real(?leader_real, ?follower_real)
+  rule initial_real(?leader_real: Pose, ?follower_real: Pose)
     :- initial_pose(Leader, ?leader_real),
        initial_pose(Follower, ?follower_real)
 
@@ -228,7 +228,7 @@ namespace anthill.examples.lf1.safety.common
   -- has magnitude within the per-drone speed bound. This is what
   -- carrying mavic_base.cpp verbatim *gives* us; if the inner loop
   -- ever violates it, the whole proof says nothing.
-  rule real_velocity_at(?k, ?drone, ?vx, ?vy, ?vz)
+  rule real_velocity_at(?k: Int64, ?drone: Drone, ?vx: Float, ?vy: Float, ?vz: Float)
     :- RealVelocity(drone: ?drone, k: ?k, vx: ?vx, vy: ?vy, vz: ?vz),
        KinematicAssumptions(leader_speed_max:    ?vL_max,
                             follower_speed_max:  ?vF_max,
@@ -238,13 +238,13 @@ namespace anthill.examples.lf1.safety.common
   -- Base case: the pose at step 0 is the launch pose — an
   -- `initial_pose` fact, which the user asserts when wiring to a real
   -- flight (initial geometry of the formation; the lf1 ones are below).
-  rule real_pose_at(0, ?drone, ?pose)
-    :- initial_pose(?drone, ?pose)
+  rule real_pose_at(?k: Int64, ?drone: Drone, ?pose: Pose)
+    :- ?k <=> 0, initial_pose(?drone, ?pose)
 
   -- Transition relation: pose at k+1 = pose at k + v·tc per axis.
   -- Stated in anthill source so the model is self-documenting; not
   -- recursively discharged in the SMT proof.
-  rule real_pose_at(?k_next, ?drone, ?pose_next)
+  rule real_pose_at(?k_next: Int64, ?drone: Drone, ?pose_next: Pose)
     :- real_pose_at(?k, ?drone, ?pose_prev),
        real_velocity_at(?k, ?drone, ?vx, ?vy, ?vz),
        KinematicAssumptions(leader_speed_max:    ?_,
@@ -252,9 +252,9 @@ namespace anthill.examples.lf1.safety.common
                             control_period:      ?tc,
                             sensor_period:       ?_),
        ?k_next  = ?k + 1,
-       ?nx      = ?pose_prev.position.x + ?vx * ?tc,
-       ?ny      = ?pose_prev.position.y + ?vy * ?tc,
-       ?nz      = ?pose_prev.position.z + ?vz * ?tc,
+       ?nx      <=> ?pose_prev.position.x + ?vx * ?tc,
+       ?ny      <=> ?pose_prev.position.y + ?vy * ?tc,
+       ?nz      <=> ?pose_prev.position.z + ?vz * ?tc,
        ?pose_next = Pose(
          position: Vec3(x: ?nx, y: ?ny, z: ?nz),
          roll:     ?pose_prev.roll,
@@ -266,7 +266,7 @@ namespace anthill.examples.lf1.safety.common
   -- Composes real_pose_at + position_distance. Result var first per
   -- smt-gen convention (rule head `(?d, ?p1, ?p2)`), so the call
   -- here is `position_distance(?d, ?l, ?f)`.
-  rule distance_at_step(?k, ?d)
+  rule distance_at_step(?k: Int64, ?d: Float)
     :- real_pose_at(?k, Leader, ?l),
        real_pose_at(?k, Follower, ?f),
        position_distance(?d, ?l, ?f)
@@ -296,13 +296,13 @@ namespace anthill.examples.lf1.safety.common
   -- differences and then constrains `?d` to be the non-negative
   -- square root of `?d_sq`.
 
-  rule position_distance_sq(?d_sq: Float, ?p1, ?p2)
-    :- ?dx = ?p1.position.x - ?p2.position.x,
-       ?dy = ?p1.position.y - ?p2.position.y,
-       ?dz = ?p1.position.z - ?p2.position.z,
+  rule position_distance_sq(?d_sq: Float, ?p1: Pose, ?p2: Pose)
+    :- ?dx <=> ?p1.position.x - ?p2.position.x,
+       ?dy <=> ?p1.position.y - ?p2.position.y,
+       ?dz <=> ?p1.position.z - ?p2.position.z,
        ?d_sq = ?dx * ?dx + ?dy * ?dy + ?dz * ?dz
 
-  rule position_distance(?d, ?p1, ?p2)
+  rule position_distance(?d: Float, ?p1: Pose, ?p2: Pose)
     :- position_distance_sq(?d_sq, ?p1, ?p2),
        ?d * ?d = ?d_sq,
        ?d >= 0.0
@@ -433,7 +433,7 @@ namespace anthill.examples.lf1.safety.common
   -- so `anthill check --report-trust` surfaces the full chain.
   rule step_distance_lemma:
     distance_at_step(?k, ?d_prev),
-    ?k_next = ?k + 1,
+    ?k_next <=> ?k + 1,
     distance_at_step(?k_next, ?d_next)
     -: lte(abs(?d_next - ?d_prev), ?delta)
 

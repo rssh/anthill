@@ -212,7 +212,7 @@ fn a_rule_body_neq_reads_its_carriers_eq() {
 #[test]
 fn a_rule_body_neq_over_a_bound_variable_reads_its_carriers_eq() {
     let rules = "  entity Pick(c: Color)\n  fact Pick(c: Green)\n  \
-                 rule rv(?c) :- Pick(c: ?c), neq(?c, Red)";
+                 rule rv(?c: Color) :- Pick(c: ?c), neq(?c, Red)";
     for (ns, color, rows) in [
         ("test.cbrd2.tneq.bvc", CUSTOM_EQ, 0),
         ("test.cbrd2.tneq.bvs", STRUCTURAL_EQ, 1),

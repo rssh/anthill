@@ -23,13 +23,13 @@ use anthill_core::parse;
 use anthill_core::parse::ir::{Item, ProofBody};
 
 /// `DeclarationMeta` rows for each qualified name, read by an Anthill rule joined through
-/// a `Term`-typed fact (a rule body cannot spell a sort or operation in that slot).
+/// a `Symbol`-typed fact (a rule body cannot spell a sort or operation in that slot).
 fn declaration_blocks(src: &str, names: &[&str]) -> (KnowledgeBase, Vec<Vec<TermId>>) {
     let mut src = src.to_owned();
     src.push_str(
         "\nnamespace test.g9ea9.readers\n import anthill.prelude.{Int64}\n \
-         import anthill.reflect.{DeclarationMeta, Term, quoted}\n \
-         entity Subject(key: Int64, name: Term)\n",
+         import anthill.reflect.{DeclarationMeta, Symbol, quoted}\n \
+         entity Subject(key: Int64, name: Symbol)\n",
     );
     for (i, name) in names.iter().enumerate() {
         let (parent, local) = name.rsplit_once('.').expect("qualified name");

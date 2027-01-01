@@ -169,7 +169,7 @@ namespace test.wi14ev6rel
 
   fact person(name: "ada")
 
-  rule person_name(?n) :- person(name: ?n)
+  rule person_name(?n: String) :- person(name: ?n)
 
   operation announce(c: Console) -> Unit
       effects {ConsoleOutput, Error, Error[T = EmptyStream]} =

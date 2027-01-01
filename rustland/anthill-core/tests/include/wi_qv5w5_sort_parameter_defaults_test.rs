@@ -188,7 +188,10 @@ end
 /// clause's own: `holds(AP[], ?n)` matches the symmetric pairs only, a fresh variable at each
 /// firing — so a body naming `AP[]` twice takes two pairs of different element types — and a
 /// fact `hasSym(AP[])` holds of every symmetric pair. FILL: `sym` answers the asymmetric pair
-/// too.
+/// too. And two goals that call one clause have a variable each: `twice` reads `held` twice, and
+/// answers all four pairs (WI-20261221-KRBX3). FAILS with the variable not counted as one of the
+/// clause's (`collect_occurrence_global_vars_ordered` with no arm for a spliced value): 11 and 22
+/// alone, both goals at one type.
 #[test]
 fn a_dependent_default_in_a_clause_is_a_variable_of_its_own() {
     let src = "\
@@ -201,7 +204,8 @@ namespace qv5w5.clause
   fact holds(AP[T1 = String, T2 = String], 2)
   fact holds(AP[T1 = Int64, T2 = String], 3)
   rule sym(?n) :- holds(AP[], ?n)
-  rule twice(?p) :- holds(AP[], ?a), holds(AP[], ?b), ?p <=> ?a * 10 + ?b
+  rule held(?a: Int64) :- holds(AP[], ?a)
+  rule twice(?p) :- held(?a), held(?b), ?p <=> ?a * 10 + ?b
   fact hasSym(AP[])
 end
 ";
@@ -478,6 +482,7 @@ end
 const RULES: &str = "\
 namespace qv5w5.rules
   import anthill.prelude.{Int64, String, Type}
+  import anthill.reflect.SortDomain
   sort Box[T = Int64]
     entity box(a: T, b: T)
     rule same(?p) :- ?p <=> box(a: ?x, b: ?x)
@@ -486,7 +491,7 @@ namespace qv5w5.rules
   fact Held(b: box(a: 1, b: 1))
   fact Held(b: box(a: \"s\", b: \"s\"))
   rule ints(?p: Box) :- Held(b: ?p)
-  rule anys(?p: Box[?]) :- Held(b: ?p)
+  rule anys[A](?p: Box[A]) :- SortDomain[A], Held(b: ?p)
   sort Def[T = Int64]
     operation tag() -> Int64 = 8
   end
@@ -499,12 +504,12 @@ end
 ";
 
 /// A rule's written bound reads the default as an operation's parameter does: `?p: Box`
-/// matches the `Int64` box only, and `Box[?]` both. FILL: `ints` answers both.
+/// matches the `Int64` box only, and `Box[A]` both. FILL: `ints` answers both.
 #[test]
 fn a_written_bound_takes_the_default() {
     let mut kb = load_kb_with(RULES);
     assert_eq!(crate::common::query_unary(&mut kb, "qv5w5.rules.ints").len(), 1);
-    // `Box[?]` leaves the element to the citation: a query writes it (077 S3.5c), and at each
+    // `Box[A]` leaves the element to the citation: a query writes it (077 S3.5c), and at each
     // element type the box of that type answers.
     for at in ["anthill.prelude.Int64", "anthill.prelude.String"] {
         let pattern = format!("qv5w5.rules.anys(?r: qv5w5.rules.Box[T = {at}])");

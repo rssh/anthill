@@ -86,7 +86,7 @@ namespace test.wi751rule
     entity q(row: Int64)
   end
   fact q(row: 1)
-  rule myroot: r(?x) :- q(row: ?x)
+  rule myroot: r(?x: anthill.prelude.Int64) :- q(row: ?x)
   operation useIt() -> Int64 effects Error = ..myroot.inner.helper()
 end
 "#;
@@ -380,7 +380,7 @@ namespace myroot.inner
     entity q(row: Int64)
   end
   fact q(row: 1)
-  rule rel(?x) :- q(row: ?x)
+  rule rel(?x: Int64) :- q(row: ?x)
 end
 "#;
     const BARE: &str = r#"
@@ -448,8 +448,8 @@ namespace test.wi751label
   end
   fact r(row: 7)
 
-  rule a: r1(?x) :- q(row: ?x)
-  rule a.b: r2(?x) :- r(row: ?x)
+  rule a: r1(?x: Int64) :- q(row: ?x)
+  rule a.b: r2(?x: Int64) :- r(row: ?x)
 
   -- the dotted LABEL `a.b`, drained: must be relation `a.b` (extent {7}),
   -- neither relation `a` (extent {1,2}) nor the top-level operation `a.b`.

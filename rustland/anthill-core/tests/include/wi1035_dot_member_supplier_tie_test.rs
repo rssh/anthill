@@ -219,7 +219,7 @@ const NO_OWN: &str = "    provides Desc[T = Leaf]\n";
 /// one alone would pass equally if the defect were the OTHER path's — which is exactly
 /// how WI-1026 mis-attributed this one.
 const DOT_OP: &str = "  operation probe() -> Int64 = leaf().describe()\n";
-const DOT_RULE: &str = "  rule answer(?r) :- leaf().describe(?r)\n";
+const DOT_RULE: &str = "  rule answer(?r: Int64) :- leaf().describe(?r)\n";
 
 /// THE HEADLINE, defaulted half, operation body. This is the arm WI-1026 measured and
 /// left: it answered 7 while the qualified spelling of the identical program was refused.

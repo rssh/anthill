@@ -116,23 +116,23 @@ namespace test.dn
 
 /// The rule-body rows of the ticket, each a spelling of one call with a function argument.
 const CLAUSES: &str = r#"
-  rule goalTwice(?r) :- apply1(S.twice, 3, ?r)
+  rule goalTwice(?r: Int64) :- apply1(S.twice, 3, ?r)
   rule valueTwice(?r) :- ?r <=> apply1(S.twice, 3)
   rule inArithmetic(?r) :- ?r <=> apply1(S.twice, 3) + 1
   rule viaLabel(?r) :- ?r <=> apply1(n: 3, f: S.twice)
-  rule viaResultLabel(?r) :- apply1(n: 3, f: S.twice, result: ?r)
-  rule goalSeven(?r) :- applyThunk(S.seven, ?r)
+  rule viaResultLabel(?r: Int64) :- apply1(n: 3, f: S.twice, result: ?r)
+  rule goalSeven(?r: Int64) :- applyThunk(S.seven, ?r)
   rule valueSeven(?r) :- ?r <=> applyThunk(S.seven)
-  rule goalAlias(?r) :- apply1(CA.wrap, 3, ?r)
+  rule goalAlias(?r: Int64) :- apply1(CA.wrap, 3, ?r)
   rule valueAlias(?r) :- ?r <=> apply1(CA.wrap, 3)
 "#;
 
 /// The same at a generic function parameter.
 const GENERIC: &str = r#"
-  rule goalGeneric(?r) :- applyG(S.twice, 3, ?r)
+  rule goalGeneric(?r: Int64) :- applyG(S.twice, 3, ?r)
   rule valueGeneric(?r) :- ?r <=> applyG(S.twice, 3)
   rule thunkGeneric(?r) :- ?r <=> thunkG(S.seven)
-  rule thunkGenericGoal(?r) :- thunkG(S.seven, ?r)
+  rule thunkGenericGoal(?r: Int64) :- thunkG(S.seven, ?r)
 "#;
 
 /// A fact pattern's field declared `Term` holds what is written there: the operation's name,
@@ -231,7 +231,7 @@ fn a_dotted_operation_name_at_a_function_parameter_is_the_function() {
 #[test]
 fn a_member_through_an_alias_is_read_at_its_bindings() {
     for clause in [
-        "rule goalCB(?r) :- apply1(CB.wrap, 3, ?r)",
+        "rule goalCB(?r: Int64) :- apply1(CB.wrap, 3, ?r)",
         "rule valueCB(?r) :- ?r <=> apply1(CB.wrap, 3)",
         "operation oCB() -> Int64 = apply1(CB.wrap, 3)",
     ] {
@@ -280,7 +280,7 @@ fn a_dotted_operation_name_inside_a_form_is_the_function() {
 fn a_member_name_in_scope_is_still_the_member() {
     let mut kb = load_kb_with(&with(
         "  import test.dn.S.{seven}
-  rule viaImport(?r) :- applyThunk(S.seven, ?r)
+  rule viaImport(?r: Int64) :- applyThunk(S.seven, ?r)
   rule importAtTypeParameter(?r) :- ?r <=> idv(S.seven)
   rule importAlone(?r) :- ?r <=> S.seven",
     ));
@@ -311,7 +311,7 @@ namespace test.dsp
     operation seven() -> Int64 = 7
   end
   rule valueRun(?r) :- ?r <=> Runner.runIt(box(v: 1), S.seven)
-  rule goalRun(?r) :- Runner.runIt(box(v: 1), S.seven, ?r)
+  rule goalRun(?r: Int64) :- Runner.runIt(box(v: 1), S.seven, ?r)
 end
 "#,
     );
@@ -511,7 +511,7 @@ namespace test.dnu
   import test.dnc.{{seven}}
   fact heldC(S.seven)
   rule constAlone(?r) :- ?r <=> S.seven
-  rule constThunk(?r) :- applyThunk(S.seven, ?r)
+  rule constThunk(?r: Int64) :- applyThunk(S.seven, ?r)
   rule constAtTypeParameter(?r) :- ?r <=> idv(S.seven)
   rule constFact(?r) :- heldC(S.seven), ?r <=> 7
 end
@@ -542,7 +542,7 @@ fn the_operation_body_answers_the_same() {
 #[test]
 fn a_body_less_operation_named_dotted_is_refused_at_the_argument() {
     for clause in [
-        "rule goalMax(?r) :- apply2(Int64.max, 3, 9, ?r)",
+        "rule goalMax(?r: Int64) :- apply2(Int64.max, 3, 9, ?r)",
         "rule valueMax(?r) :- ?r <=> apply2(Int64.max, 3, 9)",
     ] {
         assert_refused_at(&with(clause), clause, "Int64.max", &["max.function-value", "carries no body"]);
@@ -569,7 +569,7 @@ fn a_dotted_operation_name_with_no_arrow_denotes_nothing() {
 fn the_one_segment_names_are_refused_alike() {
     for (clause, at, token) in [
         (
-            "import anthill.prelude.Int64.{max}\n  rule goalMax(?r) :- apply2(max, 3, 9, ?r)",
+            "import anthill.prelude.Int64.{max}\n  rule goalMax(?r: Int64) :- apply2(max, 3, 9, ?r)",
             "max",
             "carries no body",
         ),

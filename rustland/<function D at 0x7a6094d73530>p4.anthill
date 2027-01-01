@@ -1,0 +1,54 @@
+namespace old
+  import anthill.prelude.{List, Int64, Error, Bool, String, Option, EuclideanDomain}
+  import anthill.prelude.Option.{some}
+  import anthill.prelude.PartialEq.{neq}
+  import anthill.prelude.EuclideanDomain.{div}
+  import anthill.prelude.Numeric.{mul}
+  import anthill.prelude.{Ord, WeakOrd}
+  import anthill.reflect.{SortDomain, SortDomainFill}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Summable[T]
+    operation plus(a: T, b: T) -> T
+  end
+  sort Tagger[C, Out]
+    operation tagOf(c: C) -> Out
+  end
+  sort Base
+    provides Summable[Int64]
+    provides Tagger[Int64, Int64]
+    operation plus(a: Int64, b: Int64) -> Int64 = a + b
+    operation tagOf(c: Int64) -> Int64 = c + 100
+  end
+  fact src(1, 2)
+  fact src1(7)
+  fact holder(h: wrap(1))
+  fact holder(h: wrap(red))
+  fact opts("o", some(value: 1))
+  fact vals("i", 1)
+  fact vals("s", "a")
+  sort Show[T]
+    operation show(a: T) -> String
+  end
+  sort ShowInt
+    provides Show[Int64]
+    operation show(a: Int64) -> String = "i"
+  end
+  sort ShowList[E]
+    requires Show[E]
+    provides Show[List[E]]
+    operation show(a: List[E]) -> String = "l"
+  end
+  rule showUp[A](?a: A, ?c: String) :- Show[A], ?c <=> Show.show(?a)
+  rule plainR[A](?a: A, ?c: String) :- ?c <=> "x"
+  sort D
+    operation k[A](a: List[A]) -> String effects {Error} requires Show[A], SortDomain[A] = showUp(a).head.c
+    operation r() -> String effects {Error} = k([1])
+  end
+end

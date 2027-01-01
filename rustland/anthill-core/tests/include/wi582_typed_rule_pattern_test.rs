@@ -363,29 +363,16 @@ namespace anthill.prelude.Int64
 end
 "#;
 
-/// A WRITTEN `domain` GOAL AT THE SPEC WAS THE SAME QUESTION, asked in a body: is the matched
-/// value a `Summable`? No value is — `Int64` provides it, and is its `T` — so the goal
-/// held of nothing and was refused where it was written (WI-20261005-KSSA4). It answered by
-/// provision before that: `d(?b)` held of the row whose first column is an `Int64`.
-///
-/// 077 S3b step 2 (user, 2026-12-10): the kernel's `domain` is not written in a program, and the
-/// goal is refused at its place whatever its type. At the spec it names no `check` to write:
-/// written bare, `Summable` leaves its parameter `T` unwritten, and `Summable[T = Int64]` has no
-/// `SortDomain`.
-///
-/// THE CONTROL is the bound spelling of what the goal meant, `d[A](?a: A, ?b) … :-
-/// Summable[A]`, which loads and answers the `Int64` row where the query fixes `A` — `d(1,
-/// ?b)` is `10`, `d(true, ?b)` is refused, nothing providing `Summable` at `Bool` (a query is
-/// typed where it is read, proposal 073 §6.2). FAILS with the refusal backed out
-/// (`refuse_written_type_test`): the program loads.
+/// A GOAL AT THE SPEC is the bound spelling, `d[A](?a: A, ?b) … :- Summable[A]`, which loads and
+/// answers the `Int64` row where the query fixes `A` — `d(1, ?b)` is `10`, `d(true, ?b)` is refused,
+/// nothing providing `Summable` at `Bool` (a query is typed where it is read, proposal 073 §6.2).
 #[test]
-fn a_written_domain_goal_at_the_spec_is_refused() {
+fn a_bound_at_the_spec_answers_where_the_query_fixes_it() {
     let program = |rule: &str| {
         format!(
             r#"
 namespace test.wi582domain
   import anthill.prelude.{{Int64, Bool}}
-  import anthill.kernel.{{domain}}
 
   sort Summable
     sort T = ?
@@ -405,24 +392,6 @@ end
 "#
         )
     };
-    for (bound, why) in [
-        ("Summable", "at `Summable`, which leaves its parameter `T` unwritten"),
-        ("Summable[T = Int64]", "at `Summable[T = Int64]`, which has no `SortDomain`, so no `check` tests it"),
-    ] {
-        let errs = crate::common::load_errors_of(&program(&format!(
-            "rule d(?b) :- src(?a, ?b), domain(?a, {bound})\n  rule outd(?b) :- d(?b)"
-        )));
-        assert_eq!(errs.len(), 1, "one refusal, at the goal; got {errs:#?}");
-        assert!(
-            errs[0].starts_with("14:30: ")
-                && errs[0].contains(
-                    "got `anthill.kernel.domain`, the kernel's own test, which a program does not write"
-                )
-                && errs[0].contains(why),
-            "the refusal says why no `check` is named; got {}",
-            errs[0],
-        );
-    }
     let mut kb = crate::common::load_kb_with(&program(
         "rule d[A](?a: A, ?b) :- src(?a, ?b), Summable[A], anthill.reflect.SortDomain[A]",
     ));
@@ -558,7 +527,7 @@ fn a_row_label_inside_a_bound_is_no_variables_type() {
             "  import anthill.prelude.Error\n",
             &format!(
                 "  rule g(?a: {bound}, ?b: Int64) :- ?b <=> 10\n  \
-                 rule outg(?b) :- g(?a, ?b)"
+                 rule outg(?b: anthill.prelude.Int64) :- g(?a, ?b)"
             ),
         )
     };
@@ -595,33 +564,6 @@ fn an_alias_of_the_spec_is_refused_as_the_spec_is() {
             "the refusal names the spec the alias stands for; got {e}",
         );
     }
-}
-
-/// A `domain` GOAL IN A CONSTRAINT IS THE SAME GOAL. `constraint c: false :- one(?x),
-/// domain(?x, Summable)` asks of a value what a rule body's goal asks. Recorded only where a rule
-/// was loaded, it once loaded there and held by provision. 077 S3b step 2 refuses the kernel's
-/// `domain` written anywhere, a constraint's body as a rule's: at its place, naming no `check`,
-/// since `Summable` leaves its parameter `T` unwritten.
-///
-/// FAILS with the refusal backed out (`refuse_written_type_test`): the program loads.
-#[test]
-fn a_domain_goal_in_a_constraint_is_refused_too() {
-    let ns = "test.wi582constraint";
-    let errs = crate::common::load_errors_of(&summable(
-        ns,
-        "  import anthill.kernel.{domain}\n",
-        "  fact one(true)\n  constraint no_summable_ones: false\n    :- one(?x), domain(?x, Summable)",
-    ));
-    assert_eq!(errs.len(), 1, "one refusal, at the goal; got {errs:#?}");
-    assert!(
-        errs[0].starts_with("12:17: ")
-            && errs[0].contains(
-                "got `anthill.kernel.domain`, the kernel's own test, which a program does not write, \
-                 at `Summable`, which leaves its parameter `T` unwritten"
-            ),
-        "the refusal is at the goal, and says why no `check` is named; got {}",
-        errs[0],
-    );
 }
 
 /// 8DXVK closes KSSA4's temporary refusal: an aliased member retains the instance

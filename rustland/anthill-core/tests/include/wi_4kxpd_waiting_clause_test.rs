@@ -33,73 +33,62 @@ use smallvec::SmallVec;
 /// second waits on `?x`, and nothing after `inner` in `top` binds `?x`.
 const FIXTURE: &str = "namespace test.kxpd_fixture\n\
      \x20 import anthill.reflect.{nonvar}\n\
-     \x20 sort N  entity g(v: Int64)    end\n\
-     \x20 sort A  entity ans(v: Int64)  end\n\
-     \x20 fact g(v: 1)\n\
-     \x20 fact g(v: 2)\n\
-     \x20 fact ans(v: 5)\n\
-     \x20 rule inner(?y, ?x) :- ans(v: ?x)\n\
-     \x20 rule inner(?y, ?x) :- nonvar(?x), ans(v: ?x)\n\
-     \x20 rule top(?x) :- g(v: ?y), inner(?y, ?x)\n\
+     \x20 fact g(1)\n\
+     \x20 fact g(2)\n\
+     \x20 fact ans(5)\n\
+     \x20 rule inner(?y, ?x) :- ans(?x)\n\
+     \x20 rule inner(?y, ?x) :- nonvar(?x), ans(?x)\n\
+     \x20 rule top(?x) :- g(?y), inner(?y, ?x)\n\
      end\n";
 
 /// The same relation with its answering clause written as facts — the shape that
 /// used to credit `inner`'s choice point and drop the waiting clause in silence.
 const TWIN: &str = "namespace test.kxpd_twin\n\
      \x20 import anthill.reflect.{nonvar}\n\
-     \x20 sort N  entity g(v: Int64)    end\n\
-     \x20 sort A  entity ans(v: Int64)  end\n\
-     \x20 fact g(v: 1)\n\
-     \x20 fact g(v: 2)\n\
-     \x20 fact ans(v: 5)\n\
+     \x20 fact g(1)\n\
+     \x20 fact g(2)\n\
+     \x20 fact ans(5)\n\
      \x20 fact inner(1, 5)\n\
      \x20 fact inner(2, 5)\n\
-     \x20 rule inner(?y, ?x) :- nonvar(?x), ans(v: ?x)\n\
-     \x20 rule top(?x) :- g(v: ?y), inner(?y, ?x)\n\
+     \x20 rule inner(?y, ?x) :- nonvar(?x), ans(?x)\n\
+     \x20 rule top(?x) :- g(?y), inner(?y, ?x)\n\
      end\n";
 
 /// The caller binds what the waiting clause waits on: `pick` gives 5 and 7, the first
 /// clause answers 5 and the waiting one answers 7 once `pick` has bound `?x`.
 const CALLER_BINDS: &str = "namespace test.kxpd_binds\n\
      \x20 import anthill.reflect.{nonvar}\n\
-     \x20 sort A  entity ans(v: Int64)   end\n\
-     \x20 sort O  entity other(v: Int64) end\n\
-     \x20 sort P  entity pick(v: Int64)  end\n\
-     \x20 fact ans(v: 5)\n\
-     \x20 fact other(v: 7)\n\
-     \x20 fact pick(v: 5)\n\
-     \x20 fact pick(v: 7)\n\
-     \x20 rule inner(?y, ?x) :- ans(v: ?x)\n\
-     \x20 rule inner(?y, ?x) :- nonvar(?x), other(v: ?x)\n\
-     \x20 rule top(?x) :- inner(1, ?x), pick(v: ?x)\n\
-     \x20 rule both(?x) :- top(?x), other(v: ?x)\n\
+     \x20 fact ans(5)\n\
+     \x20 fact other(7)\n\
+     \x20 fact pick(5)\n\
+     \x20 fact pick(7)\n\
+     \x20 rule inner(?y, ?x) :- ans(?x)\n\
+     \x20 rule inner(?y, ?x) :- nonvar(?x), other(?x)\n\
+     \x20 rule top(?x) :- inner(1, ?x), pick(?x)\n\
+     \x20 rule both(?x) :- top(?x), other(?x)\n\
      \x20 rule first(?x) :- inner(1, ?x), !\n\
      end\n";
 
 /// The example of kernel-language §8.3: the goal that waits is the query itself.
 const SPEC_EXAMPLE: &str = "namespace test.kxpd_spec\n\
      \x20 import anthill.reflect.{nonvar}\n\
-     \x20 sort A  entity ans(v: Int64)  end\n\
-     \x20 fact ans(v: 5)\n\
-     \x20 rule inner(?x) :- ans(v: ?x)\n\
-     \x20 rule inner(?x) :- nonvar(?x), ans(v: ?x)\n\
+     \x20 fact ans(5)\n\
+     \x20 rule inner(?x) :- ans(?x)\n\
+     \x20 rule inner(?x) :- nonvar(?x), ans(?x)\n\
      end\n";
 
 /// Two waiting clauses and one answering one.
 const TWO_WAITING: &str = "namespace test.kxpd_two\n\
      \x20 import anthill.reflect.{nonvar}\n\
-     \x20 sort A  entity a(v: Int64)    end\n\
-     \x20 sort B  entity b(v: Int64)    end\n\
-     \x20 sort P  entity pick(v: Int64) end\n\
-     \x20 fact a(v: 5)\n\
-     \x20 fact b(v: 7)\n\
-     \x20 fact pick(v: 5)\n\
-     \x20 fact pick(v: 7)\n\
-     \x20 fact pick(v: 9)\n\
-     \x20 rule w(?x) :- nonvar(?x), a(v: ?x)\n\
-     \x20 rule w(?x) :- nonvar(?x), b(v: ?x)\n\
+     \x20 fact a(5)\n\
+     \x20 fact b(7)\n\
+     \x20 fact pick(5)\n\
+     \x20 fact pick(7)\n\
+     \x20 fact pick(9)\n\
+     \x20 rule w(?x) :- nonvar(?x), a(?x)\n\
+     \x20 rule w(?x) :- nonvar(?x), b(?x)\n\
      \x20 fact w(9)\n\
-     \x20 rule picked(?x) :- w(?x), pick(v: ?x)\n\
+     \x20 rule picked(?x) :- w(?x), pick(?x)\n\
      end\n";
 
 /// One row of an answer set: the query variables' values, and the residual (empty for
@@ -171,7 +160,7 @@ fn conditional(rows: &[Row]) -> Vec<&Row> {
     rows.iter().filter(|r| !r.definite()).collect()
 }
 
-/// The residual is the waiting clause's body — `nonvar(?_), ans(v: ?_)` — and not the
+/// The residual is the waiting clause's body — `nonvar(?_), ans(?_)` — and not the
 /// goal `inner(…)`, whose other clause has already answered `?x = 5`.
 fn assert_clause_body(row: &Row, body_goal: &str) {
     assert!(
@@ -257,7 +246,7 @@ fn an_answer_found_after_a_rotation_is_definite() {
 
     let violated = CALLER_BINDS.replace(
         "end\n",
-        "  constraint never_other: no ?x -: top(?x), other(v: ?x)\nend\n",
+        "  constraint never_other: no ?x -: top(?x), other(?x)\nend\n",
     );
     let errors = crate::common::load_errors_of(&violated);
     assert!(
@@ -279,7 +268,7 @@ fn the_residual_is_the_clause_body_in_the_querys_variables() {
     let cond = conditional(&rows);
     assert_eq!(cond.len(), 1, "{rows:?}");
     assert_eq!(cond[0].answer, vec!["?v0"], "`?x` stays the query's, unbound: {rows:?}");
-    assert_eq!(cond[0].residual, "nonvar(?v0), ans(v: ?v0)", "{rows:?}");
+    assert_eq!(cond[0].residual, "nonvar(?v0), ans(?v0)", "{rows:?}");
 }
 
 /// With nothing to bind `?x`, one conditional answer per waiting clause, each its own
@@ -295,7 +284,7 @@ fn each_waiting_clause_is_its_own_conditional_answer() {
     assert_eq!(definite_values(&rows), vec!["9"], "{rows:?}");
     let mut residuals: Vec<&str> = conditional(&rows).iter().map(|r| r.residual.as_str()).collect();
     residuals.sort();
-    assert_eq!(residuals, vec!["nonvar(?v0), a(v: ?v0)", "nonvar(?v0), b(v: ?v0)"], "{rows:?}");
+    assert_eq!(residuals, vec!["nonvar(?v0), a(?v0)", "nonvar(?v0), b(?v0)"], "{rows:?}");
 }
 
 /// With a caller that binds `?x`, each waiting clause answers once, and the fact once.
@@ -354,7 +343,7 @@ fn the_waiting_clause_reads_the_same_under_simplify() {
     simp.sort();
     assert_eq!(simp, plain);
     assert_eq!(conditional(&simp).len(), 1, "{simp:?}");
-    assert_eq!(conditional(&simp)[0].residual, "nonvar(?v0), ans(v: ?v0)", "{simp:?}");
+    assert_eq!(conditional(&simp)[0].residual, "nonvar(?v0), ans(?v0)", "{simp:?}");
 }
 
 /// A cut prunes a waiting clause as it prunes any other candidate of the goal: `first`
@@ -379,7 +368,7 @@ fn an_honest_flounder_still_flounders() {
     let mut kb = crate::common::load_kb_with(
         "namespace test.kxpd_honest\n\
          \x20 import anthill.prelude.PartialEq.{neq}\n\
-         \x20 rule unbindable(?x) :- neq(?x, 1)\n\
+         \x20 rule unbindable(?x: Int64) :- neq(?x, 1)\n\
          end\n",
     );
     let rows = rows(&mut kb, "test.kxpd_honest.unbindable", 1, &answers());

@@ -178,7 +178,7 @@ fn a_program_does_not_construct_a_runtime_account() {
         ),
         (
             "a rule body's `=`",
-            "rule isFail(?e) :- ?e = load_failed(diagnostics: ?d)",
+            "rule isFail(?e: LoadFailed) :- ?e = load_failed(diagnostics: ?d)",
             "anthill.reflect.LoadFailed.load_failed",
         ),
         (

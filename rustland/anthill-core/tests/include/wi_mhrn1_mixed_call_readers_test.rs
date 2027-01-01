@@ -184,7 +184,7 @@ fn the_spellings_that_ranked_alike_are_unchanged() {
         "  rule positional(?c) :- ?c <=> Util.sub2(1, 5)\n  \
          rule named(?c) :- ?c <=> Util.sub2(y: 5, x: 1)\n  \
          rule trailing(?c) :- ?c <=> Util.sub2(1, y: 5)\n  \
-         rule relational(?c) :- Util.sub2(1, 5, ?c)\n  \
+         rule relational(?c: anthill.prelude.Int64) :- Util.sub2(1, 5, ?c)\n  \
          rule condition(?c) :- Util.lt2(x: 1, y: 5), ?c <=> 1\n",
     ));
     for (rule, want) in [
@@ -423,7 +423,7 @@ fn a_mixed_spec_operation_call_reads_the_declared_requirement() {
 fn a_rule_variable_is_typed_by_the_parameter_it_fills() {
     let mut kb = crate::common::load_kb_with(&program(
         "wimhrn1.vartype",
-        "  rule tagged(?c) :- holds(?l), Util.ok(?l, k: 1), Tag.tag(?l, ?c)\n",
+        "  rule leafOf(?l: Leaf) :- holds(?l)\n  rule tagged(?c: anthill.prelude.Int64) :- leafOf(?l), Util.ok(?l, k: 1), Tag.tag(?l, ?c)\n",
     ));
     assert_eq!(one(&mut kb, "wimhrn1.vartype.tagged"), Some(7), "`Leaf`'s own `tag`");
 }
@@ -584,9 +584,9 @@ fn the_goals_with_a_reading_still_load() {
          operation wide(b: Box, k: Int64) -> Int64\n    \
          rule wide(mk(v: ?v), ?k, ?r, extra: ?e) :- ?e <=> 0, ?r <=> ?v\n  \
          end\n  \
-         rule relational(?c) :- Util.sub2(1, 5, ?c)\n  \
+         rule relational(?c: Int64) :- Util.sub2(1, 5, ?c)\n  \
          rule condition(?c) :- Util.lt2(y: 5, x: 1), ?c <=> 1\n  \
-         rule clauses(?c) :- Box.wide(Box.mk(4), 1, ?c, extra: ?)\n",
+         rule clauses(?c: Int64) :- Box.wide(Box.mk(4), 1, ?c, extra: ?)\n",
     ));
     assert_eq!(one(&mut kb, "wimhrn1.readable.relational"), Some(-4));
     assert_eq!(one(&mut kb, "wimhrn1.readable.condition"), Some(1));

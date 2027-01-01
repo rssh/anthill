@@ -66,9 +66,9 @@ namespace test.zy
   operation pricedSame() -> Bool = Priced(m: ab()) = Priced(m: ba())
   operation pricedSameA2() -> Bool = Priced(m: ab()) = Priced(m: a2())
 
-  rule sameAs(?t, ?u) :- HoldsM(tag: ?t, m: ?a), HoldsM(tag: ?u, m: ?b), ?a = ?b
-  rule asBuilt(?t) :- HoldsM(tag: ?t, m: ?a), ?a = ab()
-  rule sized(?t, ?n) :- HoldsM(tag: ?t, m: ?a), Map.size(?a) <=> ?n
+  rule sameAs(?t: String, ?u: String) :- HoldsM(tag: ?t, m: ?a), HoldsM(tag: ?u, m: ?b), ?a = ?b
+  rule asBuilt(?t: String) :- HoldsM(tag: ?t, m: ?a), ?a = ab()
+  rule sized(?t: String, ?n) :- HoldsM(tag: ?t, m: ?a), Map.size(?a) <=> ?n
 end
 "#;
 

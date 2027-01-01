@@ -111,7 +111,7 @@ fn rule_body_op_call_args_typed_from_signature() {
         namespace test.wi603.opcall
           import anthill.prelude.{Bool, Int64}
           operation f(x: Int64, y: Int64) -> Bool = true
-          rule r(?x, ?y)
+          rule r(?x: Int64, ?y: Int64)
             :- f(?x, ?y)
         end
     "#;
@@ -149,7 +149,7 @@ fn rule_body_entity_constructor_named_args_typed() {
           sort Point
             entity point(x: Int64, y: Int64)
           end
-          rule holds(?x, ?y)
+          rule holds(?x: Int64, ?y: Int64)
             :- point(x: ?x, y: ?y)
         end
     "#;
@@ -196,7 +196,7 @@ fn rule_body_var_shared_across_atoms_is_typed_at_both() {
           sort Point
             entity point(x: Int64, y: Int64)
           end
-          rule linked(?x, ?y)
+          rule linked(?x: Int64, ?y: Int64)
             :- box(v: ?x), point(x: ?x, y: ?y)
         end
     "#;

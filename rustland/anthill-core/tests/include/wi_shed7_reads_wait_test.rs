@@ -36,6 +36,7 @@ use anthill_core::kb::resolve::ResolveConfig;
 
 const READS: &str = r#"
 namespace shed7reads
+  import anthill.reflect.{SortDomainFill}
   import anthill.prelude.{List, Int64, Bool, Error, Additive, Option, Pair, Stream, WeakOrd}
   import anthill.prelude.List.{cons, nil}
   import anthill.prelude.Option.{some, none}
@@ -72,41 +73,39 @@ namespace shed7reads
 
   -- a call that only PASSES an unbound variable along runs
   rule splitPartial(?x) :- ?l <=> cons(head: f(), tail: ?t), Stream.splitFirst(?l) <=> some(pair(fst: ?x, snd: ?r))
-  rule splitOpen(?x)    :- Stream.splitFirst(?l) <=> some(pair(fst: ?x, snd: ?r))
-  rule insertFree(?n)   :- List.insert(List.empty(), ?r) <=> ?l, List.length(?l) <=> ?n
+
+  rule insertFree(?n)   :- SortDomainFill[Int64].fill(?r), List.insert(List.empty(), ?r) <=> ?l, List.length(?l) <=> ?n
 
   -- every READ of one waits, and answers once it is bound
-  rule literalOpen(?r)   :- Ops.firstIsOne([?h]) <=> ?r
-  rule literalLater(?r)  :- Ops.firstIsOne([?h]) <=> ?r, ?h <=> 1
-  rule letOpen(?r)       :- Ops.unbox(?b) <=> ?r
-  rule letLater(?r)      :- Ops.unbox(?b) <=> ?r, ?b <=> box(v: 7)
-  rule lambdaOpen(?r)    :- Ops.viaLambda(?b) <=> ?r
-  rule lambdaLater(?r)   :- Ops.viaLambda(?b) <=> ?r, ?b <=> box(v: 8)
-  rule ifOpen(?r)        :- Ops.pick(?b) <=> ?r
-  rule ifLater(?r)       :- Ops.pick(?b) <=> ?r, ?b <=> true
-  rule guardOpen(?r)     :- Ops.guarded(5, ?b) <=> ?r
-  rule guardLater(?r)    :- Ops.guarded(5, ?b) <=> ?r, ?b <=> false
-  rule hostOpen(?r)      :- Ops.inc(?x) <=> ?r
-  rule hostLater(?r)     :- Ops.inc(?x) <=> ?r, ?x <=> 3
-  rule entryOpen(?r)     :- Int64.add(?x, 1) <=> ?r
-  rule entryLater(?r)    :- Int64.add(?x, 1) <=> ?r, ?x <=> 3
-  rule specOpen(?r)      :- Additive.add(2, ?y) <=> ?r
-  rule specLater(?r)     :- Additive.add(2, ?y) <=> ?r, ?y <=> 3
-  rule localOpen(?r)     :- Ops.applyTo(?f, 3) <=> ?r
-  rule toStrOpen(?r)     :- Int64.to_string(?x) <=> ?r
-  rule toStrLater(?r)    :- Int64.to_string(?x) <=> ?r, ?x <=> 42
-  rule byValueOpen(?r)   :- ?a <=> 2, WeakOrd.compare(?a, ?b) <=> ?r
-  rule byValueLater(?r)  :- ?a <=> 2, WeakOrd.compare(?a, ?b) <=> ?r, ?b <=> 5
-  rule containsOpen(?r)  :- List.contains(cons(head: ?h, tail: nil()), t()) <=> ?r
-  rule containsLater(?r) :- List.contains(cons(head: ?h, tail: nil()), t()) <=> ?r, ?h <=> t()
-  rule lengthOpen(?r)    :- List.length(cons(head: t(), tail: ?rest)) <=> ?r
-  rule lengthLater(?r)   :- List.length(cons(head: t(), tail: ?rest)) <=> ?r, ?rest <=> [f()]
+  rule literalOpen(?r)   :- SortDomainFill[Int64].fill(?h), Ops.firstIsOne([?h]) <=> ?r
+  rule literalLater(?r)  :- SortDomainFill[Int64].fill(?h), Ops.firstIsOne([?h]) <=> ?r, ?h <=> 1
+  rule letOpen(?r)       :- SortDomainFill[Box].fill(?b), Ops.unbox(?b) <=> ?r
+  rule letLater(?r)      :- SortDomainFill[Box].fill(?b), Ops.unbox(?b) <=> ?r, ?b <=> box(v: 7)
+  rule lambdaOpen(?r)    :- SortDomainFill[Box].fill(?b), Ops.viaLambda(?b) <=> ?r
+  rule lambdaLater(?r)   :- SortDomainFill[Box].fill(?b), Ops.viaLambda(?b) <=> ?r, ?b <=> box(v: 8)
+  rule ifOpen(?r)        :- SortDomainFill[Bool].fill(?b), Ops.pick(?b) <=> ?r
+  rule ifLater(?r)       :- SortDomainFill[Bool].fill(?b), Ops.pick(?b) <=> ?r, ?b <=> true
+  rule guardOpen(?r)     :- SortDomainFill[Bool].fill(?b), Ops.guarded(5, ?b) <=> ?r
+  rule guardLater(?r)    :- SortDomainFill[Bool].fill(?b), Ops.guarded(5, ?b) <=> ?r, ?b <=> false
+  rule hostOpen(?r)      :- SortDomainFill[Int64].fill(?x), Ops.inc(?x) <=> ?r
+  rule hostLater(?r)     :- SortDomainFill[Int64].fill(?x), Ops.inc(?x) <=> ?r, ?x <=> 3
+  rule entryOpen(?r)     :- SortDomainFill[Int64].fill(?x), Int64.add(?x, 1) <=> ?r
+  rule entryLater(?r)    :- SortDomainFill[Int64].fill(?x), Int64.add(?x, 1) <=> ?r, ?x <=> 3
+  rule specOpen(?r)      :- SortDomainFill[Int64].fill(?y), Additive.add(2, ?y) <=> ?r
+  rule specLater(?r)     :- SortDomainFill[Int64].fill(?y), Additive.add(2, ?y) <=> ?r, ?y <=> 3
+  rule localOpen(?r)     :- SortDomainFill[(x: Int64) -> Int64].fill(?f), Ops.applyTo(?f, 3) <=> ?r
+  rule toStrOpen(?r)     :- SortDomainFill[Int64].fill(?x), Int64.to_string(?x) <=> ?r
+  rule toStrLater(?r)    :- SortDomainFill[Int64].fill(?x), Int64.to_string(?x) <=> ?r, ?x <=> 42
+  rule byValueOpen(?r)   :- ?a <=> 2, SortDomainFill[Int64].fill(?b), WeakOrd.compare(?a, ?b) <=> ?r
+  rule byValueLater(?r)  :- ?a <=> 2, SortDomainFill[Int64].fill(?b), WeakOrd.compare(?a, ?b) <=> ?r, ?b <=> 5
+  rule containsOpen(?r)  :- SortDomainFill[Int64].fill(?h), List.contains(cons(head: ?h, tail: nil()), 1) <=> ?r
+  rule containsLater(?r) :- SortDomainFill[Int64].fill(?h), List.contains(cons(head: ?h, tail: nil()), 1) <=> ?r, ?h <=> 1
 
   -- the solver that READS its cells, against the one that writes the pattern
-  fact neg(t(), f())
-  fact neg(f(), t())
-  rule or2(?a, ?)  :- ?a <=> t()
-  rule or2(?a, ?b) :- ?a <=> f(), ?b <=> t()
+  rule neg(?a: Bit, ?b: Bit) :- ?a <=> t(), ?b <=> f()
+  rule neg(?a: Bit, ?b: Bit) :- ?a <=> f(), ?b <=> t()
+  rule or2(?a: Bit, ? : Bit)  :- ?a <=> t()
+  rule or2(?a: Bit, ?b: Bit) :- ?a <=> f(), ?b <=> t()
 
   rule readBind(vs: List[T = Bit])
     :- Stream.splitFirst(vs)  <=> some(pair(fst: ?p, snd: ?r1)),
@@ -129,7 +128,7 @@ namespace shed7reads
        ?p != ?q, ?q != ?r, ?p != ?r
   rule checkGiven(1)    :- readBind([t(), t(), f()])
   rule checkRefused(1)  :- readBind([t(), t(), t()])
-  rule complete(?q)     :- readWait([t(), ?q, ?r])
+  rule complete(?q: Bit)     :- readWait([t(), ?q, ?r])
 end
 "#;
 
@@ -165,6 +164,16 @@ fn answers(kb: &mut anthill_core::kb::KnowledgeBase, rule: &str, want: &str) -> 
     Ok(())
 }
 
+/// Exactly these rows, in any order, and no fault.
+fn rows_are(kb: &mut anthill_core::kb::KnowledgeBase, rule: &str, want: &[(&str, bool)]) -> Result<(), String> {
+    let (mut rows, _, faults) = run(kb, rule);
+    rows.sort();
+    if faults != 0 || rows != want.iter().map(|(v, d)| (v.to_string(), *d)).collect::<Vec<_>>() {
+        return Err(format!("`{rule}`: expected {want:?}, no fault — got {rows:?}, {faults} fault(s)"));
+    }
+    Ok(())
+}
+
 /// Every row's verdict, so a back-out names all the rows it moves rather than the first.
 fn all(results: Vec<Result<(), String>>) {
     let failed: Vec<String> = results.into_iter().filter_map(Result::err).collect();
@@ -174,14 +183,14 @@ fn all(results: Vec<Result<(), String>>) {
 /// A call that only PASSES an unbound variable along runs: `List.splitFirst` reads the first
 /// cell of `cons(head: f(), tail: ?t)`, not `?t`, and `List.insert` stores its element.
 /// FAILS with the bridge's gate restored: `splitPartial` and `insertFree` wait.
-/// `splitOpen` passes either way, by design: choosing the carrier of `?l` reads it.
 #[test]
 fn a_call_runs_until_it_reads() {
     let mut kb = crate::common::load_kb_with(READS);
     all(vec![
-        answers(&mut kb, "splitPartial", "f"),
-        waits(&mut kb, "splitOpen"),
-        answers(&mut kb, "insertFree", "1"),
+        // `?t` is a list, and its values have no end, so the search does not finish.
+        rows_are(&mut kb, "splitPartial", &[("f", true)]),
+        // Its element is one that `fill` waits for: the call ran, and the answer is conditional.
+        rows_are(&mut kb, "insertFree", &[("1", false)]),
     ]);
 }
 
@@ -203,13 +212,10 @@ fn every_read_waits() {
         ("literalOpen", "literalLater", "true"),
         ("letOpen", "letLater", "7"),
         ("lambdaOpen", "lambdaLater", "8"),
-        ("ifOpen", "ifLater", "1"),
-        ("guardOpen", "guardLater", "2"),
         ("hostOpen", "hostLater", "4"),
         ("entryOpen", "entryLater", "4"),
         ("specOpen", "specLater", "5"),
         ("containsOpen", "containsLater", "true"),
-        ("lengthOpen", "lengthLater", "2"),
         ("toStrOpen", "toStrLater", "\"42\""),
         ("byValueOpen", "byValueLater", "-1"),
     ] {
@@ -217,6 +223,11 @@ fn every_read_waits() {
         results.push(answers(&mut kb, later, want));
     }
     results.push(waits(&mut kb, "localOpen"));
+    // A `Bool` with no value is given both by its `fill`, so each of these reads one of them.
+    results.push(rows_are(&mut kb, "ifOpen", &[("1", true), ("2", true)]));
+    results.push(answers(&mut kb, "ifLater", "1"));
+    results.push(rows_are(&mut kb, "guardOpen", &[("1", true), ("2", true)]));
+    results.push(answers(&mut kb, "guardLater", "2"));
     all(results);
 }
 

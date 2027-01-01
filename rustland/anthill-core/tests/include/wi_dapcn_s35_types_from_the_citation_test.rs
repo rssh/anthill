@@ -72,13 +72,13 @@ namespace s35a
   end
 
   -- A guarded column the body binds: cited at `Int64` and at `Colour`.
-  rule tagged[A](?x: A, ?t) :- Marker[T = A], Marker.tag(?x, ?t)
-  rule viaInt(?t) :- tagged(1, ?t)
-  rule viaColour(?t) :- tagged(red, ?t)
+  rule tagged[A](?x: A, ?t: Int64) :- Marker[T = A], Marker.tag(?x, ?t)
+  rule viaInt(?t: Int64) :- tagged(1, ?t)
+  rule viaColour(?t: Int64) :- tagged(red, ?t)
 
   -- A guarded column the body leaves open: it fills through its own `SortDomain`.
   rule anyOf[A](?x: A) :- Marker[T = A], true
-  rule colours(?x) :- anyOf[A = Colour](?x)
+  rule colours(?x: Colour) :- anyOf[A = Colour](?x)
 
   -- A value of another type reaches a clause cited at a type: `src` is an untyped whole column
   -- (S3.4's taken by default 7), so the clause opens on all three facts.
@@ -89,7 +89,7 @@ namespace s35a
     entity wrap(v: T)
     rule el(?x: T) :- anthill.reflect.SortDomain[T], src(?x)
   end
-  rule atInt(?x) :- Wrap[T = Int64].el(?x)
+  rule atInt(?x: Int64) :- Wrap[T = Int64].el(?x)
 
   -- A variable cited at a tuple, by a column typed at it. (A tuple written in the goal,
   -- `anyP((red, blue))`, routes nothing yet: S3.5b's kind 4.)
@@ -186,7 +186,7 @@ fn a_type_passed_itself_is_bound_as_itself() {
 
 /// AN OPERATION THAT HOLDS THE GUARD'S SPEC AND NOT THE COLUMN'S DOMAIN IS REFUSED AT LOAD (077
 /// S3.5d): `viaOp[A]` cites `tagged` at its own `A` holding `Marker[T = A]` alone, and the refusal
-/// names the `SortDomain[T = A]` to add. With it, `viaOp[A = Int64](1)` answers `1`, and nothing
+/// names the `SortDomainFill[T = A]` to add. With it, `viaOp[A = Int64](1)` answers `1`, and nothing
 /// is pinned or read off the value: the citation passes `A`'s domain, which the clause binds `A`
 /// to when it opens.
 ///
@@ -215,12 +215,12 @@ fn an_operation_holding_no_sort_domain_is_refused() {
     crate::common::assert_refused_naming(
         &errs,
         &[
-            "`viaOp` cites `s35a.tagged` at its type parameter `A`, and holds no `SortDomain` there",
-            "add `SortDomain[T = A]` to the `requires` of `viaOp`",
+            "`viaOp` cites `s35a.tagged` at its type parameter `A`, and holds no `SortDomainFill` there",
+            "add `SortDomainFill[T = A]` to the `requires` of `viaOp`",
         ],
         "viaOp",
     );
-    let src = via_op("Marker[T = A], anthill.reflect.SortDomain[T = A]");
+    let src = via_op("Marker[T = A], anthill.reflect.SortDomainFill[T = A]");
     assert_eq!(crate::common::run_int64(&src, "s35a.Driver.intOp"), Ok(1));
 }
 

@@ -104,12 +104,12 @@ fn an_operations_call_is_refused_and_its_bracket_picks() {
     }
 }
 
-/// `rule direct(?x: T, ?r) :- Conv.conv(?x, ?r)` is refused the same way; written with the
+/// `rule direct(?x: T, ?r: Int64) :- Conv.conv(?x, ?r)` is refused the same way; written with the
 /// bracket, a citation at `Int64` answers the provider the bracket picks, nothing read from the
 /// value.
 #[test]
 fn a_rules_call_is_refused_and_its_bracket_picks() {
-    let errors = load_errors_of(&program("    rule direct(?x: T, ?r) :- Conv.conv(?x, ?r)", ""));
+    let errors = load_errors_of(&program("    rule direct(?x: T, ?r: Int64) :- Conv.conv(?x, ?r)", ""));
     assert!(
         errors.iter().any(|e| e.contains("direct.body")
             && e.contains("the sort states two with no name the call fits")
@@ -119,8 +119,8 @@ fn a_rules_call_is_refused_and_its_bracket_picks() {
     );
     for (b, want) in [("Bool", 2), ("Int64", 1)] {
         let src = program(
-            &format!("    rule direct(?x: T, ?r) :- Conv[A = T, B = {b}].conv(?x, ?r)"),
-            "  rule via(?r) :- Both[T = Int64].direct(1, ?r)\n",
+            &format!("    rule direct(?x: T, ?r: Int64) :- Conv[A = T, B = {b}].conv(?x, ?r)"),
+            "  rule via(?r: Int64) :- Both[T = Int64].direct(1, ?r)\n",
         );
         let mut kb = load_kb_with(&src);
         let (answers, reads) = counting(|| pattern_last_ints(&mut kb, "test.cbrd2.tie.via(?r)"));

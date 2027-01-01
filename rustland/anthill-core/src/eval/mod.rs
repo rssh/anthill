@@ -1981,9 +1981,33 @@ impl Interpreter {
         };
         self.running_builtin = saved;
         match result {
-            Ok(v) => self.pair_host_result(sym, v),
+            Ok(v) => {
+                self.test_host_result(sym, &v);
+                self.pair_host_result(sym, v)
+            }
             err => err,
         }
+    }
+
+    /// [`KnowledgeBase::set_check_host_results`]: stops the program where the host function of `op`
+    /// returned `v`, no value of the declared result.
+    fn test_host_result(&mut self, op: Symbol, v: &Value) {
+        if !self.kb.check_host_results {
+            return;
+        }
+        let Some(info) = crate::kb::op_info::lookup_operation_info(&self.kb, op) else { return };
+        let declared = info.return_type.clone();
+        // The test itself may call a host function.
+        self.kb.check_host_results = false;
+        let fits = crate::kb::typing::holds_at_type(&mut self.kb, &declared, v);
+        self.kb.check_host_results = true;
+        assert!(
+            fits != Some(false),
+            "the host function of `{}` returned `{}`, which is no value of its declared result `{}`",
+            self.kb.qualified_name_of(op),
+            crate::persistence::print::TermPrinter::new(&self.kb).print_value(v),
+            crate::persistence::print::TermPrinter::new(&self.kb).print_value(&declared),
+        );
     }
 
     /// Proposal 073 §2 — the host works on its own values: an argument at a parameter typed at a

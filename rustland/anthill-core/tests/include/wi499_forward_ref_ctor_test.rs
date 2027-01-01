@@ -55,7 +55,7 @@ fn forward_referenced_entity_still_desugars() {
     let src = r#"
 namespace test.wi499.forward
   import anthill.prelude.String
-  rule has_verified(?id) :- WorkItem(id: ?id, status: Verified(?))
+  rule has_verified(?id: String) :- WorkItem(id: ?id, status: Verified(?))
   fact WorkItem(id: "a", status: Verified(at: "now"))
   fact WorkItem(id: "b", status: Opened)
   sort Status

@@ -174,8 +174,8 @@ fn a_misfit_is_refused_once_and_not_built() {
         for (spelling, rule) in both_spellings(bound) {
             let errs = load_errors_of(&format!(
                 "namespace test.bhcvtmisfit\n  import anthill.prelude.{{Int64, List, Option}}\n  sort \
-                 Buf\n    sort T = ?\n    entity buf(v: T)\n  end\n  rule q(?x)\n  fact q(buf(v: \
-                 1))\n  {rule}\nend\n"
+                 Buf\n    sort T = ?\n    entity buf(v: T)\n  end\n  rule q(?x: Buf[T = Int64]) :- ?x <=> \
+                 buf(v: 1)\n  {rule}\nend\n"
             ));
             let naming: Vec<&String> = errs.iter().filter(|e| e.contains("Zork")).collect();
             assert_eq!(naming.len(), 1, "{spelling} `{bound}`: one report names the misfit: {errs:#?}");

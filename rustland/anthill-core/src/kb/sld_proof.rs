@@ -642,19 +642,20 @@ mod tests {
     use crate::kb::KnowledgeBase;
 
     const SRC: &str = "namespace g8u
-  import anthill.prelude.{Int64}
-  rule pos(?x) :- ?x > 0
-  rule big(?x) :- ?x > 5
-  rule even(?x) :- ?x % 2 = 0
-  rule good(?x) :- pos(?x), big(?x), even(?x)
+  import anthill.prelude.{Int64, List}
+  rule pos(?x: Int64) :- ?x > 0
+  rule big(?x: Int64) :- ?x > 5
+  rule even(?x: Int64) :- ?x % 2 = 0
+  rule good(?x: Int64) :- pos(?x), big(?x), even(?x)
   fact edge(1, 2)
   fact edge(1, 3)
-  rule reach_big(?x) :- edge(?x, ?y), big(?y)
-  rule all_big(?xs) :- (forall ?y in ?xs: ?y > 5)
-  rule q(?x) :- ?x > 0
-  rule notq(?x) :- !q(?x)
+  rule step(?x: Int64, ?y: Int64) :- edge(?x, ?y)
+  rule reach_big(?x: Int64) :- step(?x, ?y), big(?y)
+  rule all_big(?xs: List[Int64]) :- (forall ?y in ?xs: ?y > 5)
+  rule q(?x: Int64) :- ?x > 0
+  rule notq(?x: Int64) :- !q(?x)
   rule loop(?x) :- loop(?x)
-  rule guarded(?x) :- loop(?x), ?x > 5
+  rule guarded(?x: Int64) :- loop(?x), ?x > 5
   enum IntList
     entity i_nil
     entity i_cons(head: Int64, tail: IntList)
