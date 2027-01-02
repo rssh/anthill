@@ -133,6 +133,22 @@
 #   ANTHILL_TEST_NODE_CARRIER=1 scripts/test.sh
 #
 # The log carries what was asked for and what anthill-core's control test OBSERVED.
+#
+# ── A watch on macOS's allocator ─────────────────────────────────────────────
+#
+#   ANTHILL_TEST_WATCH_ALLOC=1     a library under every test binary that records which
+#                                  small blocks are in use, and says of an allocation
+#                                  that returns one, or a `free` of a free one, where
+#                                  both calls are
+#
+# `wi_tests` aborts now and then with "pointer being freed was not allocated", where
+# the code that stops is most likely the victim (WI-20261223-AQJ2X). This is a net for
+# the next time: the tests and their verdicts are the same, and a report fails the run.
+# scripts/alloc-watch.c says what each report means. It is built here and its control
+# run first, and a run in which no binary was watched fails.
+#
+# It is attached by cargo's `runner`, `script` being a program macOS takes DYLD_…
+# variables away from; what a test starts is not watched. macOS only.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -235,6 +251,31 @@ case "${ANTHILL_TEST_NODE_CARRIER}" in
 esac
 export ANTHILL_TEST_NODE_CARRIER
 
+# ── The watch on the allocator (see the header) ──────────────────────────────
+: "${ANTHILL_TEST_WATCH_ALLOC:=0}"
+watch_cfg=()
+case "${ANTHILL_TEST_WATCH_ALLOC}" in
+  0) watch_note="none" ;;
+  1) [ "$(uname)" = Darwin ] || { echo "test.sh: ANTHILL_TEST_WATCH_ALLOC=1: the watch is for macOS's allocator" >&2; exit 2; }
+     watch_dir="$PWD/target/alloc-watch"; watch_lib="$watch_dir/alloc-watch.dylib"
+     mkdir -p "$watch_dir"
+     clang -O2 -fno-omit-frame-pointer -dynamiclib -o "$watch_lib" scripts/alloc-watch.c
+     clang -O0 -DALLOC_WATCH_CONTROL -o "$watch_dir/control" scripts/alloc-watch.c
+     watch_control() {  # <what to do> <the report expected, or none>
+       local said; said=$(DYLD_INSERT_LIBRARIES="$watch_lib" "$watch_dir/control" "$1" 2>&1) || true
+       local reports; reports=$(grep -o '@@WATCH [A-Z ]*TWICE' <<< "$said" || true)
+       [[ "$said" == *"@@WATCH end"* && "$reports" == "${2:+@@WATCH $2}" ]] && return
+       { echo "test.sh: the allocator watch fails its control '$1': expected ${2:-no report}, and it said:"; echo "$said"; } >&2
+       exit 2
+     }
+     watch_control quiet ""
+     watch_control handed-out "HANDED OUT TWICE"
+     watch_control freed "FREED TWICE"
+     watch_cfg=(--config "target.'cfg(all())'.runner=['/usr/bin/env', 'DYLD_INSERT_LIBRARIES=$watch_lib']")
+     watch_note="every test binary, its control passed" ;;
+  *) echo "test.sh: ANTHILL_TEST_WATCH_ALLOC=${ANTHILL_TEST_WATCH_ALLOC}: expected 0 or 1" >&2; exit 2 ;;
+esac
+
 # ── anthill-core must be ONE build, whatever is selected ─────────────────────
 #
 # Cargo unifies features across what one invocation builds. If another workspace
@@ -289,7 +330,7 @@ cargo_under_pty() {
     Darwin)
       RUST_TEST_THREADS="$threads" \
         script -F -q /dev/null cargo test --no-fail-fast \
-          ${opt_cfg[@]+"${opt_cfg[@]}"} "$@" 2>&1 ;;
+          ${opt_cfg[@]+"${opt_cfg[@]}"} ${watch_cfg[@]+"${watch_cfg[@]}"} "$@" 2>&1 ;;
     # util-linux `script`: command must be passed via -c "...". Build a
     # safely-quoted command string so args with spaces survive. `-e` returns
     # the CHILD's exit status rather than script's own — without it a failing
@@ -319,12 +360,13 @@ echo "log:  rustland/${log}  (-> rustland/target/test-run-latest.log)"
 echo "tail: tail -f rustland/target/test-run-latest.log"
 echo "threads: ${ANTHILL_TEST_THREADS} (compute) / ${ANTHILL_CLI_TEST_THREADS} (spawning) on ${cpus} CPUs"
 # What was MEASURED goes into the log too: the lines above say where to look, these
-# four say what a reader of the log is looking at.
+# five say what a reader of the log is looking at.
 {
   echo "build:   ${opt_note} (ANTHILL_TEST_OPT=${ANTHILL_TEST_OPT})"
   echo "stack:   ${stack_note}"
   echo "load:    ${load_note} (ANTHILL_TEST_FRESH_LOAD=${ANTHILL_TEST_FRESH_LOAD} ANTHILL_TEST_TWO_STEP_LOAD=${ANTHILL_TEST_TWO_STEP_LOAD})"
   echo "carrier: ${carrier_note} (ANTHILL_TEST_NODE_CARRIER=${ANTHILL_TEST_NODE_CARRIER})"
+  echo "watch:   ${watch_note} (ANTHILL_TEST_WATCH_ALLOC=${ANTHILL_TEST_WATCH_ALLOC})"
 } | tee -a "${log}"
 echo "---"
 
@@ -348,6 +390,20 @@ else
 
   run_tier "$ANTHILL_TEST_THREADS" --workspace "${excludes[@]}" || overall=$?
   run_tier "$ANTHILL_CLI_TEST_THREADS" "${packages[@]}" || overall=$?
+fi
+
+if [ "$ANTHILL_TEST_WATCH_ALLOC" = 1 ]; then
+  # Counted by occurrence: a line of the watch may share a line of the log with a test's.
+  watched=$( { grep -ao '@@WATCH on' "$log" || true; } | wc -l | tr -d ' ')
+  reports=$( { grep -aoE '@@WATCH (HANDED OUT TWICE|FREED TWICE|ABORTED IN A FREE)' "$log" || true; } | wc -l | tr -d ' ')
+  echo "watch:   ${watched} test binaries watched, ${reports} reports" | tee -a "${log}"
+  if [ "$reports" -gt 0 ]; then
+    echo "test.sh: the allocator watch reported (WI-20261223-AQJ2X): grep -a -A40 '@@WATCH [A-Z]' rustland/${log}" >&2
+    overall=1
+  elif [ "$watched" -eq 0 ]; then
+    echo "test.sh: ANTHILL_TEST_WATCH_ALLOC=1, and no test binary was watched" >&2
+    overall=1
+  fi
 fi
 
 exit "$overall"

@@ -23,6 +23,7 @@ scripts/test.sh -p anthill-core --lib               # unit tests only
 scripts/test.sh -p anthill-core --test github_todo  # one integration binary
 scripts/test.sh -p anthill-core -- debruijn_multi   # filter by test name
 scripts/test.sh -p anthill-core -- --nocapture      # show eprintln output
+ANTHILL_TEST_WATCH_ALLOC=1 scripts/test.sh          # macOS: the same, with a watch for a small block handed out or freed twice
 
 scripts/test-status.sh                              # report current/last binary + last log write age
 ```

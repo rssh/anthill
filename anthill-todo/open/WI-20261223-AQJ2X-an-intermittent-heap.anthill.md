@@ -73,3 +73,13 @@ A FAULT OF THAT ZONE, SHOWN. Its block state has a counter of 10 bits. A thread 
 
 A WAY ROUND, not taken: `MallocNanoZone=0` turns the zone off. It would hide the cause, and 655 tests took 59 s and 68 s with it against 33 s and 49 s without, on a busy machine.
 
+### 2027-01-02T11:29:58Z — feedback — user
+
+A NIGHT UNDER THE WATCHER CAUGHT NOTHING, AND THE WATCHER IS NOW AN OPTION OF scripts/test.sh, 2027-01-02 (macOS 26.6.2, x86_64). The ticket stays open: the cause is not known.
+
+THE NIGHT. `wi_tests` of 272f2047b, 16 whole runs one after another, 23:00 to 09:44, some seven hours of it paused on battery or asleep: 11 258 passed, 0 failed in each, no abort, no block handed out twice, none freed twice. With the 3 runs of 2027-01-01 that is 19. At one abort in ten runs, 19 without one come by chance one time in seven, so the night does not say that the watched program does not abort. Each run left a crash report of macOS's, `wi_old-….ips`: they are the stack overflow in a worker that tests/families/mod.rs starts and expects, and not this abort.
+
+THE OPTION. `ANTHILL_TEST_WATCH_ALLOC=1 scripts/test.sh …`, off by default, macOS only: scripts/alloc-watch.c is put under every test binary by cargo's `runner`. It costs about a third of the time (366 tests of `wi_tests`: 37.5 s and 35.9 s with it, 27.7 s and 27.1 s without) and some 0.4 GB. A report fails the run, and so does a run in which no binary was watched; its control runs before each. To be set for the full run before a commit, so that the next abort comes with its cause.
+
+HOW TO READ A REPORT, which corrects the note of 2027-01-01. "FREED TWICE" is ours or a library's, as said there. "HANDED OUT TWICE" is not the allocator's for certain: a write of ours into a block after its `free` can do it too, for a free block holds the allocator's list; and so can a second `free` in the moment in which another thread is given the block, of which the report warns. "ABORTED IN A FREE", new, is the abort itself with the last call on the block: a block that the record has in use there is one the allocator lost.
+
